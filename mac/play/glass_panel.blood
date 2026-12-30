@@ -1,0 +1,120 @@
+namespace town.play
+
+const GLASS_WIDTH: f32 = 620.0
+
+priv fn glass_choice(key: str, value: std.json.Value) -> Msg { .Glass(.Change(one_arg(key, value))) }
+
+fn glass_toggle(s: State, l: town.pro.Look, mut v: ui.View<Msg>) {
+    let on = s.glass.prefs.shown
+    let text = if on { "On: the glass stands in the Keys chain, keys that hear a finger bend, press and slide. Off, the keys on the screen are the small keyboard behind Set up inputs." } else { "Puts the glass in the Keys chain: keys to play with fingers, each of which bends, presses and slides its own note." }
+    town.pro.tick(mut v, "glass", "Glass", town.pro.Press { on }, info_of("Glass", text), l, say, glass_choice("keysChain", maker_json(if on { "keys" } else { "glass" })))
+}
+
+priv fn glass_controls(p: GlassPrefs, sheet: GlassSheet, l: town.pro.Look, mut v: ui.View<Msg>) {
+    let kit = sheet.piece.kit
+    let selected = if kit && p.layout == .Scale { GlassLayout.Semitones } else { p.layout }
+    v.row("how", ui.Box { h: .Fixed(l.row), gap: 3.0, align: .Center }) { mut v =>
+        for (layout,label,text) in [(GlassLayout.Scale,"Scale","A grid of the notes of the piece's scale and no other, so every key fits. A row begins a fourth over the one under it."),
+            (.Semitones,"All","A grid of every semitone, the notes outside the scale drawn back. A row begins a fourth over the one under it."),
+            (.Ribbon,"Ribbon","One long row of every semitone, as tall as the glass: a finger slides from one end to the other in one bend.")] {
+            let off = kit && layout == .Scale
+            town.pro.chosen(mut v, layout.id(), label, town.pro.Press { on: selected == layout, off }, info_of(label, if off { "The keys are drums now, and drums have no scale." } else { text.clone() }), l, say, glass_choice("layout", maker_json(layout.id())))
+        }
+        for (id,label,n,lo,hi) in [("octave","Octave",p.octave,-3i32,3i32), ("rows","Rows",sheet.rows,1,sheet.rows_most)] {
+            let octave = id == "octave"
+            town.pro.button(mut v, "$id-down", "−", town.pro.Press { off: n <= lo }, info_of("$label down", if octave { "Moves every key of the glass down an octave." } else { "Lays one row of keys less, each taller: there is more way for a finger to go up and down." }), l, say, glass_choice(id, maker_json(n-1)))
+            v.text(id, "$label $n", v.style(l.words(l.text,l.label_size)))
+            town.pro.button(mut v, "$id-up", "+", town.pro.Press { off: n >= hi }, info_of("$label up", if octave { "Moves every key of the glass up an octave." } else { "Lays one row of keys more, each lower. A ribbon is one row." }), l, say, glass_choice(id, maker_json(n+1)))
+        }
+        town.pro.switch(mut v, "settle", "Settle", town.pro.Press { on: p.settle }, info_of("Settle", "A finger that slid and then rests glides onto the note of the key it lies on, so a slide ends in tune. A finger that keeps moving, or rocks where it lies, is left alone."), l, say, glass_choice("settle",maker_json(!p.settle)))
+        town.pro.switch(mut v, "moving", "Slide to press", town.pro.Press { on: p.by_moving() }, info_of("Slide to press", "Moving a finger up from where it landed is the press: further up is harder, and the slide goes with it. A pen keeps its own pressure."), l, say, glass_choice("slideToPress",maker_json(!p.by_moving())))
+    }
+}
+
+priv fn draw_grid(s: State, sheet: GlassSheet, l: town.pro.Look, mut v: ui.View<Msg>) {
+    let latched = s.router.latched()
+    let width = sheet.width.to_f32()
+    let height = sheet.height.to_f32()
+    v.stack("surface", ui.Box { w: .Fixed(width), h: .Fixed(height), style: v.style(ui.Style { bg: .Some(l.ground) }) }) { mut v =>
+        v.col("grid", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
+            for i in 0i32..sheet.rows {
+                let row = sheet.rows-1-i
+                v.row("row-$row", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
+                    for col in 0i32..sheet.columns {
+                        let k = sheet.key(row,col)
+                        let lit = !k.none && latched.contains(k.note.to_u32())
+                        for t in s.glass.touches { if t.row == row && t.col == col { lit = true } }
+                        let bg = if k.none { l.ground } else if lit { l.accent } else if k.root { l.accent_soft } else if k.outside { l.sunken } else { l.raised }
+                        let ink = if lit { l.on_accent } else if k.root { l.on_soft } else { l.muted }
+                        v.col("key-$col", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, style: v.style(ui.Style { bg: .Some(bg), radius: 3.0, pad: ui.Insets.all(5.0) }) }) { mut v =>
+                            if k.name is .Some(name) { v.text("name", name, v.style(l.words(ink, l.label_size))) }
+                        }
+                    }
+                }
+            }
+        }
+        if !s.glass.touches.is_empty() {
+            v.canvas("light", ui.Size { w: width, h: height }) { mut c, _ =>
+                c.set_clip(ui.Rect.new(0.0,0.0,width,height))
+                for t in s.glass.touches {
+                    let here = ui.canvas.Pt.new(t.x.to_f32(), t.y.to_f32())
+                    let size = 12.0f32 + 16.0 * t.press.to_f32()
+                    let x = (t.col.to_f32() + t.struck.to_f32()) * width / sheet.columns.to_f32()
+                    c.line(ui.canvas.Pt.new(x,t.landed_y.to_f32()), here, ui.canvas.StrokeStyle { width: 2.0, ink: l.note })
+                    c.arc(here, size, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: size*1.7, ink: l.note.with_alpha(0.2 + t.slide.to_f32()*0.3) })
+                    c.arc(here, size, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 2.0, ink: l.note })
+                }
+            }
+        }
+    }
+    let held = !s.glass.touches.is_empty()
+    v.on_input { move e =>
+        let pointer = GlassPointer { x: e.x.to_f64(), y: e.y.to_f64() }
+        match e.kind {
+            .Down { button: .Left, .. } => .Send(.Glass(.Down { pointer, width: e.rect.w.to_f64(), height: e.rect.h.to_f64() }))
+            .Move => if held { .Send(.Glass(.Move(pointer))) } else { .Send(.Say { title: "Glass", text: "Each finger bends, presses and slides its own note. Move along a row to bend, up the key to slide." }) }
+            .Up { button: .Left } => .Send(.Glass(.Up(0)))
+            // Clicking the grid blurs keyboard focus on Mac. Pointer capture
+            // lives until Up or Cancel; window changes release in Play.on.
+            .Cancel => .Send(.Glass(.Cancel(0)))
+            _ => .Pass
+        }
+    }
+}
+
+priv fn glass_handle(s: State, height: f32, limit: f32, l: town.pro.Look, mut v: ui.View<Msg>) {
+    let resizing = s.glass.resizing.is_some()
+    v.rect("height", ui.Box { h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(if resizing { l.accent } else { l.edge }) }) })
+    v.on_input { move e =>
+        let next = std.f32.clamp(height + 4.0 - e.y,120.0,limit).round().to_i32()
+        match e.kind {
+            .Key { key: .Up, .. } => .Send(.Glass(.Resize { height: std.f32.min(limit,height+24.0).round().to_i32(), done: true }))
+            .Key { key: .Down, .. } => .Send(.Glass(.Resize { height: std.f32.max(120.0,height-24.0).round().to_i32(), done: true }))
+            .Down { button: .Left, clicks } => if clicks == 2 { .Send(.Glass(.Resize { height: 0, done: true })) } else { .Send(.Glass(.Resize { height: height.to_i32(), done: false })) }
+            .Move => if resizing { .Send(.Glass(.Resize { height: next, done: false })) } else { .Send(.Say { title: "Height of the glass", text: "Drag to make the glass taller or lower. Press twice for its usual height." }) }
+            .Up { .. } | .Cancel => if resizing { .Send(.Glass(.Resize { height: next, done: true })) } else { .Take }
+            _ => .Pass
+        }
+    }
+}
+
+fn glass_panel(s: State, desk: town.desk.Town, l: town.pro.Look, mut v: ui.View<Msg>) {
+    let p = s.glass.prefs
+    let width = if desk.focus { v.width() } else { GLASS_WIDTH }
+    let limit = std.f32.max(120.0, v.height()-150.0)
+    let chosen = s.glass.resizing ?? p.height
+    let wanted = if chosen == 0 { std.f32.clamp(v.height()*0.46,190.0,480.0) } else { chosen.to_f32() }
+    let height = if desk.focus { std.f32.min(limit,wanted) } else { 230.0f32 }
+    let sheet = glass_sheet((width-16.0).to_f64(), height.to_f64(), p, glass_piece(s,desk))
+    let id = instrument_id_of(desk.piece.session.score)
+    v.col("glass-block", ui.Box { w: .Fixed(width), h: .Fixed(height + (if desk.focus { 82.0 } else { 70.0 })), gap: 4.0, style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(8.0) }) }) { mut v =>
+        if desk.focus { glass_handle(s,height,limit,l,mut v) }
+        v.row("heading", ui.Box { h: .Fixed(22.0), align: .Center, gap: 8.0 }) { mut v =>
+            v.text("title", "Glass", v.style(l.words(l.text,l.text_size)))
+            let quiet = if s.maker.player.id != "" { "Notes writes what sounds, so fingers strike and do not bend" } else if !takes_fingers(id) { "This instrument plays each note as it is struck: no bend, press or slide" } else { "" }
+            if quiet != "" { v.text("quiet",quiet,v.style(l.words(l.muted,l.hint_size))) }
+        }
+        draw_grid(s,sheet,l,mut v)
+        glass_controls(p,sheet,l,mut v)
+    }
+}

@@ -23,7 +23,6 @@ pub fn unavailable_sounds() -> Vec<SoundEntry> {
         SoundEntry { id: "struck-filters", missing: pattern }
         SoundEntry { id: "three-waves", missing: pressure.clone() }
         SoundEntry { id: "ribbon", missing: pressure }
-        SoundEntry { id: "modal-bells", missing: "Bells is a KKF example, not yet part of the sound library." }
         SoundEntry { id: "handpan", missing: "These notes need to respond to one another faster than KKF allows." }
         SoundEntry { id: "closed-eyes", missing: "KKF forgets how tired a key is once the note ends." }
         SoundEntry { id: "deep-roots", missing: "The chord needs to start notes of its own, which KKF cannot do yet." }

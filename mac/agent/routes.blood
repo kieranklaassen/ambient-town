@@ -3,7 +3,7 @@ namespace town.agent
 
 fn errands() -> Vec<(town.desk.Part, str)> {
     [
-        (.Field, "answer_loop_offer deal_hand drop_sketches edit_span erase_span fill_sketch get_hand go_to_marker list_sketches remove_marker scatter_hand select_span select_stroke set_hand set_loop_brace set_marker set_paint_tool set_start set_time set_timeline_view sketch_sound"),
+        (.Field, "answer_loop_offer deal_hand drop_sketches edit_span erase_span fill_sketch get_hand go_to_marker list_sketches remove_marker scatter_hand select_span select_stroke set_hand set_loop_brace set_marker set_paint_tool set_start set_time set_timeline_view set_vibe sketch_sound"),
         (.Panels, "add_effect get_channel listen merge_channels move_effect remove_effect remove_knob_lfo replace_effect reset_peaks set_desk set_instrument_params set_knob_lfo set_layout set_pass set_plate_look set_realign set_strip_tools show_channel split_channel start_audio update_effect"),
         (.Library, "add_chain audition_effect_preset audition_instrument_preset audition_patch audition_sound clear_local_sounds create_sound delete_effect_preset delete_library_sound delete_patch delete_sound generate_sound get_device get_patch get_picks get_sound list_devices list_local_folders list_packs list_patches list_sounds load_chain load_preset measure_patch remove_local_folder save_chain save_effect_preset save_preset save_sound_to_library set_brush set_instrument set_starred set_watched_folder stop_audition update_sound"),
         (.Visuals, "add_visual delete_visual_look get_visual_sync get_visuals lay_pedal lift_pedal list_visual_looks list_visual_presets list_visual_styles randomize_visual remove_visual save_visual_look set_visual_look show_visuals update_visual"),
@@ -17,7 +17,7 @@ fn errands() -> Vec<(town.desk.Part, str)> {
 
 const ARRANGEMENT: str = "add_strokes update_strokes duplicate_strokes split_strokes remove_strokes clear_strokes set_tempo set_length set_depth set_age set_seed set_loop propose_strokes list_proposals resolve_proposals"
 const SETTINGS: str = "set_agent_key set_agent_model"
-const UNBUILT: str = "ask_app_permission get_performance set_app_update set_tape_speed set_vibe"
+const UNBUILT: str = "ask_app_permission get_performance set_app_update set_tape_speed"
 
 fn scheme(name: str) -> town.desk.Scheme fails { Refusal } {
     match name {

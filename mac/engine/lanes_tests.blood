@@ -1,0 +1,167 @@
+namespace town.engine
+
+priv fn point(at: u64, v: f64) -> town.score.Breakpoint {
+    town.score.Breakpoint { time_sec: at.to_f64() / RATE, value: v }
+}
+
+test "automation orders points, keeps the last duplicate and uses the outgoing curve" {
+    provide { std.Unsafe } { provide { town.sound.Library } {
+        let h = Heap.new(); let s = piece(0, false, false)
+        let a = point(20, 0.25); a.curve = .Some("step")
+        let b = point(40, 1.0); b.curve = .Some("exponential")
+        let c = point(60, 4.0); c.curve = .Some("smooth")
+        s.lanes = [town.score.Lane { id: "level", target: .Strip { owner: "one", param: "level" }, breakpoints: [point(20, 1.0), b, c, a, point(80, -2.0)] }]
+        let at = strip_line(mut h, s, "one", "level", 1.0)
+        assert at != 0
+        let line = std.ffi.MutPtr.from_raw<Line>(at).read()
+        assert value_at(line, 0.0) == 0.25 && value_at(line, 39.9) == 0.25 && value_at(line, 40.0) == 1.0
+        assert value_at(line, 50.0) == 2.0 && value_at(line, 85.0) == 0.0
+        assert std.f64.abs(value_at(line, 65.0) - (2.0 + std.f64.sqrt(2.0))) < 1e-10
+        assert between(Point { at: 0.0, value: -1.0, curve: .Exponential }, Point { at: 2.0, value: 1.0 }, 1.0) == 0.0
+        s.lanes[0].breakpoints.clear(); s.lanes[0].default_value = .Some(1.0)
+        assert strip_line(mut h, s, "one", "level", 1.0) == 0
+        h.release()
+    } }
+}
+
+test "automation strip input, pan and master gain render at their samples without the static knob glide" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
+        let e = tone(); let s = piece(0, false, false)
+        s.lanes = [
+            town.score.Lane { id: "i", target: .Strip { owner: "one", param: "inputGain" }, breakpoints: [], default_value: .Some(0.5) },
+            town.score.Lane { id: "p", target: .Strip { owner: "one", param: "pan" }, breakpoints: [point(0, -1.0)] },
+            town.score.Lane { id: "m", target: .Strip { owner: "master", param: "level" }, breakpoints: [point(0, 0.0), point(128, 1.0)] }
+        ]
+        let out = e.bounce(s, [], 0.0, 0.01, town.desk.Pass {}, Map.new())
+        for i in 0..129u64 {
+            let stroke = 0.5 * (i.to_f32() / 240.0)
+            assert out.left[i] == stroke * (i.to_f32() / 128.0) && std.f32.abs(out.right[i]) < 1e-7
+        }
+        e.finish()
+    } }
+}
+
+test "automation shapes, signed travel, breathing depth, log taper and seeded drift match live-mix" {
+    let m = Mod { wave: .Sine, rate: 1.0, phase: 0.25, depth: 0.5, bipolar: true }
+    assert offset(m, 0.0) == 0.5 && offset(m, 0.5) == -0.5
+    m.wave = .Triangle; m.phase = 0.0
+    assert offset(m, 0.0) == 0.0 && offset(m, 0.25) == 0.5 && offset(m, 0.875) == -0.25
+    m.wave = .Square; m.reach = 0.75
+    assert offset(m, 0.49) == 0.5 && offset(m, 0.5) == -0.25
+    m.wave = .Saw; m.reach = 1.0; m.depth = -0.5
+    assert offset(m, 0.25) == 0.25 && offset(m, 0.75) == -0.25
+    m.wave = .Random; m.seed = 7; m.bipolar = false; m.depth = 1.0
+    assert offset(m, 0.75) == 415870660.0 / 4294967296.0 && offset(m, 2.0) == 746935934.0 / 4294967296.0
+    m.smooth = true
+    assert offset(m, 0.5) == (415870660.0 + 1478832577.0) / 8589934592.0
+    assert moved(20.0, 0.5, 20.0, 2000.0, true, false) == 200.0
+    assert moved(0.0, 0.4, 0.0, 4.0, false, true) == 2.0
+    assert moved(8.0, 0.35, -12.0, 12.0, false, false) == 12.0
+}
+
+test "automation utility schedules linear gain, follows the short track across passes and tape, and stays out when bypassed" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp, town.sound.Wake, town.sound.Sleep } {
+        let folder = std.sys.Env.var("TOWN_SOUNDS") ?? std.sys.Env.var("TOWN_TONE") ?? ""
+        if folder == "" { return }
+        let catalog = std.json.decode_bytes<town.sound.Catalog>(std.sys.Fs.read("$folder/catalog.json")?)?
+        let e = Engine.offline(folder, catalog); e.give("tone", held(480, 0.5))
+        let s = piece(0, false, false); let strip = plain()
+        let d = town.score.Device { id: "brush-3-trim", device_id: "utility", params: Map.new() }
+        strip.inserts = [d.clone()]
+        s.tracks = [town.score.Track.Audio { id: "brush-3", name: "Brush", destination: .Master, strip: strip.clone(), clips: [long_clip()], lookahead_sec: .None, preload_sec: .None, stretch: .None, loop_length_sec: .Some(320.0 / RATE) }]
+        s.lanes = [town.score.Lane { id: "brush-3-level", target: .Device { device: "brush-3-trim", param: "gainDb" }, breakpoints: [point(0, -60.0), point(160, 0.0), point(320, -60.0)] }]
+        e.show(s, catalog); e.play(0.0); e.tape(1.5)
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        for j in 0..5u64 {
+            live(e.clock, p, p + BLOCK * 4, BLOCK)
+            for i in 0..BLOCK {
+                let at = (j * BLOCK + i).to_f64() * 1.5
+                let stroke = 0.5 * std.f64.min(1.0, at / 240.0)
+                let gain = 1.0 - std.f64.abs(at % 320.0 - 160.0) / 160.0
+                assert std.f64.abs(read(p, i).to_f64() - stroke * gain) < 1e-6
+            }
+        }
+        let out = e.bounce(s, [], 0.0, 0.02, town.desk.Pass {}, Map.new())
+        assert out.left[0] == 0.0 && out.left[640] == 0.0
+        assert std.f32.abs(out.left[80] - 0.25 / 3.0) < 1e-7 && std.f32.abs(out.left[480] - 0.5) < 1e-7
+        d.bypass = true; strip.inserts = [d]; s.tracks = [track("brush-3", strip, .Master, "linear", 0.0)]
+        assert std.f32.abs(e.bounce(s, [], 0.0, 0.01, town.desk.Pass {}, Map.new()).left[80] - 0.5 / 3.0) < 1e-7
+        town.sound.Library.free(p); e.finish()
+    } }
+}
+
+test "automation moved group effect sums routes over a lane, follows the audio clock through seek, rate edits and stop" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp, town.sound.Wake, town.sound.Sleep } {
+        let folder = std.sys.Env.var("TOWN_SOUNDS") ?? std.sys.Env.var("TOWN_TONE") ?? ""
+        if folder == "" { return }
+        let catalog = std.json.decode_bytes<town.sound.Catalog>(std.sys.Fs.read("$folder/catalog.json")?)?
+        let e = Engine.offline(folder, catalog); e.give("tone", held(480, 0.5))
+        let s = piece(0, false, false); let strip = plain()
+        strip.inserts = [town.score.Device { id: "moved", device_id: "ambient-eq", params: Map.new() }]
+        s.tracks = [track("one", plain(), .Group { id: "channel-3" }, "linear", 0.0)]
+        s.groups = [town.score.Group { id: "channel-3", name: "Channel", destination: .Master, strip }]
+        let target = town.score.Target.Device { device: "moved", param: "low" }
+        s.lanes = [town.score.Lane { id: "base", target: target.clone(), breakpoints: [point(0, -3.0), point(384, 0.0)] }]
+        s.modulators = [std.json.Value.parse(r#"{"id":"hand","kind":"macro","value":0.5}"#)?, std.json.Value.parse(r#"{"id":"clock","kind":"lfo","shape":"saw","rateHz":1,"depth":1,"phase":0.25}"#)?]
+        s.routes = [town.score.Route { id: "a", target: target.clone(), source: "hand", depth: 0.25, polarity: "unipolar" }, town.score.Route { id: "b", target, source: "clock", depth: -0.25, polarity: "bipolar" }]
+        e.show(s, catalog); e.play(0.0); e.tape(2.0)
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        for i in 0..5u64 {
+            if i == 1 { e.seek(192.0 / RATE) }
+            if i == 2 {
+                e.stop()
+                s.modulators[1] = std.json.Value.parse(r#"{"id":"clock","kind":"lfo","shape":"saw","rateHz":2,"depth":1,"phase":0.25}"#)?
+                e.show(s, catalog)
+            }
+            live(e.clock, p, p + BLOCK * 4, BLOCK)
+            let g = std.ffi.MutPtr.from_raw<Graph>(e.graph.root).read()
+            let group = std.ffi.MutPtr.from_raw<Strip>(g.strips).read_at(1)
+            let eq = std.ffi.MutPtr.from_raw<Insert>(group.first).read()
+            let base: f64 = if i == 0 { -3.0 } else if i == 1 { -1.5 } else { 0.0 }
+            let cycles = (i.to_f64() + std.f64.max(0.0, i.to_f64() - 2.0)) * 128.0 / RATE
+            assert std.f64.abs(read(eq.settings, 2).to_f64() - (base + 6.0 - 12.0 * cycles)) < 1e-6
+        }
+        let a = e.bounce(s, [], 0.0, 0.02, town.desk.Pass {}, Map.new())
+        assert a.left == e.bounce(s, [], 0.0, 0.02, town.desk.Pass {}, Map.new()).left
+        s.routes.clear()
+        assert a.left != e.bounce(s, [], 0.0, 0.02, town.desk.Pass {}, Map.new()).left
+        town.sound.Library.free(p); e.finish()
+    } }
+}
+
+test "automation trim rejoins a seek over fifty timeline milliseconds at the tape speed" {
+    provide { std.Unsafe } { provide { town.sound.Library } {
+        let h = Heap.new(); let l = h.space(BLOCK, 8); let r = l + BLOCK * 4
+        let ptr = h.space(1, std.mem.size_of<Trim>())
+        let points = h.space(2, std.mem.size_of<Point>())
+        let p = std.ffi.MutPtr.from_raw<Point>(points)
+        p.write(Point { at: 0.0, value: 0.0, curve: .Step }); p.write_at(1, Point { at: 5000.0, value: 1.0 })
+        let line = Line { base: 0.0, lo: 0.0, hi: 1.0, points, count: 2 }
+        std.ffi.MutPtr.from_raw<Trim>(ptr).write(Trim { line })
+        trim_block(ptr, Times { at: 0.0, speed: 2.0, seconds: 0.0 }, l, r, 100)
+        for j in 0..13u64 {
+            for i in 0..100u64 { write(l, i, 1.0); write(r, i, -1.0) }
+            trim_block(ptr, Times { at: 6000.0 + 200.0 * j.to_f64(), speed: 2.0, seconds: 0.0 }, l, r, 100)
+            assert read(l, 0) == j.to_f32() / 12.0 && read(r, 0) == -read(l, 0)
+        }
+        h.release()
+    } }
+}
+
+test "automation drives an implicit native knob by instance without sending unrelated defaults" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone(); let link = wire(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        let s = plugged(); s.master.inserts[0].params.clear()
+        s.lanes = [town.score.Lane { id: "amount", target: .Device { device: "fx", param: "pA" }, breakpoints: [point(0, 2.0), point(128, 4.0)] }]
+        e.plug("fx", .Some(link)); e.show(s, town.sound.Catalog { sounds: [plug_about("fx", 8)] }); e.play(0.0)
+        for i in 0..2u64 {
+            live(e.clock, p, p + BLOCK * 4, BLOCK)
+            let (_, _, event) = town.sound.link_take(link, p, p + BLOCK * 4)
+            assert event is .Some(.Knob { knob, value }) && knob == 8 && value == (if i == 0 { 0.5 } else { 1.0 })
+            let (at, n, next) = town.sound.link_take(link, p, p + BLOCK * 4)
+            assert next is .None && n == BLOCK
+            town.sound.link_finish(link, at, n, p, p + BLOCK * 4)
+        }
+        e.finish(); town.sound.Library.free(link); town.sound.Library.free(p)
+    } }
+}

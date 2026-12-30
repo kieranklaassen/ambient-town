@@ -42,6 +42,7 @@ fn frame(sec: f64) -> u64 { std.f64.round(std.f64.max(0.0, sec) * RATE).to_u64()
 @derive(Copy)
 struct Graph {
     length: u64, strips: u64, count: u64, scratch: u64, tempos: u64, changes: u64, head: u64
+    wall: u64 = 0, pins: u64 = 0
     held: u64 = 0, resting: bool = false, owners: u64 = 0, painted: u64 = 0
     click: Click = Click {}
 }
@@ -51,6 +52,7 @@ struct Strip {
     audio: u64, destination: u64, state: u64, level: f32, input: f32, pan: Pan
     owner: u64 = 0, tap: u64 = 0, silent_keys: u64 = 0, limiter: u64 = 0
     hands: u64 = 0, fader: u64 = 0, plate: u64 = 0, tone_before: u64 = 0
+    levels: u64 = 0, pans: u64 = 0, inputs: u64 = 0
     gate: f32, solo: bool, safe: bool
     voices: u64 = 0, count: u64 = 0, first: u64 = 0, room: u64 = 0, cycle: u64 = 0
     delay: u64 = 0, ways: u64 = 0, device: u64 = 0
@@ -61,6 +63,7 @@ struct Strip {
 struct Insert {
     sound: Option<town.sound.Sound>, settings: u64 = 0, count: u64 = 0, next: u64, keyed: bool, queue: u64 = 0
     plug: Option<Plug> = .None
+    lines: u64 = 0, trim: u64 = 0
     mix: u64 = 0, composed: f64 = 0.0
     lift: bool = false, remaining: u64 = 0
     delay: u64, line: u64 = 0, bypass: bool, blend: u64, slot: u64
@@ -119,7 +122,7 @@ fn insert(mut h: Heap, mut old: Heap, mut strip: Strip, d: town.score.Device, fo
     }
 }
 
-priv fn strip_for(mut h: Heap, mut old: Heap, id: str, strip: town.score.Strip, destination: town.score.Destination, buses: Map<str, u64>, folder: str, catalog: town.sound.Catalog) -> Strip needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+priv fn strip_for(mut h: Heap, mut old: Heap, id: str, strip: town.score.Strip, destination: town.score.Destination, buses: Map<str, u64>, folder: str, catalog: town.sound.Catalog, score: town.score.Score) -> Strip needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     let target = match destination { .Master => "master", .Group { id: name } => name.clone() }
     let audio = match buses.get_cloned(id) { .Some(p) => p, .None => h.space(BLOCK, 8) }
     let state = h.keep(mut old, "strip:$id", 56)
@@ -127,6 +130,9 @@ priv fn strip_for(mut h: Heap, mut old: Heap, id: str, strip: town.score.Strip, 
     let row = Strip { audio, state, destination: buses.get_cloned(target) ?? buses.get_cloned("master") ?? 0, level: strip.level.to_f32(), input: strip.input_gain.to_f32(), pan: pan(strip.pan), gate: if strip.mute { 0.0 } else { 1.0 }, solo: strip.solo, safe: strip.solo_safe }
     row.owner = h.space(1, name_size(id))
     name_bytes(row.owner, id)
+    row.levels = strip_line(mut h, score, id, "level", strip.level)
+    row.pans = strip_line(mut h, score, id, "pan", strip.pan)
+    row.inputs = strip_line(mut h, score, id, "inputGain", strip.input_gain)
     if id == "synth" || id.starts_with("brush-") {
         row.fader = h.space(1, 8)
         h.faders.insert(id.clone(), row.fader)
@@ -143,7 +149,9 @@ priv fn strip_for(mut h: Heap, mut old: Heap, id: str, strip: town.score.Strip, 
         let d = strip.inserts[strip.inserts.len() - 1 - i]
         let before = row.first
         insert(mut h, mut old, mut row, d, folder, catalog, false)
-        if id != "master" || row.first == before { continue }
+        if row.first == before { continue }
+        bind_knobs(mut h, score, d, catalog, row.first)
+        if id != "master" { continue }
         if d.id == "reverb" && d.device_id == "plate-reverb" { row.plate = row.first }
         // The chain is built backwards. Tone follows the plate, but never past the limiter.
         if row.plate != 0 && d.id == "ambient-limiter" { row.tone_before = row.first }
@@ -190,6 +198,7 @@ priv fn chain(mut h: Heap, first: u64) -> u64 needs { town.sound.Library, std.Un
 
 fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.sound.Catalog, sources: Map<str, u64>, plugs: Plugs, mut old: Heap) -> Heap needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     let h = Heap.new()
+    let anchors = pins(mut h, mut old, score)
     let hands = std.mem.replace(mut old.hands, [])
     h.pending = std.mem.replace(mut old.pending, .None)
     h.devices = plugs.devices.clone()
@@ -200,13 +209,14 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
     let rows: Vec<Strip> = []
     for track in score.tracks {
         if track is .Instrument { id, strip, destination, device, .. } {
-            let row = strip_for(mut h, mut old, id, strip, destination, buses, folder, catalog)
+            let row = strip_for(mut h, mut old, id, strip, destination, buses, folder, catalog, score)
             row.tap = KEYS
             let chain = row.first
             row.first = 0
             if device.device_id == "zone-sampler" {
                 if id == "synth" { sampler(mut h, mut old, mut row, device, score, catalog) }
             } else { insert(mut h, mut old, mut row, device, folder, catalog, false) }
+            bind_knobs(mut h, score, device, catalog, row.first)
             row.device = row.first
             row.first = chain
             if row.device != 0 && device.device_id != "zone-sampler" {
@@ -225,7 +235,7 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
             rows.push(row)
         }
         if track is .Audio { id, strip, destination, clips, loop_length_sec, .. } {
-            let row = strip_for(mut h, mut old, id, strip, destination, buses, folder, catalog)
+            let row = strip_for(mut h, mut old, id, strip, destination, buses, folder, catalog, score)
             row.cycle = frame(loop_length_sec ?? 0.0)
             row.voices = h.space(clips.len(), std.mem.size_of<Voice>())
             if old.states.contains("room:$id") { row.room = room(mut h, mut old, id, rows.len()) }
@@ -250,28 +260,29 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
     h.hands = move hands
     for track in score.tracks {
         if track is .Live { id, strip, destination, .. } {
-            let row = strip_for(mut h, mut old, id, strip, destination, buses, folder, catalog)
+            let row = strip_for(mut h, mut old, id, strip, destination, buses, folder, catalog, score)
             row.tap = MIC
             rows.push(row)
         }
     }
     for group in score.groups {
-        let row = strip_for(mut h, mut old, group.id, group.strip, group.destination, buses, folder, catalog)
+        let row = strip_for(mut h, mut old, group.id, group.strip, group.destination, buses, folder, catalog, score)
         if group.id == "clips" { row.tap = PAINTED }
         rows.push(row)
     }
     for ret in score.returns {
-        let row = strip_for(mut h, mut old, ret.id, ret.strip, ret.destination, buses, folder, catalog)
+        let row = strip_for(mut h, mut old, ret.id, ret.strip, ret.destination, buses, folder, catalog, score)
         let chain = row.first
         row.first = 0
         insert(mut h, mut old, mut row, ret.device, folder, catalog, false)
+        bind_knobs(mut h, score, ret.device, catalog, row.first)
         row.device = row.first
         row.first = chain
         rows.push(row)
     }
     for i in 0..rows.len() { rows[i].gate = solo_gate(rows, rows[i]) }
     let master = town.score.Strip { level: score.master.level, inserts: score.master.inserts.clone(), sends: [] }
-    let end = strip_for(mut h, mut old, "master", master, .Master, buses, folder, catalog)
+    let end = strip_for(mut h, mut old, "master", master, .Master, buses, folder, catalog, score)
     end.destination = 0
     if score.meta is .Some(meta) {
         if meta.get_view("reverb") is .Some(plate) {
@@ -309,11 +320,11 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
     let scratch = h.space(BLOCK, 16)
     h.root = h.space(1, std.mem.size_of<Graph>())
     let time = tempos(mut h, score.tempo)
-    std.ffi.MutPtr.from_raw<Graph>(h.root).write(Graph { length, strips, count: rows.len(), scratch, tempos: time, changes: score.tempo.len(), head, owners: h.owners, painted: buses.get_cloned("clips") ?? 0 })
+    std.ffi.MutPtr.from_raw<Graph>(h.root).write(Graph { length, strips, count: rows.len(), scratch, tempos: time, changes: score.tempo.len(), head, owners: h.owners, painted: buses.get_cloned("clips") ?? 0, pins: anchors })
     move h
 }
 
-priv fn process(row: Strip, first: u64, dry: u64, n: u64, tempo: Tempo, mut here: Place, tap: u64, voice_over: u64) needs { town.sound.Dsp, std.Unsafe, Exchange } {
+priv fn process(row: Strip, first: u64, dry: u64, n: u64, tempo: Tempo, mut here: Place, tap: u64, voice_over: u64, time: Times) needs { town.sound.Dsp, std.Unsafe, Exchange } {
     let p = first
     let slot: u64 = 0
     while p != 0 {
@@ -335,6 +346,7 @@ priv fn process(row: Strip, first: u64, dry: u64, n: u64, tempo: Tempo, mut here
             write(l, k, 0.0); write(r, k, 0.0)
         }
         let answered = true
+        if node.lines != 0 { drive(mut node, time) }
         if node.plug is .Some(plug) {
             answered = native_block(mut node, plug, dry, l, r, n, tap, here.inputs)
             if !answered && here.inputs == 0 { here.failed = true; return }
@@ -342,6 +354,7 @@ priv fn process(row: Strip, first: u64, dry: u64, n: u64, tempo: Tempo, mut here
         } else if node.sound is .Some(s) {
             if c.item == row.plate && here.inputs != 0 { space_mix(mut node, here.inputs) }
             run(mut node, s, dry, l, r, n, tempo, here.at, tap)
+            if node.trim != 0 { trim_block(node.trim, time, l, r, n) }
             ptr.write(node)
         }
         // Bypass blends with the delayed dry path. Insertion blends with the wire itself.
@@ -405,6 +418,8 @@ enum Motion { Play, Hold, Tail, Retire }
 fn mix(root: u64, start: Place, l: u64, r: u64, n: u64, motion: Motion) -> Place needs { town.sound.Dsp, std.Unsafe, Exchange } {
     let here = start
     let g = std.ffi.MutPtr.from_raw<Graph>(root).read()
+    if here.inputs != 0 { g.wall = word(here.inputs, WALL) }
+    if g.pins != 0 { reanchor(g.pins, g.wall.to_f64() / RATE); g.pins = 0 }
     let time = std.ffi.MutPtr.from_raw<Tempo>(g.tempos)
     if g.length > 0 && motion is .Play {
         if !here.jump { here.pass += here.at / g.length }
@@ -433,6 +448,7 @@ fn mix(root: u64, start: Place, l: u64, r: u64, n: u64, motion: Motion) -> Place
         }
         let tap = begin_block(here.listen, here, count, g.length, tempo, motion is .Play)
         slice(mut g, mut here, l + done * 4, r + done * 4, count, motion, tempo, tap)
+        g.wall += count
         if here.failed { return here }
         end_block(tap)
         if g.click.state != 0 { g.click.sound(here, tempo, motion, l + done * 4, r + done * 4, count) }
@@ -492,6 +508,7 @@ priv fn slice(mut g: Graph, mut here: Place, l: u64, r: u64, n: u64, motion: Mot
         let q = row.clips
         let local = lane(here, g.length, row.cycle)
         let cycle = if row.cycle == 0 { g.length } else { row.cycle }
+        let time = Times { at: local.at.to_f64() + local.fraction, speed: if motion is .Hold { 0.0 } else { local.speed }, seconds: g.wall.to_f64() / RATE, cycle }
         while q != 0 {
             let c = cell(q)
             let leaving = channel.leaving || c.leaving
@@ -510,25 +527,28 @@ priv fn slice(mut g: Graph, mut here: Place, l: u64, r: u64, n: u64, motion: Mot
             add_input(p, g.scratch, n)
         }
         if preview && row.destination == 0 { audition(here.inputs, p, n) }
-        process(row, row.units, g.scratch, n, tempo, mut here, tap, 0)
+        process(row, row.units, g.scratch, n, tempo, mut here, tap, 0, time)
         if here.failed { return }
-        if row.hands != 0 { process(row, row.hands, g.scratch, n, tempo, mut here, tap, 0) }
+        if row.hands != 0 { process(row, row.hands, g.scratch, n, tempo, mut here, tap, 0, time) }
         let input = if word(row.state, 1) == 0 { row.input } else { read(row.state, 6) }
         let position = std.ffi.MutPtr.from_raw<Pan>(row.state + 32)
         let balance = if word(row.state, 1) == 0 { row.pan } else { position.read() }
-        let level = if row.fader == 0 || here.inputs == 0 { row.level } else { row.level * std.f64.from_bits(heard(row.fader, 0)).to_f32() }
+        let factor: f32 = if row.fader == 0 || here.inputs == 0 { 1.0 } else { std.f64.from_bits(heard(row.fader, 0)).to_f32() }
+        let level = row.level * factor
         let gain = if word(row.state, 1) == 0 { level } else { read(row.state, 0) }
         let gate = if word(row.state, 1) == 0 { row.gate } else { read(row.state, 1) }
         for k in 0..n {
+            if row.inputs != 0 { input = automated(std.ffi.MutPtr.from_raw<Line>(row.inputs).read(), time, k).to_f32() }
+            if row.destination == 0 && row.levels != 0 { gain = automated(std.ffi.MutPtr.from_raw<Line>(row.levels).read(), time, k).to_f32() }
             let trim = if row.destination == 0 { gain } else { input }
-            input += (row.input - input) * 0.004157998
+            if row.inputs == 0 { input += (row.input - input) * 0.004157998 }
             write(p, k, read(p, k) * trim)
             write(p, BLOCK + k, read(p, BLOCK + k) * trim)
-            if row.destination == 0 { gain += (row.level - gain) * 0.004157998 }
+            if row.destination == 0 && row.levels == 0 { gain += (row.level - gain) * 0.004157998 }
         }
         let over: u64 = if row.destination == 0 && incoming != 0 { incoming + BLOCK * 8 } else { 0 }
         if row.destination == 0 && row.plate == 0 { colour(here.inputs, p, g.scratch, n) }
-        process(row, row.effects, g.scratch, n, tempo, mut here, tap, over)
+        process(row, row.effects, g.scratch, n, tempo, mut here, tap, over, time)
         if here.failed { return }
         if over != 0 && row.limiter == 0 { add_input(p, over, n) }
         if tap != 0 && row.destination == 0 { capture(tap, MASTER, row.owner, p, n, row.delay, 0) }
@@ -544,11 +564,13 @@ priv fn slice(mut g: Graph, mut here: Place, l: u64, r: u64, n: u64, motion: Mot
                 write(l, k, x); write(r, k, y)
                 energy += x * x + y * y
             } else {
+                if row.pans != 0 { balance = pan(automated(std.ffi.MutPtr.from_raw<Line>(row.pans).read(), time, k)) }
+                if row.levels != 0 { gain = automated(std.ffi.MutPtr.from_raw<Line>(row.levels).read(), time, k).to_f32() * factor }
                 a = (x * balance.ll + y * balance.rl) * gain
                 b = (x * balance.lr + y * balance.rr) * gain
                 if tap != 0 { write(g.scratch, k, a); write(g.scratch, BLOCK + k, b) }
-                glide(mut balance, row.pan)
-                gain += (level - gain) * 0.004157998
+                if row.pans == 0 { glide(mut balance, row.pan) }
+                if row.levels == 0 { gain += (level - gain) * 0.004157998 }
                 a *= gate; b *= gate
                 gate += (row.gate - gate) * 0.004157998
                 write(p, k, a); write(p, BLOCK + k, b)

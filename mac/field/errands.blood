@@ -14,6 +14,8 @@ fn only(v: std.json.Value, allowed: [str]) fails { town.piece.Refused } {
             "marker" => value.as_u64() is .Some(n) && n > 0
             "soundId" | "shiftRows" => value.as_i64().is_some()
             "shiftSec" => value.as_f64().is_some()
+            "amount" => value.as_f64() is .Some(n) && n >= 0.0 && n <= 1.0
+            "id" => value.as_str() is .Some(id) && town.score.vibe_ids().contains(id)
             "source" => value is .Object { .. }
             "strokeIds" | "sketchIds" | "levels" => value is .List { .. }
             "words" | "sketchId" | "slot" | "pick" => value.as_str().is_some()

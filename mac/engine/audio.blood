@@ -54,6 +54,7 @@ const BURST: u64 = 30
 const WITHIN: u64 = 31
 const OUT_SAFETY: u64 = 32
 const TAPE: u64 = 39
+const WALL: u64 = 46
 const CLOCK_WORDS: u64 = 48 + 2 * PORT_WORDS + 2 * BLOCK + FADE_AWAY
 
 @inline @overflow(wrap)
@@ -143,6 +144,7 @@ fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
         end_block(begin_block(here.listen, here, n, 0, Tempo {}, false))
     }
     tell(e, ACK, here.listen)
+    put(e, WALL, word(e, WALL) + n)
     put(e, PLAYING, flags)
     tell(e, FRAME, std.f64.to_bits(here.at.to_f64() + here.fraction))
     tell(e, ROUND, here.pass)

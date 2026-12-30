@@ -1,0 +1,71 @@
+namespace town.play
+
+@derive(Copy, Eq)
+enum GlassLayout { Scale, Semitones, Ribbon }
+
+fn GlassLayout.id(layout: GlassLayout) -> str {
+    match layout { .Scale => "scale", .Semitones => "semitones", .Ribbon => "ribbon" }
+}
+
+@derive(Copy, Eq)
+struct GlassPrefs {
+    shown: bool = false, layout: GlassLayout = .Scale, octave: i32 = 0
+    rows: i32 = 0, settle: bool = true, moving: Option<bool> = .None, height: i32 = 0
+    felt: bool = false
+}
+
+fn GlassPrefs.by_moving(p: GlassPrefs) -> bool { p.moving ?? !p.felt }
+
+@derive(Copy, Eq)
+struct GlassPiece { scale: ScaleLock, locked: bool, kit: bool, low: bool }
+
+fn glass_piece(s: State, desk: town.desk.Town) -> GlassPiece {
+    let score = desk.piece.session.score
+    GlassPiece { scale: key_of(score), locked: s.keys.scale_on, kit: is_kit_instrument(instrument_id_of(score)), low: plays_low(desk) }
+}
+
+struct GlassKey { note: i32, name: Option<str>, root: bool, outside: bool, none: bool }
+
+struct GlassSheet {
+    width: f64, height: f64, columns: i32, rows: i32, rows_most: i32, first: i32
+    piece: GlassPiece, steps: Vec<i32> = []
+}
+
+// Rows overlap by a fourth. A drag can go beyond either end of its row.
+priv fn GlassSheet.laid(g: GlassSheet, row: i32, col: i32) -> i32 {
+    if g.steps.is_empty() { return g.first + col + row * 5 }
+    let degree = col + row * 3
+    let octave = std.f64.floor(degree.to_f64() / g.steps.len().to_f64()).to_i32()
+    g.first + octave * 12 + g.steps[(degree - octave * g.steps.len().to_i32()).to_u64()]
+}
+
+fn GlassSheet.note_at(g: GlassSheet, row: i32, col: i32) -> i32 {
+    let note = g.laid(row, col)
+    if g.piece.locked && !g.piece.kit && g.steps.is_empty() { snap_to_scale(note, .Some(g.piece.scale)) } else { note }
+}
+
+fn GlassSheet.key(g: GlassSheet, row: i32, col: i32) -> GlassKey {
+    let note = g.laid(row, col)
+    let none = note < 0 || note > MIDI_MAX
+    let outside = !g.piece.kit && !in_scale(note, g.piece.scale)
+    let root = !g.piece.kit && mod12(note.to_i64()) == g.piece.scale.root
+    let name: Option<str> = if none || outside { .None } else if root || g.piece.kit { .Some("${note_name(note)}${note / 12 - 1}") } else { .Some(note_name(note)) }
+    GlassKey { note, name, root, outside, none }
+}
+
+fn glass_sheet(width: f64, height: f64, prefs: GlassPrefs, piece: GlassPiece) -> GlassSheet {
+    let layout = if piece.kit && prefs.layout == .Scale { GlassLayout.Semitones } else { prefs.layout }
+    let narrow = width < 560.0
+    let each: f64 = match layout { .Scale => if narrow { 50.0 } else { 78.0 }, .Semitones => if narrow { 46.0 } else { 58.0 }, .Ribbon => if narrow { 44.0 } else { 46.0 } }
+    let columns = std.f64.max(1.0, std.f64.min(std.f64.floor(width / 44.0), js_round(width / each))).to_i32()
+    let rows_most = if layout == .Ribbon { 1i32 } else { std.f64.clamp(std.f64.floor(height / 44.0), 1.0, 6.0).to_i32() }
+    let wanted = if prefs.rows == 0 { std.f64.clamp(js_round(height / 84.0), 1.0, 4.0).to_i32() } else { prefs.rows }
+    let rows = std.num.min<i32>(rows_most, wanted)
+    let low = if piece.low { 12i32 } else { 0 }
+    let first = if piece.kit { 36i32 } else { 43 + mod12((piece.scale.root - 43).to_i64()) - low }
+    let g = GlassSheet { width, height, columns, rows, rows_most, first, piece }
+    if layout == .Scale { g.steps = piece.scale.scale.steps() }
+    if !piece.kit && first + g.laid(rows - 1, columns - 1) > 2 * (66 - low) { g.first -= 12 }
+    g.first += prefs.octave * 12
+    g
+}
