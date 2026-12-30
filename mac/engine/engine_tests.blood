@@ -368,13 +368,17 @@ test "two fingers at the same pitch bend independently and a flood of bends cann
         let old = Heap.new()
         let q = keys(mut e.graph, mut old, "a", "piano")
         let other = keys(mut e.graph, mut old, "b", "organ")
+        let _ = e.graph.keys.modify("a") { mut k =>
+            k.slide = .Some(town.sound.Knob { key: "slide", index: 3, name: "Slide", least: 10.0, most: 30.0, start: 10.0, scale: 0.5, choices: [] })
+        }
         e.note_on("a", town.desk.Note { id: 7, hz: 220.0, force: 0.5 })
         e.note_on("a", town.desk.Note { id: 9, hz: 220.0, force: 0.75 })
-        e.bend("a", 9, 440.0, 0.25, 0.0)
+        e.bend("a", 9, 440.0, 0.25, 0.75)
         e.bend("a", 9, 110.0, 0.625, 0.0)
         let list = std.ffi.MutPtr.from_raw<Event>(q + 16)
         assert word(q, 0) == 4 && word(other, 0) == 0
         assert list.read_at(2).id == 9 && list.read_at(2).value == 12.0 && list.read_at(2).force == 0.25
+        assert list.read_at(2).knob == 3 && list.read_at(2).slide == 12.5
         assert list.read_at(3).value == -12.0
         for _ in 0..EVENTS { e.bend("a", 7, 220.0, 1.0, 0.0) }
         e.note_off("a", 9); e.note_off("a", 7)
@@ -398,6 +402,18 @@ test "the beat at a seek integrates all earlier tempo changes" {
 priv fn instrument(id: str, sound: str) -> town.score.Track {
     let device = town.score.Device { id: id.clone(), device_id: sound.clone(), params: Map.new() }
     town.score.Track.Instrument { id: id.clone(), name: id.clone(), destination: .Master, strip: plain(), device }
+}
+
+test "missing device kinds include failed libraries only once in piece order" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let bad = fixture("broken", 0); bad.library = "not-there.dylib"; bad.floats = 1
+        let e = Engine.offline("", town.sound.Catalog { sounds: [bad] })
+        let s = piece(0, false, false)
+        s.tracks = [instrument("one", "absent"), instrument("two", "broken"), instrument("three", "absent")]
+        s.master.inserts = [town.score.Device { id: "fx", device_id: "last", params: Map.new() }]
+        assert e.silent(s) == ["absent", "broken", "last"]
+        e.finish()
+    } }
 }
 
 test "live keys play while stopped through a compiled instrument or stay silent without it" {
@@ -850,5 +866,281 @@ test "an idle desk keeps the room stagger and wakes on play with the latest sour
         for _ in 0..3 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
         assert read(p, 127) < -0.49
         e.finish(); town.sound.Library.free(p)
+    } }
+}
+
+test "chance hashes UTF-16 units and decimal passes as live-mix does" {
+    // seededUnit(seed, 'clip', id, pass) * 2^32, from chance.ts under Node.
+    assert draw(chance_key(7.0, "c"), 0) * 4294967296.0 == 825451812.0
+    assert draw(chance_key(7.0, "🌊é"), 1) * 4294967296.0 == 1517814889.0
+    assert draw(chance_key(7.0, "🌊é"), 17) * 4294967296.0 == 4054229715.0
+    assert draw(chance_key(-1.0, "鍵盤🎵"), 1256) * 4294967296.0 == 920175090.0
+}
+
+test "chance draws once per pass in an export, including an export starting on a later pass" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let c = long_clip()
+        c.chance = .Some(0.5)
+        let s = stroke_score(plain(), [c])
+        s.transport.seed = .Some(7.0); s.transport.brace.enabled = true
+        let out = e.bounce(s, [], 0.0, 0.03, town.desk.Pass {}, Map.new())
+        assert out.left[360] == 0.5 && out.left[840] == 0.5 && out.left[1320] == 0.0
+        let third = e.bounce(s, [], 0.02, 0.03, town.desk.Pass {}, Map.new())
+        assert third.left[360] == 0.0
+        e.finish()
+    } }
+}
+
+test "a job pins all turns and a 7 ms lane counts independently of a 10 ms piece" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        e.give("other", held(480, -0.5))
+        let c = long_clip()
+        c.turns = .Some(std.json.decode<std.json.Value>("{\"sourceIds\":[\"other\",\"tone\"],\"every\":2.9}")?)
+        let s = piece(0, false, false)
+        s.tracks = [town.score.Track.Audio { id: "one", name: "One", destination: .Master, strip: plain(), clips: [c], lookahead_sec: .None, preload_sec: .None, stretch: .None, loop_length_sec: .Some(0.007) }]
+        let job = e.job(s, ["c"], 0.0, 0.035, town.desk.Pass {}, Map.new())
+        e.forget("other"); e.forget("tone"); e.finish()
+        let out = job.run()
+        for i in 0..5u64 { assert out.left[i * 336 + 300] == (if i == 2 || i == 3 { 0.5 } else { -0.5 }) }
+        job.finish()
+    } }
+}
+
+test "go wakes the desk, travels with a seek, keeps the frame and changes the turn without a cut" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        e.give("tone", held(4096, 0.5)); e.give("other", held(4096, -0.5))
+        let c = long_clip()
+        c.turns = .Some(std.json.decode<std.json.Value>("{\"sourceIds\":[\"tone\",\"other\"]}")?)
+        let s = stroke_score(plain(), [c])
+        s.transport.brace = town.score.Loop { enabled: true, length_sec: .Some(0.05) }
+        e.show(s, town.sound.Catalog { sounds: [] })
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        for _ in 0..5 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        assert std.ffi.MutPtr.from_raw<Graph>(e.graph.root).read().resting
+        e.go(3); live(e.clock, p, p + BLOCK * 4, BLOCK)
+        assert !std.ffi.MutPtr.from_raw<Graph>(e.graph.root).read().resting && e.pass() == 3 && e.at() == 0.0
+        e.play(0.0); e.go(6); e.seek(0.01)
+        assert e.pass() == 6 && frame(e.at()) == 480
+        for _ in 0..3 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        assert read(p, 127) == 0.5 && e.pass() == 6
+        e.go(7)
+        assert smooth(e, p, 0.5, 241, 1.0 / 240.0 + 0.000001) == -0.5
+        assert frame(e.at()) == 1105 && e.pass() == 7
+        e.seek(0.049); live(e.clock, p, p + BLOCK * 4, BLOCK)
+        assert e.pass() == 8 && frame(e.at()) == 80
+        e.stop(); live(e.clock, p, p + BLOCK * 4, BLOCK)
+        assert e.pass() == 0 && frame(e.at()) == 80
+        town.sound.Library.free(p); e.finish()
+    } }
+}
+
+test "reverse mirrors just the slice and runs backwards from the offset in a loop" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        e.give("tone", town.sound.Frames { rate: RATE, left: [0.0, 0.25, 0.5, -0.5, -0.25, 0.0, 0.25], right: [] })
+        let c = long_clip()
+        c.reversed = .Some(true); c.offset_sec = 2.0 / RATE; c.duration_sec = 3.0 / RATE
+        let out = e.bounce(stroke_score(plain(), [c.clone()]), [], 0.0, 4.0 / RATE, town.desk.Pass {}, Map.new())
+        assert out.left == [-0.25, -0.5, 0.5, 0.0]
+        c.looped = .Some(true); c.loop_start_sec = .Some(1.0 / RATE); c.loop_end_sec = .Some(5.0 / RATE); c.duration_sec = 1.0
+        let looped = e.bounce(stroke_score(plain(), [c.clone()]), [], 0.0, 6.0 / RATE, town.desk.Pass {}, Map.new())
+        assert looped.left == [-0.5, 0.5, 0.25, -0.25, -0.5, 0.5]
+        c.reversed = .None; c.offset_sec = 0.0
+        let intro = e.bounce(stroke_score(plain(), [c]), [], 0.0, 6.0 / RATE, town.desk.Pass {}, Map.new())
+        assert intro.left == [0.0, 0.25, 0.5, -0.5, -0.25, 0.25]
+        e.finish()
+    } }
+}
+
+test "a reversed slice of a round sound that does not itself come round eases both ends" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let f = held(1440, 0.5)
+        for i in 480..960 { f.left[i] = -0.5 }
+        e.give("tone", move f)
+        let c = long_clip()
+        c.reversed = .Some(true); c.duration_sec = 0.02
+        let out = e.bounce(stroke_score(plain(), [c]), [], 0.0, 0.025, town.desk.Pass {}, Map.new())
+        assert out.left[0] == 0.0 && out.left[120] == -0.25 && out.left[240] == -0.5
+        assert out.left[720] == 0.5 && out.left[840] == 0.25 && out.left[959] == 0.5 / 240.0
+        assert out.left[960] == 0.0
+        e.finish()
+    } }
+}
+
+test "a whole reversed sound wraps its tail to the entry and adds up across both kinds of repeat" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let f = held(960, 0.5)
+        f.left[839] = 0.375
+        e.give("tone", move f)
+        let c = long_clip()
+        c.reversed = .Some(true); c.duration_sec = 0.02
+        let s = stroke_score(plain(), [c.clone()])
+        let single = e.bounce(s, [], 0.0, 0.025, town.desk.Pass {}, Map.new())
+        assert single.left[120] == 0.1875 && single.left[960] == 0.5 && single.left[1080] == 0.1875
+        s.transport.brace = town.score.Loop { enabled: true, length_sec: .Some(0.02) }
+        let looped = e.bounce(s, [], 0.0, 0.04, town.desk.Pass {}, Map.new())
+        let b = c.clone(); b.id = "again"; b.start_sec = 0.02
+        let pair = e.bounce(stroke_score(plain(), [c, b]), [], 0.0, 0.04, town.desk.Pass {}, Map.new())
+        for i in 959..1201 {
+            let expected: f32 = if i == 1080 { 0.375 } else { 0.5 }
+            assert looped.left[i] == expected && pair.left[i] == expected
+        }
+        e.finish()
+    } }
+}
+
+test "a reversed cut with an offset reads on backwards under the release" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let f = held(1440, 0.5)
+        for i in 0..480 { f.left[i] = i.to_f32() / 1024.0 }
+        e.give("tone", move f)
+        let c = long_clip()
+        c.reversed = .Some(true); c.offset_sec = 0.01; c.duration_sec = 0.02
+        let out = e.bounce(stroke_score(plain(), [c]), [], 0.0, 0.03, town.desk.Pass {}, Map.new())
+        assert out.left[959] == 0.5 && out.left[960] == 479.0 / 1024.0
+        assert out.left[1080] == 359.0 / 2048.0 && out.left[1200] == 0.0
+        e.finish()
+    } }
+}
+
+test "a looped stroke eases in and reads through its cut, including the wrap, unless given fades" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let f = held(1440, 0.5)
+        f.left[240] = 0.375; f.left[1199] = 0.375
+        e.give("tone", move f)
+        for reverse in [false, true] {
+            let c = long_clip()
+            c.looped = .Some(true); c.reversed = .Some(reverse)
+            c.offset_sec = 0.005; c.loop_end_sec = .Some(0.025); c.duration_sec = 840.0 / RATE
+            let out = e.bounce(stroke_score(plain(), [c.clone()]), [], 0.0, 0.03, town.desk.Pass {}, Map.new())
+            assert out.left[0] == 0.0 && out.left[120] == 0.25
+            assert out.left[840] == 0.5 && out.left[960] == 0.1875 && out.left[1080] == 0.0
+            c.duration_sec = 0.02
+            let s = stroke_score(plain(), [c.clone()])
+            let single = e.bounce(s, [], 0.0, 0.03, town.desk.Pass {}, Map.new())
+            assert single.left[960] == 0.375 && single.left[1080] == 0.25
+            s.transport.brace = town.score.Loop { enabled: true, length_sec: .Some(0.02) }
+            let repeat = e.bounce(s, [], 0.0, 0.04, town.desk.Pass {}, Map.new())
+            let b = c.clone(); b.id = "second"; b.start_sec = 0.02
+            let pair = e.bounce(stroke_score(plain(), [c.clone(), b]), [], 0.0, 0.04, town.desk.Pass {}, Map.new())
+            for i in 960..1201 {
+                let expected: f32 = if i == 960 { 0.375 } else { 0.5 }
+                assert pair.left[i] == expected && repeat.left[i] == expected
+            }
+            c.fade_in_sec = 0.01; c.fade_out_sec = 0.01
+            let faded = e.bounce(stroke_score(plain(), [c]), [], 0.0, 0.03, town.desk.Pass {}, Map.new())
+            assert faded.left[120] == 0.125 && faded.left[840] == 0.125 && faded.left[960] == 0.0
+        }
+        e.finish()
+    } }
+}
+
+test "the low pass rings after a last-frame impulse, not at the next start" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let f = held(480, 0.0); f.left[479] = 1.0
+        e.give("tone", move f)
+        let c = long_clip(); c.duration_sec = 0.01; c.lowpass_hz = .Some(12000.0)
+        let s = stroke_score(plain(), [c])
+        s.transport.brace = town.score.Loop { enabled: true, length_sec: .Some(0.02) }
+        let out = e.bounce(s, [], 0.0, 0.03, town.desk.Pass {}, Map.new())
+        // At a quarter of the sample rate a1 is zero, so the second sample is twice the first.
+        assert std.f32.abs(out.left[479] - 0.29289322) < 0.000001
+        assert out.left[960] == 0.0
+        assert std.f32.abs(out.left[480] - 0.58578644) < 0.000001
+        e.finish()
+    } }
+}
+
+test "an inner loop cut across a ramp bridges both ways without losing time" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let f = nothing()
+        for i in 0..480 { f.left.push(i.to_f32() / 480.0 - 0.5) }
+        e.give("tone", move f)
+        for reverse in [false, true] {
+            let c = long_clip()
+            c.looped = .Some(true); c.reversed = .Some(reverse)
+            let out = e.bounce(stroke_score(plain(), [c.clone()]), [], 0.0, 0.03, town.desk.Pass {}, Map.new())
+            for i in 1..1440 { assert std.f32.abs(out.left[i] - out.left[i - 1]) <= 2.0 / 480.0 + 0.00001 }
+            assert out.left[300] == out.left[1260]
+            c.duration_sec = 0.01
+            let s = stroke_score(plain(), [c]); s.transport.brace.enabled = true
+            let repeat = e.bounce(s, [], 0.0, 0.03, town.desk.Pass {}, Map.new())
+            assert repeat.left == out.left
+        }
+        e.finish()
+    } }
+}
+
+test "a cut preserves a filtered wave bit for bit and a change of level crosses over 240 frames" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        e.give("tone", held(2048, 0.5))
+        let a = long_clip()
+        a.lowpass_hz = .Some(2400.0); a.duration_sec = 0.02
+        let whole = e.bounce(stroke_score(plain(), [a.clone()]), [], 0.0, 0.02, town.desk.Pass {}, Map.new())
+        a.duration_sec = 0.01
+        let b = a.clone()
+        b.id = "second"; b.offset_sec = 0.01; b.start_sec = 0.01
+        let cut = e.bounce(stroke_score(plain(), [b.clone(), a.clone()]), [], 0.0, 0.02, town.desk.Pass {}, Map.new())
+        assert cut.left == whole.left
+        a.lowpass_hz = .None; b.lowpass_hz = .None; b.gain_db = -6.020599913279624
+        let change = e.bounce(stroke_score(plain(), [a, b]), [], 0.0, 0.02, town.desk.Pass {}, Map.new())
+        assert change.left[480] == 0.5 && change.left[600] == 0.375 && change.left[720] == 0.25
+        e.finish()
+    } }
+}
+
+test "a stroke crossing the loop keeps its own turn until the next start inside a block" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let f = held(480, 0.0)
+        f.left[0] = 0.5; f.left[100] = 0.25
+        e.give("tone", move f)
+        e.give("other", town.sound.Frames { rate: RATE, left: [-0.5, 0.0], right: [] })
+        let c = long_clip()
+        c.start_sec = 411.0 / RATE; c.duration_sec = 150.0 / RATE
+        c.turns = .Some(std.json.decode<std.json.Value>("{\"sourceIds\":[\"tone\",\"other\"]}")?)
+        let s = stroke_score(plain(), [c])
+        s.transport.brace.enabled = true
+        let out = e.bounce(s, [], 0.0, 0.03, town.desk.Pass {}, Map.new())
+        assert out.left[411] == 0.5 && out.left[511] == 0.25
+        assert out.left[891] == -0.5 && out.left[991] == 0.0 && out.left[1371] == 0.5
+        e.finish()
+    } }
+}
+
+test "editing chance, turns and direction releases the old wave without a step" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        let catalog = town.sound.Catalog { sounds: [] }
+        for edit in 0..3 {
+            let e = tone()
+            let f = held(2048, 0.5)
+            for i in 1024..2048 { f.left[i] = -0.5 }
+            e.give("tone", move f); e.give("other", held(2048, -0.5))
+            let c = long_clip()
+            c.duration_sec = 2048.0 / RATE
+            e.show(stroke_score(plain(), [c.clone()]), catalog)
+            e.play(0.0)
+            for _ in 0..3 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+            assert read(p, 127) == 0.5
+            if edit == 0 { c.chance = .Some(0.0) }
+            if edit == 1 { c.turns = .Some(std.json.decode<std.json.Value>("{\"sourceIds\":[\"other\"]}")?) }
+            if edit == 2 { c.reversed = .Some(true) }
+            e.show(stroke_score(plain(), [c]), catalog)
+            let end = smooth(e, p, 0.5, 241, 1.0 / 240.0 + 0.000001)
+            assert end == (if edit == 0 { 0.0 } else { -0.5 })
+            e.finish()
+        }
+        town.sound.Library.free(p)
     } }
 }

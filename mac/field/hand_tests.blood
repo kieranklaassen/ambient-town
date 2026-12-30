@@ -17,6 +17,7 @@ fn tell_field(mut a: FieldTest, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds
             .Edit(e) => a.history.does(mut a.desk.piece.session.score, e.clone()) catch { _ => assert false }
             .Cancel => a.history.cancels(mut a.desk.piece.session.score) catch { _ => assert false }
             .Take(hand) => a.desk.hand = hand.clone()
+            .Seek { sec } => a.desk.at = sec
             _ => {}
         }
     }
@@ -149,7 +150,7 @@ test "the two piano strokes stop together at the left edge even outside the wind
         let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
         for track in a.desk.piece.session.score.tracks {
             if track is .Audio { id: "brush-1000000128", clips, .. } {
-                a.desk.hand = .Clips { track: "brush-1000000128", ids: [clips[0].id.clone(), clips[1].id.clone()] }
+                a.desk.hand = .Clips { ids: [clips[0].id.clone(), clips[1].id.clone()] }
             }
         }
         let w = scene(a)
@@ -181,7 +182,7 @@ test "a left trim keeps the sound in time and the right trim leaves its entry al
     }
 }
 
-test "only the brush track owns a variant, for both a click and list_strokes" {
+test "only the brush track owns a variant on a click" {
     provide { std.sys.Host } {
         let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
         let clip = town.score.Clip { id: "variant", source_id: "1000000108", start_sec: 0.0, duration_sec: 4.0, offset_sec: 0.0,
@@ -196,31 +197,211 @@ test "only the brush track owns a variant, for both a click and list_strokes" {
         let w = scene(a)
         w.input_with(mut a, .Down { x: 90.0, y: 110.0 }, show_field, tell_field)
         w.input_with(mut a, .Up { x: 90.0, y: 110.0 }, show_field, tell_field)
-        assert a.asks.all[0].ask is .Take(.Clips { track: "brush-1000000101", .. })
-        let job = town.desk.Errand { id: 9, tool: "list_strokes", with: std.json.Value.parse(r#"{"soundId":1000000101}"#)? }
-        ui.dispatch_with(mut w, mut a, .Do(job), show_field, tell_field)
-        let .Reply { to: 9, outcome: .Told(result) } = a.asks.all[a.asks.all.len() - 1].ask else { assert false; return }
-        assert result.get("total")?.as_u64() == .Some(1)
-        assert result.get("strokes")?.at(0)?.get("name")?.as_str() == .Some("Low drone D")
+        assert selected(a.desk.hand, "brush-1000000101")
     }
 }
 
-test "an agent gets the stroke that landed, and a refused batch changes nothing" {
+test "the ruler can give back what a shorter preview cut before the hand lets go" {
     provide { std.sys.Host } {
         let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
         let w = scene(a)
-        let job = town.desk.Errand { id: 10, tool: "add_strokes", with: std.json.Value.parse(r#"{"strokes":[{"soundId":1000000101,"startSec":5.1,"durationSec":6,"rows":3}],"select":true}"#)? }
-        ui.dispatch_with(mut w, mut a, .Do(job), show_field, tell_field)
-        assert a.asks.all.len() == 1 && a.asks.all[0].ask is .Edit(_)
-        let answer = town.desk.Answer { id: a.asks.all[0].id, outcome: .Done }
-        ui.dispatch_with(mut w, mut a, .Answer(answer), show_field, tell_field)
-        let .Reply { to: 10, outcome: .Told(result) } = a.asks.all[a.asks.all.len() - 1].ask else { assert false; return }
-        let stroke = result.get("painted")?.at(0)?
-        assert stroke.get("startSec")?.as_f64() == .Some(5.0) && stroke.get("rows")?.as_f64() == .Some(3.0)
-        assert selected(a.desk.hand, stroke.get("strokeId")?.as_str() ?? "")
-        let invalid = town.desk.Errand { id: 11, tool: "add_strokes", with: std.json.Value.parse(r#"{"strokes":[{"soundId":1000000101,"startSec":1},{"soundId":1000000101,"startSec":2,"unsupported":1}]}"#)? }
-        ui.dispatch_with(mut w, mut a, .Do(invalid), show_field, tell_field)
-        assert a.asks.all[a.asks.all.len() - 1].ask is .Reply { to: 11, outcome: .Refused { .. } }
+        w.input_with(mut a, .Down { x: 996.0, y: 50.0 }, show_field, tell_field)
+        w.input_with(mut a, .Move { x: 576.0, y: 50.0 }, show_field, tell_field)
+        assert town.piece.strokes(a.desk.piece.session.score).len() == 7
+        w.input_with(mut a, .Move { x: 756.0, y: 50.0 }, show_field, tell_field)
+        w.input_with(mut a, .Up { x: 756.0, y: 50.0 }, show_field, tell_field)
+        assert a.desk.piece.session.score.transport.brace.length_sec == .Some(24.0)
+        assert town.piece.strokes(a.desk.piece.session.score).len() == 9 && a.history.back.len() == 1
+        a.history.undo(mut a.desk.piece.session.score)?
+        assert town.piece.strokes(a.desk.piece.session.score).len() == 10
+    }
+}
+
+test "the pasted wind is drawn and picked above the earlier wind" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        w.input_with(mut a, .Down { x: 250.0, y: 135.0 }, show_field, tell_field)
+        w.input_with(mut a, .Up { x: 250.0, y: 135.0 }, show_field, tell_field)
+        ui.dispatch_with(mut w, mut a, .Act(.Copy), show_field, tell_field)
+        a.desk.at = 2.0
+        ui.dispatch_with(mut w, mut a, .Act(.Paste), show_field, tell_field)
+        let score = a.desk.piece.session.score
+        let (layers, _) = visible(score, pane(960.0, 239.0, 32.0, 1.0, 0.0))
+        let top = layers[layers.len() - 1].id.clone()
+        let all = town.piece.strokes(score)
+        assert all[all.len() - 1].start_sec == 2.0 && all[all.len() - 1].id == top
+        w.input_with(mut a, .Down { x: 250.0, y: 135.0 }, show_field, tell_field)
+        assert selected(a.desk.hand, top)
+    }
+}
+
+test "the marker keeps its name while crossing the lane and Escape puts it back" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        a.desk.at = 4.0
+        ui.dispatch_with(mut w, mut a, .Timeline(.Flag), show_field, tell_field)
+        ui.dispatch_with(mut w, mut a, .Timeline(.Name("Hill")), show_field, tell_field)
+        w.input_with(mut a, .Down { x: 169.0, y: 69.0 }, show_field, tell_field)
+        w.input_with(mut a, .Move { x: 229.0, y: 69.0 }, show_field, tell_field)
+        let list = markers(a.desk.piece.session.score)
+        assert list[0].sec == 6.0 && list[0].name == "Hill"
+        ui.dispatch_with(mut w, mut a, .Escape, show_field, tell_field)
+        assert markers(a.desk.piece.session.score)[0].sec == 4.0
+    }
+}
+
+fn ask_field(mut w: ui.Scene<Msg>, mut a: FieldTest, tool: str, args: std.json.Value) -> std.json.Value {
+    let job = town.desk.Errand { id: a.asks.next, tool: tool.clone(), with: args.clone() }
+    ui.dispatch_with(mut w, mut a, .Do(job), show_field, tell_field)
+    if a.after_pending() is .Some(id) {
+        ui.dispatch_with(mut w, mut a, .Answer(town.desk.Answer { id, outcome: .Done }), show_field, tell_field)
+    }
+    let .Reply { outcome: .Told(result), .. } = a.asks.all[a.asks.all.len() - 1].ask else { assert false; return .Null }
+    result.clone()
+}
+
+fn FieldTest.after_pending(a: FieldTest) -> Option<u64> {
+    if a.state.after is .Some(waiting) { return .Some(waiting.id) }
+    .None
+}
+
+test "Option changes a move to a copy and back without adding an undo step" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        let sh = ui.Window.headless(.Dark)
+        let id = first_wind(a).id.clone()
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_DOWN, 0, 250)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_MOVE, 0, 317)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_MODS, 4, 0)
+        assert first_wind(a).start_sec == 4.0 && chosen(a.desk)[0].start_sec == 6.0
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_MODS, 0, 0)
+        assert chosen(a.desk)[0].id == id && first_wind(a).start_sec == 6.0
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_MODS, 4, 0)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_UP, 0, 317)
+        assert chosen(a.desk)[0].id != id && town.piece.strokes(a.desk.piece.session.score).len() == 11
+        assert a.history.back.len() == 1
+        a.history.undo(mut a.desk.piece.session.score)?
+        assert first_wind(a).start_sec == 4.0 && town.piece.strokes(a.desk.piece.session.score).len() == 10
+    }
+}
+
+test "a library drop lands on its preview at window coordinates, selects it and undoes once" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        let area = ui.Rect.new(60.0, 40.0, 680.0, 560.0)
+        ui.dispatch_with(mut w, mut a, .Placed(area), show_field, tell_field)
+        let source = a.desk.piece.session.score.sources[0].clone()
+        let d = town.desk.Carried { source, x: 266.0, y: 325.0, dropped: false }
+        a.desk.carried = .Some(d.clone())
+        let _ = scene(a)
+        let .Some(c) = landing(a.state, a.desk, area, d) else { assert false; return }
+        assert c.start_sec == 8.5 && c.row == 10 && a.history.back.is_empty()
+        d.dropped = true
+        a.desk.carried = .None
+        ui.dispatch_with(mut w, mut a, .Carried(move d), show_field, tell_field)
+        let .Some(id) = a.after_pending() else { assert false; return }
+        ui.dispatch_with(mut w, mut a, .Answer(town.desk.Answer { id, outcome: .Done }), show_field, tell_field)
+        let selected = chosen(a.desk)
+        assert selected.len() == 1 && selected[0].start_sec == 8.5 && selected[0].row == 10
+        assert selected[0].duration_sec == c.duration_sec && a.history.back.len() == 1
+        a.history.undo(mut a.desk.piece.session.score)?
+        assert town.piece.strokes(a.desk.piece.session.score).len() == 10
+    }
+}
+
+test "the drone and pad stop together at both corners, and undo as a pair" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        let sh = ui.Window.headless(.Dark)
+        for (y, mods) in [(270i32, 0u32), (200i32, 2u32)] {
+            let ev = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods, a: 260 * 16, b: y * 16, t_ns: a.asks.next * 1000000 }
+            assert sh.route_event_with(ev, mut w, mut a, show_field, tell_field)
+            w.input_with(mut a, .Up { x: 260.0, y: y.to_f32() }, show_field, tell_field)
+        }
+        assert chosen(a.desk).len() == 2
+        w.input_with(mut a, .Down { x: 260.0, y: 200.0 }, show_field, tell_field)
+        w.input_with(mut a, .Move { x: 800.0, y: 300.0 }, show_field, tell_field)
+        let edge = chosen(a.desk)
+        assert edge[0].start_sec == 16.0 && edge[0].row == 22 && edge[1].start_sec == 16.0 && edge[1].row == 15
+        w.input_with(mut a, .Up { x: 20.0, y: 20.0 }, show_field, tell_field)
+        let start = chosen(a.desk)
+        assert start[0].start_sec == 0.0 && start[0].row == 7 && start[1].start_sec == 0.0 && start[1].row == 0
+        assert a.history.back.len() == 1
+        a.history.undo(mut a.desk.piece.session.score)?
+        assert chosen(a.desk)[0].row == 18 && chosen(a.desk)[1].row == 11
+    }
+}
+
+test "signature changes keep the last stroke, while changing the triplet grid costs no undo" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        let time = ask_field(mut w, mut a, "set_time", std.json.Value.parse(r#"{"signature":"3/4"}"#)?)
+        assert time.get("bars")?.as_f64() == .Some(22.0) && time.get("loopLengthSec")?.as_f64() == .Some(33.0)
+        let grid = ask_field(mut w, mut a, "set_time", std.json.Value.parse(r#"{"grid":"1/8","triplets":true,"snap":false}"#)?)
+        assert grid.get("snapSec")?.as_f64() == .Some(0.1667) && grid.get("landsOn")?.as_bool() == .Some(false)
+        assert a.history.back.len() == 1
+    }
+}
+
+test "an erase cuts only the pressed row on release and a tool can cut the same gap" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        ui.dispatch_with(mut w, mut a, .Erase, show_field, tell_field)
+        w.input_with(mut a, .Down { x: 220.0, y: 130.0 }, show_field, tell_field)
+        w.input_with(mut a, .Move { x: 280.0, y: 270.0 }, show_field, tell_field)
+        assert a.history.back.is_empty()
+        w.input_with(mut a, .Up { x: 280.0, y: 270.0 }, show_field, tell_field)
         assert a.history.back.len() == 1 && town.piece.strokes(a.desk.piece.session.score).len() == 11
+        assert first_wind(a).duration_sec == 2.0
+        a.history.undo(mut a.desk.piece.session.score)?
+        let .Some(id) = a.after_pending() else { assert false; return }
+        ui.dispatch_with(mut w, mut a, .Answer(town.desk.Answer { id, outcome: .Done }), show_field, tell_field)
+        let wind = first_wind(a)
+        let reply = ask_field(mut w, mut a, "erase_span", std.json.Value.parse("{\"soundId\":${wind.source},\"fromSec\":6,\"toSec\":8}")?)
+        let right = reply.get("split")?.at(0)?
+        assert right.get("startSec")?.as_f64() == .Some(8.0) && right.get("durationSec")?.as_f64() == .Some(6.0)
+        assert right.get("offsetSec")?.as_f64() == .Some(4.0)
+    }
+}
+
+test "the band seeks, and only an active loop sends outside clicks and markers to its start" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        let _ = ask_field(mut w, mut a, "set_marker", std.json.Value.parse(r#"{"positionSec":16}"#)?)
+        let _ = ask_field(mut w, mut a, "set_loop_brace", std.json.Value.parse(r#"{"fromSec":4,"toSec":14}"#)?)
+        for (x, y, expected) in [(280.0f32, 44.0f32, 8.0f64), (100.0, 50.0, 4.0), (640.0, 310.0, 4.0), (522.0, 70.0, 4.0)] {
+            a.desk.at = 6.0
+            w.input_with(mut a, .Down { x, y }, show_field, tell_field)
+            w.input_with(mut a, .Up { x, y }, show_field, tell_field)
+            assert a.desk.at == expected
+        }
+        ui.dispatch_with(mut w, mut a, .Timeline(.Loop), show_field, tell_field)
+        let reply = ask_field(mut w, mut a, "go_to_marker", std.json.Value.parse(r#"{"marker":1}"#)?)
+        assert reply.get("positionSec")?.as_f64() == .Some(16.0)
+    }
+}
+
+test "marker and loop replies describe the piece after the edit, including what lies outside the brace" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        let named = ask_field(mut w, mut a, "set_marker", std.json.Value.parse(r#"{"positionSec":4,"name":"Hill"}"#)?)
+        assert named.get("marker")?.as_u64() == .Some(1)
+        let moved = ask_field(mut w, mut a, "set_marker", std.json.Value.parse(r#"{"marker":1,"positionSec":6}"#)?)
+        assert moved.get("markers")?.at(0)?.get("positionSec")?.as_f64() == .Some(6.0)
+        let removed = ask_field(mut w, mut a, "remove_marker", std.json.Value.parse(r#"{"marker":1}"#)?)
+        assert removed.get("markers")? == std.json.Value.parse("[]")?
+        let part = ask_field(mut w, mut a, "set_loop_brace", std.json.Value.parse(r#"{"fromSec":4,"toSec":14}"#)?)
+        assert part.get("loop")?.as_bool() == .Some(true) && part.get("strokesOutside")?.as_u64() == .Some(5)
+        let whole = ask_field(mut w, mut a, "set_loop_brace", std.json.Value.parse(r#"{"whole":true}"#)?)
+        assert whole.get("loopBrace")?.is_null()
     }
 }

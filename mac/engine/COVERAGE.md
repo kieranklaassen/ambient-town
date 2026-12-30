@@ -9,8 +9,46 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Play, pause, stop | set_transport | part | Audio clips play, and Stop lets the tails ring (checked live on macOS 27). Live keys also sound while stopped (one compiled instrument, checked live on macOS 27). The app still has to supply the sources. |
 | Put the playhead somewhere, and it stays there | seek | part | Audio clips only. |
 | Jump back to the start of the piece | seek | part | Audio clips only. |
+| Read or change the pass | set_pass | part | `Engine.pass` and `Engine.go` work in the callback tests on Linux. The app still has to connect them to the desk. Stop resets the count; seek keeps it. There is no separate pause order. |
+| Give a sound its own loop length | set_realign | part | Audio tracks count their own passes. Lane lengths round to the nearest sample, less than a sample from today's app in the first passes (0.2–0.6 samples measured in the third), drifting by up to half a sample per pass. Level automation is not wired yet. |
+| Set the piece's seed | set_seed | part | Stroke chance uses the seed and the counted pass. The Linux tests check draws against live-mix, including non-ASCII stroke ids. |
 | Push and pull the tape: play a little faster or slower, by hand | set_tape_speed | no |  |
 | Hear a click on every count of the bar while the piece plays | set_time | no |  |
+
+On Linux the bounce and callback tests cover turn sources, including a
+stroke that runs over the loop edge. A job pins all its turns. The tests
+also cover a reversed slice, loops within a stroke in both directions, and
+edits to chance, turn and direction on a sounding wave. A cut with unchanged
+placement keeps one filter and gives the bits of the uncut stroke. Two
+different levels cross over five milliseconds. These checks also
+pass on macOS 27.
+
+## Output and listening
+
+| What a person does | Agent's tools | Works | What is missing |
+|---|---|---|---|
+| Pick the output device and buffer | set_audio_output, get_audio_output | part | The device worker has a Linux test with a blocked open, two more choices, a failed start and a disappearing device. On macOS 27 with a virtual device, no frame was lost through two buffer sizes, a change of device and the loss of that device. No other hardware was tried. A missing device takes priority over a buffer mismatch (Linux stand-in only). While macOS asks for the microphone this thread waits, not the window's, but the app's own list of devices still holds the window then. The app has to poll `output_state` and show `output_error`. |
+| See how much of its time the sound thread uses | get_performance | part | `load` measures the callback as a fraction of its period. Tested with a 2,048-frame call on Linux, and read on macOS 27: about 0.025 with the town playing. The app has to read it. |
+| Record the live input | set_recording | part | Two inputs feed the live strip. Dry and fader taps hear it with monitoring off. Voice over goes to the last master limiter or the end, outside both taps. Tested with simulated devices on Linux. On macOS 27 an app bundle that was allowed the microphone recorded what it played through a virtual device: two minutes at 44.1 kHz and 20 seconds at 48 kHz without a gap or a drop. No real microphone was tried. A take still lands about 26 ms late with a buffer of 512 frames, because `at` leaves out the output's buffer and the input's own, and it wanders for some seconds after a change of buffer size. |
+
+The input worker is separate from the output worker. The window reads
+their answers without calling CoreAudio. Each input has a 32,768-frame
+ring. Its reader aims for at least 512 source frames and adjusts the rate
+slowly. The input taps subtract the first device's latency and ring target,
+or the second's if it alone feeds the strip. The output buffer is not added.
+Linux tests run three minutes of sound at 44.1 and 48 kHz, each clock both
+200 ppm fast and 200 ppm slow. A bounce never reads either input.
+
+On Linux, `listen` and `heard` carry ten seconds per source. When full,
+the ring keeps the oldest unread sound. The next `first` shows the gap.
+Tests cover stopped sound, seeks to the same place, loop and tempo changes,
+and finger events with and without a compiled instrument. `Painted` listens
+to the `clips` group. Strip taps hear the fader before mute. `Master` hears
+the mix before the first active limiter with auto gain, or after the last
+insert otherwise. Each tap subtracts the delay up to that point. Speed is
+one until tape is wired. On macOS 27, `Master` and
+`Painted` came without a gap for half a minute, through a seek and changes of
+device. No take has been recorded in the app yet.
 
 ## Mixer
 
@@ -44,7 +82,7 @@ sound libraries and about 2 % with its effects, against 13 % for both before
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
 | Play notes | note_on, note_off, play_notes | part | Live notes by track and finger. Three compiled instruments pass the callback test on Linux and macOS 27, and one was played live on macOS 27. Not scheduled performances. |
-| Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | Pitch and pressure by note id. The engine does not use the desk's slide value yet. |
+| Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | Pitch and pressure by note id. A knob named `slide` gets the finger's travel through `kk_note_set`. Only the queued value was checked on Linux, not a compiled instrument with that knob. |
 
 ## Export
 

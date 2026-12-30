@@ -215,7 +215,7 @@ priv fn clamp_knob(knob: town.sound.Knob, value: f64) -> f64 {
 
 /// Converts a clamped live-mix parameter value to what `kk_set` expects.
 priv fn kk_knob_value(knob: town.sound.Knob, value: f64) -> f32 {
-    (value * knob.scale).to_f32()
+    knob.real(value).to_f32()
 }
 
 priv fn find_knob(about: town.sound.About, key: str) -> Option<view town.sound.Knob> {
@@ -517,13 +517,13 @@ fn parse_factory_url(url: str) -> str fails { town.library.RenderError } {
 
 /// Rejects recipes or tuning names not yet supported in this stage.
 fn validate_recipe_tuning(recipe: town.library.FactorySound, piece_tuning: str) fails { town.library.RenderError } {
-    if recipe.source.is_some() { fail .NotYet { why: "sounds rendered from another source sound" } }
-    if recipe.patch.maker.is_some() { fail .NotYet { why: "patches with a note maker" } }
-    if recipe.kit_level == .Some(true) { fail .NotYet { why: "kit-level gain recipes" } }
+    if recipe.source.is_some() { fail .NotYet { why: "sounds made from another recording" } }
+    if recipe.patch.maker.is_some() { fail .NotYet { why: "instruments played by a note maker" } }
+    if recipe.kit_level == .Some(true) { fail .NotYet { why: "sounds mixed at the drum kit's own level" } }
     if recipe.patch.instrument.is_none() { fail .NotYet { why: "effect chains without an instrument" } }
     for i in 0..recipe.phrase.notes.len() {
         if recipe.phrase.notes[i].fingers.is_some() {
-            fail .NotYet { why: "note finger expression lines" }
+            fail .NotYet { why: "notes with individual bends or pressure" }
         }
     }
     let tuning = effective_tuning(recipe, piece_tuning)
@@ -826,10 +826,14 @@ fn render_recipe(recipe: town.library.FactorySound, piece: town.score.Document, 
     render_recipe_with(recipe, piece_transpose(piece), piece_bpm(piece), catalog, sounds_dir, url)?
 }
 
-/// Reads and indexes `sounds.json` from `bpath` by sound id.
-fn load_bank_sounds(bpath: str) -> Map<str, town.library.FactorySound> needs { std.sys.Fs } fails { town.library.RenderError } {
-    let archive_bytes = std.sys.Fs.read(bpath) catch { _ => { fail .Unreadable { what: "bank at \"$bpath\"" } } }
+fn read_bank(bpath: str) -> (Vec<FactorySound>, Vec<FactoryPack>) needs { std.sys.Fs } fails { RenderError } {
+    let archive_bytes = std.sys.Fs.read(bpath) catch { _ => { fail .Unreadable { what: "the factory sound bank" } } }
     let sounds = town.library.read_sounds(archive_bytes)?
+    let packs = town.library.read_packs(archive_bytes) catch { _ => [] }
+    (move sounds, move packs)
+}
+
+fn by_id(move sounds: Vec<FactorySound>) -> Map<str, FactorySound> {
     let by_id: Map<str, town.library.FactorySound> = Map.with_capacity(sounds.len())
     for s in move sounds {
         let id = s.id.clone()
@@ -849,7 +853,8 @@ fn load_catalog(sounds_dir: str) -> town.sound.Catalog needs { std.sys.Fs } fail
 /// Renders a sound named by `url` at 48 kHz in the key and tempo of `piece`.
 pub fn sound(url: str, piece: town.score.Document) -> town.sound.Frames needs { std.sys.Fs, std.sys.Env, town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.library.RenderError } {
     let id = parse_factory_url(url)?
-    let sounds = load_bank_sounds(town.library.bank_path())?
+    let (bank, _) = read_bank(town.library.bank_path())?
+    let sounds = by_id(move bank)
     let .Some(recipe) = sounds.get_view_str(id) else { fail .NoSuchSound { url: url.clone() } }
     let owned = recipe.to_owned()
     validate_recipe(owned, piece)?

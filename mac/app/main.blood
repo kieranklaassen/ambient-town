@@ -13,11 +13,13 @@ pub enum Msg {
     Takes(town.takes.Msg)
     Play(town.play.Msg)
     Begin
-    Look
+    Look(u64)
     // Gives the keys back to the window.
     Keys
     // Something other than the window has the focus now, or no longer has it.
     Typing(bool)
+    // The window changed size, or came to the front or left it.
+    Turned(ui.WindowInfo)
 }
 
 pub struct State {
@@ -35,8 +37,12 @@ pub struct State {
     takes: town.takes.State
     play: town.play.State
     asked: u64 = 1
-    looking: bool = false
+    // Which run of looks counts. A slow look that still waits when a new run begins is passed over.
+    round: u64 = 0
     listening: bool = false
+    // How many more looks come in quick turn after something was asked that sounds or opens a device, and what the engine last said of the output.
+    awake: u32 = 0
+    fault: Option<str> = .None
     /// Who waits for the end of an errand, by its number.
     waiting: Map<u64, town.desk.Part>
     began: bool = false
@@ -47,6 +53,8 @@ pub struct State {
     held: Vec<town.desk.Request> = []
     // A dialog of the Mac took the keyboard from the window.
     away: bool = false
+    // How large the window was last.
+    width: f32 = 0.0, height: f32 = 0.0
     // Where the field was drawn last.
     placed: Option<ui.Rect> = .None
 }
@@ -61,17 +69,21 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                     if s.town.side is .Visuals { v.scope("side", { move m: town.visuals.Msg => Msg.Visuals(move m) }) { mut v => town.visuals.side(s.visuals, s.town, mut v) } }
                     v.scope("info", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.info(s.panels, s.town, mut v) }
                 }
-                v.stack("paper", ui.Box { h: .Fill }) { mut v =>
-                    v.scope("visuals", { move m: town.visuals.Msg => Msg.Visuals(move m) }) { mut v => town.visuals.draw(s.visuals, s.town, mut v) }
-                    v.scope("field", { move m: town.field.Msg => Msg.Field(move m) }) { mut v => town.field.draw(s.field, s.town, mut v) }
+                v.col("right", ui.Box { h: .Fill }) { mut v =>
+                    v.row("upper", ui.Box { h: .Fill }) { mut v =>
+                        v.stack("paper", ui.Box { h: .Fill }) { mut v =>
+                            v.scope("visuals", { move m: town.visuals.Msg => Msg.Visuals(move m) }) { mut v => town.visuals.draw(s.visuals, s.town, mut v) }
+                            v.scope("field", { move m: town.field.Msg => Msg.Field(move m) }) { mut v => town.field.draw(s.field, s.town, mut v) }
+                        }
+                        v.scope("agent", { move m: town.agent.Msg => Msg.Agent(move m) }) { mut v => town.agent.draw(s.agent, s.town, mut v) }
+                    }
+                    v.scope("tabs", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.tabs(s.panels, s.town, mut v) }
+                    match s.town.tab {
+                        .Mix | .Sound => v.scope("bottom", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.bottom(s.panels, s.town, mut v) }
+                        .Mic => if s.panels.bottom { v.scope("mic", { move m: town.takes.Msg => Msg.Takes(move m) }) { mut v => town.takes.draw(s.takes, s.town, mut v) } }
+                        .Keys | .Perform => if s.panels.bottom { v.scope("keys", { move m: town.play.Msg => Msg.Play(move m) }) { mut v => town.play.draw(s.play, s.town, mut v) } }
+                    }
                 }
-                v.scope("agent", { move m: town.agent.Msg => Msg.Agent(move m) }) { mut v => town.agent.draw(s.agent, s.town, mut v) }
-            }
-            v.scope("tabs", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.tabs(s.panels, s.town, mut v) }
-            match s.town.tab {
-                .Mix | .Sound => v.scope("bottom", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.bottom(s.panels, s.town, mut v) }
-                .Mic => if s.panels.bottom { v.scope("mic", { move m: town.takes.Msg => Msg.Takes(move m) }) { mut v => town.takes.draw(s.takes, s.town, mut v) } }
-                .Keys | .Perform => if s.panels.bottom { v.scope("keys", { move m: town.play.Msg => Msg.Play(move m) }) { mut v => town.play.draw(s.play, s.town, mut v) } }
             }
             v.scope("status", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.status(s.panels, s.town, mut v) }
         }
@@ -84,10 +96,15 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                 }
                 if (key == .Backspace || key == .Delete) && event.mods == (ui.Mods {}) { return .Send(Msg.Field(.Act(.Delete))) }
             }
-            match town.play.hears(s.play, s.town, move event) {
+            match town.play.hears(s.play, s.town, event.clone()) {
                 .Send(m) => .Send(Msg.Play(move m))
                 .Take => .Take
-                .Pass => .Pass
+                // What Play leaves is offered to the panels: M, Shift+P, ?, S and F1 to F8.
+                .Pass => match town.panels.hears(s.panels, s.town, move event) {
+                    .Send(m) => .Send(Msg.Panels(move m))
+                    .Take => .Take
+                    .Pass => .Pass
+                }
             }
         })
         match s.town.sheet {
@@ -100,6 +117,10 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
             .Settings | .Shortcuts | .Find => v.scope("sheet", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.sheet(s.panels, s.town, mut v) }
             .Picture => v.scope("picture", { move m: town.visuals.Msg => Msg.Visuals(move m) }) { mut v => town.visuals.full(s.visuals, s.town, mut v) }
         }
+        // An open menu lies over all of the window, so it is drawn last.
+        v.scope("panels menus", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.menus(s.panels, s.town, mut v) }
+        v.scope("field menus", { move m: town.field.Msg => Msg.Field(move m) }) { mut v => town.field.menus(s.field, s.town, mut v) }
+        v.scope("library menus", { move m: town.library.Msg => Msg.Library(move m) }) { mut v => town.library.menus(s.library, s.town, mut v) }
     }
 }
 
@@ -109,28 +130,37 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
         .Play => {
             s.engine.play(s.town.at)
             s.town.playing = .Playing
-            look(mut s, mut cmds)
+            wake(mut s, mut cmds)
         }
         .Stop => {
             s.engine.stop()
             s.town.playing = .Stopped
+            s.town.pass = 0
+            wake(mut s, mut cmds)
         }
         .Seek { sec } => { s.engine.seek(sec); s.town.at = sec }
         .Tape { speed } => s.engine.tape(speed)
-        .NoteOn { track, note } => s.engine.note_on(track, note)
+        .NoteOn { track, note } => { s.engine.note_on(track, note); wake(mut s, mut cmds) }
         .Bend { track, id, hz, press, slide } => s.engine.bend(track, id, hz, press, slide)
         .NoteOff { track, id } => s.engine.note_off(track, id)
         .Lay(perform) => { s.engine.lay(perform); s.town.perform = move perform }
         .Keys(keys) => s.town.keys = keys
         .Hush => s.engine.hush()
         .Take(hand) => s.town.hand = move hand
-        .Show(sheet) => s.town.sheet = sheet
+        .Show(sheet) => {
+            s.town.sheet = sheet
+            if sheet is .Account { cmds.send(Msg.Cloud(.Shown)) }
+        }
         .Turn(tab) => s.town.tab = tab
         .Side(side) => s.town.side = side
         .Shape { source, shape } => { let _ = s.town.shapes.insert(move source, move shape) }
         .Takes(takes) => s.town.takes = move takes
+        .Proposals(list) => s.town.proposals = move list
         .Brush(source) => s.town.brush = move source
-        .Carry(carried) => s.town.carried = move carried
+        .Carry(carried) => {
+            if carried is .Some(c) && c.dropped { cmds.send(Msg.Field(.Carried(c.clone()))) }
+            s.town.carried = move carried
+        }
         .Open { path } => return open(mut s, move path)
         .Pick { extensions, folders } => {
             s.away = true
@@ -149,15 +179,20 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
         .Listen { from } => {
             s.engine.listen(from)
             s.listening = !from.is_empty()
-            look(mut s, mut cmds)
+            wake(mut s, mut cmds)
         }
+        .InputDevices(names) => s.town.input_devices = .Some(move names)
         .Input { slot, device, channels } => {
             if slot > 1 { return .Refused { why: "There are two inputs, 0 and 1." } }
             s.engine.input(slot, device, channels)
-            look(mut s, mut cmds)
+            wake(mut s, mut cmds)
         }
         .Blend { slot, gain, over } => s.engine.input_set(slot, gain, over)
-        .Output { device, frames } => s.town.output = s.engine.output(device, frames)
+        .Output { device, frames } => {
+            s.town.output = s.engine.output(device, frames)
+            wake(mut s, mut cmds)
+        }
+        .Round { pass } => { s.engine.go(pass); s.town.pass = pass }
         .MidiIn { port, bytes } => cmds.send(Msg.Play(.Midi { port: move port, bytes: move bytes }))
         .MidiGone { port } => cmds.send(Msg.Play(.MidiGone { port: move port }))
         .MidiOut { port, bytes } => cmds.send(Msg.Ports(.Midi { port: move port, bytes: move bytes }))
@@ -170,6 +205,7 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
 
 // Changes the piece, and lets the engine play what came of it.
 priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    let moving = ask is .Moving(_)
     try {
         match move ask {
             .Edit(edit) => s.history.does(mut s.town.piece.session.score, move edit)?
@@ -225,6 +261,8 @@ priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs
         town.piece.Refused.DoesNotFit { why } => { return .Refused { why } }
     }
     s.engine.show(s.town.piece.session.score, s.town.catalog)
+    // This opens each library, which is too much for every step of a hand.
+    if !moving { s.town.silent = s.engine.silent(s.town.piece.session.score) }
     s.town.unsaved = true
     s.town.edits += 1
     s.changed = true
@@ -247,6 +285,7 @@ priv fn put(mut s: State, move piece: town.score.Document, move file: Option<str
     for source in s.town.piece.session.score.sources { s.engine.forget(source.id) }
     s.engine.seek(0.0)
     s.engine.show(piece.session.score, s.town.catalog)
+    s.town.silent = s.engine.silent(piece.session.score)
     s.town.piece = move piece
     s.town.playing = .Stopped
     s.town.at = 0.0
@@ -321,9 +360,11 @@ priv fn save(mut s: State, move path: Option<str>) -> town.desk.Outcome needs { 
     .Done
 }
 
-// Keeps `Look` coming while the piece plays or something is listened to.
-priv fn look(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if !s.looking { s.looking = true; cmds.send(.Look) }
+// Has the looks come in quick turn for three seconds, and on from there while anything sounds.
+priv fn wake(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.awake = 90
+    s.round += 1
+    cmds.send(.Look(s.round))
 }
 
 // Hands an errand to its part. False where there is no such part to hand it to.
@@ -365,13 +406,16 @@ priv fn keys() -> ui.Id { ui.key("window").child("town") }
 
 // Whether a click left the focus on something that takes no text. The window needs the keys back then. A person who walks the controls with Tab keeps the focus where it is.
 priv fn astray(s: ui.Scene<Msg>) -> bool {
-    s.focused() != ui.Id.none() && s.focused() != keys() && s.pressed() == ui.Id.none() && !s.focus_visible()
+    // A focus that was asked for and hasn't arrived yet is left alone.
+    if s.pressed() != ui.Id.none() || s.focused() == keys() || s.pending_focus.is_some() { return false }
+    // A click beside a text field leaves the focus nowhere, and the next key would be lost.
+    s.focused() == ui.Id.none() || !s.focus_visible()
 }
 
 // Whether something other than the window itself hears the keys.
 priv fn types(s: ui.Scene<Msg>) -> bool { s.focused() != ui.Id.none() && s.focused() != keys() }
 
-priv fn field() -> ui.Id { keys().child("middle").child("paper").child("field").child("field") }
+priv fn field() -> ui.Id { keys().child("middle").child("right").child("upper").child("paper").child("field").child("field") }
 
 // Hands on what a part wants done later, as this window's own messages.
 priv fn pass<Part>(mut cmds: ui.Cmds<Msg>, move from: ui.Cmds<Part>, own: |move Part| -> Msg) {
@@ -389,7 +433,7 @@ priv fn pass<Part>(mut cmds: ui.Cmds<Msg>, move from: ui.Cmds<Part>, own: |move 
     }
 }
 
-priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.ports.Bench, taking: town.takes.Bench, mixer: town.Mixer, reading: town.library.Bench, plugs: town.plugins.Bench) needs { ui.desktop.Host, std.sys.Fs, std.sys.Env, std.sys.Clock, town.agent.System, town.net.Net, town.sound.Library, town.sound.Dsp, town.ports.CoreMidi, town.ports.CoreAudio, std.os.Libc, std.Unsafe } {
+priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.ports.Bench, taking: town.takes.Bench, mixer: town.Mixer, reading: town.library.Bench, clouds: town.cloud.Bench, plugs: town.plugins.Bench) needs { ui.desktop.Host, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, town.agent.System, town.net.Net, town.sound.Library, town.sound.Dsp, town.ports.CoreMidi, town.ports.CoreAudio, std.os.Libc, std.Unsafe } {
     let asks = town.desk.Asks.new(.App, s.asked)
     match move msg {
         .Field(m) => { asks.by = .Field; let c = ui.Cmds.new<town.field.Msg>(); town.field.on(mut s.field, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Field(move m) } }
@@ -397,7 +441,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
         .Library(m) => { asks.by = .Library; let c = ui.Cmds.new<town.library.Msg>(); town.library.on(mut s.library, s.town, reading, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Library(move m) } }
         .Visuals(m) => { asks.by = .Visuals; let c = ui.Cmds.new<town.visuals.Msg>(); town.visuals.on(mut s.visuals, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Visuals(move m) } }
         .Agent(m) => { asks.by = .Agent; let c = ui.Cmds.new<town.agent.Msg>(); town.agent.on(mut s.agent, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Agent(move m) } }
-        .Cloud(m) => { asks.by = .Cloud; let c = ui.Cmds.new<town.cloud.Msg>(); town.cloud.on(mut s.cloud, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Cloud(move m) } }
+        .Cloud(m) => { asks.by = .Cloud; let c = ui.Cmds.new<town.cloud.Msg>(); town.cloud.on(mut s.cloud, s.town, move m, clouds, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Cloud(move m) } }
         .Ports(m) => { asks.by = .Ports; let c = ui.Cmds.new<town.ports.Msg>(); town.ports.on(mut s.ports, s.town, move m, mut asks, mut c, bench); pass(mut cmds, move c) { move m => Msg.Ports(move m) } }
         .Plugins(m) => { asks.by = .Plugins; let c = ui.Cmds.new<town.plugins.Msg>(); town.plugins.on(mut s.plugins, s.town, move m, mut asks, mut c, plugs); pass(mut cmds, move c) { move m => Msg.Plugins(move m) } }
         .Takes(m) => { asks.by = .Takes; let c = ui.Cmds.new<town.takes.Msg>(); town.takes.on(mut s.takes, s.town, move m, mut asks, mut c, taking); pass(mut cmds, move c) { move m => Msg.Takes(move m) } }
@@ -418,7 +462,9 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
         }
         .Keys => cmds.focus(keys())
         .Typing(typing) => s.town.typing = typing
-        .Look => {
+        .Turned(info) => if !info.focused || info.w != s.width || info.h != s.height { s.width = info.w; s.height = info.h; s.town.turns += 1 }
+        .Look(round) => {
+            if round != s.round { return }
             for slot in 0..2u64 { s.town.inputs[slot] = s.engine.input_state(slot.to_u32()) }
             let quiet = s.town.inputs[0] is .Off && s.town.inputs[1] is .Off
             s.town.bounce = mixer.progress()
@@ -426,14 +472,25 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
                 s.town.bounce = .None
                 tell(mut cmds, by, town.desk.Answer { id, outcome: move outcome })
             }
-            if s.town.playing is .Stopped && !s.listening && quiet && s.town.bounce is .None { s.looking = false; return }
-            let blocks = s.engine.heard()
-            for heard in move blocks { cmds.send(Msg.Takes(.Heard(move heard))) }
-            s.town.at = s.engine.at()
+            s.town.output = s.engine.output_state()
+            s.town.load = s.engine.load()
+            let fault = s.engine.output_error()
+            if fault != s.fault {
+                if fault is .Some(text) { s.town.info = .Some(("Sound output", text.clone())) }
+                s.fault = move fault
+            }
+            if s.awake > 0 { s.awake -= 1 }
             s.engine.levels(mut s.town.levels)
-            // Each look draws the window. While only the ears of Keep are open, four a second will do.
-            let still = s.town.playing is .Stopped && quiet && s.town.bounce is .None
-            cmds.after(std.time.millis(if still { 250 } else { 33 }), .Look)
+            cmds.send(Msg.Panels(.WatchPeaks))
+            let sounds = s.town.playing is .Playing || !quiet || s.town.bounce is .Some(_) || s.awake > 0
+            s.town.levels.for_each { _, level => if level.left > 0.001 || level.right > 0.001 { sounds = true } }
+            if !sounds && !s.listening { return }
+            let blocks = s.engine.heard()
+            if !blocks.is_empty() { cmds.send(Msg.Takes(.Heard(move blocks))) }
+            s.town.at = s.engine.at()
+            if s.town.playing is .Playing { s.town.pass = s.engine.pass() }
+            // Each look draws the window. While only the ears of Keep are open, one a second will do: the engine keeps ten seconds for them.
+            cmds.after(std.time.millis(if sounds { 33 } else { 1000 }), .Look(round))
         }
     }
     s.asked = asks.next
@@ -471,14 +528,14 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
                 if mixer.busy() { tell(mut cmds, by, town.desk.Answer { id, outcome: .Refused { why: "Another file is still being made." } }) } else {
                     mixer.start(s.engine.job(s.town.piece.session.score, [], from, to, pass, Map.new()), .Some(move path), id, by)
                     s.town.bounce = .Some(0.0)
-                    look(mut s, mut cmds)
+                    wake(mut s, mut cmds)
                 }
             }
             .Render { clips, from, to } => {
                 if mixer.busy() { tell(mut cmds, by, town.desk.Answer { id, outcome: .Refused { why: "Another file is still being made." } }) } else {
                     mixer.start(s.engine.job(s.town.piece.session.score, clips, from, to, town.desk.Pass {}, Map.new()), .None, id, by)
                     s.town.bounce = .Some(0.0)
-                    look(mut s, mut cmds)
+                    wake(mut s, mut cmds)
                 }
             }
             .CallOff => { mixer.cancel(); tell(mut cmds, by, town.desk.Answer { id, outcome: .Done }) }
@@ -520,6 +577,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         town.sound.Library, town.sound.Dsp, town.engine.Core, town.engine.CoreCallback, town.engine.Symbols
         // net
         town.net.Mac, town.net.Live
+        // cloud
+        town.cloud.KeychainSys, town.cloud.Keychain.Live
         // takes
         std.sys.Random.Live
         // agent
@@ -531,8 +590,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             let catalog = sounds_in(sounds)
             let engine = town.engine.Engine.new(sounds)?
             engine.show(document.session.score, catalog)
+            let silent = engine.silent(document.session.score)
             let s = State {
-                town: town.desk.Town { piece: document, catalog, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
+                town: town.desk.Town { piece: document, catalog, levels: Map.new(), shapes: Map.new(), silent, perform: town.desk.Perform { levels: Map.new() } }
                 engine
                 waiting: Map.new()
                 history
@@ -559,20 +619,24 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             let taking = town.takes.Bench.new()
             let mixer = town.Mixer.new()
             let reading = town.library.Bench.open(sounds)
+            let clouds = town.cloud.Bench.new()
             scope {
                 let worker = fork { town.ports.work(bench) }
                 let hosting = fork { provide { std.mem.Arena } { town.plugins.work(plugs) } }
                 let taker = fork { town.takes.work(taking) }
                 let mixing = fork { mix(mixer) }
                 let reader = fork { town.library.work(reading) }
+                let clouding = fork { town.cloud.work(clouds) }
                 while windows.next(mut s, { s, mut sh =>
                     sh.window(ui.app.MAIN, "Ambient Town", 1280.0, 720.0)
+                    sh.on_change { info => .Turned(info) }
                     let agent = town.agent.inbox(s.agent)
                     if agent >= 0 { sh.fd(agent, Msg.Agent(.Wake)) }
                     if s.ports.wake is .Some(fd) { sh.fd(fd, Msg.Ports(.Read)) }
                     if s.ports.audio_wake is .Some(fd) { sh.fd(fd, Msg.Ports(.Devices)) }
+                    if s.ports.audio_lists is .Some(fd) { sh.fd(fd, Msg.Ports(.Listed)) }
                     if !s.began { sh.at("begin", 0, .Begin) }
-                }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading, plugs) }) {
+                }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading, clouds, plugs) }) {
                     let lost = false
                     let typing = s.town.typing
                     let placed: Option<ui.Rect> = .None
@@ -581,7 +645,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                             town.visuals.show(mut s.visuals, s.town, slot.session.scene, mut slot.sh)
                             slot.sh.set_cursor(s.field.cursor)
                             if s.away { s.away = false; slot.sh.set_visible(true) }
-                            lost = astray(slot.session.scene)
+                            lost = s.began && astray(slot.session.scene)
                             typing = types(slot.session.scene)
                             placed = slot.session.scene.rect_of(field())
                             windows.restore_slot(at, move slot)
@@ -590,13 +654,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                     if placed is .Some(rect) {
                         if s.placed != placed {
                             s.placed = placed
-                            let _ = windows.send(mut s, ui.app.MAIN, Msg.Field(.Placed(rect)), { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading, plugs) })
+                            let _ = windows.send(mut s, ui.app.MAIN, Msg.Field(.Placed(rect)), { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading, clouds, plugs) })
                         }
                     }
-                    if typing != s.town.typing { let _ = windows.send(mut s, ui.app.MAIN, .Typing(typing), { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading, plugs) }) }
-                    if lost { let _ = windows.send(mut s, ui.app.MAIN, .Keys, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading, plugs) }) }
+                    if typing != s.town.typing { let _ = windows.send(mut s, ui.app.MAIN, .Typing(typing), { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading, clouds, plugs) }) }
+                    if lost { let _ = windows.send(mut s, ui.app.MAIN, .Keys, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading, clouds, plugs) }) }
                 }
                 town.agent.stop(mut s.agent)
+                town.ports.stop(mut s.ports)
                 town.plugins.stop(plugs)
                 hosting.join_ok()
                 bench.jobs.close()
@@ -608,12 +673,16 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 std.tasks.Task.join_ok(move mixing)
                 reading.close()
                 reader.join_ok()
+                town.cloud.cancel_all_requests(mut s.cloud)
+                town.cloud.Bench.close(clouds)
+                clouding.join_ok()
             }
             town.ports.Bench.release(move bench)
             town.plugins.release(move plugs)
             taking.release()
             town.Mixer.release(move mixer)
             reading.release()
+            town.cloud.Bench.release(move clouds)
             0
         } catch {
             std.sys.IoError { .. } => { std.sys.Stdio.eprintln("There is no piece at $piece"); 2 }

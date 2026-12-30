@@ -5,15 +5,15 @@ pub enum Action { Copy, Cut, Paste, Duplicate, Nudge(i64, i64), Mute, Reverse, Q
 
 struct After {
     id: u64, hand: Option<town.desk.Hand> = .None, seek: Option<f64> = .None
-    job: Option<town.desk.Errand> = .None, ids: Vec<str> = []
+    job: Option<town.desk.Errand> = .None, ids: Vec<str> = [], before: Vec<str> = []
 }
 
 fn chosen(desk: town.desk.Town) -> Vec<town.piece.Stroke> {
     let result: Vec<town.piece.Stroke> = []
-    if desk.hand is .Clips { track, ids } {
+    if desk.hand is .Clips { ids } {
         let all = town.piece.strokes(desk.piece.session.score)
         for id in ids {
-            if all.find_index({ c => c.id == id && "brush-${c.source}" == track }) is .Some(i) { result.push(all[i].clone()) }
+            if all.find_index({ c => c.id == id }) is .Some(i) { result.push(all[i].clone()) }
         }
     }
     result
@@ -27,7 +27,7 @@ fn stroke_ids(group: Vec<town.piece.Stroke>) -> Vec<str> {
 
 fn in_hand(group: Vec<town.piece.Stroke>) -> town.desk.Hand {
     if group.is_empty() { return .Nothing }
-    .Clips { track: "brush-${group[0].source}", ids: stroke_ids(group) }
+    .Clips { ids: stroke_ids(group) }
 }
 
 // Request numbers start over when a saved piece is opened in a new process.
@@ -53,7 +53,8 @@ fn act(mut s: State, desk: town.desk.Town, action: Action, mut out: town.desk.As
     if s.drag.is_some() || s.after.is_some() { return }
     let score = desk.piece.session.score
     let length = score.transport.brace.length_sec ?? 32.0
-    let grid = snap_grid(meter(score), beat(score), beat(score))
+    let m = meter(score)
+    let grid = snap_grid(m, if action == .Paste { s.grid.seconds(score) } else { s.grid.beats(m) * beat(score) }, beat(score))
     let group = if action == .Paste { s.copied.clone() } else { chosen(desk) }
     if action is .Size(n) {
         s.rows = n

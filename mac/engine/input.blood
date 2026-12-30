@@ -1,0 +1,112 @@
+namespace town.engine
+
+// The window owns the tail of a single queue so the close before a swap
+// reaches the two inputs in order. Only this worker touches the units.
+const IN_QUEUE: u64 = 27
+const WANTED: u64 = 0
+const ANSWER: u64 = 1
+const CHANNELS: u64 = 2
+const BLEND: u64 = 3
+const HERTZ: u64 = 4
+const HARDWARE: u64 = 5
+const PERIOD: u64 = 6
+const START: u64 = 7
+const WRITTEN: u64 = 8
+const USED: u64 = 9
+const LOST: u64 = 10
+const STARVED: u64 = 11
+const PEAK: u64 = 12
+const LAG: u64 = 13
+const UNIT: u64 = 14
+const DEVICE: u64 = 15
+const LIST: u64 = 16
+const WIDTH: u64 = 17
+const BASE_LOST: u64 = 18
+const BASE_STARVED: u64 = 19
+const RING: u64 = 32768
+const PORT_WORDS: u64 = 64 + RING
+
+fn port(clock: u64, slot: u64) -> u64 { clock + (32 + slot * PORT_WORDS) * 8 }
+
+fn selection(channels: town.desk.Channels) -> u64 {
+    match channels {
+        .Stereo { first } => first.to_u64() * 4
+        .Mono { first } => first.to_u64() * 4 + 1
+        .One { index } => index.to_u64() * 4 + 2
+    }
+}
+
+/// None closes the slot. The empty UID selects the system input at open time.
+pub fn Engine.input(mut e: Engine, slot: u32, device: Option<str>, channels: town.desk.Channels) needs { town.sound.Library, std.Unsafe } {
+    if slot > 1 { return }
+    let p = port(e.clock, slot.to_u64())
+    if device is .Some && e.input_names[slot.to_u64()] == device && !(e.input_state(slot) is .Refused) {
+        tell(p, CHANNELS, selection(channels))
+        return
+    }
+    e.input_names[slot.to_u64()] = device.clone()
+    let order = (word(p, WANTED) & 0xfffffffffffffff8) + 8 + (if device is .Some { 1u64 } else { 0u64 })
+    tell(p, WANTED, order)
+    tell(p, CHANNELS, selection(channels))
+    if e.last_input == 0 { tell(p, ANSWER, order + 4); return }
+    let name = device ?? ""
+    let bytes: [u8] = name
+    let node = town.sound.Library.zeroed(32 + bytes.len, 1)
+    put(node, 1, p); put(node, 2, bytes.len); put(node, 3, order)
+    for i in 0..bytes.len { std.ffi.MutPtr.from_raw<u8>(node + 32 + i).write(bytes[i]) }
+    tell(e.last_input, 0, node)
+    e.last_input = node
+}
+
+pub fn Engine.input_set(mut e: Engine, slot: u32, gain: f64, over: bool) needs { std.Unsafe } {
+    if slot != 1 { return }
+    let level = std.f64.min(2.0, std.f64.max(0.0, gain)).to_f32()
+    let route: u64 = if over { 2 } else { 1 }
+    tell(port(e.clock, 1), BLEND, (route << 32) | std.f32.to_bits(level).to_u64())
+}
+
+pub fn Engine.input_state(e: Engine, slot: u32) -> town.desk.Input needs { std.Unsafe } {
+    if slot > 1 { return .Off }
+    let p = port(e.clock, slot.to_u64())
+    let order = word(p, WANTED)
+    if order % 2 == 0 { return .Off }
+    let answer = heard(p, ANSWER)
+    if answer / 8 != order / 8 { return .Opening }
+    if answer == order + 4 { return .Refused { why: "The Mac could not start the input thread. Restart the app." } }
+    if answer == order + 2 { return .Refused { why: "The input was disconnected. Reconnect it and choose it again." } }
+    if answer != order { return .Refused { why: "The Mac could not open this input. Check the device and microphone permission in System Settings." } }
+    let dropped = (heard(p, LOST) - word(p, BASE_LOST)) + (heard(p, STARVED) - word(p, BASE_STARVED))
+    .On { rate: std.f64.from_bits(word(p, HERTZ)), latency_sec: heard(p, LAG).to_f64() / RATE, level: std.f32.from_bits(heard(p, PEAK).to_u32()), dropped }
+}
+
+service Capture {
+    fn open(p: u64, node: u64) -> bool
+    fn alive(p: u64) -> bool
+    fn close(p: u64)
+}
+
+fn check_inputs(clock: u64, mut head: u64) needs { Capture, std.Unsafe, town.sound.Library } {
+    loop {
+        let node = heard(head, 0)
+        if node == 0 { break }
+        if head != clock + IN_QUEUE * 8 { town.sound.Library.free(head) }
+        head = node
+        let p = word(node, 1)
+        let order = word(node, 3)
+        if word(p, UNIT) != 0 { Capture.close(p) }
+        if order % 2 == 0 || order != heard(p, WANTED) { continue }
+        put(p, START, heard(p, WRITTEN))
+        put(p, BASE_LOST, heard(p, LOST)); put(p, BASE_STARVED, heard(p, STARVED))
+        if Capture.open(p, node) {
+            if order != heard(p, WANTED) { Capture.close(p); continue }
+            tell(p, ANSWER, order)
+        } else { tell(p, ANSWER, order + 1) }
+    }
+    for slot in 0..2u64 {
+        let p = port(clock, slot)
+        if word(p, UNIT) != 0 && !Capture.alive(p) {
+            tell(p, ANSWER, word(p, ANSWER) + 2)
+            Capture.close(p)
+        }
+    }
+}

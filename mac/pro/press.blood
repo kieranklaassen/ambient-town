@@ -19,7 +19,7 @@ pub struct Press {
 
 @derive(Copy)
 priv struct ButtonPaint {
-    height: f32
+    height: ui.Sizing
     pad_x: f32
     weight: town.pro.Weight
     bg: ui.Color
@@ -53,7 +53,7 @@ priv fn emit_press<Msg>(
             radius: l.radius
             pad: ui.Insets.xy(p.pad_x, 0.0)
         })
-        v.row(key, ui.Box { w, h: .Fixed { pt: p.height }, align: .Center, style: outer_st }) { mut v =>
+        v.row(key, ui.Box { w, h: p.height, align: .Center, style: outer_st }) { mut v =>
             v.describe(ui.DISABLED | p.a11y_flags, "")
             let label_st = v.style(ui.Style { font, color: .Some(p.fg) })
             v.text_box("label", label, w, .Hug, label_st)
@@ -74,7 +74,7 @@ priv fn emit_press<Msg>(
         radius: l.radius
         pad: outer_pad
     })
-    v.row(key, ui.Box { w, h: .Fixed { pt: p.height }, style: outer_st }) { mut v =>
+    v.row(key, ui.Box { w, h: p.height, style: outer_st }) { mut v =>
         let btn_st = v.style(ui.Style {
             font
             bg: .Some(clear)
@@ -96,14 +96,35 @@ priv fn emit_press<Msg>(
         } else if p.a11y_flags != 0u8 {
             v.describe(p.a11y_flags, "")
         }
-        v.on_input { move e =>
-            match e.kind {
-                .Move => if !was_hovered { .Send(say(info.clone())) } else { .Pass }
-                .Focus => .Send(say(info.clone()))
-                _ => .Pass
-            }
+        press_info(mut v, was_hovered, info, say)
+    }
+}
+
+fn press_info<Msg>(mut v: ui.View<Msg>, over: bool, info: town.pro.Info, say: |move town.pro.Info| -> Msg) {
+    v.on_input { move e =>
+        match e.kind {
+            .Move => if !over { .Send(say(info.clone())) } else { .Pass }
+            .Focus => .Send(say(info.clone()))
+            _ => .Pass
         }
     }
+}
+
+/// The group sets the height and ground. Its children can be buttons or signs.
+pub fn joined<Msg>(mut v: ui.View<Msg>, key: str, l: town.pro.Look, tools: bool = false, body: |mut ui.View<Msg>| -> ()) {
+    let style = v.style(ui.Style { bg: .Some(l.press), radius: l.radius, pad: ui.Insets.all(1.0) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: if tools { l.main_row } else { l.row } }, style }, body)
+}
+
+pub fn joined_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, how: town.pro.Press, info: town.pro.Info, l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg, move msg: Msg) {
+    let ink = if how.off { if how.on { l.press_muted } else { l.off } } else if how.on { l.on_accent } else { l.text }
+    let bg = if !how.on { ui.Color.clear() } else if how.off { l.press_row_chosen } else { l.accent_fill }
+    emit_press(mut v, key, label, how, info, town.pro.Look { radius: l.radius - 1.0, ..l }, say, move msg, ButtonPaint {
+        height: .Fill, pad_x: 10.0, weight: if how.on { .Medium } else { .Regular }
+        bg, hover_bg: if how.on { bg } else { l.press_row_over }, fg: ink, hover_fg: ink, ring: if how.on { ink } else { l.accent }
+        inset_ring: how.on, is_switch: false, a11y_flags: if how.on { ui.SELECTED } else { 0u8 }
+    })
 }
 
 /// Plain action button: soft ground (`l.press`), 24 pt high.
@@ -122,7 +143,7 @@ pub fn button<Msg>(
     let fg = if how.off { l.off } else { l.text }
     let flags = if how.open { ui.EXPANDED } else { 0u8 }
     emit_press(mut v, key, label, how, info, l, say, move msg, ButtonPaint {
-        height: l.row, pad_x: 11.0, weight: .Regular
+        height: .Fixed { pt: l.row }, pad_x: 11.0, weight: .Regular
         bg, hover_bg, fg, hover_fg: fg, ring: l.accent, inset_ring: false
         is_switch: false, a11y_flags: flags
     })
@@ -145,7 +166,7 @@ pub fn word<Msg>(
     let fg = if how.off { l.off } else { l.text }
     let flags = if how.open { ui.EXPANDED } else { 0u8 }
     emit_press(mut v, key, label, how, info, l, say, move msg, ButtonPaint {
-        height: l.row, pad_x: 8.0, weight: .Regular
+        height: .Fixed { pt: l.row }, pad_x: 8.0, weight: .Regular
         bg, hover_bg, fg, hover_fg: fg, ring: l.accent, inset_ring: false
         is_switch: false, a11y_flags: flags
     })
@@ -172,7 +193,7 @@ pub fn main_button<Msg>(
     }
     let fg = if how.off { l.off } else { l.on_accent }
     emit_press(mut v, key, label, how, info, l, say, move msg, ButtonPaint {
-        height: l.main_row, pad_x: 14.0, weight: .Medium
+        height: .Fixed { pt: l.main_row }, pad_x: 14.0, weight: .Medium
         bg, hover_bg, fg, hover_fg: fg, ring: l.on_accent, inset_ring: true
         is_switch: false, a11y_flags: 0u8
     })
@@ -208,7 +229,7 @@ pub fn switch<Msg>(
     let ring = if how.on { l.on_soft } else { l.accent }
     let flags = if how.on { ui.CHECKED } else { 0u8 }
     emit_press(mut v, key, label, how, info, l, say, move msg, ButtonPaint {
-        height: l.row, pad_x: 8.0, weight: .Regular
+        height: .Fixed { pt: l.row }, pad_x: 8.0, weight: .Regular
         bg, hover_bg, fg, hover_fg: fg, ring, inset_ring: how.on
         is_switch: true, a11y_flags: flags
     })
@@ -237,7 +258,7 @@ pub fn view_switch<Msg>(
     let hover_fg = if how.on { l.on_soft } else { l.text }
     let flags = if how.on { ui.CHECKED } else { 0u8 }
     emit_press(mut v, key, label, how, info, l, say, move msg, ButtonPaint {
-        height: l.row, pad_x: 8.0, weight: .Regular
+        height: .Fixed { pt: l.row }, pad_x: 8.0, weight: .Regular
         bg: clear, hover_bg, fg, hover_fg, ring: l.accent, inset_ring: false
         is_switch: true, a11y_flags: flags
     })
@@ -274,7 +295,7 @@ pub fn chosen<Msg>(
     let ring = if how.on { l.on_accent } else { l.accent }
     let flags = if how.on { ui.SELECTED } else { 0u8 }
     emit_press(mut v, key, label, how, info, l, say, move msg, ButtonPaint {
-        height: l.row, pad_x: 8.0, weight
+        height: .Fixed { pt: l.row }, pad_x: 8.0, weight
         bg, hover_bg, fg, hover_fg: fg, ring, inset_ring: how.on
         is_switch: false, a11y_flags: flags
     })
@@ -309,7 +330,7 @@ pub fn record<Msg>(
     let ring = if how.on { l.on_record } else { l.accent }
     let flags = if how.on { ui.CHECKED } else { 0u8 }
     emit_press(mut v, key, label, how, info, l, say, move msg, ButtonPaint {
-        height: l.row, pad_x: 8.0, weight: .Regular
+        height: .Fixed { pt: l.row }, pad_x: 8.0, weight: .Regular
         bg, hover_bg, fg, hover_fg: fg, ring, inset_ring: how.on
         is_switch: true, a11y_flags: flags
     })

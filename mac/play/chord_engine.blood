@@ -1,0 +1,626 @@
+/// Chord timing engine and player, ported from `app/frontend/audio/chord-engine.ts`
+/// and `app/frontend/audio/chord-player.ts`.
+namespace town.play
+
+/// A held chord is joined only while at least this many beats of it are left.
+pub const JOIN_MIN_BEATS: f64 = 1.0
+
+/// Short enough for a strum to keep its shape (`TICK_MS` in `chord-player.ts`).
+pub const CHORD_TICK_MS: u64 = 5u64
+
+/// So that what is due exactly now goes out now and not a tick later.
+pub const NOW_BEATS: f64 = 1e-6
+
+/// Further than this from where the clock puts it, the timeline was moved.
+pub const JUMP_BEATS: f64 = 1e-3
+
+/// A window this long means the app was asleep; catching up would fire a burst of stale notes.
+pub const STALL_BEATS: f64 = 16.0
+
+/// One note event emitted by `ChordEngine`.
+@derive(Copy, Eq)
+pub struct ChordEvent {
+    pub beat: f64
+    pub note: i32
+    pub velocity: i32
+    pub on: bool
+    pub again: bool
+    pub root: Option<i32> = .None
+}
+
+@derive(Copy, Eq)
+priv struct ChordVoice {
+    note: i32
+    again: bool
+    velocity: i32
+    start: f64
+    end: f64
+    pending: bool
+    on: bool
+}
+
+@derive(Copy, Eq)
+priv struct ChordTiming {
+    chord_length: f64
+    interval: f64
+    offset: f64
+    swing: f64
+}
+
+@derive(Copy, Eq)
+priv struct HarmonyKey {
+    root: i32
+    scale: i32
+    style: i32
+    degree1: i32
+    degree2: i32
+    degree3: i32
+    degree4: i32
+    color: i32
+    chord_color1: i32
+    chord_color2: i32
+    chord_color3: i32
+    chord_color4: i32
+    octave: i32
+    voice_leading: i32
+    width_stage: i32
+}
+
+@derive(Copy, Eq)
+priv struct PlaceKey {
+    root: i32
+    scale: i32
+    style: i32
+    degree: i32
+    color: i32
+    octave: i32
+    voice_leading: i32
+    width_stage: i32
+}
+
+priv fn clamp_f64(value: f64, low: f64, high: f64) -> f64 {
+    if value < low { low } else if value > high { high } else { value }
+}
+
+priv fn clamp_i32(value: i32, low: i32, high: i32) -> i32 {
+    if value < low { low } else if value > high { high } else { value }
+}
+
+/// C's `lround`: halves go away from zero (`roundAway` in `chord-engine.ts`).
+pub fn round_away(value: f64) -> i32 {
+    let mag = js_round(std.f64.abs(value))
+    (if value < 0.0 { -mag } else if value > 0.0 { mag } else { 0.0 }).to_i32()
+}
+
+priv fn width_stage(p: town.play.ChordParameters) -> i32 {
+    if p.width < 25 { 0 } else if p.width < 50 { 1 } else if p.width < 80 { 2 } else { 3 }
+}
+
+priv fn harmony_key_of(p: town.play.ChordParameters) -> HarmonyKey {
+    HarmonyKey {
+        root: p.root
+        scale: p.scale
+        style: p.style
+        degree1: p.degree1
+        degree2: p.degree2
+        degree3: p.degree3
+        degree4: p.degree4
+        color: p.color
+        chord_color1: p.chord_color1
+        chord_color2: p.chord_color2
+        chord_color3: p.chord_color3
+        chord_color4: p.chord_color4
+        octave: p.octave
+        voice_leading: p.voice_leading
+        width_stage: width_stage(p)
+    }
+}
+
+priv fn place_key_of(p: town.play.ChordParameters, step: u64) -> PlaceKey {
+    PlaceKey {
+        root: p.root
+        scale: p.scale
+        style: p.style
+        degree: p.degree(step)
+        color: p.chord_color(step)
+        octave: p.octave
+        voice_leading: p.voice_leading
+        width_stage: width_stage(p)
+    }
+}
+
+priv fn timing_of(p: town.play.ChordParameters, beats_per_bar: f64) -> ChordTiming {
+    let bars = clamp_i32(js_round(p.bars.to_f64()).to_i32(), 0, 3)
+    let chord_length = (1u32 << bars.to_u32()).to_f64() * beats_per_bar
+    let interval = if p.rhythm == 0 {
+        chord_length
+    } else if p.rhythm == 1 {
+        2.0
+    } else if p.rhythm == 3 {
+        0.5
+    } else {
+        1.0
+    }
+    let offset = if p.rhythm == 4 { 0.5 } else { 0.0 }
+    let swing = if p.rhythm == 3 { clamp_f64(p.swing.to_f64() / 100.0, 0.0, 0.6) } else { 0.0 }
+    ChordTiming { chord_length, interval, offset, swing }
+}
+
+priv fn same_timing(a: ChordTiming, b: ChordTiming) -> bool {
+    std.f64.abs(a.interval - b.interval) <= 1e-9
+        && std.f64.abs(a.offset - b.offset) <= 1e-9
+        && std.f64.abs(a.swing - b.swing) <= 1e-9
+        && std.f64.abs(a.chord_length - b.chord_length) <= 1e-9
+}
+
+priv fn tick_time(t: ChordTiming, tick: i64) -> f64 {
+    let swung = if tick % 2 != 0 { t.swing * t.interval * 0.5 } else { 0.0 }
+    tick.to_f64() * t.interval + t.offset + swung
+}
+
+/// Repeatable velocity variation in [-1, 1] for one voice of one hit (`variation` in `chord-engine.ts`).
+pub fn chord_variation(tick: i64, voice: i64) -> f64 {
+    let t = (tick & 0xFFFF_FFFFi64).to_u32()
+    let v = (voice & 0xFFFF_FFFFi64).to_u32()
+    let h = wadd32(wadd32(wmul32(t, 747796405u32), wmul32(v, 2891336453u32)), 12345u32)
+    h = wmul32(h ^ (h >> 16u32), 2246822519u32)
+    ((h % 2001u32).to_i64() - 1000i64).to_f64() / 1000.0
+}
+
+/// The pitch class (0..=11) of the root of the chord at `step` (0..=3).
+pub fn chord_root_of(p: town.play.ChordParameters, step: u64) -> i32 {
+    let degree = p.degree(step)
+    let row = LILT_SCALES[p.scale.to_u64()]
+    let d_rem = degree % 7
+    let d_idx = (if d_rem < 0 { d_rem + 7 } else { d_rem }).to_u64()
+    mod12((p.root + row[d_idx]).to_i64())
+}
+
+/// Beat-window chord scheduler (`ChordEngine` in `chord-engine.ts`).
+pub struct ChordEngine {
+    pub beats_per_minute: f64 = 120.0
+    pub beats_per_bar: f64 = 4.0
+    pub join: bool = false
+    voices: Vec<ChordVoice> = []
+    chords: Vec<Vec<i32>> = []
+    chords_key: Option<HarmonyKey> = .None
+    was_playing: bool = false
+    expected: f64 = 0.0
+    next_tick: i64 = 0
+    timing: Option<ChordTiming> = .None
+    step_value: i32 = -1
+    cued: Option<PlaceKey> = .None
+    root_value: Option<i32> = .None
+    ended: Set<i32> = Set.new()
+}
+
+pub fn ChordEngine.new(beats_per_minute: f64, beats_per_bar: f64, join: bool) -> town.play.ChordEngine {
+    town.play.ChordEngine {
+        beats_per_minute
+        beats_per_bar
+        join
+        voices: []
+        chords: []
+        chords_key: .None
+        was_playing: false
+        expected: 0.0
+        next_tick: 0
+        timing: .None
+        step_value: -1
+        cued: .None
+        root_value: .None
+        ended: Set.new()
+    }
+}
+
+pub fn ChordEngine.set_tempo(mut e: town.play.ChordEngine, bpm: f64) {
+    if std.f64.is_finite(bpm) && bpm > 0.0 {
+        e.beats_per_minute = bpm
+    }
+}
+
+/// Which of the four chords the last hit played; -1 while silent.
+pub fn ChordEngine.step(e: town.play.ChordEngine) -> i32 {
+    e.step_value
+}
+
+/// The pitch class of the root of the chord the last hit played; None while silent.
+pub fn ChordEngine.chord_root(e: town.play.ChordEngine) -> Option<i32> {
+    e.root_value
+}
+
+/// How long the four chords take to come round, in beats.
+pub fn ChordEngine.loop_beats(e: town.play.ChordEngine, p: town.play.ChordParameters) -> f64 {
+    timing_of(p, e.beats_per_bar).chord_length * 4.0
+}
+
+/// Ends every sounding note and forgets pending ones.
+pub fn ChordEngine.silence(mut e: town.play.ChordEngine, beat: f64, hit: bool, mut out: Vec<town.play.ChordEvent>) {
+    e.ended.clear()
+    if hit {
+        for v in e.voices {
+            if !v.pending {
+                let _ = e.ended.insert(v.note)
+            }
+        }
+    }
+    for v in e.voices {
+        if v.on {
+            out.push(town.play.ChordEvent { beat, note: v.note, velocity: 0, on: false, again: false })
+        }
+    }
+    e.voices.clear()
+    e.step_value = -1
+    e.root_value = .None
+}
+
+/// Silence, and the next window starts as if nothing had played.
+pub fn ChordEngine.stop(mut e: town.play.ChordEngine, beat: f64, mut out: Vec<town.play.ChordEvent>) {
+    e.silence(beat, false, mut out)
+    e.was_playing = false
+}
+
+priv fn ChordEngine.revoice(mut e: town.play.ChordEngine, p: town.play.ChordParameters) -> bool {
+    let key = harmony_key_of(p)
+    if e.chords_key == .Some(key) { return false }
+    let had_step = e.step_value >= 0 && e.step_value.to_u64() < e.chords.len()
+    let held: Vec<i32> = if had_step { e.chords[e.step_value.to_u64()].clone() } else { [] }
+    e.chords = voice_chords(p)
+    e.chords_key = .Some(key)
+    if !had_step { return false }
+    let step_u = e.step_value.to_u64()
+    if e.cued == .Some(place_key_of(p, step_u)) { return false }
+    let now = e.chords[step_u].clone()
+    if held.len() != now.len() { return true }
+    for i in 0u64..held.len() {
+        if held[i] != now[i] { return true }
+    }
+    false
+}
+
+priv fn ChordEngine.duration(p: town.play.ChordParameters, t: ChordTiming, tick: i64) -> f64 {
+    let until_next = tick_time(t, tick + 1) - tick_time(t, tick)
+    until_next * clamp_f64(p.gate.to_f64() / 100.0, 0.1, 1.0)
+}
+
+priv fn ChordEngine.cue(mut e: town.play.ChordEngine, p: town.play.ChordParameters, t: ChordTiming, tick: i64, first: f64) {
+    let beat = tick_time(t, tick)
+    let raw_step = std.f64.floor((beat + 1e-8) / t.chord_length).to_i64() % 4
+    let step = (if raw_step < 0 { raw_step + 4 } else { raw_step }).to_i32()
+    e.step_value = step
+    let step_u = step.to_u64()
+    e.cued = .Some(place_key_of(p, step_u))
+    e.root_value = .Some(chord_root_of(p, step_u))
+    let chord = e.chords[step_u].clone()
+    let end = beat + ChordEngine.duration(p, t, tick)
+    let strum = (clamp_f64(p.strum.to_f64(), 0.0, 80.0) * e.beats_per_minute) / 60000.0
+    let spread = std.f64.min(strum, (end - first) * 0.75)
+    let denom = if chord.len() > 1u64 { (chord.len() - 1u64).to_f64() } else { 1.0 }
+    let next_voices: Vec<ChordVoice> = []
+    for i in 0u64..chord.len() {
+        let note = chord[i]
+        let again = e.ended.contains(note)
+        let vel = clamp_i32(p.velocity + round_away(chord_variation(tick, i.to_i64()) * p.humanize.to_f64()), 1, 127)
+        let start = first + (spread * i.to_f64()) / denom
+        next_voices.push(ChordVoice { note, again, velocity: vel, start, end, pending: true, on: false })
+    }
+    e.ended.clear()
+    e.voices = move next_voices
+}
+
+priv fn ChordEngine.join_held(mut e: town.play.ChordEngine, p: town.play.ChordParameters, t: ChordTiming, from: f64, mut out: Vec<town.play.ChordEvent>) {
+    let tick = e.next_tick - 1
+    let beat = tick_time(t, tick)
+    let end = beat + ChordEngine.duration(p, t, tick)
+    if beat >= from || end - from < JOIN_MIN_BEATS { return }
+    e.silence(from, false, mut out)
+    e.cue(p, t, tick, from)
+}
+
+priv fn ChordEngine.flush(mut e: town.play.ChordEngine, limit: f64, mut out: Vec<town.play.ChordEvent>) {
+    let n = e.voices.len()
+    for i in 0u64..n {
+        if e.voices[i].pending && e.voices[i].start < limit {
+            let v = e.voices[i]
+            out.push(town.play.ChordEvent { beat: v.start, note: v.note, velocity: v.velocity, on: true, again: v.again, root: e.chord_root() })
+            e.voices[i] = ChordVoice { pending: false, on: true, ..v }
+        }
+    }
+    for i in 0u64..n {
+        if e.voices[i].on && e.voices[i].end < limit {
+            let v = e.voices[i]
+            out.push(town.play.ChordEvent { beat: v.end, note: v.note, velocity: 0, on: false, again: false })
+            e.voices[i] = ChordVoice { on: false, ..v }
+        }
+    }
+}
+
+/// Emits what falls in the window of beats `[from, to)` (`ChordEngine.process`).
+pub fn ChordEngine.process(
+    mut e: town.play.ChordEngine,
+    p: town.play.ChordParameters,
+    from: f64,
+    to: f64,
+    mut out: Vec<town.play.ChordEvent>,
+) {
+    if !(to > from) { return }
+    if p.enabled == 0 || !std.f64.is_finite(from) || !std.f64.is_finite(to) || std.f64.abs(from) > 1e10 {
+        e.stop(if std.f64.is_finite(from) { from } else { 0.0 }, mut out)
+        return
+    }
+    let timing = timing_of(p, e.beats_per_bar)
+    let jumped = !e.was_playing || std.f64.abs(from - e.expected) > 1e-7
+    let retimed = match e.timing {
+        .Some(prev) => !same_timing(timing, prev)
+        .None => false
+    }
+    let revoiced = e.revoice(p)
+    if jumped || retimed || revoiced {
+        if jumped || retimed {
+            e.silence(from, false, mut out)
+            e.next_tick = std.f64.floor((from - timing.offset) / timing.interval).to_i64()
+            while tick_time(timing, e.next_tick) < from - 1e-10 {
+                e.next_tick += 1
+            }
+        }
+        if e.join && p.rhythm == 0 {
+            e.join_held(p, timing, from, mut out)
+        }
+    }
+    while true {
+        let tick_at = tick_time(timing, e.next_tick)
+        e.flush(if tick_at < to { tick_at } else { to }, mut out)
+        if tick_at >= to { break }
+        e.silence(tick_at, true, mut out)
+        e.cue(p, timing, e.next_tick, tick_at)
+        e.next_tick += 1
+    }
+    e.was_playing = true
+    e.expected = to
+    e.timing = .Some(timing)
+}
+
+// --- Round helper & TimelineClock interpolation -------------------------------------------
+
+/// Which round of the four chords a beat is in, when they take `loop_beats` beats to come round.
+pub fn round_of(beat: f64, loop_beats: f64) -> i64 {
+    if loop_beats > 0.0 && std.f64.is_finite(beat) {
+        let r = std.f64.floor(beat / loop_beats).to_i64()
+        if r < 0 { 0 } else { r }
+    } else {
+        0
+    }
+}
+
+/// Smoothly interpolates `desk.at` (which `main.blood`'s `.Look` updates every 33 ms)
+/// against a monotonic clock sampled every 5 ms, so `.Look` jitter never triggers a false
+/// `JUMP_BEATS` cut. The window counts passes, even when we start mid-loop.
+pub struct TimelineClock {
+    pub active: bool = false
+    pub last_seen_at: f64 = 0.0
+    last_clock: f64 = 0.0
+    position: f64 = 0.0
+}
+
+/// Samples the timeline position in seconds since the piece began (passes included),
+/// or `.None` while the timeline is stopped.
+pub fn TimelineClock.sample(
+    mut tc: town.play.TimelineClock,
+    playing: bool,
+    desk_at: f64,
+    pass: u64,
+    loop_len: f64,
+    now_sec: f64,
+    beat_sec: f64,
+    speed: f64 = 1.0,
+) -> Option<f64> {
+    if !playing {
+        tc.active = false
+        return .None
+    }
+    let observed = pass.to_f64() * loop_len + desk_at
+    let elapsed = now_sec - tc.last_clock
+    tc.last_clock = now_sec
+    if !tc.active {
+        tc.active = true
+        tc.last_seen_at = observed
+        tc.position = observed
+        return .Some(observed)
+    }
+    tc.position += elapsed * speed
+    if observed != tc.last_seen_at {
+        let err = observed - tc.position
+        // Anything beyond 120 ms is a real seek; smaller differences are `.Look` arrival jitter.
+        if std.f64.abs(err) > 0.12 {
+            tc.position = observed
+        } else {
+            // Nudge origin by at most a quarter of `JUMP_BEATS` so `ChordPlayer` never sees a false jump.
+            let max_step = 0.25 * JUMP_BEATS * beat_sec
+            let step = clamp_f64(err, -max_step, max_step)
+            tc.position += step
+        }
+        tc.last_seen_at = observed
+    }
+    .Some(tc.position)
+}
+
+// --- ChordPlayer (`chord-player.ts`) ------------------------------------------------------
+
+@derive(Copy, Eq)
+priv struct PlayerLast {
+    beat: f64
+    clock: f64
+    speed: f64
+}
+
+@derive(Copy, Eq)
+pub struct PlayerTickReport {
+    pub step_changed: Option<i32>
+    pub round_changed: Option<i64>
+}
+
+/// Plays generated chords in time with the timeline while it runs, and on the monotonic clock
+/// alone while it does not (`ChordPlayer` in `chord-player.ts`).
+pub struct ChordPlayer {
+    pub playing: bool = false
+    pub parameters: town.play.ChordParameters = town.play.ChordParameters {}
+    pub engine: town.play.ChordEngine = town.play.ChordEngine { beats_per_minute: 120.0, beats_per_bar: 4.0, join: true }
+    last: Option<PlayerLast> = .None
+    origin: Option<f64> = .None
+    origin_beat_sec: f64 = 0.5
+    reported_step: i32 = -1
+    reported_round: i64 = -1
+    round: i64 = 0
+}
+
+pub fn ChordPlayer.new(parameters: town.play.ChordParameters, beat_sec: f64) -> town.play.ChordPlayer {
+    let bpm = if std.f64.is_finite(beat_sec) && beat_sec > 0.0 { 60.0 / beat_sec } else { 120.0 }
+    town.play.ChordPlayer {
+        playing: false
+        parameters
+        engine: town.play.ChordEngine.new(bpm, CHORD_BEATS_PER_BAR, true)
+        last: .None
+        origin: .None
+        origin_beat_sec: if std.f64.is_finite(beat_sec) && beat_sec > 0.0 { beat_sec } else { 0.5 }
+        reported_step: -1
+        reported_round: -1
+        round: 0
+    }
+}
+
+pub fn ChordPlayer.step(p: town.play.ChordPlayer) -> i32 {
+    if p.playing { p.engine.step() } else { -1 }
+}
+
+pub fn ChordPlayer.current_round(p: town.play.ChordPlayer) -> i64 {
+    if p.playing { p.round } else { -1 }
+}
+
+/// The pitch class of the chord that sounds now; None while none does.
+pub fn ChordPlayer.chord_root(p: town.play.ChordPlayer) -> Option<i32> {
+    if p.playing { p.engine.chord_root() } else { .None }
+}
+
+/// How far the chord that sounds is through its length, 0 to 1 as of the last tick; 0 while stopped.
+pub fn ChordPlayer.progress(p: town.play.ChordPlayer) -> f64 {
+    if !p.playing { return 0.0 }
+    let .Some(last) = p.last else { return 0.0 }
+    let length = p.engine.loop_beats(p.parameters) / 4.0
+    if !(length > 0.0) { return 0.0 }
+    let rem = std.f64.rem_euclid(last.beat, length)
+    rem / length
+}
+
+/// Which round of the four chords is playing if they were as long as `parameters` has them; 0 while stopped.
+pub fn ChordPlayer.round_with(p: town.play.ChordPlayer, parameters: town.play.ChordParameters) -> i64 {
+    if !p.playing { return 0 }
+    let .Some(last) = p.last else { return 0 }
+    round_of(last.beat, p.engine.loop_beats(parameters))
+}
+
+/// Marks the player started; caller should immediately call `tick` and arm the 5 ms timer.
+pub fn ChordPlayer.start(mut p: town.play.ChordPlayer) {
+    if p.playing { return }
+    p.playing = true
+    p.last = .None
+    p.origin = .None
+}
+
+/// Stops the player, emits note-offs for every sounding voice, and returns report changes.
+pub fn ChordPlayer.stop(mut p: town.play.ChordPlayer, mut out: Vec<town.play.ChordEvent>) -> town.play.PlayerTickReport {
+    if !p.playing { return town.play.PlayerTickReport { step_changed: .None, round_changed: .None } }
+    p.playing = false
+    let beat = match p.last { .Some(l) => l.beat, .None => 0.0 }
+    p.engine.stop(beat, mut out)
+    p.report()
+}
+
+priv fn ChordPlayer.beat_at(
+    mut p: town.play.ChordPlayer,
+    clock: f64,
+    expected: f64,
+    timeline_sec: Option<f64>,
+    beat_sec: f64,
+) -> f64 {
+    if timeline_sec is .Some(t) {
+        p.origin = .None
+        return t / beat_sec
+    }
+    let need_origin = match p.origin {
+        .None => true
+        .Some(_) => p.origin_beat_sec != beat_sec
+    }
+    if need_origin {
+        p.origin = .Some(clock - expected * beat_sec)
+        p.origin_beat_sec = beat_sec
+    }
+    let orig = p.origin ?? clock
+    (clock - orig) / beat_sec
+}
+
+priv fn ChordPlayer.report(mut p: town.play.ChordPlayer) -> town.play.PlayerTickReport {
+    let cur_round = if p.playing { p.round } else { -1 }
+    let round_changed: Option<i64> = if cur_round != p.reported_round {
+        p.reported_round = cur_round
+        .Some(cur_round)
+    } else {
+        .None
+    }
+    let cur_step = if p.playing { p.engine.step() } else { -1 }
+    let step_changed: Option<i32> = if cur_step != p.reported_step {
+        p.reported_step = cur_step
+        .Some(cur_step)
+    } else {
+        .None
+    }
+    town.play.PlayerTickReport { step_changed, round_changed }
+}
+
+/// Hands over what has fallen due since the last tick (`ChordPlayer.tick`).
+pub fn ChordPlayer.tick(
+    mut p: town.play.ChordPlayer,
+    clock: f64,
+    timeline_sec: Option<f64>,
+    beat_sec: f64,
+    timeline_speed: f64,
+    params_at: |i64| -> town.play.ChordParameters,
+    mut out: Vec<town.play.ChordEvent>,
+) -> town.play.PlayerTickReport {
+    if !p.playing {
+        return town.play.PlayerTickReport { step_changed: .None, round_changed: .None }
+    }
+    let bs = if std.f64.is_finite(beat_sec) && beat_sec > 0.0 { beat_sec } else { 0.5 }
+    p.engine.set_tempo(60.0 / bs)
+    let speed = if p.origin is .None { timeline_speed } else { 1.0 }
+    let elapsed = match p.last { .Some(l) => (clock - l.clock) / bs, .None => 0.0 }
+    let expected = match p.last { .Some(l) => l.beat + elapsed * speed, .None => 0.0 }
+    let beat = p.beat_at(clock, expected, timeline_sec, bs)
+    let stalled = match p.last { .Some(l) => beat - l.beat > STALL_BEATS, .None => false }
+    let before = match p.last { .Some(l) => l.speed, .None => speed }
+    let min_s = if before < speed { before } else { speed }
+    let max_s = if before > speed { before } else { speed }
+    let least = match p.last { .Some(l) => l.beat + elapsed * min_s, .None => 0.0 }
+    let most = match p.last { .Some(l) => l.beat + elapsed * max_s, .None => 0.0 }
+    let follows = match p.last {
+        .Some(_) => !stalled && beat > least - JUMP_BEATS && beat < most + JUMP_BEATS
+        .None => false
+    }
+    let from = match p.last {
+        .Some(l) => if follows { l.beat } else { beat }
+        .None => beat
+    }
+    let to = beat + NOW_BEATS
+    let loop_beats = p.engine.loop_beats(p.parameters)
+    let cursor = from
+    while true {
+        let round = round_of(cursor, loop_beats)
+        let round_end = (round + 1).to_f64() * loop_beats
+        let end = if round_end < to { round_end } else { to }
+        p.engine.process(params_at(round), cursor, end, mut out)
+        if end >= to { break }
+        cursor = end
+    }
+    p.last = .Some(PlayerLast { beat: to, clock, speed })
+    p.round = round_of(beat, loop_beats)
+    p.report()
+}

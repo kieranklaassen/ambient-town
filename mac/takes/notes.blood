@@ -3,6 +3,7 @@ namespace town.takes
 /// Key (before tuning), frames on the engine clock, and thinned bend, press
 /// and slide curves in seconds from note-on. None means the key is held.
 pub struct Played {
+    id: u32 = 0
     pub first: u64
     pub end: Option<u64>
     pub key: f64

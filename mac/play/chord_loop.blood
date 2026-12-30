@@ -1,0 +1,193 @@
+namespace town.play
+
+@derive(Copy, Eq)
+pub enum ChordAction {
+    Play(bool), Hold(bool), Pick(u64), Aim(u64), Drift(bool)
+    Generate(Option<u64>), Swap(i32), Nudge(i32)
+    Colour { slot: Option<u64>, value: i32 }
+    Feel(i32), Rhythm(i32), Length(i32), Octave(i32)
+}
+
+pub struct ChordLoop {
+    pub hold: Option<u64> = .None
+    picked: Option<u64> = .None
+    aim: Option<u64> = .None
+    pub round: i64 = -1
+    origins: Map<str, i64> = Map.new()
+    held_at: Map<str, i64> = Map.new()
+    frozen: i64 = 0
+    drift: town.play.ChordDrift = town.play.ChordDrift.new(DEFAULT_CHORDS, DEFAULT_SCALE_LOCK, 0.0)
+    timeline: town.play.TimelineClock = town.play.TimelineClock {}
+    pub timer: u64 = 0
+    clock_ns: u64 = 0
+    pub document: Option<u64> = .None
+    rolls: u64 = 0
+}
+
+fn target(s: State) -> u64 {
+    if s.chords.hold is .Some(h) { return s.chords.aim ?? h }
+    s.chords.picked ?? (if s.player.step() < 0 { 0u64 } else { s.player.step().to_u64() })
+}
+
+fn ChordLoop.set_hold(mut c: ChordLoop, slot: Option<u64>) {
+    if slot == c.hold { return }
+    if c.hold is .None {
+        c.frozen = if c.round < 0 { 0 } else { c.round }
+        c.held_at.clear()
+    }
+    c.hold = slot
+    c.aim = .None
+    c.picked = .None
+}
+
+fn ChordLoop.drift_round(c: ChordLoop, kept: str, at: i64) -> i64 {
+    let origin = c.origins.get_cloned(kept.clone()) ?? 0
+    let now = if c.hold is .Some(_) { c.held_at.get_cloned(kept.clone()) ?? c.frozen } else if at < 0 { 0 } else { at }
+    if now >= origin { now - origin } else { now }
+}
+
+fn ChordLoop.sounding(c: ChordLoop, setup: ChordSetup, score: town.score.Score, at: i64) -> ChordSetup {
+    if !setup.drift { return setup }
+    let round = c.drift_round(chords_key(setup), at)
+    let lock = key_of(score)
+    let seed = seed_of(score)
+    if c.drift.lock == lock && c.drift.seed == seed && c.drift.rounds[0] == setup && round.to_u64() < c.drift.rounds.len() {
+        return c.drift.rounds[round.to_u64()].clone()
+    }
+    let d = ChordDrift.new(setup, lock, seed)
+    d.at(round)
+}
+
+fn sounding_chords(s: State, score: town.score.Score) -> ChordSetup {
+    s.chords.sounding(chords_of(score), score, s.chords.round)
+}
+
+fn ChordLoop.reached(mut c: ChordLoop, setup: ChordSetup, score: town.score.Score, at: i64) {
+    c.round = at
+    if !setup.drift { return }
+    let kept = chords_key(setup)
+    let origin = c.origins.get_cloned(kept.clone()) ?? 0
+    if at >= 0 && at < origin {
+        let _ = c.origins.shift_remove(kept.clone())
+        let stood = c.held_at.get_cloned(kept.clone()) ?? c.frozen
+        if stood >= origin { let _ = c.held_at.insert(kept.clone(), stood - origin) }
+    }
+    let lock = key_of(score)
+    let seed = seed_of(score)
+    if c.drift.lock != lock || c.drift.seed != seed || c.drift.rounds[0] != setup {
+        c.drift = ChordDrift.new(setup, lock, seed)
+    }
+    let round = c.drift_round(kept, at)
+    let _ = c.drift.at(round)
+}
+
+/// Keep the edit's origin even when it puts a drifted chord back where the score already has it.
+fn commit_chords(mut s: State, score: town.score.Score, before: ChordSetup, next: ChordSetup, label: str, mut out: town.desk.Asks) {
+    if same_chords(before, next) { return }
+    if next.drift {
+        let at = s.player.round_with(chord_parameters(next, key_of(score), s.chords.hold))
+        let _ = s.chords.origins.insert(chords_key(next), at)
+        let _ = s.chords.held_at.insert(chords_key(next), at)
+        if s.player.playing { s.chords.round = at }
+    }
+    if set_chords_edit(score, next, label) is .Some(edit) { let _ = out.ask(.Edit(move edit)) }
+}
+
+fn route_chords(mut s: State, desk: town.desk.Town, events: Vec<ChordEvent>, mut out: town.desk.Asks) {
+    if events.is_empty() { return }
+    sync_router(mut s, desk)
+    let sounds: Vec<Sound> = []
+    for event in events {
+        let note = event.note.to_u32()
+        if event.on {
+            s.router.tuning.chord_root = event.root
+            s.router.start(note, chord_share(event.velocity.to_f64()), .Some(event.note.to_f64()), "app", event.again, mut sounds)
+        } else { s.router.stop(note, "app", mut sounds) }
+    }
+    emit_sounds(mut s, desk, move sounds, mut out)
+}
+
+fn tick_chords(mut s: State, desk: town.desk.Town, setup: ChordSetup, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    let score = desk.piece.session.score
+    let beat = 60.0 / bpm_of(score)
+    let lock = key_of(score)
+    let clock = s.chords.clock_ns.to_f64() / 1000000000.0
+    let timeline = s.chords.timeline.sample(desk.playing is .Playing, desk.at, desk.pass, loop_length_of(score), clock, beat)
+    if setup.drift && (s.chords.drift.rounds[0] != setup || s.chords.drift.lock != lock || s.chords.drift.seed != seed_of(score)) {
+        s.chords.reached(setup, score, s.chords.round)
+    }
+    let c = s.chords
+    let events: Vec<ChordEvent> = []
+    s.player.parameters = chord_parameters(c.sounding(setup, score, c.round), lock, c.hold)
+    let report = s.player.tick(clock, timeline, beat, 1.0, { at =>
+        chord_parameters(c.sounding(setup, score, at), lock, c.hold)
+    }, mut events)
+    if report.round_changed is .Some(at) { s.chords.reached(setup, score, at) }
+    route_chords(mut s, desk, events, mut out)
+    s.chords.timer += 1
+    cmds.after(std.time.millis(CHORD_TICK_MS.to_i64()), .ChordTick(s.chords.timer))
+}
+
+fn play_chords(mut s: State, desk: town.desk.Town, setup: ChordSetup, playing: bool, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    if playing == s.player.playing { return }
+    if playing {
+        s.player.start()
+        tick_chords(mut s, desk, setup, mut out, mut cmds)
+    } else {
+        let events: Vec<ChordEvent> = []
+        let _ = s.player.stop(mut events)
+        s.chords.round = -1
+        s.chords.timeline = TimelineClock {}
+        route_chords(mut s, desk, events, mut out)
+    }
+}
+
+fn change_field(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    if s.chords.document == .Some(desk.piece.number) { return }
+    if s.chords.document is .Some(_) {
+        play_chords(mut s, desk, DEFAULT_CHORDS, false, mut out, mut cmds)
+        s.chords.origins.clear()
+        s.chords.held_at.clear()
+        let sounds: Vec<Sound> = []
+        s.router.release_latched(mut sounds)
+        emit_sounds(mut s, desk, move sounds, mut out)
+    }
+    s.chords.document = .Some(desk.piece.number)
+}
+
+fn roll_chords(mut c: ChordLoop, score: town.score.Score, setup: ChordSetup, replace: Option<u64>) -> ChordSetup {
+    c.rolls += 1
+    let rng = seeded_random(seed_of(score), [.Text("chords"), .Num(c.clock_ns.to_i64()), .Num(c.rolls.to_i64())])
+    ChordSetup { degrees: generate_chords(setup, key_of(score), replace, mut rng), ..setup }
+}
+
+fn chord_action(mut s: State, desk: town.desk.Town, action: ChordAction, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    let score = desk.piece.session.score
+    let current = sounding_chords(s, score)
+    let slot = target(s)
+    let next = current.clone()
+    let label = "Chord settings"
+    match action {
+        .Play(on) => { play_chords(mut s, desk, chords_of(score), on, mut out, mut cmds); return }
+        .Hold(on) => { s.chords.set_hold(if on { .Some(slot) } else { .None }); return }
+        .Pick(i) => {
+            if s.chords.hold is .Some(_) { s.chords.hold = .Some(i); s.chords.aim = .None }
+            else { s.chords.picked = if s.chords.picked == .Some(i) { .None } else { .Some(i) } }
+            return
+        }
+        .Aim(i) => { s.chords.aim = if s.chords.hold == .Some(i) { .None } else { .Some(i) }; return }
+        .Drift(on) => { next.drift = on; label = if on { "Drift on" } else { "Drift off" } }
+        .Generate(replace) => {
+            next = roll_chords(mut s.chords, score, current, replace)
+            label = if replace is .None { "New chords" } else { "Another chord" }
+        }
+        .Swap(degree) => { next = with_chord(current, slot, degree); label = "Swap chord" }
+        .Nudge(direction) => { next = nudge_chord(current, slot, direction); label = "Swap chord" }
+        .Colour { slot: place, value } => { next = with_colour(current, place, value); label = "Chord colour" }
+        .Feel(id) => { next = with_feel(current, id); label = "Chord feel" }
+        .Rhythm(id) => next.rhythm = id
+        .Length(id) => next.length = id
+        .Octave(id) => next.octave = id
+    }
+    commit_chords(mut s, score, current, next, label, mut out)
+}

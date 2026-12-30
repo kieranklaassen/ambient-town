@@ -1,0 +1,108 @@
+namespace town.pro
+
+test "meter zones start at four fifths and nine tenths, regardless of height" {
+    assert meter_place(std.f32.NEG_INFINITY) == 0.0
+    assert meter_place(-60.0) == 0.0
+    assert meter_place(-12.0) == 0.8
+    assert meter_place(-6.0) == 0.9
+    assert meter_place(3.0) == 1.0
+    let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 24.0, 140.0), 0u64)
+    let l = town.pro.Look.own()
+    // Three trough strokes, then one stroke for each zone reached.
+    for (db, n) in [(-12.0f32, 4u64), (-11.9f32, 5u64), (-6.0f32, 5u64), (-5.9f32, 6u64)] {
+        c.begin()
+        meter_bar(mut c, 0.0, 16.0, 140.0, 134.0, db, l.meter, false, false, l)
+        assert c.len() == n
+    }
+    let m = town.pro.Meter {}
+    m.read(0.0, -1.0, 0u64)
+    c.begin()
+    paint_meter(mut c, m, town.pro.MeterSpec {}, 24.0, 140.0, l)
+    assert c.len() == 14u64
+}
+
+test "a higher or equal peak starts another 1500 ms hold" {
+    let m = town.pro.Meter {}
+    m.read(-9.0, -14.0, 0u64)
+    m.read(-12.0, -20.0, 1499u64)
+    assert m.held == -9.0
+    m.read(-12.0, -20.0, 1501u64)
+    assert m.held == -12.0
+    m.read(-3.0, -9.0, 2000u64)
+    m.read(-6.0, -9.0, 3499u64)
+    assert m.held == -3.0
+    m.read(-3.0, -9.0, 3500u64)
+    m.read(-11.0, -14.0, 5000u64)
+    assert m.held == -3.0
+    m.read(std.f32.NEG_INFINITY, std.f32.NEG_INFINITY, 5001u64)
+    assert m.held == std.f32.NEG_INFINITY
+}
+
+@derive(Eq)
+priv enum MeterMsg { Say(town.pro.Info), Clear }
+
+priv struct MeterTest {
+    m: town.pro.Meter = town.pro.Meter {}
+    clicks: u32 = 0u32
+    entries: u32 = 0u32
+}
+
+priv fn draw_meter_test(s: MeterTest, mut v: ui.View<MeterMsg>) {
+    v.col("window", ui.Box { h: .Fill }) { mut v =>
+        town.pro.meter(mut v, "level", s.m, town.pro.MeterSpec {}, town.pro.Info { title: "Level", text: "Peak and average." },
+            town.pro.Look.own(), { move i => MeterMsg.Say(move i) }, .Clear)
+    }
+}
+
+priv fn on_meter_test(mut s: MeterTest, move msg: MeterMsg, move cmds: ui.Cmds<MeterMsg>) -> ui.Cmds<MeterMsg> {
+    match move msg {
+        .Say(i) => { assert i.title == "Level"; s.entries += 1u32 }
+        .Clear => { s.m.clear(); s.clicks += 1u32 }
+    }
+    cmds
+}
+
+test "0 dB latches the lamp until one click clears it and the held peak, not the bars" {
+    let s = MeterTest {}
+    s.m.read(-0.1, -6.0, 0u64)
+    assert !s.m.clipped
+    s.m.read(0.0, -6.0, 10u64)
+    assert s.m.clipped
+    s.m.read(-9.0, -14.0, 2000u64)
+    assert s.m.clipped && s.m.held == -9.0
+    let w = ui.Scene.open<MeterMsg>(32, 24.0, 140.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_meter_test)
+    let .Some(node) = w.a11y.node(ui.key("window").child("level").child("frame").child("action")) else { assert false; return }
+    assert node.value_len.to_u64() == "Level: −9.0 dBFS".len()
+    w.input_with(mut s, .Move { x: 8.0, y: 50.0 }, draw_meter_test, on_meter_test)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_meter_test)
+    w.input_with(mut s, .Move { x: 10.0, y: 50.0 }, draw_meter_test, on_meter_test)
+    assert s.entries == 1u32
+    w.input_with(mut s, .Down { x: 10.0, y: 50.0 }, draw_meter_test, on_meter_test)
+    w.input_with(mut s, .Up { x: 10.0, y: 50.0 }, draw_meter_test, on_meter_test)
+    assert s.clicks == 1u32
+    assert !s.m.clipped && s.m.held == std.f32.NEG_INFINITY
+    assert s.m.peak == -9.0 && s.m.rms == -14.0
+}
+
+test "Tab draws the meter ring without changing the bars" {
+    let s = MeterTest {}
+    let w = ui.Scene.open<MeterMsg>(32, 80.0, 180.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_meter_test)
+    let id = ui.key("window").child("level").child("frame").child("action")
+    let .Some(ix) = w.slab.shown.find(id.child("bars")) else { assert false; return }
+    let before = w.slab.shown.presented[ix]
+    w.input_with(mut s, .Key { key: .Tab }, draw_meter_test, on_meter_test)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_meter_test)
+    assert w.focused() == id && w.focus_visible()
+    let .Some(action) = w.slab.shown.find(id) else { assert false; return }
+    assert w.slab.shown.style[action].pressed_border == .Some(town.pro.Look.own().accent_fill)
+    assert w.slab.shown.presented[action] == before.inset(-2.0)
+    assert w.slab.shown.presented[ix] == before
+    assert before.x == 0.0 && before.y == 0.0
+    assert before.w == 24.0 && before.h == 140.0
+}

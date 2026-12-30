@@ -1,0 +1,131 @@
+/// Peak and average levels in dBFS. The caller keeps one reading per channel.
+namespace town.pro
+
+@derive(Copy)
+pub struct Meter {
+    pub peak: f32 = std.f32.NEG_INFINITY
+    pub rms: f32 = std.f32.NEG_INFINITY
+    pub held: f32 = std.f32.NEG_INFINITY
+    pub clipped: bool = false
+    pub held_at_ms: u64 = 0u64
+}
+
+/// Feed the meter even in silence. Times are monotonic milliseconds.
+pub fn Meter.read(mut m: town.pro.Meter, peak: f32, rms: f32, now_ms: u64) {
+    m.peak = peak
+    m.rms = rms
+    if peak >= m.held || now_ms - m.held_at_ms > 1500u64 {
+        m.held = peak
+        m.held_at_ms = now_ms
+    }
+    if peak >= 0.0 { m.clipped = true }
+}
+
+/// Clear the lamp and the held line without interrupting either bar.
+pub fn Meter.clear(mut m: town.pro.Meter) {
+    m.held = std.f32.NEG_INFINITY
+    m.clipped = false
+}
+
+@derive(Copy)
+pub enum MeterKind { Strip, Beside(town.pro.Range), Output, Tab }
+
+@derive(Copy)
+pub struct MeterSpec {
+    pub kind: town.pro.MeterKind = .Strip
+    /// Total height, including the lamp. Beside a fader, pass its height and range.
+    pub height: f32 = 140.0
+    pub hue: Option<ui.Color> = .None
+}
+
+priv fn meter_place(db: f32) -> f32 { ui.clamp01((db + 60.0) / 60.0) }
+
+@budget(max_heap_allocs: 0)
+priv fn meter_bar(mut c: ui.canvas.Ctx, x: f32, w: f32, foot: f32, h: f32, db: f32, hue: ui.Color, rms: bool, tab: bool, l: town.pro.Look) {
+    let cx = x + w * 0.5
+    let level = meter_place(db)
+    let low = if rms { ui.Color.over_srgb(l.trough, hue, 0.55) } else { hue }
+    // The first full segment doubles as the rounded foot of the trough.
+    let lit = level * h >= 2.0
+    let top = foot - h + 1.0
+    let base = foot - 1.0
+    let end = ui.canvas.StrokeStyle { ink: l.trough, width: 2.0, caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(x + 1.0, top), ui.canvas.Pt.new(x + w - 1.0, top), end)
+    c.line(ui.canvas.Pt.new(cx, base), ui.canvas.Pt.new(cx, top), ui.canvas.StrokeStyle { ink: l.trough, width: w })
+    c.line(ui.canvas.Pt.new(x + 1.0, base), ui.canvas.Pt.new(x + w - 1.0, base), ui.canvas.StrokeStyle { ink: if lit { low } else { l.trough }, ..end })
+    if level <= 0.0 { return }
+    let bottom = ui.canvas.Pt.new(cx, foot)
+    if tab {
+        c.line(ui.canvas.Pt.new(cx, if lit { base } else { foot }), ui.canvas.Pt.new(cx, foot - level * h), ui.canvas.StrokeStyle { ink: hue, width: w })
+        return
+    }
+    // Slice the same dashed stroke in each zone so the gaps never move.
+    let lo: f32 = if lit { 1.0 / h } else { 0.0 }
+    let zones: [(f32, ui.Color); 3] = [(-12.0, hue), (-6.0, l.meter_warm), (0.0, l.meter_hot)]
+    for (limit, color) in zones {
+        let hi = std.f32.min(level, meter_place(limit))
+        let ink = if rms { ui.Color.over_srgb(l.trough, color, 0.55) } else { color }
+        c.line(bottom, ui.canvas.Pt.new(cx, foot - h), ui.canvas.StrokeStyle {
+            width: w, ink, caps: ui.CAP_DASH, dash_period: 3.0, dash_duty: 2.0 / 3.0, s0: lo, s1: hi
+        })
+        if hi >= level { break () }
+        lo = hi
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn paint_meter(mut c: ui.canvas.Ctx, m: town.pro.Meter, spec: town.pro.MeterSpec, width: f32, height: f32, l: town.pro.Look) {
+    let tab = spec.kind is .Tab
+    let (foot, h) = match spec.kind {
+        .Beside(range) => (height - 8.0, (height - 16.0) * range.place(0.0))
+        .Tab => (height, height)
+        _ => (height, height - 6.0)
+    }
+    let hue = spec.hue ?? (if tab { l.muted } else { l.meter })
+    let peak_w = std.f32.min(width, 16.0)
+    meter_bar(mut c, 0.0, peak_w, foot, h, m.peak, hue, false, tab, l)
+    if tab { return }
+    if !(spec.kind is .Output) { meter_bar(mut c, 18.0, 6.0, foot, h, m.rms, hue, true, false, l) }
+    let lamp = if m.clipped { l.meter_hot } else { l.trough }
+    let y = foot - h - 4.0
+    c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(width, y), ui.canvas.StrokeStyle { width: 4.0, ink: lamp })
+    if m.held > -60.0 {
+        let mark = std.f32.max(foot - h, foot - h * meter_place(m.held) - 1.0) + 0.5
+        c.line(ui.canvas.Pt.new(0.0, mark), ui.canvas.Pt.new(peak_w, mark), ui.canvas.StrokeStyle { ink: l.text })
+    }
+}
+
+/// On `reset` the caller clears the reading and its own peak number together.
+pub fn meter<Msg>(
+    mut v: ui.View<Msg>, key: str, m: town.pro.Meter, spec: town.pro.MeterSpec,
+    info: town.pro.Info, l: town.pro.Look, say: |move town.pro.Info| -> Msg, move reset: Msg,
+) {
+    let width: f32 = match spec.kind { .Tab => 4.0, .Output => 6.0, _ => 24.0 }
+    let height = if spec.kind is .Tab { 16.0 } else { std.f32.max(24.0, spec.height) }
+    let id = v.scope_id().child(key).child("frame").child("action")
+    let was_hovered = v.is_hovered(id)
+    // A canvas paints over its border. Centre the action's ring outside the original footprint.
+    let style = v.style(ui.Style {
+        border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(l.accent_fill)
+        radius: l.radius, pad: ui.Insets.all(2.0)
+    })
+    let db = if std.f32.is_finite(m.peak) { fmt_fixed(m.peak.to_f64(), 1u32, false) } else { "−∞" }
+    let box = v.open_col(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: height }, align: .Center })
+    let frame = v.open_row("frame", ui.Box { w: .Fixed { pt: width + 4.0 }, h: .Fill, align: .Center })
+    v.stack("action", ui.Box { w: .Fill, h: .Fixed { pt: height + 4.0 }, style }) { mut v =>
+        v.canvas("bars", ui.Size { w: width, h: height }) { mut c, _ =>
+            paint_meter(mut c, m, spec, width, height, l)
+        }
+    }
+    v.describe(0u8, "${info.title}: ${db} dBFS")
+    v.on_click(move reset)
+    v.on_input { move e =>
+        match e.kind {
+            .Move => if !was_hovered { .Send(say(info.clone())) } else { .Pass }
+            .Focus => .Send(say(info.clone()))
+            _ => .Pass
+        }
+    }
+    v.end(move frame)
+    v.end(move box)
+}

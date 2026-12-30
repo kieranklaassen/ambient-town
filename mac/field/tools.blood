@@ -2,6 +2,13 @@ namespace town.field
 
 struct Cell { title: str, x: f32, y: f32 = 0.0, w: f32 }
 
+fn tool(mut s: State, name: str) {
+    s.painting = name == "paint"
+    s.erasing = name == "erase"
+    s.more = false
+    s.piece_row = false
+}
+
 /// The same cells drive the row, the sheet under More, hit testing and the info view.
 fn cells(w: f32, s: State, desk: town.desk.Town, held: Vec<town.piece.Stroke>) -> Vec<Cell> {
     let bpm = meter(desk.piece.session.score).bpm
@@ -106,7 +113,7 @@ fn tools(mut v: ui.View<Msg>, l: town.pro.Look, w: f32, s: State, desk: town.des
     let row = cells(w, s, desk, held)
     rect(mut v, 0.0, l.bar - 1.0, w, 1.0, l.line, 0.0)
     rect(mut v, l.space, 6.0, row[4].x + row[4].w - 8.0, 28.0, l.raised, l.radius)
-    let active = if s.painting { 1u64 } else { 0u64 }
+    let active = if s.erasing { 2u64 } else if s.painting { 1u64 } else { 0u64 }
     rect(mut v, row[active].x, 7.0, row[active].w, 26.0, l.accent, l.radius)
     let left = w
     let bottom = 0.0f32
@@ -117,7 +124,7 @@ fn tools(mut v: ui.View<Msg>, l: town.pro.Look, w: f32, s: State, desk: town.des
         v.stack(c.title, placed(c.x, c.y)) { mut v =>
             v.stack("cell", ui.Box { h: .Fill }) { mut v =>
                 if i < 5 {
-                    let ink = if i == active { l.on_accent } else if i < 2 { l.text } else { l.off }
+                    let ink = if i == active { l.on_accent } else if i < 3 { l.text } else { l.off }
                     v.stack("icon", placed(l.space, 14.0)) { mut v => icon(mut v, c.title, ink) }
                     if w >= 900.0 { words(mut v, "label", 26.0, 12.0, c.title, l.words(ink, l.text_size)) }
                     if w >= 1500.0 { words(mut v, "key", c.w - 13.0, 14.0, "${i + 1}", l.words(ink, l.hint_size)) }
@@ -164,6 +171,11 @@ fn setting(mut v: ui.View<Msg>, l: town.pro.Look, c: Cell, s: State, desk: town.
         "Mute" | "Reverse" | "Duplicate" | "Delete" | "Chords" | "Clean" => {
             let item = held[held.len() - 1]
             let active = (c.title == "Mute" && item.muted) || (c.title == "Reverse" && item.reversed)
+            if c.title == "Mute" && active {
+                rect(mut v, 0.0, 8.0, c.w, l.row, l.mute_fill, l.radius)
+                words(mut v, "title", 6.0, 12.0, c.title, l.words(l.on_mute, l.text_size))
+                return
+            }
             let ink = if active { l.accent } else if c.title == "Chords" || c.title == "Clean" { l.off } else { l.text }
             words(mut v, "title", 4.0, 12.0, c.title, l.words(ink, l.text_size))
         }
@@ -175,13 +187,13 @@ fn setting(mut v: ui.View<Msg>, l: town.pro.Look, c: Cell, s: State, desk: town.
         "Bars" => {
             let bars = std.f64.round((score.transport.brace.length_sec ?? 32.0) / beat(score) / meter(score).bar).to_u64()
             rect(mut v, 30.0, 8.0, 49.0, l.row, l.sunken, l.radius)
-            words(mut v, "title", 0.0, 13.0, "Bars", label)
-            words(mut v, "value", 52.0, 12.0, "$bars", text)
+            words(mut v, "title", 0.0, 13.0, "Bars", l.words(l.muted, l.label_size))
+            words(mut v, "value", 52.0, 12.0, "$bars", l.words(l.text, l.text_size))
         }
         "Length" => {
             rect(mut v, 42.0, 8.0, 58.0, l.row, l.sunken, l.radius)
-            words(mut v, "title", 0.0, 13.0, "Length", label)
-            words(mut v, "value", 61.0, 12.0, "${(score.transport.brace.length_sec ?? 32.0).to_u64()} s", text)
+            words(mut v, "title", 0.0, 13.0, "Length", l.words(l.muted, l.label_size))
+            words(mut v, "value", 61.0, 12.0, "${(score.transport.brace.length_sec ?? 32.0).to_u64()} s", l.words(l.text, l.text_size))
         }
         "Vibe" => {
             rect(mut v, 32.0, 8.0, 84.0, l.row, l.raised, l.radius)
@@ -192,8 +204,8 @@ fn setting(mut v: ui.View<Msg>, l: town.pro.Look, c: Cell, s: State, desk: town.
         }
         "Depth" => {
             let depth = depth_of(desk)
-            words(mut v, "title", 0.0, 13.0, "Depth", label)
-            fader(mut v, l, 38.0, c.w - 86.0, depth.to_f32(), l.off, "${std.f64.round(depth * 100.0).to_u64()}%")
+            words(mut v, "title", 0.0, 13.0, "Depth", l.words(l.muted, l.label_size))
+            fader(mut v, l, 38.0, c.w - 86.0, depth.to_f32(), l.accent, "${std.f64.round(depth * 100.0).to_u64()}%")
         }
         "Age" => {
             let age = (score.meta ?? .Null).get("age") catch { _ => .Null }
@@ -201,15 +213,18 @@ fn setting(mut v: ui.View<Msg>, l: town.pro.Look, c: Cell, s: State, desk: town.
             rect(mut v, 29.0, 8.0, 129.0, l.row, l.raised, l.radius)
             let i = if rows == 4.0 { 3.0f32 } else { rows.to_f32() }
             rect(mut v, if i == 0.0 { 30.0 } else { 54.0 + i * 26.0 }, 9.0, if i == 0.0 { 49.0 } else { 26.0 }, 22.0, l.edge.with_alpha(0.24), l.radius)
-            words(mut v, "title", 0.0, 13.0, "Age", label)
-            words(mut v, "ages", 38.0, 12.0, "Never     1     2     4", text)
+            words(mut v, "title", 0.0, 13.0, "Age", l.words(l.muted, l.label_size))
+            words(mut v, "never", 38.0, 12.0, "Never", l.words(l.text, l.text_size))
+            for (label, x) in [("1", 89.0f32), ("2", 115.0f32), ("4", 141.0f32)] {
+                words(mut v, label, x, 12.0, label, l.words(l.text, l.text_size))
+            }
         }
         "Seed" => {
             rect(mut v, 34.0, 8.0, 73.0, l.row, l.raised, l.radius)
             rect(mut v, 35.0, 9.0, 47.0, 22.0, l.sunken, l.radius)
-            words(mut v, "title", 0.0, 13.0, "Seed", label)
-            words(mut v, "value", 42.0, 12.0, "${(score.transport.seed ?? 0.0).to_u64()}", text)
-            words(mut v, "roll", 88.0, 12.0, "⚄", text)
+            words(mut v, "title", 0.0, 13.0, "Seed", l.words(l.muted, l.label_size))
+            words(mut v, "value", 42.0, 12.0, "${(score.transport.seed ?? 1.0).to_u64()}", l.words(l.text, l.text_size))
+            words(mut v, "roll", 88.0, 12.0, "⚄", l.words(l.text, l.text_size))
         }
         "More" => {
             rect(mut v, 0.0, 8.0, c.w, l.row, l.raised, l.radius)
@@ -230,7 +245,7 @@ fn setting(mut v: ui.View<Msg>, l: town.pro.Look, c: Cell, s: State, desk: town.
         }
         "Double" => {
             rect(mut v, 0.0, 8.0, c.w, l.row, l.raised, l.radius)
-            words(mut v, "title", 8.0, 12.0, if c.w > 56.0 { "Double the length" } else { "Double" }, label)
+            words(mut v, "title", 8.0, 12.0, if c.w > 56.0 { "Double the length" } else { "Double" }, l.words(l.text, l.label_size))
         }
         "Repeats" => {
             rect(mut v, 47.0, 8.0, 104.0, l.row, l.raised, l.radius)
