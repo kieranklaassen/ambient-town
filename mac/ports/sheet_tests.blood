@@ -80,7 +80,7 @@ test "sheet controls explain themselves, even when unavailable, and the sheets d
     }
 }
 
-test "the chosen output stays named in Devices while it is disconnected" {
+test "Devices remembers all three names through renames and disconnection" {
     let app = SheetTest { desk: provide { std.sys.Host } { room()? } }
     app.desk.sheet = .Devices
     app.ports.audio.choices.output = "studio-uid"
@@ -88,6 +88,19 @@ test "the chosen output stays named in Devices while it is disconnected" {
     app.ports.audio.refresh([], audio_pair(), .Granted, app.desk, mut out)
     let w = scene(app)
     assert w.slab.shown.id.any({ id => std.text.contains(w.a11y.speak(id), "studio-uid") })
+    app.ports.audio.choices.first = "a"
+    app.ports.audio.choices.second = "b"
+    app.ports.audio.choices.second_on = true
+    let outputs = audio_pair()
+    outputs[0].device_id = "studio-uid"
+    app.ports.audio.refresh(audio_pair(), outputs.clone(), .Granted, app.desk, mut out)
+    outputs[0].name = "Studio monitors"
+    app.ports.audio.refresh(audio_pair(), move outputs, .Granted, app.desk, mut out)
+    app.ports.audio.refresh([], [], .Granted, app.desk, mut out)
+    let gone = scene(app)
+    for label in ["Output: Studio monitors", "Input: Interface", "Second input: Mic"] {
+        assert gone.slab.shown.id.any({ id => std.text.contains(gone.a11y.speak(id), label) })
+    }
 }
 
 test "a keyboard choice in Export feeds the next errand and a late finished render after Call off is discarded" {

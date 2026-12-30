@@ -50,7 +50,9 @@ priv fn audio_picker(mut v: ui.View<Msg>, l: town.pro.Look, s: State, title: str
         if second && first is .Some(f) && f.device_id == d.device_id { continue }
         items.push(Entry { label: d.name.clone(), selected: on && chosen == d.device_id, action: audio_change(tool, "deviceId", .Str { value: d.device_id.clone() }) })
     }
-    picker(mut v, l, title, words, chosen, items, s.menu == title)
+    let c = s.audio.choices
+    let saved = if second { c.second_name } else if tool == "set_audio_output" { c.output_name } else { c.first_name }
+    picker(mut v, l, title, words, saved ?? chosen.clone(), items, s.menu == title)
 }
 
 priv fn channel_row(mut v: ui.View<Msg>, l: town.pro.Look, title: str, tool: str, mode: str) {

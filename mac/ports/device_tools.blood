@@ -94,7 +94,14 @@ fn State.apply_audio(mut s: State, tool: str, args: std.json.Value, permission: 
             return .None
         }
     }
-    if next != s.audio.choices { s.audio.choices = move next; s.keep() }
+    if next != s.audio.choices {
+        if next.first != s.audio.choices.first { next.first_name = .None }
+        if next.second != s.audio.choices.second { next.second_name = .None }
+        if next.output != s.audio.choices.output { next.output_name = .None }
+        next.names(s.audio.inputs, s.audio.outputs)
+        s.audio.choices = move next
+        s.keep()
+    }
     if std.text.starts_with(tool, "set_") { s.audio.route(mut out) }
     .None
 }
@@ -118,7 +125,10 @@ fn Audio.describe_input(a: Audio, desk: town.desk.Town) -> std.json.Value {
     if desk.inputs[0] is .Refused { why } { error = .Some(why.clone()) }
     w.field("error", error)
     if a.asking && a.requested { w.field_str("waitingFor", "Waiting for microphone permission.") }
-    else if first is .None { w.field_str("waitingFor", "The input device is not connected.") }
+    else if first is .None {
+        let name = c.first_name ?? "The input device"
+        w.field_str("waitingFor", "$name is not connected.")
+    }
     else if a.requested && desk.inputs[0] is .Off { w.field_str("waitingFor", "The engine has not opened the input.") }
     else if desk.inputs[0] is .Opening { w.field_str("waitingFor", "The input is opening.") }
     w.key("second")
@@ -143,7 +153,10 @@ fn Audio.describe_input(a: Audio, desk: town.desk.Town) -> std.json.Value {
                     else if first is .Some(d) && d.device_id == c.second { "That is the device the first input is on. Pick another." }
                     else if a.second is .Some(_) { "The engine has not opened the second input." }
                     else if c.second == "any" { "No other input device is plugged in." }
-                    else { "That device is not plugged in. It plays in once it is back." }
+                    else {
+                        let name = c.second_name ?? "That device"
+                        "$name is not plugged in. It plays in once it is back."
+                    }
                 w.field_str("waitingFor", reason)
             }
         }
@@ -186,7 +199,10 @@ fn Audio.describe_output(a: Audio, given: town.desk.Output) -> std.json.Value {
     w.end_object()
     for d in a.outputs { w.value(d) }
     w.end_array()
-    if c.output != "system" && listed(a.outputs, c.output) is .None { notes.push("The chosen output is not connected: the sound goes to the system output until it is back.") }
+    if c.output != "system" && listed(a.outputs, c.output) is .None {
+        let name = c.output_name ?? "The chosen output"
+        notes.push("$name is not connected: the sound goes to the system output until it is back.")
+    }
     if a.speakers() is .Some(d) {
         w.field_str("requestedDeviceId", d.device_id)
         if d.nominal_rate > 0.0 && d.nominal_rate < 32000.0 {

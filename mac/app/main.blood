@@ -151,6 +151,7 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
             s.listening = !from.is_empty()
             look(mut s, mut cmds)
         }
+        .InputDevices(names) => s.town.input_devices = .Some(move names)
         .Input { slot, device, channels } => {
             if slot > 1 { return .Refused { why: "There are two inputs, 0 and 1." } }
             s.engine.input(slot, device, channels)
