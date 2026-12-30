@@ -88,7 +88,7 @@ fn mapped_key(s: State, desk: town.desk.Town, e: ui.InputEvent) -> ui.Reply<Msg>
     }
     if e.mods != (ui.Mods {}) { return .Pass }
     if s.maps.keys.contains(code) { return .Take }
-    if (s.mapping == .Key && s.maps.picked != "") || s.maps.table.find_index({ b => b.code == code }).is_some() {
+    if code == "KeyN" || (s.mapping == .Key && s.maps.picked != "") || s.maps.table.find_index({ b => b.code == code }).is_some() {
         if repeat { return .Take }
         return .Send(.Mapped { code, down: true })
     }
@@ -101,6 +101,10 @@ fn press_mapping(mut s: State, desk: town.desk.Town, code: str, down: bool, mut 
     if s.mapping == .Key && s.maps.picked != "" {
         let b = Binding { control: s.maps.picked.clone(), kind: "key", code: code.clone() }
         s.maps.bind(b); return
+    }
+    if code == "KeyN" && s.maps.table.find_index({ b => b.code == code }).is_none() {
+        dispatch(mut s,desk,.ToggleComputerKeys,mut out,mut cmds)
+        return
     }
     let targets = destinations(s,desk)
     for b in s.maps.table.clone() {
