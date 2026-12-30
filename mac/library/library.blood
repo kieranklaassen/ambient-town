@@ -599,6 +599,7 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
         .Do(errand) => {
             if errand.tool == "stop_audition" {
                 stop(mut s.preview, mut out, true)
+                let _ = out.ask(.Have { part: .Play, tool: "stop_audition", with: std.json.object().finish() })
                 let result = std.json.object()
                 result.push("stopped", as_json(true))
                 let _ = out.ask(.Reply { to: errand.id, outcome: .Told(result.finish()) })
