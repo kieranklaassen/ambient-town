@@ -37,7 +37,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Listen to the piece, to one sound in it, to the keys or to the live input, and hear what a change did | listen | part | Agent passes the arguments to Takes. Checked routing on Linux, not audio analysis. |
+| Listen to the piece, to one sound in it, to the keys or to the live input, and hear what a change did | listen | part | Takes checked the bridge on a Mac satellite. It measured 440 and 880 Hz notes, a 440 Hz rise in brightness and A3/E4 through BlackHole. It measured Utility on a painted sound from 2.25 to 2.75 s after a 1 s lead-in, restored the transport and ranked channels with the master muted. Equal temperament only. Refuses while recording. |
 | Hear a stretch of the piece, of one sound's channel or of a sound's own recording, or the seam where the loop comes round, as audio | render_audio_preview | part | The master only. The door sends a WAV; the agent window gets measurements only. |
 
 ## Talking to the model
@@ -175,7 +175,7 @@ unchanged depth, age and seed, and where a request for several undos stops.
 **Routed to other parts.** These 212 tools go to the parts in `routes.blood`.
 Field handles select_stroke, set_paint_tool, set_start and set_timeline_view in part;
 Visuals handles get_visuals, list_visual_styles and show_visuals; Ports handles
-export_audio; Takes handles set_recording, set_keep_source, keep_played,
+export_audio; Takes handles listen, set_recording, set_keep_source, keep_played,
 save_take and delete_take. See each part's coverage for its limits. These
 routes were not checked end to end here. For the other names in the groups
 below: **no, routed, the part does not answer yet.**
@@ -183,7 +183,7 @@ below: **no, routed, the part does not answer yet.**
 - devices: get_channel, show_channel, set_instrument, set_instrument_params, audition_instrument_preset, audition_effect_preset, add_effect, update_effect, set_knob_lfo, remove_knob_lfo, move_effect, remove_effect, replace_effect, save_effect_preset, delete_effect_preset, open_device_window, get_plugins, scan_plugins, stop_plugin_scan, set_plugin_buffer, pull_instrument, import_instrument, export_instrument, list_instruments, audition_instrument, edit_instrument_sounds, load_instrument, rename_instrument, delete_instrument
 - input: sample_instrument, walk_catch, take_catch, set_live_input, get_live_input, set_input_source, set_second_input, get_audio_output, set_audio_output, set_recording, keep_played, set_keep_source, set_sing, map_voice, unmap_voice, keep_sung, save_take, delete_take, measure_latency, get_midi_map, map_midi_control, unmap_midi_control, export_audio, set_record_mode, freeze_moment, keep_frozen, open_grains, play_grains, keep_grains, answer_piece, keep_answer, show_prompt, tape_reel, shadow_playing, keep_tape, scrub_grains, clean_sound, set_clean, keep_cleaned, open_window, keep_moment, get_soundcloud, set_soundcloud, upload_to_soundcloud, get_published, set_published, unpublish_piece, get_kept_exports, set_keep_exports, save_kept_export, delete_kept_export, get_map, set_map_mode, map_control, unmap_control, get_push, set_push
 - making: list_devices, get_device, create_sound, update_sound, delete_sound, generate_sound
-- mix: merge_channels, split_channel, reset_peaks, set_strip_tools, set_desk, listen
+- mix: merge_channels, split_channel, reset_peaks, set_strip_tools, set_desk
 - patches: list_patches, list_packs, get_patch, load_preset, load_chain, add_chain, audition_patch, measure_patch, save_preset, save_chain, delete_patch
 - performing: get_perform, go_to_scene, set_sound_in, set_dial, play_cue, add_cue, remove_cue, capture_scene, edit_scene, remove_scene, set_perform_options, reset_performance
 - playing: note_on, note_off, bend_note, play_notes, set_play_tools, get_chords, set_chords, swap_chord, generate_chords, list_tunings, set_tuning, audition_tuning, set_glass, list_note_makers, set_note_maker
