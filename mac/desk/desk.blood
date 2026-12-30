@@ -224,6 +224,8 @@ pub enum Ask {
     Made { instrument: std.json.Value, edit: Option<town.score.Edit> }
     /// Writes a file where the person chooses, such as a take or an instrument. `name` is what the Mac's window suggests.
     SaveFile { name: str, bytes: Vec<u8> }
+    /// Lets the person pick files, or folders too, and answers with their paths as `Picked`. `extensions` are without a dot, and none allows every file.
+    Pick { extensions: Vec<str>, folders: bool }
     /// `library` works these out, for every source of the piece.
     Shape { source: str, shape: town.desk.Shape }
     Brush(Option<town.score.Source>), Carry(Option<town.desk.Carried>)
@@ -252,9 +254,9 @@ pub enum Ask {
     Say { title: str, text: str }
 }
 
-/// What became of an ask. Every ask gets one. `Told` is done too, with what the agent's tool gives back, and `Rendered` with the sound a `Render` made.
+/// What became of an ask. Every ask gets one. `Told` is done too, with what the agent's tool gives back, `Rendered` with the sound a `Render` made, and `Picked` with what the person picked.
 @derive(Eq)
-pub enum Outcome { Done, Told(std.json.Value), Rendered(town.sound.Frames), Refused { why: str } }
+pub enum Outcome { Done, Told(std.json.Value), Rendered(town.sound.Frames), Picked(Vec<str>), Refused { why: str } }
 
 @derive(Eq)
 pub struct Answer { pub id: u64, pub outcome: town.desk.Outcome }

@@ -9,6 +9,8 @@ pub enum Msg {
     Answer(town.desk.Answer)
     /// Something another part or an agent has this part do. It asks a `Reply`.
     Do(town.desk.Errand)
+    /// Only paths the person chose, including folders to walk.
+    OpenInstrument(Vec<str>)
     /// A block of what `Ask.Listen` named.
     Heard(town.desk.Heard)
     Poll
@@ -94,7 +96,7 @@ priv fn errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out:
     let id = e.id
     let from = member(e.with, "from").as_str() ?? ""
     match e.tool {
-        "list_instruments" | "rename_instrument" | "delete_instrument" | "load_instrument" | "audition_instrument" | "edit_instrument_sounds" => {
+        "import_instrument" | "export_instrument" | "list_instruments" | "rename_instrument" | "delete_instrument" | "load_instrument" | "audition_instrument" | "edit_instrument_sounds" => {
             if s.instrument.is_some() { refuse(mut out, id, "The last instrument change is still finishing. Ask again in a moment.") }
             else { s.instrument = .Some(Request { e: e.clone(), ref: playing(desk.piece) }) }
         }
@@ -186,7 +188,9 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         }
     }
     let action: Action = .Sync
+    let files: Option<Vec<str>> = .None
     match move msg {
+        .OpenInstrument(paths) => files = .Some(move paths)
         .Begin => restore(mut s)
         .Poll => {
             s.polling = false
@@ -234,10 +238,11 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     }
     let chunk = part(mut s, desk.piece)
     let send = s.instrument.is_some() && !s.dispatched && s.transfer.is_none()
-    if changed || listen || before != s.recording || !(action is .Sync) || chunk.is_some() || send {
+    if changed || listen || before != s.recording || !(action is .Sync) || chunk.is_some() || send || files.is_some() {
         let bpm = if desk.piece.session.score.tempo.is_empty() { 120.0 } else { desk.piece.session.score.tempo[0].bpm }
         let job = Job {
             dir: folder()
+            next: if files.is_some() || send { next_id(desk.piece.session.score, reserved(s, desk.piece.session)) } else { 0 }, files
             part: chunk, instrument: if send { s.instrument.clone() } else { .None }
             number: desk.piece.number, bpm, brace: bounds(desk.piece.session.score, bpm), playhead: desk.at
             source: s.source.clone(), recording: if s.recording { .Some(s.press) } else { .None }, input, tap, action
@@ -248,6 +253,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     while bench.results.try_recv() is .Ok(update) {
         s.sent -= 1
         if update.number != desk.piece.number { continue }
+        s.high = std.num.max(s.high, update.imported)
         if update.warning is .Some(text) { let _ = out.ask(.Say { title: "Instrument library", text }) }
         if s.instrument is .Some(q) && (update.response.is_some() || update.problem.is_some()) {
             let id = q.e.id

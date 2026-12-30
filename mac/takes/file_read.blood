@@ -1,0 +1,224 @@
+namespace town.takes
+
+struct Parsed {
+    zones: Vec<FileZone> = [], warnings: Vec<str> = [], unsupported: Map<str, u64> = Map.new()
+    attacks: Vec<f64> = [], releases: Vec<f64> = [], attack: Option<f64> = .None, release: Option<f64> = .None
+    named_keys: bool = false, work: u64 = 0
+}
+
+fn bad_file() -> Problem { Problem { why: "The instrument file is malformed or too large to read." } }
+
+fn tally(mut p: Parsed, k: str) {
+    let n = p.unsupported.get(k) catch { _ => 0 }
+    p.unsupported.insert(k.clone(), n + 1)
+}
+
+fn decimal(s: str) -> Option<f64> {
+    if s.len() > 64 { return .None }
+    let x = std.num.parse_f64(std.text.trim(s)) catch { _ => { return .None } }
+    if std.f64.abs(x) <= 1.0e12 { .Some(x) } else { .None }
+}
+
+fn midi(s: str) -> Option<f64> {
+    let t = std.text.lower(std.text.trim(s))
+    if t == "" || t.len() > 16 { return .None }
+    let pitch: f64 = match std.text.byte(t, 0) {
+        99 => 0.0, 100 => 2.0, 101 => 4.0, 102 => 5.0, 103 => 7.0, 97 => 9.0, 98 => 11.0
+        _ => { let x = decimal(t)?; return if x.floor() == x { .Some(x) } else { .None } }
+    }
+    let b = std.bytes.of_str(t)
+    let i: u64 = 1
+    if b.len() > 1 && (b[1] == 35 || b[1] == 98) { pitch += if b[1] == 35 { 1.0 } else { -1.0 }; i += 1 }
+    let octave = decimal(std.text.from_utf8_lossy(b.slice(i, b.len())))?
+    if octave.floor() != octave { return .None }
+    .Some((octave + 1.0) * 12.0 + pitch)
+}
+
+fn attr(a: Map<str, str>, k: str, fallback: str) -> str { a.get(k) catch { _ => fallback.clone() } }
+fn figure(a: Map<str, str>, k: str, fallback: f64) -> f64 { decimal(attr(a, k, "")) ?? fallback }
+
+priv fn hint(xs: [f64], zones: u64, name: str, sfz: bool, mut warnings: Vec<str>) -> Option<f64> {
+    if xs.len() == 0 { return .None }
+    let counts: Map<str, u64> = Map.new()
+    for x in xs { let n = counts.get("$x") catch { _ => 0 }; counts.insert("$x", n + 1) }
+    let most: u64 = 0
+    let best = xs[0]
+    for x in xs { let n = counts.get("$x") catch { _ => 0 }; if n > most { most = n; best = x } }
+    if counts.len() > 1 || (sfz && xs.len() < zones) {
+        warnings.push(if sfz { "ampeg_$name differs between regions; the instrument has one $name" } else { "$name differs between groups; the instrument has one $name" })
+    }
+    .Some(best)
+}
+
+fn hints(mut p: Parsed, sfz: bool) {
+    p.attack = hint(p.attacks, p.zones.len(), "attack", sfz, mut p.warnings)
+    p.release = hint(p.releases, p.zones.len(), "release", sfz, mut p.warnings)
+}
+
+priv fn yes(s: str) -> bool { match std.text.lower(std.text.trim(s)) { "true" | "1" | "yes" => true, _ => false } }
+
+priv fn dsp_number(mut p: Parsed, a: Map<str, str>, k: str, fallback: f64) -> f64 {
+    let .Some(s) = a.get_view(k) else { return fallback }
+    if k.ends_with("Note") {
+        if midi(s) is .Some(x) { if decimal(s).is_none() { p.named_keys = true }; return x }
+        p.warnings.push("$k=\"$s\" is not a key")
+    } else {
+        if decimal(s) is .Some(x) { return x }
+        p.warnings.push("$k=\"$s\" is not a number")
+    }
+    fallback
+}
+
+priv fn dsp_sample(mut p: Parsed, levels: [Map<str, str>], mut groups: Map<str, u64>) fails { Problem } {
+    let a: Map<str, str> = Map.new()
+    for i in [3u64, 2, 1] {
+        let tag = if i == 1 { "groups" } else if i == 2 { "group" } else { "sample" }
+        for k in levels[i].keys_view() {
+            let s = attr(levels[i], k, "")
+            p.work += s.len() + k.len()
+            if p.work > 8000000 { fail bad_file() }
+            match k {
+                "path" | "rootNote" | "loNote" | "hiNote" | "loVel" | "hiVel" | "start" | "end" | "tuning" | "pan" | "loopEnabled" | "loopStart" | "loopEnd" | "loopCrossfade" | "seqMode" | "seqPosition" | "seqLength" | "pitchKeyTrack" | "trigger" | "attack" | "release" => if !a.contains(k) { a.insert(k.clone(), s) }
+                "name" | "enabled" | "volume" | "groupTuning" | "globalTuning" => {}
+                _ => tally(mut p, "$tag@$k")
+            }
+        }
+    }
+    let path = attr(a, "path", "")
+    if path == "" { p.warnings.push("a <sample> without a path was left out"); return }
+    let trigger = std.text.lower(attr(a, "trigger", "attack"))
+    if trigger != "attack" { tally(mut p, "trigger=$trigger"); return }
+    let z = FileZone { sample: std.text.replace(path, "\\", "/") }
+    z.root = dsp_number(mut p, a, "rootNote", 60.0)
+    z.lo = dsp_number(mut p, a, "loNote", 0.0); z.hi = dsp_number(mut p, a, "hiNote", 127.0)
+    z.soft = dsp_number(mut p, a, "loVel", 0.0); z.loud = dsp_number(mut p, a, "hiVel", 127.0)
+    z.tune = (dsp_number(mut p, a, "tuning", 0.0) + figure(levels[1], "globalTuning", 0.0) + figure(levels[2], "groupTuning", 0.0)) * 100.0
+    for i in [3u64, 2, 1] {
+        let .Some(vol) = levels[i].get_view("volume") else { continue }
+        let lower = std.text.lower(std.text.trim(vol))
+        if lower.ends_with("db") {
+            let s = std.text.strip_suffix(lower, "db") catch { _ => "" }
+            if decimal(s) is .Some(x) { z.db += x; continue }
+        } else if decimal(lower) is .Some(x) && x >= 0.0 { z.db += if x == 0.0 { -96.0 } else { 20.0 * std.f64.log10(x) }; continue }
+        p.warnings.push("volume=\"$vol\" is not a volume")
+    }
+    z.db = std.f64.max(-96.0, z.db)
+    z.pan = dsp_number(mut p, a, "pan", 0.0) / 100.0
+    if !yes(attr(a, "pitchKeyTrack", "true")) { z.track = 0.0 }
+    z.start = dsp_number(mut p, a, "start", 0.0); z.end = dsp_number(mut p, a, "end", 0.0)
+    if z.end > 0.0 { z.end += 1.0 }
+    z.looping = yes(attr(a, "loopEnabled", "false"))
+    if z.looping {
+        z.a = dsp_number(mut p, a, "loopStart", 0.0); z.b = dsp_number(mut p, a, "loopEnd", 0.0)
+        if z.b > 0.0 { z.b += 1.0 }
+        z.fade = dsp_number(mut p, a, "loopCrossfade", 0.0)
+        if !a.contains("loopStart") && !a.contains("loopEnd") { p.warnings.push("${z.sample}: loop points kept in the audio file are not read; the whole sound loops") }
+    }
+    let mode = std.text.lower(attr(a, "seqMode", "always"))
+    if mode != "always" {
+        if mode != "round_robin" { tally(mut p, "seqMode=$mode") }
+        z.position = count(dsp_number(mut p, a, "seqPosition", 1.0)).to_u64()
+        z.period = std.num.max(z.position, count(dsp_number(mut p, a, "seqLength", z.position.to_f64())).to_u64())
+        let key = signature(z)
+        if !groups.contains(key) { let n = groups.len() + 1; groups.insert(key.clone(), n) }
+        z.group = groups.get(key) catch { _ => 0 }
+    }
+    if decimal(attr(a, "attack", "")) is .Some(x) { p.attacks.push(x) }
+    if decimal(attr(a, "release", "")) is .Some(x) { p.releases.push(x) }
+    p.zones.push(move z)
+}
+
+priv fn unescape(s: str) -> str {
+    let out = ""
+    let first = true
+    for part in std.text.split(s, "&") {
+        if first { first = false; out.push(part); continue }
+        let pair = std.text.split_once(part, ";") catch { _ => { out.push("&$part"); continue } }
+        let key = pair.before
+        match key {
+            "amp" => out.push("&"), "gt" => out.push(">"), "lt" => out.push("<"), "quot" => out.push("\""), "apos" => out.push("'")
+            _ => {
+                let hex = key.starts_with("#x")
+                let digits = std.text.strip_prefix(key, if hex { "#x" } else { "#" }) catch { _ => "" }
+                let n = std.num.parse_i64_radix(digits, if hex { 16 } else { 10 }) catch { _ => 0 }
+                if n > 0 && n <= 1114111 && (n < 55296 || n > 57343) { std.text.push_scalar(mut out, n.to_u32()) } else { out.push("&$key;") }
+            }
+        }
+        out.push(pair.after)
+    }
+    out
+}
+
+// No entities from the document, no DTD, and no recursive descent.
+fn dspreset(source: str) -> Parsed fails { Problem } {
+    let p = Parsed {}
+    let tags: Vec<str> = []
+    let levels: Vec<Map<str, str>> = []
+    let groups: Map<str, u64> = Map.new()
+    let root = false
+    let skip: u64 = 0
+    let b = std.bytes.of_str(source)
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] != 60 { i += 1; continue }
+        i += 1
+        if i >= b.len() { fail bad_file() }
+        if b[i] == 33 || b[i] == 63 {
+            let mark = if b[i] == 63 { "?>" } else if i + 2 < b.len() && b[i+1] == 45 && b[i+2] == 45 { "-->" } else { ">" }
+            let end = std.text.find_from(source, mark, i) catch { _ => { fail bad_file() } }
+            i = end + mark.len(); continue
+        }
+        let closing = b[i] == 47
+        if closing { i += 1 }
+        let start = i
+        while i < b.len() && b[i] > 32 && b[i] != 62 && b[i] != 47 { i += 1 }
+        if i == start || i - start > 100 || tags.len() >= 64 { fail bad_file() }
+        let tag = std.text.from_utf8_lossy(b.slice(start, i))
+        let attrs: Map<str, str> = Map.new()
+        loop {
+            while i < b.len() && b[i] <= 32 { i += 1 }
+            if i >= b.len() { fail bad_file() }
+            if b[i] == 62 || b[i] == 47 { break }
+            let k = i
+            while i < b.len() && b[i] > 32 && b[i] != 61 { i += 1 }
+            if k == i || i - k > 100 || attrs.len() >= 256 { fail bad_file() }
+            let key = std.text.from_utf8_lossy(b.slice(k, i))
+            while i < b.len() && b[i] <= 32 { i += 1 }
+            if i >= b.len() || b[i] != 61 { fail bad_file() }; i += 1
+            while i < b.len() && b[i] <= 32 { i += 1 }
+            if i >= b.len() || (b[i] != 34 && b[i] != 39) { fail bad_file() }
+            let quote = b[i]; i += 1; let v = i
+            while i < b.len() && b[i] != quote { i += 1 }
+            if i >= b.len() || i - v > 4096 { fail bad_file() }
+            attrs.insert(key, unescape(std.text.from_utf8_lossy(b.slice(v, i)))); i += 1
+        }
+        let alone = b[i] == 47
+        if alone { i += 1 }
+        if i >= b.len() || b[i] != 62 { fail bad_file() }; i += 1
+        if closing {
+            if tags.is_empty() || tags[tags.len()-1] != tag { fail bad_file() }
+            let _ = tags.pop() catch { _ => "" }; let _ = levels.try_remove(levels.len()-1)
+            if tags.len() < skip { skip = 0 }
+            continue
+        }
+        let depth = tags.len()
+        tags.push(tag.clone()); levels.push(move attrs)
+        if skip == 0 {
+            let valid = match depth { 0 => tag == "DecentSampler" && !root, 1 => tag == "groups", 2 => tag == "group", 3 => tag == "sample", _ => false }
+            if !valid {
+                if depth == 1 { tally(mut p, "<$tag>") } else if depth > 1 { tally(mut p, "<$tag> in <${tags[depth-1]}>") }
+                skip = depth + 1
+            } else if depth == 0 { root = true }
+            else if depth == 2 && !yes(attr(levels[2], "enabled", "true")) { p.warnings.push("a group that is switched off was left out"); skip = 3 }
+            else if depth == 3 { dsp_sample(mut p, levels, mut groups)? }
+        }
+        if p.zones.len() > 4096 || p.warnings.len() > 8192 { fail bad_file() }
+        if alone { let _ = tags.try_remove(depth); let _ = levels.try_remove(depth); if depth < skip { skip = 0 } }
+    }
+    if !tags.is_empty() { fail bad_file() }
+    if !root { p.warnings.push("no <DecentSampler> element was found") }
+    if p.named_keys { p.warnings.push("note names were read with middle C as C4") }
+    if p.zones.is_empty() { p.warnings.push("no playable sample was found") }
+    hints(mut p, false)
+    p
+}

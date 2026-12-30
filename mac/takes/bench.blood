@@ -29,6 +29,7 @@ enum Action {
 }
 
 struct Job {
+    files: Option<Vec<str>> = .None, next: u64 = 0
     part: Option<Part> = .None, instrument: Option<Request> = .None
     // Where the library of instruments is. The window finds it, since only its thread may read the environment.
     dir: Option<str>
@@ -39,6 +40,7 @@ struct Job {
 struct Batch { press: u64, keeping: bool, items: Vec<Ready> }
 
 struct Update {
+    imported: u64 = 0
     response: Option<Response> = .None, problem: Option<str> = .None, warning: Option<str> = .None
     number: u64, ghosts: Option<Vec<Ghost>> = .None, batches: Vec<Batch> = []
     finished: bool = false
@@ -46,6 +48,7 @@ struct Update {
 }
 
 struct Deck {
+    files: Files = Files {}
     wav: Vec<u8> = []
     number: u64, recorder: Recorder = Recorder {}, recording: Option<u64> = .None
     layer: Option<Ghost> = .None, shown: Option<u64> = .None
@@ -157,8 +160,21 @@ priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.s
             d.wav = []
         }
     }
+    if j.files is .Some(paths) {
+        d.files = Files {}
+        try {
+            let read = open_files(paths)?
+            finish_files(j.dir, mut d.files, move read, false, j.next, mut result.imported)?
+        } catch { Problem { why } => d.files.note = [why] }
+        result.warning = .Some(std.text.join(d.files.note, "\n"))
+    }
     if j.instrument is .Some(q) {
-        result.response = try { Option<Response>.Some(instrument_job(j.dir, q)?) } catch { Problem { why } => { result.problem = .Some(why); .None } }
+        result.response = try {
+            let reply = if q.e.tool == "import_instrument" || q.e.tool == "export_instrument" {
+                file_job(j.dir, mut d.files, q, j.next, mut result.imported)?
+            } else { instrument_job(j.dir, q)? }
+            Option<Response>.Some(move reply)
+        } catch { Problem { why } => { result.problem = .Some(why); .None } }
     }
     let show = true
     let refresh = true

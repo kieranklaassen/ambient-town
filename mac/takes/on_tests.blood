@@ -1,6 +1,6 @@
 namespace town.takes
 
-priv struct Rig {
+struct Rig {
     desk: town.desk.Town, state: State = State {}, deck: Deck = Deck { number: 0 }
     out: town.desk.Asks, cmds: ui.Cmds<Msg>
 }
@@ -14,14 +14,14 @@ priv fn rig() -> Rig fails { std.json.Bad } {
     Rig { desk, out: town.desk.Asks.new(.Takes, 100), cmds: ui.Cmds.new<Msg>() }
 }
 
-priv fn Rig.send(mut r: Rig, b: Bench, move m: Msg) {
+fn Rig.send(mut r: Rig, b: Bench, move m: Msg) {
     provide { std.sys.MemFs, std.sys.Env.Test } {
         on(mut r.state, r.desk, move m, mut r.out, mut r.cmds, b)
     }
 }
 
 // Run the actual jobs between two window turns, without racing a timer.
-priv fn Rig.drain(mut r: Rig, b: Bench) needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env } {
+fn Rig.drain(mut r: Rig, b: Bench) needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env } {
     while b.jobs.try_recv() is .Ok(job) {
         let update = process(mut r.deck, move job)
         assert b.results.try_send(move update) is .Ok(_)
@@ -416,7 +416,7 @@ priv fn with_bell() -> Rig fails { std.json.Bad } {
     r
 }
 
-priv fn Rig.instrument_order(mut r: Rig, b: Bench, tool: str, args: str) needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env } {
+fn Rig.instrument_order(mut r: Rig, b: Bench, tool: str, args: str) needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env } {
     r.out.all.clear()
     r.send(b, order(9, tool, args))
     r.drain(b)

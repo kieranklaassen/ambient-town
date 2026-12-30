@@ -132,6 +132,12 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
         .Brush(source) => s.town.brush = move source
         .Carry(carried) => s.town.carried = move carried
         .Open { path } => return open(mut s, move path)
+        .Pick { extensions, folders } => {
+            s.away = true
+            let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions { can_choose_directories: folders, allows_multiple: true, allowed_extensions: extensions }) catch { _ => { return .Refused { why: "The Mac gave no window to pick a file in." } } }
+            let .Some(paths) = picked else { return .Refused { why: "" } }
+            return .Picked(move paths)
+        }
         .Save => { let file = s.town.file.clone(); return save(mut s, move file) }
         .SaveAs { path } => return save(mut s, move path)
         .SaveFile { name, bytes } => {
