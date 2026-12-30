@@ -1,0 +1,25 @@
+namespace town.tools
+
+pub fn spatial_effects() -> Vec<SoundEntry> {
+    let mix = KnobMap { key: "mix", kkf: "amount" }
+    [
+        SoundEntry {
+            id: "around", kkf_path: "effects/stereo/around.kkf", bands: true
+            knob_maps: [mix.clone(), KnobMap { key: "turn", kkf: "facing" }]
+        }
+        SoundEntry { id: "ear-shift", kkf_path: "effects/stereo/ear_shift.kkf" }
+        SoundEntry {
+            id: "spread", kkf_path: "effects/stereo/spread.kkf"
+            knob_maps: [KnobMap { key: "lowHz", kkf: "low_split" }, KnobMap { key: "highHz", kkf: "high_split" }]
+        }
+        SoundEntry { id: "stereo-detune", kkf_path: "effects/stereo/stereo_detune.kkf", knob_maps: [mix.clone()], bands: true }
+        SoundEntry { id: "distance", kkf_path: "effects/places/distance.kkf", bands: true }
+        SoundEntry { id: "seasons", kkf_path: "effects/places/seasons.kkf", knob_maps: [mix.clone()], bands: true }
+        SoundEntry {
+            id: "underwater", kkf_path: "effects/places/underwater.kkf", bands: true
+            knob_maps: [KnobMap { key: "rate", kkf: "swell" }, KnobMap { key: "resonance", kkf: "body" }, mix.clone()]
+        }
+        SoundEntry { id: "vessel", kkf_path: "effects/places/vessel.kkf", knob_maps: [mix.clone()], bands: true }
+        SoundEntry { id: "weather", kkf_path: "effects/places/weather.kkf", knob_maps: [mix], bands: true }
+    ]
+}

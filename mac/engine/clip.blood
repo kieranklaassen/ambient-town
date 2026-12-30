@@ -168,7 +168,7 @@ priv fn fade(k: u64, length: u64, power: bool) -> f32 {
 }
 
 /// Four-point Catmull-Rom preserves samples at integral positions and the slope through a fractional one.
-priv fn sample(p: u64, size: u64, j: u64, t: f32) -> f32 needs { std.Unsafe } {
+fn sample(p: u64, size: u64, j: u64, t: f32) -> f32 needs { std.Unsafe } {
     let b = read(p, j)
     if t == 0.0 { return b }
     let a = if j > 0 { read(p, j - 1) } else { b }

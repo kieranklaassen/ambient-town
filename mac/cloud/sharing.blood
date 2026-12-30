@@ -1,0 +1,372 @@
+namespace town.cloud
+
+pub enum Sharing {
+    Shares(i64)
+    Share { id: i64, email: str }
+    End { id: i64, share: i64 }
+    Leave(i64)
+    Copy(i64)
+    Invitations
+    Invite(str)
+    Cancel(i64)
+}
+
+struct SharingRequest {
+    req: u64
+    action: Sharing
+    errand: Option<u64>
+    // A change that succeeded, even if the list that follows fails.
+    change: Option<std.json.Value> = .None
+    name: str = ""
+    by: str = ""
+}
+
+struct InvitationNote {
+    id: i64
+    email: str
+    address: str
+    copying: bool = false
+    copied: bool = false
+}
+
+struct People {
+    request: Option<SharingRequest> = .None
+    lookup: Option<town.desk.Errand> = .None
+    panel: Option<i64> = .None
+    panel_notice: Option<str> = .None
+    panel_error: Option<str> = .None
+    ended_hidden: bool = false
+    shares: Option<Vec<std.json.Value>> = .None
+    invitations: Option<Vec<std.json.Value>> = .None
+    refresh_invitations: bool = false
+    note: Option<InvitationNote> = .None
+    share_email: str = ""
+    invite_email: str = ""
+    asking_end: Option<i64> = .None
+    removing: Option<i64> = .None
+    seen: Vec<i64> = []
+    show_shared: bool = false
+    copied: Option<(i64, str)> = .None
+}
+
+fn invites(s: State) -> bool { s.account is .Some(a) && a.invites }
+
+// Called where the window is in hand. Neither the message nor an Ask carries the address.
+pub fn copy_invitation(mut s: State, window: ui.Window) needs { ui.WindowHost } {
+    if !invites(s) || !(s.people.note is .Some(n) && n.copying) { return }
+    let .Some(note) = std.mem.replace(mut s.people.note, .None) else { return }
+    note.copying = false
+    note.copied = window.clipboard_write(note.address)
+    if !note.copied { s.error = .Some("The invitation’s address could not be copied.") }
+    s.people.note = .Some(move note)
+}
+
+priv fn hint(email: str) -> str {
+    let .Some(at) = find_str(email, "@") else { return "…" }
+    if at == 0u64 { return "…" }
+    let first = slice_str(email, 0u64, std.text.decode_char(email, 0u64).len)
+    let domain = slice_str(email, at, email.len())
+    "$first…$domain"
+}
+
+priv fn in_panel(s: State, action: Sharing) -> bool {
+    match action {
+        .Shares(id) | .Share { id, .. } | .End { id, .. } => s.people.panel == .Some(id)
+        _ => false
+    }
+}
+
+priv fn sharing_error(mut s: State, action: Sharing, eid: Option<u64>, why: str, mut out: town.desk.Asks) {
+    if eid is .Some(id) { refuse_errand(mut out, id, why) }
+    else if in_panel(s, action) { s.people.panel_error = .Some(why.clone()) }
+    else { s.error = .Some(why.clone()) }
+}
+
+fn sharing_errand(mut s: State, eid: u64, tool: str, args: std.json.Value, refresh: bool, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net } {
+    if s.account is .None { refuse_errand(mut out, eid, ERRAND_SIGNED_OUT); return }
+    let email = json_str_field(args, "email")
+    if tool == "invite_person" {
+        let cancel = json_i64_field(args, "cancel")
+        if cancel is .Some(id) {
+            if email is .Some(_) { refuse_errand(mut out, eid, "Give email or cancel, not both."); return }
+            start_sharing(mut s, .Cancel(id), .Some(eid), mut out, mut cmds)
+        } else if email is .Some(value) {
+            start_sharing(mut s, .Invite(trim_ascii(value)), .Some(eid), mut out, mut cmds)
+        } else { start_sharing(mut s, .Invitations, .Some(eid), mut out, mut cmds) }
+        return
+    }
+    let .Some(id) = json_i64_field(args, "sessionId") else { refuse_errand(mut out, eid, "$tool needs sessionId."); return }
+    let member = find_shared_by(s, id) is .Some(_)
+    let known = member
+    for row in s.sessions { if row.id == id { known = true } }
+    if !known && refresh && s.people.lookup is .None {
+        start_refresh_list(mut s, mut cmds)
+        if s.list_req is .Some(_) {
+            s.people.lookup = .Some(town.desk.Errand { id: eid, tool: tool.clone(), with: args.clone() })
+            return
+        }
+    }
+    if !known { refuse_errand(mut out, eid, "This account has no saved session $id. list_saved_sessions has the ids there are."); return }
+    let ending = json_bool_field(args, "shared") == .Some(false)
+    let share = json_i64_field(args, "shareId")
+    if tool == "copy_shared_session" {
+        start_sharing(mut s, .Copy(id), .Some(eid), mut out, mut cmds)
+    } else if member && ending {
+        start_sharing(mut s, .Leave(id), .Some(eid), mut out, mut cmds)
+    } else if ending && email is .Some(_) {
+        refuse_errand(mut out, eid, "Give email to share or shared false with a shareId to end a share, not both.")
+    } else if ending && share is .Some(n) {
+        start_sharing(mut s, .End { id, share: n }, .Some(eid), mut out, mut cmds)
+    } else if ending || share is .Some(_) {
+        refuse_errand(mut out, eid, "To end a share give its shareId and shared false together.")
+    } else if email is .Some(value) {
+        start_sharing(mut s, .Share { id, email: trim_ascii(value) }, .Some(eid), mut out, mut cmds)
+    } else { start_sharing(mut s, .Shares(id), .Some(eid), mut out, mut cmds) }
+}
+
+priv fn post_email(s: State, path: str, email: str) -> Result<u64, str> needs { town.net.Net } {
+    let b = std.json.object()
+    b.push("email_address", .Str { value: email.clone() })
+    piece_request(s, "POST", path, .Some("application/json"), json_body_bytes(b.finish()), REQUEST_TIMEOUT)
+}
+
+fn start_sharing(mut s: State, move action: Sharing, eid: Option<u64>, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net } {
+    if in_panel(s, action) {
+        s.people.panel_notice = .None
+        s.people.panel_error = .None
+    }
+    if !(s.busy is .Idle) { sharing_error(mut s, action, eid, "Another request is still under way.", mut out); return }
+    let name = ""
+    let by = ""
+    match action {
+        .Invite(_) | .Invitations | .Cancel(_) => {
+            if !invites(s) { sharing_error(mut s, action, eid, "Only the site's owner makes invitations.", mut out); return }
+            if action is .Invite(email) && s.people.note is .Some(note) && std.text.lower(email) != std.text.lower(note.email) {
+                sharing_error(mut s, action, eid, "An invitation’s address is still on the screen. Ask the person to copy it and put the note away first. Nothing was made.", mut out)
+                return
+            }
+        }
+        .Copy(id) | .Leave(id) => {
+            for row in s.shared { if row.id == id { name = row.name.clone(); by = row.by.clone() } }
+            if by.is_empty() { sharing_error(mut s, action, eid, "This is not a piece shared with this account.", mut out); return }
+        }
+        .Shares(id) | .Share { id, .. } | .End { id, .. } => {
+            for row in s.sessions { if row.id == id { name = row.name.clone() } }
+            if name.is_empty() || find_shared_by(s, id) is .Some(_) {
+                sharing_error(mut s, action, eid, "Only the owner shares this piece and sees who it is shared with. Nothing was changed.", mut out)
+                return
+            }
+        }
+    }
+    let result = match action {
+        .Shares(id) => piece_request(s, "GET", "/arrangements/$id/shares", .None, [], REQUEST_TIMEOUT)
+        .Share { id, email } => post_email(s, "/arrangements/$id/shares", email)
+        .End { id, share } => piece_request(s, "DELETE", "/arrangements/$id/shares/$share", .None, [], REQUEST_TIMEOUT)
+        .Leave(id) => piece_request(s, "DELETE", "/arrangements/$id/shares/mine", .None, [], REQUEST_TIMEOUT)
+        .Copy(id) => piece_request(s, "POST", "/arrangements/$id/copy", .None, [], REQUEST_TIMEOUT)
+        .Invitations => piece_request(s, "GET", "/invitations", .None, [], REQUEST_TIMEOUT)
+        .Invite(email) => post_email(s, "/invitations", email)
+        .Cancel(id) => piece_request(s, "DELETE", "/invitations/$id", .None, [], REQUEST_TIMEOUT)
+    }
+    match result {
+        .Ok(req) => {
+            // Opening Account asks for both lists. Keep any error from the first.
+            if !(action is .Invitations) && !in_panel(s, action) { s.error = .None }
+            s.people.request = .Some(SharingRequest { req, action: move action, errand: eid, name, by })
+            s.busy = .Sharing
+            ensure_poll(mut s, mut cmds)
+        }
+        .Err(why) => sharing_error(mut s, action, eid, why, mut out)
+    }
+}
+
+// Build tool answers from the public fields only. The invitation address is never a row.
+priv fn listed(mut s: State, r: SharingRequest, value: std.json.Value) -> Option<std.json.Value> {
+    let invitations = r.action is .Invitations
+    let key = if invitations { "invitations" } else { "shares" }
+    let .Some(.List { items }) = value.get_view(key) else { return .None }
+    let rows: Vec<std.json.Value> = []
+    let answers = std.buf.new<std.json.Value>()
+    for i in 0..items.len() {
+        let item = items.get(i)
+        let .Some(id) = json_i64_field(item, "id") else { continue }
+        let b = std.json.object()
+        let name = json_str_field(item, "name")
+        if invitations {
+            let .Some(email) = json_str_field(item, "email_address") else { continue }
+            let .Some(state) = json_str_field(item, "state") else { continue }
+            if state != "waiting" && state != "accepted" && state != "expired" { continue }
+            b.push("invitationId", std.json.Value.from_i64(id))
+            b.push("hint", .Str { value: hint(email) })
+            b.push("state", .Str { value: state.clone() })
+            if state == "waiting" { b.push("expiresAt", .Str { value: json_str_field(item, "expires_at") ?? "" }) }
+            if state == "accepted" && name is .Some(n) { b.push("name", .Str { value: n.clone() }) }
+            let answer = b.finish()
+            rows.push(set_json_key(answer, "email", .Str { value: email }))
+            answers.push(move answer)
+        } else {
+            b.push("shareId", std.json.Value.from_i64(id))
+            b.push("name", match name { .Some(n) => .Str { value: n.clone() }, .None => .Null })
+            b.push("hint", .Str { value: hint(json_str_field(item, "hint") ?? "") })
+            b.push("since", .Str { value: json_str_field(item, "since") ?? "" })
+            b.push("opened", .Bool { value: json_bool_field(item, "opened") ?? false })
+            let answer = b.finish()
+            rows.push(answer.clone())
+            answers.push(move answer)
+        }
+    }
+    let base = std.json.object()
+    if r.action is .Shares(id) {
+        base.push("sessionId", std.json.Value.from_i64(id))
+        base.push("name", .Str { value: r.name.clone() })
+        for row in mut s.sessions { if row.id == id { row.shared_with = rows.len().to_i64() } }
+        if s.people.panel == .Some(id) { s.people.shares = .Some(move rows) }
+    } else { s.people.invitations = .Some(move rows) }
+    .Some(set_json_key(r.change ?? base.finish(), if invitations { "invitations" } else { "sharedWith" }, .List { items: answers }))
+}
+
+fn lost_share(mut s: State, id: i64, say: bool, bench: Bench) {
+    let rows = std.mem.replace(mut s.shared, [])
+    for row in move rows { if row.id != id { s.shared.push(move row) } }
+    if s.link is .Some(lk) && lk.id == .Some(id) && lk.shared_by is .Some(by) {
+        if say { s.ended = .Some(ShareEndedInfo { by: by.clone(), name: lk.name.clone() }) }
+        s.people.ended_hidden = false
+        s.piece_name_input = free_name(lk.name, taken_session_names(s))
+        s.kept_link = .None
+        s.link = .None
+        s.newer = .None
+        let _ = bench.jobs.send(.SaveLink { dir: s.kept_dir.clone(), link: .None })
+    }
+}
+
+priv fn not_listed(mut s: State, r: SharingRequest, why: str, mut out: town.desk.Asks) {
+    if r.change is .Some(answer) {
+        let note = if r.action is .Invitations { "The change was made. The invitations could not be listed just now." } else { "The change was made. Who the session is shared with could not be listed just now." }
+        if r.errand is .Some(eid) { tell_errand(mut out, eid, set_json_key(answer, "notListed", .Str { value: note })) }
+        else { sharing_error(mut s, r.action, .None, note, mut out) }
+    } else { sharing_error(mut s, r.action, r.errand, why, mut out) }
+}
+
+fn poll_sharing(mut s: State, bench: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net } {
+    let .Some(active) = s.people.request else { return }
+    let req = active.req
+    let status = town.net.Net.look(req)
+    if status is .Pending { .. } { return }
+    town.net.Net.forget(req)
+    let .Some(r) = std.mem.replace(mut s.people.request, .None) else { return }
+    s.busy = .Idle
+    if !invites(s) && (r.action is .Invitations || r.action is .Invite(_) || r.action is .Cancel(_)) {
+        not_listed(mut s, r, "Only the site's owner makes invitations.", mut out)
+        return
+    }
+    let server = s.server ?? DEFAULT_SERVER
+    let ans = match move status {
+        .Answered(a) => move a
+        .Failed(reason) => { not_listed(mut s, r, net_failure_message(server, reason, false), mut out); return }
+        _ => return
+    }
+    if ans.status < 200u16 || ans.status >= 300u16 {
+        let refusal = parse_refusal(server, ans)
+        let gone = refusal is .ShareEnded { .. } || ans.status == 404u16
+        if !(gone && r.action is .Leave(_)) {
+            let why = refusal_message(refusal)
+            if gone && r.action is .Copy(id) {
+                lost_share(mut s, id, true, bench)
+                if s.ended is .Some(ended) { why = share_ended_errand_text(ended) }
+            }
+            if contains_str(why, "@") || contains_str(why, "/join#") { why = "The server refused the request." }
+            not_listed(mut s, r, why, mut out)
+            if ans.status == 401u16 { force_sign_out(mut s, bench, mut out, mut cmds, .Some(why)) }
+            return
+        }
+    }
+    let value = std.json.Value.parse_bytes(ans.body.view_of()) catch { _ => .Null }
+    let b = std.json.object()
+    let again: Option<Sharing> = .None
+    match r.action {
+        .Invitations | .Shares(_) => {
+            if listed(mut s, r, value) is .Some(reply) {
+                if r.errand is .Some(eid) { tell_errand(mut out, eid, move reply) }
+            } else { not_listed(mut s, r, "The server did not give a list.", mut out) }
+            return
+        }
+        .Invite(_) => {
+            if json_i64_field(value, "id") is .Some(id) && json_str_field(value, "email_address") is .Some(email) && json_str_field(value, "address") is .Some(address) {
+                b.push("invited", .Str { value: hint(std.text.lower(email)) })
+                b.push("note", .Str { value: "The invitation is made and waits. Its address is on the screen in Account with Copy beside it. Tell the person to send it themselves. No mail goes out." })
+                s.people.note = .Some(InvitationNote { id, email, address })
+                s.people.invite_email = ""
+                again = .Some(.Invitations)
+            } else { sharing_error(mut s, r.action, r.errand, "The server did not give the invitation’s address.", mut out); return }
+        }
+        .Cancel(id) => {
+            if s.people.note is .Some(note) && note.id == id { s.people.note = .None }
+            b.push("cancelled", std.json.Value.from_i64(id))
+            again = .Some(.Invitations)
+        }
+        .Share { id, .. } | .End { id, .. } => {
+            b.push("sessionId", std.json.Value.from_i64(id))
+            b.push("name", .Str { value: r.name.clone() })
+            if r.action is .End { share, .. } { b.push("ended", std.json.Value.from_i64(share)) }
+            else {
+                let note = json_str_field(value, "message") ?? ""
+                if !contains_str(note, "@") && !contains_str(note, "/join#") {
+                    b.push("note", .Str { value: note.clone() })
+                    if in_panel(s, r.action) { s.people.panel_notice = .Some(note) }
+                    else { s.notice = .Some(note) }
+                }
+                s.people.share_email = ""
+            }
+            again = .Some(.Shares(id))
+        }
+        .Leave(id) => {
+            let here = s.link is .Some(lk) && lk.id == .Some(id)
+            let extra = if here { " What is on the field is as it was, and is saved nowhere in the account now: save_session with copy and a name keeps it as a session of the person's own." } else { "" }
+            lost_share(mut s, id, false, bench)
+            b.push("sessionId", std.json.Value.from_i64(id))
+            b.push("left", .Bool { value: true })
+            b.push("note", .Str { value: "\"${r.name}\" is off this account's list and stays with ${r.by}, who alone can share it again.$extra" })
+        }
+        .Copy(id) => {
+            let .Some(copy) = summary_from_json(value) else { sharing_error(mut s, r.action, r.errand, "The server did not give the copy.", mut out); return }
+            b.push("sessionId", std.json.Value.from_i64(copy.id))
+            b.push("name", .Str { value: copy.name.clone() })
+            b.push("savedAt", .Str { value: copy.updated_at.clone() })
+            b.push("copiedFrom", std.json.Value.from_i64(id))
+            b.push("note", .Str { value: "A session of this account's own, made from ${r.by}'s piece as it was last saved. The field is as it was: open_session puts the copy on it." })
+            let missing = json_str_list_field(value, "left_out")
+            let note = "Copied as “${copy.name}”, a session of your own."
+            if !missing.is_empty() {
+                let names: Vec<std.json.Value> = []
+                for n in mut missing {
+                    if n.is_empty() { n = "one with no name" }
+                    names.push(.Str { value: n.clone() })
+                }
+                b.push("leftOut", json_list(names))
+                let sounds = std.text.join(missing, ", ")
+                note.push(" Left out because the owner’s account no longer has them: $sounds.")
+            }
+            s.people.copied = .Some((id, note))
+            let rows = std.mem.replace(mut s.sessions, [copy.clone()])
+            for row in move rows { if row.id != copy.id { s.sessions.push(move row) } }
+        }
+    }
+    if again is .Some(next) {
+        if next is .Invitations { s.people.invitations = .None }
+        if next is .Shares(id) && s.people.panel == .Some(id) {
+            s.people.shares = .None
+            s.people.asking_end = .None
+        }
+        r.change = .Some(b.finish())
+        r.action = move next
+        let path = if r.action is .Shares(id) { "/arrangements/$id/shares" } else { "/invitations" }
+        match piece_request(s, "GET", path, .None, [], REQUEST_TIMEOUT) {
+            .Ok(next_req) => {
+                r.req = next_req
+                s.people.request = .Some(move r)
+                s.busy = .Sharing
+            }
+            .Err(why) => not_listed(mut s, r, why, mut out)
+        }
+    } else if r.errand is .Some(eid) { tell_errand(mut out, eid, b.finish()) }
+}

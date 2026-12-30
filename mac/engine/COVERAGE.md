@@ -9,7 +9,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Play, pause, stop | set_transport | part | Audio clips play, and Stop lets the tails ring (checked live on macOS 27). Live keys also sound while stopped (one compiled instrument, checked live on macOS 27). The app still has to supply the sources. |
 | Put the playhead somewhere, and it stays there | seek | part | Audio clips only. |
 | Jump back to the start of the piece | seek | part | Audio clips only. |
-| Read or change the pass | set_pass | part | `Engine.pass` and `Engine.go` work in the callback tests on Linux. The app still has to connect them to the desk. Stop resets the count; seek keeps it. There is no separate pause order. |
+| Read or change the pass | set_pass | part | `Engine.pass` and `Engine.go` are connected to the desk. Stop resets the count; seek keeps it. There is no separate pause order. |
 | Give a sound its own loop length | set_realign | part | Audio tracks count their own passes. Lane lengths round to the nearest sample, less than a sample from today's app in the first passes (0.2–0.6 samples measured in the third), drifting by up to half a sample per pass. Level automation is not wired yet. |
 | Set the piece's seed | set_seed | part | Stroke chance uses the seed and the counted pass. The Linux tests check draws against live-mix, including non-ASCII stroke ids. |
 | Push and pull the tape: play a little faster or slower, by hand | set_tape_speed | no |  |
@@ -27,17 +27,29 @@ pass on macOS 27.
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Pick the output device and buffer | set_audio_output, get_audio_output | part | The device worker has a Linux test with a blocked open, two more choices, a failed start and a disappearing device. On macOS 27 with a virtual device, no frame was lost through two buffer sizes, a change of device and the loss of that device. No other hardware was tried. A missing device takes priority over a buffer mismatch (Linux stand-in only). While macOS asks for the microphone this thread waits, not the window's, but the app's own list of devices still holds the window then. The app has to poll `output_state` and show `output_error`. |
-| See how much of its time the sound thread uses | get_performance | part | `load` measures the callback as a fraction of its period. Tested with a 2,048-frame call on Linux, and read on macOS 27: about 0.025 with the town playing. The app has to read it. |
-| Record the live input | set_recording | part | Two inputs feed the live strip. Dry and fader taps hear it with monitoring off. Voice over goes to the last master limiter or the end, outside both taps. Tested with simulated devices on Linux. On macOS 27 an app bundle that was allowed the microphone recorded what it played through a virtual device: two minutes at 44.1 kHz and 20 seconds at 48 kHz without a gap or a drop. No real microphone was tried. A take still lands about 26 ms late with a buffer of 512 frames, because `at` leaves out the output's buffer and the input's own, and it wanders for some seconds after a change of buffer size. |
+| Pick the output device and buffer | set_audio_output, get_audio_output | part | The device worker has a Linux test with a blocked open, two more choices, a failed start and a disappearing device. On macOS 27 with a virtual device, no output frame was lost through two buffer sizes, a change of device and the loss of that device. No other hardware was tried. A missing device takes priority over a buffer mismatch (Linux stand-in only). The app polls `output_state` and `output_error`. |
+| See how much of its time the sound thread uses | get_performance | yes | The app reads `load`, the callback's fraction of its period. Tested with a 2,048-frame call on Linux, and read on macOS 27: about 0.025 with the town playing. |
+| Record the live input | set_recording | part | Two inputs feed the live strip. Dry and fader taps hear it with monitoring off. Voice over goes to the last master limiter or the end, outside both taps. Tested with simulated devices on Linux. On macOS 27 an app bundle with microphone permission recorded its own output through BlackHole. No real microphone was tried. |
+
+With 512 and 256 frame buffers, the Mac loopback landed 77 frames after
+the pre-limiter master at 48 kHz and 75.9–77 frames after it at 44.1 kHz.
+The limiter accounts for 77 frames. Dry and fader taps lined up. Opening
+the input and changing buffer size can discard frames as the ring refills.
 
 The input worker is separate from the output worker. The window reads
 their answers without calling CoreAudio. Each input has a 32,768-frame
 ring. Its reader aims for at least 512 source frames and adjusts the rate
-slowly. The input taps subtract the first device's latency and ring target,
-or the second's if it alone feeds the strip. The output buffer is not added.
+slowly. The input taps use the first input, or the second if it alone feeds
+the strip. They subtract the time from capture to playback plus both devices'
+and streams' latencies. Without host times they count the ring, both buffers
+and both safety offsets instead. A large change of fill fades and refills.
 Linux tests run three minutes of sound at 44.1 and 48 kHz, each clock both
 200 ppm fast and 200 ppm slow. A bounce never reads either input.
+
+`hear` plays through the master even while stopped, outside `Painted` and
+the bounce. It comes up over 5 ms. `hush` and replacement let the old sound
+leave over 30 ms. Callback tests passed on Linux and macOS 27. The app still has to send `Hear`
+and poll `heard_at` on the window thread.
 
 On Linux, `listen` and `heard` carry ten seconds per source. When full,
 the ring keeps the oldest unread sound. The next `first` shows the gap.
@@ -56,7 +68,7 @@ device. No take has been recorded in the app yet.
 |---|---|---|---|
 | Read the mixer and the output meter | get_mix | part | The last block's stereo peaks, after each gate and after the master inserts. Peak hold belongs to the desk. |
 | Level, pan, mute and solo a sound | set_sound_mix | part | Audio strips, nested groups and returns work in the Linux tests. Sends leave after mute. Delay compensation includes sends on acyclic routes. No feedback routing. |
-| Take solo off every strip | set_sound_mix, set_channel_mix | part | The engine follows the score's solo and solo-safe flags. No mic audio yet. |
+| Take solo off every strip | set_sound_mix, set_channel_mix | part | The engine follows the score's solo and solo-safe flags. The live input has not been checked with solo on hardware. |
 
 The callback tests measure steps across live edits. A changed stroke,
 strip or insert has five milliseconds to leave. A replacement insert with

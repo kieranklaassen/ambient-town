@@ -40,7 +40,11 @@ fn poll_open_pipe(mut s: State, desk: town.desk.Town, bench: Bench, mut out: tow
     }
     let missing = ans.status == 404u16 && !(pipe.stage is .FetchingPiece { .. })
     if !missing && (ans.status < 200u16 || ans.status >= 300u16) {
-        let why = refusal_message(parse_refusal(s.server ?? DEFAULT_SERVER, ans))
+        let refusal = parse_refusal(s.server ?? DEFAULT_SERVER, ans)
+        let why = refusal_message(refusal)
+        if pipe.shared_by is .Some(_) && (refusal is .ShareEnded { .. } || ans.status == 404u16) {
+            lost_share(mut s, pipe.id, true, bench)
+        }
         end_open(mut s, eid, .Err(why.clone()), mut out)
         if ans.status == 401u16 { force_sign_out(mut s, bench, mut out, mut cmds, .Some(why)) }
         return
@@ -151,6 +155,7 @@ fn handle_answer(mut s: State, desk: town.desk.Town, move ans: town.desk.Answer,
     if rep.from_settle_theirs {
         clear_replaced(mut s, "", .Some(rep.start_doc_number), link.account, bench)
     }
+    for row in mut s.shared { if row.id == rep.id { row.opened = true } }
     s.link = .Some(link.clone())
     s.link_doc_number = desk.piece.number
     s.link_mark = edit_mark(desk)

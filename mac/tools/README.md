@@ -29,8 +29,13 @@ In `catalog.json` the ranges, defaults and presets are live-mix's own numbers.
 one into what `kk_set` takes. A preset can name a knob that
 KKF lacks: it is then not among `knobs`, and `build` prints it.
 
-The list holds the twelve sounds that `standalone/public/town.ambient`
-needs and the reverbs. The other devices of live-mix are still to be added.
+The list includes the live-mix instruments and effects, except Zone Sampler,
+which the player provides. A sound with no compatible KKF version has a
+`missing` reason instead of a library. Even a partial build checks the device
+and Faust manifests for new ids. The tests also name the browser devices.
+The extra KKF winds use their own ranges. `kkf-flute` and `kkf-clarinet`
+are different instruments from the live-mix ones. Winds whose recordings
+are for personal use have `terms: "personal"`.
 An unpacked checkout with no `.git` is recorded as `unknown` in `sources.json`.
 
 KKF writes recordings as interleaved floats with four silent frames on each
