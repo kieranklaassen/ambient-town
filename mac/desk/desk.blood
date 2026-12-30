@@ -199,6 +199,7 @@ pub struct Ghost { pub from: town.desk.Kept, pub at: f64, pub sec: f64, pub row:
 /// What `takes` shows the other parts.
 @derive(Eq)
 pub struct Takes {
+    pub plays_keys: bool = false
     pub recording: town.desk.Taking = .Off, pub keep_from: town.desk.Kept = .Played, pub ghosts: Vec<town.desk.Ghost> = []
     pub with_effects: bool = true, pub layer_fade_db: f64 = 0.0, pub moved_earlier_ms: Option<f64> = .None
 }
