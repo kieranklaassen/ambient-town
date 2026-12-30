@@ -257,7 +257,11 @@ pub fn on(
         s.router.hand_over(mut sounds)
         emit_sounds(mut s, desk, move sounds, mut out)
     }
+    let freezing = s.maps.freezing()
     push_dispatch(mut s, desk, move msg, mut out, mut cmds)
+    if freezing != s.maps.freezing() {
+        let _ = out.ask(.Have { part: .Takes, tool: "freeze_moment", with: one_arg("pressed",maker_json(s.maps.freezing())) })
+    }
     if computer_before != s.keys.computer_keys {
         let dir = glass_folder()
         let _ = try std.sys.Fs.make_dir_all(dir)
@@ -345,7 +349,11 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
         }
         .MidiGone { port } => {
             if port == s.push.input { push_disconnect(mut s,desk,mut out) }
-            for id in s.maps.down.keys() { if s.maps.down.get_cloned(id.clone()) == .Some(port.clone()) { let _ = s.maps.down.shift_remove(id) } }
+            for id in s.maps.down.keys() {
+                if s.maps.down.get_cloned(id.clone()) != .Some(port.clone()) { continue }
+                let _ = s.maps.down.shift_remove(id)
+                let _ = s.maps.freeze_midi.remove(id)
+            }
             let notes: Vec<Sound> = []
             s.midi.gone(port,mut s.router,mut notes)
             emit_sounds(mut s,desk,move notes,mut out)
@@ -370,6 +378,7 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
             emit_sounds(mut s, desk, move sounds, mut out)
         }
         .ComputerKeysBlur => {
+            s.maps.freeze_key = ""
             s.maps.keys = Set.new()
             release_all_computer_keys(mut s, desk, mut out)
         }
