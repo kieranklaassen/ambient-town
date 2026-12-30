@@ -262,6 +262,14 @@ priv const ROOT_INFO: str = "The note the tuning is built on: the picture starts
 pub fn menus(s: town.play.State, desk: town.desk.Town, mut v: ui.View<town.play.Msg>) {
     if s.mapping != .Off && desk.sheet == .None { map_sheet(s,desk,mut v); return }
     if s.strokes.sheet != "" && desk.sheet == .None && s.strokes.number == desk.piece.number { stroke_sheet(s.strokes,desk,mut v); return }
+    if s.keyboard && desk.tab == .Keys && desk.sheet == .None && !desk.focus {
+        // The scrolling strip can be several windows wide, especially with Glass.
+        let width = std.f32.min(v.width() - 20.0, 650.0)
+        ui.kit.popover(mut v, "inputs", true, .Dark, ui.kit.PopoverConfig { width, pad: 0.0, align: .Center }, .ToggleKeyboard) { mut v =>
+            draw_keyboard(s, desk, town.pro.Look.of(desk.scheme), mut v)
+        }
+        return
+    }
     if s.browser.open && desk.tab == .Keys && desk.sheet == .None { tuning_browser(s, desk, mut v) }
     let m = s.keys.menu
     if !m.walk.open || s.keys.menu_turn != desk.turns || desk.sheet != .None { return }
@@ -302,12 +310,6 @@ pub fn draw_keys_tab(s: town.play.State, desk: town.desk.Town, mut v: ui.View<to
             if s.glass.prefs.shown { glass_panel(s, desk, l, mut v) }
             draw_chords(s, desk, l, mut v)
             draw_notes(s, desk, entry, spec, l, mut v)
-        }
-        if s.keyboard {
-            let width = std.f32.min(v.width() - 20.0, 650.0)
-            ui.kit.popover(mut v, "inputs", true, .Dark, ui.kit.PopoverConfig { width, pad: 0.0, align: .Center }, .ToggleKeyboard) { mut v =>
-                draw_keyboard(s, desk, l, mut v)
-            }
         }
     }
 }
@@ -407,7 +409,7 @@ priv fn draw_keyboard(s: State, desk: town.desk.Town, l: town.pro.Look, mut v: u
         let info = desk.info.clone()
         v.col("keyboard-block", ui.Box {
             w: .Fill
-            h: .Fixed { pt: 184.0 }
+            h: .Fixed { pt: 254.0 }
             gap: 8.0
             style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(l.space) })
         }) { mut v =>
@@ -435,6 +437,9 @@ priv fn draw_keyboard(s: State, desk: town.desk.Town, l: town.pro.Look, mut v: u
                     "Moves the keyboard up an octave. Key: X.",
                     .OctaveStep { delta: 1 },
                 )
+                v.rect("space",ui.Box { w: .Fill }); v.decorative()
+                small_button(mut v,"key-map","Key Map",l,"Key Map","Give a computer key to a control.",.MapMode(.Key))
+                small_button(mut v,"midi-map","MIDI Map",l,"MIDI Map","Give a controller knob or pad to a control.",.MapMode(.Midi))
                 small_button(mut v, "close", "×", l, "Close", "Closes this sheet.", .ToggleKeyboard)
             }
 
@@ -516,6 +521,7 @@ priv fn draw_keyboard(s: State, desk: town.desk.Town, l: town.pro.Look, mut v: u
                     }
                 }
             }
+            push_panel(s,desk,l,mut v)
         }
         hover_info(
             mut v,

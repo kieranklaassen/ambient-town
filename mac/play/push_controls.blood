@@ -1,0 +1,155 @@
+namespace town.play
+
+fn Push.page(mut p: Push, name: str) {
+    if p.settings.page == name { return }
+    p.previous = p.settings.page.clone(); p.settings.page = name.clone(); p.bank = 0; p.sounds = false
+}
+
+priv fn push_op(move op: town.score.Operation, mut out: town.desk.Asks) {
+    let _ = out.ask(.Edit(town.score.Edit { label: "Turn control", operations: [move op] }))
+}
+
+priv fn push_tempo(score: town.score.Score, by: f64, mut out: town.desk.Asks) {
+    let edit = town.piece.tempo(score,bpm_of(score)+by) catch { _ => return }
+    let _ = out.ask(.Edit(move edit))
+}
+
+priv fn push_bank(mut s: State, desk: town.desk.Town, by: i32) {
+    let count = match s.push.settings.page {
+        "browse" => desk.piece.session.score.sources.len()
+        "sets" => desk.recent.len()
+        "device" => if push_device(desk) is .Some(d) && desk.catalog.find(d.device_id) is .Some(a) { a.knobs.len() } else { 0u64 }
+        _ => s.deck.rig.tracks.len()+1
+    }
+    if by > 0 && s.push.bank+8 < count { s.push.bank += 8 }
+    if by < 0 && s.push.bank >= 8 { s.push.bank -= 8 }
+}
+
+priv fn push_edit_stroke(desk: town.desk.Town, column: u64, by: f64, mut out: town.desk.Asks) {
+    let .Some(x) = push_stroke(desk) else { return }
+    let score = desk.piece.session.score
+    let length = score.transport.brace.length_sec ?? 32.0
+    match column {
+        0 => x.start_sec = std.f64.clamp(x.start_sec+by*0.1,0.0,std.f64.max(0.0,length-x.duration_sec))
+        1 => x.duration_sec = std.f64.clamp(x.duration_sec+by*0.1,0.01,std.f64.max(0.01,length-x.start_sec))
+        2 => x.row = std.f64.clamp(x.row.to_f64()+by,0.0,24.0-x.rows.to_f64()).to_u64()
+        3 => x.rows = std.f64.clamp(x.rows.to_f64()+by,1.0,std.f64.min(4.0,24.0-x.row.to_f64())).to_u64()
+        4 => x.gain_db = std.f64.clamp(x.gain_db+by*0.5,-60.0,12.0)
+        5 => x.fade_in_sec = std.f64.clamp(x.fade_in_sec+by*0.05,0.0,x.duration_sec)
+        6 => x.fade_out_sec = std.f64.clamp(x.fade_out_sec+by*0.05,0.0,x.duration_sec)
+        7 => x.chance = std.f64.clamp(x.chance+by*0.01,0.0,1.0)
+        8 => x.muted = !x.muted
+        9 => x.reversed = !x.reversed
+        10 => x.start_sec = desk.at
+        11 => x.automation.clear()
+        _ => return
+    }
+    let edit = town.piece.change(score,[x],[],"Change stroke") catch { _ => return }
+    let _ = out.ask(.Edit(move edit))
+}
+
+priv fn push_turn(mut s: State, desk: town.desk.Town, i: u64, steps: i32, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    let page = s.push.settings.page.clone()
+    let score = desk.piece.session.score
+    let by = steps.to_f64()*(if s.push.held[49] { 0.1 } else { 1.0 })
+    let n = s.push.bank+i
+    let key = key_of(score)
+    match page {
+        "scale" => {
+            if i == 0 {
+                for j in 0u64..10u64 {
+                    if ALL_SCALES[j] == key.scale {
+                        let next = std.num.clamp(j.to_i32()+steps,0,9).to_u64()
+                        dispatch(mut s,desk,.SetScale { scale: ALL_SCALES[next] },mut out,mut cmds); return
+                    }
+                }
+            }
+            if i == 1 { dispatch(mut s,desk,.SetKeyRoot { root: key.root+steps },mut out,mut cmds) }
+            if i == 2 { s.push.settings.octave = std.num.clamp(s.push.settings.octave+steps,-1,7) }
+        }
+        "chords" => {
+            let c = sounding_chords(s,score)
+            let slot = target(s)
+            let action: ChordAction = match i {
+                0 => .Feel(std.num.clamp(c.feel+steps,0,2))
+                1 => .Rhythm(std.num.clamp(c.rhythm+steps,0,4))
+                2 => .Length(std.num.clamp(c.length+steps,0,3))
+                3 => .Octave(std.num.clamp(c.octave+steps,2,5))
+                4 => {
+                    let options = chord_colours(c.feel)
+                    let at = options.find_index({ x => x.value == c.colours[slot] }) ?? 0
+                    let index = std.num.clamp(at.to_i32()+steps,0,options.len().to_i32()-1).to_u64()
+                    .Colour { slot: .Some(slot), value: options[index].value }
+                }
+                5 => .Nudge(if steps > 0 { 1 } else { -1 })
+                _ => return
+            }
+            chord_action(mut s,desk,action,mut out,mut cmds)
+        }
+        "perform" => {
+            if s.push.sounds {
+                let tracks = with_keys(s.deck.rig)
+                if n >= tracks.len() { return }
+                let next = std.f64.clamp(s.deck.rig.heading(tracks[n])+by/100.0,0.0,2.0)
+                s.deck.rig.ride(tracks[n],next,maker_json("none"),.Some(0.0))
+            } else if i < 3 {
+                let old = s.deck.rig.dials.get_cloned(DIALS[i].clone()) ?? rest_of(DIALS[i])
+                let now = s.deck.rig.now
+                s.deck.rig.move_to(DIALS[i],std.f64.clamp(old+by/100.0,0.0,1.0),0.0,now)
+            } else if i == 3 {
+                let names = ["now","beat","bar","4bars"]
+                let old = grid_name(s.deck.rig.set.quantize)
+                for j in 0u64..4u64 { if old == names[j] { s.deck.run(desk,"set_perform_options",one_arg("goOn",maker_json(names[std.num.clamp(j.to_i32()+steps,0,3).to_u64()])),mut out) } }
+            } else if i == 4 {
+                let choices = [0.0f64,1.0,2.0,4.0,8.0]
+                let next = if steps > 0 { 8.0f64 } else { 0.0 }
+                for choice in choices {
+                    if steps > 0 && choice > s.deck.rig.set.morph_bars { next = choice; break }
+                    if steps < 0 && choice < s.deck.rig.set.morph_bars { next = choice }
+                }
+                s.deck.run(desk,"set_perform_options",one_arg("morphBars",maker_json(next)),mut out)
+            } else if i == 5 {
+                s.deck.run(desk,"set_perform_options",one_arg("followRules",maker_json(steps > 0)),mut out)
+            }
+        }
+        "setup" => {
+            if i == 6 { s.push.settings.led_brightness = .Some(std.f64.clamp((s.push.settings.led_brightness ?? 1.0)+by/100.0,0.05,1.0)) }
+            else if i == 7 { s.push.settings.display_brightness = .Some(std.f64.clamp((s.push.settings.display_brightness ?? 1.0)+by/100.0,0.05,1.0)) }
+            else { return }
+            s.push.brightness(mut out)
+        }
+        "piece" => {
+            if i == 0 { push_tempo(score,by,mut out) }
+            if i == 1 {
+                let base = town.piece.length_base(score)
+                let bars = std.num.max(1,base.bars.to_i32()+steps).to_u64()
+                let edit = town.piece.bars(score,.Some(base),bars) catch { _ => return }
+                let _ = out.ask(.Edit(move edit))
+            }
+            if i == 3 {
+                let edit = town.piece.seed(score,std.f64.clamp(seed_of(score)+steps.to_f64(),0.0,4294967295.0).to_u32()) catch { _ => return }
+                let _ = out.ask(.Edit(move edit))
+            }
+        }
+        "stroke" => push_edit_stroke(desk,i,by,mut out)
+        "mix" => {
+            let tracks = with_keys(s.deck.rig)
+            if n >= tracks.len() { return }
+            let .Some(strip) = push_strip(score,tracks[n]) else { return }
+            let pan = s.push.sounds
+            let value = if pan { std.f64.clamp(strip.pan+by/100.0,-1.0,1.0) } else { std.f64.clamp(strip.level+by/100.0,0.0,2.0) }
+            push_op(.SetStrip { owner: tracks[n].clone(), param: if pan { "pan" } else { "level" }, value },mut out)
+        }
+        "device" => {
+            let .Some(d) = push_device(desk) else { return }
+            let .Some(a) = desk.catalog.find(d.device_id) else { return }
+            if n >= a.knobs.len() { return }
+            let k = a.knobs[n]
+            let change = if k.choices.is_empty() { by*(k.most-k.least)/100.0 } else { steps.to_f64() }
+            let value = std.f64.clamp((d.params.get_cloned(k.key.clone()) ?? k.start)+change,k.least,k.most)
+            push_op(.SetParam { device: d.id.clone(), param: k.key.clone(), value },mut out)
+        }
+        "browse" | "sets" => push_bank(mut s,desk,steps)
+        _ => {}
+    }
+}

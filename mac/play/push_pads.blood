@@ -1,0 +1,181 @@
+namespace town.play
+
+// A finger keeps the layout it landed on even after a page or octave change.
+struct PushFinger { pad: u8, channel: u8, note: u32, voice: Option<u32>, grid: PushGrid }
+struct PushGrid { base: i32, steps: Vec<i32> = [] }
+
+fn push_grid(p: PushSettings, key: ScaleLock) -> PushGrid {
+    let g = PushGrid { base: key.root + 12*(p.octave+1) }
+    if p.layout == "in-key" { g.steps = key.scale.steps() }
+    g
+}
+
+fn PushGrid.at(g: PushGrid, row: i32, col: i32) -> i32 {
+    if g.steps.is_empty() { return g.base+5*row+col }
+    let n = row*3+col
+    let oct = std.f64.floor(n.to_f64()/g.steps.len().to_f64()).to_i32()
+    g.base+12*oct+g.steps[(n-oct*g.steps.len().to_i32()).to_u64()]
+}
+
+priv fn push_axes(mut s: State, op: u8, ch: u8, a: u8, b: u8, mut notes: Vec<Sound>) {
+    for f in s.push.fingers {
+        let .Some(id) = f.voice else { continue }
+        if op == 160 && a == f.pad { s.router.finger(id,.Press,b.to_f64()/127.0,mut notes); continue }
+        if ch == 0 || f.channel != ch { continue }
+        if op == 208 { s.router.finger(id,.Press,a.to_f64()/127.0,mut notes) }
+        if op == 176 && a == 74 { s.router.finger(id,.Slide,b.to_f64()/127.0,mut notes) }
+        if op == 224 {
+            let pads = (a.to_f64()+128.0*b.to_f64()-8192.0)*48.0/8192.0
+            let whole = std.f64.floor(pads)
+            let row = (f.pad.to_i32()-36)/8
+            let col = (f.pad.to_i32()-36)%8 + whole.to_i32()
+            let from = f.grid.at(row,col)
+            let bend = from.to_f64()+(pads-whole)*(f.grid.at(row,col+1)-from).to_f64()-f.note.to_f64()
+            s.router.finger(id,.Bend,std.f64.clamp(bend,-48.0,48.0),mut notes)
+        }
+    }
+}
+
+fn push_midi(mut s: State, desk: town.desk.Town, port: str, bytes: [u8], mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) -> bool {
+    if s.push.input == "" || port != s.push.input { return false }
+    if bytes.len < 2 || bytes[0] < 128 || bytes[0] >= 240 || bytes[1] > 127 { return true }
+    let op = bytes[0] & 240u8
+    let ch = bytes[0] & 15u8
+    if op == 192 || (op != 208 && (bytes.len != 3 || bytes[2] > 127)) { return true }
+    let a = bytes[1]
+    let b = if op == 208 { 0u8 } else { bytes[2] }
+    if op == 224 && ch == 0 && s.push.settings.pads == "perform" {
+        let now = s.deck.rig.now
+        s.deck.rig.move_to("energy",(a.to_f64()+b.to_f64()*128.0)/16383.0,0.0,now)
+        return true
+    }
+    if op == 176 && ch == 0 { push_control(mut s,desk,a,b,mut out,mut cmds); return true }
+    let notes: Vec<Sound> = []
+    if op == 128 || op == 144 {
+        if a < 36 || a > 99 { return true }
+        if s.push.fingers.find_index({ f => f.pad == a }) is .Some(i) {
+            let old = s.push.fingers[i].note
+            let _ = try s.push.fingers.remove(i)
+            s.router.release("push:$a",old,mut notes)
+        }
+        if op == 144 && b > 0 {
+            let row = (a.to_u64()-36)/8
+            let col = (a.to_u64()-36)%8
+            let score = desk.piece.session.score
+            let mode = s.push.settings.pads.clone()
+            if s.push.help { s.push.say("A pad of the $mode grid",desk.now_ns) }
+            else if mode == "field" { push_field(mut s.push,desk,row,col,mut out) }
+            else if mode == "perform" { push_perform(mut s,desk,row,col,mut out) }
+            else if mode == "chords" && row >= 4 {
+                let slot = 7u64-row
+                if col == 7 { chord_action(mut s,desk,.Pick(slot),mut out,mut cmds) }
+                else {
+                    let c = sounding_chords(s,score)
+                    let next = with_chord(c,slot,chord_ring(c.feel)[col])
+                    commit_chords(mut s,score,c,next,"Swap chord",mut out)
+                }
+            } else {
+                let grid = push_grid(s.push.settings,key_of(score))
+                let key = grid.at(row.to_i32(),col.to_i32())
+                if key >= 0 && key <= 127 {
+                    let note = key.to_u32()
+                    let gain = if s.push.settings.accent { 0.8f64 } else { std.f64.max(0.05,b.to_f64()/127.0*0.8) }
+                    s.push.serial += 1
+                    let voice = s.router.press("push:$a",note,.Some(gain),.Some(FINGER_NOTE_BASE+300_000_000+s.push.serial),1.0,mut notes)
+                    s.push.fingers.push(PushFinger { pad: a, channel: ch, note, voice, grid: move grid })
+                }
+            }
+        }
+    } else { push_axes(mut s,op,ch,a,b,mut notes) }
+    emit_sounds(mut s,desk,move notes,mut out)
+    true
+}
+
+priv fn push_perform(mut s: State, desk: town.desk.Town, row: u64, col: u64, mut out: town.desk.Asks) {
+    let set = s.deck.rig.set.clone()
+    if row == 0 {
+        if s.push.held[88] { return }
+        if col < set.cues.len() {
+            s.deck.run(desk,if s.push.held[118] { "remove_cue" } else { "play_cue" },one_arg("cue",maker_json(set.cues[col].id)),mut out)
+        } else if col == set.cues.len() && !s.push.held[118] && desk.brush is .Some(brush) {
+            s.deck.run(desk,"add_cue",one_arg("soundId",sound_number(brush.id)),mut out)
+        }
+        return
+    }
+    let tracks = with_keys(s.deck.rig)
+    let i = col+s.push.bank
+    let place = s.push.top+7-row
+    if i >= tracks.len() || place >= set.scenes.len() || s.push.held[118] || s.push.held[88] { return }
+    let track = tracks[i]
+    let ride = set.scenes[place].rides.get_cloned(track.clone())
+    if s.push.held[49] {
+        if ride == .Some(0.0) { let _ = set.scenes[place].rides.shift_remove(track.clone()) }
+        else { let _ = set.scenes[place].rides.insert(track.clone(),if ride is .None { 1.0 } else { 0.0 }) }
+        let patch = one_arg("perform",maker_json(set))
+        let _ = out.ask(.Edit(town.score.Edit { label: "Scene sounds", operations: [.SetMeta { patch }] }))
+        s.deck.install(set)
+    } else if ride is .Some(n) { s.deck.rig.ride(track,n,set.quantize) }
+    else { s.push.say("This scene leaves the sound as it is. Shift and the pad changes that.",desk.now_ns) }
+}
+
+fn push_under(strokes: Vec<town.piece.Stroke>, start: f64, span: f64, row: u64) -> Vec<u64> {
+    let hits: Vec<u64> = []
+    let shares: Vec<f64> = []
+    for i in 0u64..strokes.len() {
+        let x = strokes[i]
+        let seconds = std.f64.min(x.start_sec+x.duration_sec,start+span)-std.f64.max(x.start_sec,start)
+        if seconds <= 1e-6 || x.row >= row+3 || x.row+x.rows <= row { continue }
+        let share = seconds*(std.num.min(row+3,x.row+x.rows)-std.num.max(row,x.row)).to_f64()
+        let j = hits.len()
+        hits.push(i); shares.push(share)
+        while j > 0 && (share > shares[j-1] || (share == shares[j-1] && x.start_sec < strokes[hits[j-1]].start_sec)) {
+            hits[j] = hits[j-1]; shares[j] = shares[j-1]; j -= 1
+        }
+        hits[j] = i; shares[j] = share
+    }
+    hits
+}
+
+fn push_selected(desk: town.desk.Town) -> str {
+    if desk.hand is .Clips { ids } && !ids.is_empty() { return ids[0].clone() }
+    ""
+}
+
+priv fn push_field(mut p: Push, desk: town.desk.Town, row: u64, col: u64, mut out: town.desk.Asks) {
+    let score = desk.piece.session.score
+    let length = score.transport.brace.length_sec ?? 32.0
+    let start = col.to_f64()*length/8.0
+    if p.held[49] { let _ = out.ask(.Seek { sec: start }); return }
+    let band = (7u64-row)*3
+    let strokes = town.piece.strokes(score)
+    let hits = push_under(strokes,start,length/8.0,band)
+    let id = "push-${desk.now_ns}"
+    if !hits.is_empty() {
+        let selected = push_selected(desk)
+        let at = hits.find_index({ i => strokes[i].id == selected })
+        let place = at ?? 0
+        if !p.held[118] && !p.held[88] && at.is_some() { place = (place+1)%hits.len() }
+        let x = strokes[hits[place]]
+        if p.held[118] {
+            let edit = town.piece.erase(score,[x.id.clone()],"Delete stroke") catch { _ => return }
+            let _ = out.ask(.Edit(move edit)); return
+        }
+        if p.held[88] {
+            let edit = town.piece.paint(score,[x.duplicate(length,id)],[],"Duplicate stroke") catch { _ => return }
+            let _ = out.ask(.Edit(move edit))
+        } else { id = x.id.clone(); p.say(x.name,desk.now_ns) }
+    } else {
+        if p.held[118] || p.held[88] { return }
+        for ghost in desk.takes.ghosts {
+            if ghost.row >= band.to_f64() && ghost.row < (band+3).to_f64() && ghost.at < start+length/8.0 && ghost.at+ghost.sec > start {
+                let _ = out.ask(.Have { part: .Takes, tool: "keep_played", with: one_arg("at",maker_json(ghost.at)) })
+                return
+            }
+        }
+        let .Some(brush) = desk.brush else { p.say("Choose a sound to paint with first.",desk.now_ns); return }
+        let stroke = town.piece.Stroke.new(id,brush,start,.Some(length/8.0),band,3)
+        let edit = town.piece.paint(score,[stroke],[brush.clone()],"Paint stroke") catch { _ => { p.say("This sound cannot be painted here.",desk.now_ns); return } }
+        let _ = out.ask(.Edit(move edit))
+    }
+    let _ = out.ask(.Take(.Clips { ids: [id] }))
+}

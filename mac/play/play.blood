@@ -12,6 +12,8 @@ pub enum Msg {
     Midi { port: str, bytes: Vec<u8> }
     /// A port was unplugged.
     MidiGone { port: str }
+    PushTick
+    PushSet(std.json.Value)
     /// Computer keyboard events forwarded by `hears`.
     ComputerKeyDown { letter: u32 }
     ComputerKeyUp { letter: u32 }
@@ -61,6 +63,7 @@ pub struct State {
     deck: Deck = Deck {}
     strokes: StrokeDesk = StrokeDesk {}
     midi: MidiHands = MidiHands {}
+    push: Push = Push {}
     sung: Option<u32> = .None
     agent: AgentKeys = AgentKeys {}
     preview: TuningPreview = TuningPreview {}
@@ -248,7 +251,7 @@ pub fn on(
         s.router.hand_over(mut sounds)
         emit_sounds(mut s, desk, move sounds, mut out)
     }
-    dispatch(mut s, desk, move msg, mut out, mut cmds)
+    push_dispatch(mut s, desk, move msg, mut out, mut cmds)
     if s.maps.changed { keep_maps(s.maps); s.maps.changed = false }
     if glass_before != s.glass.prefs { keep_glass(s.glass.prefs) }
     s.deck.rig.publish(desk, mut out)
@@ -268,6 +271,11 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
             let _ = out.ask(.Keys(keys_status(s)))
         }
         .Answer(a) => stroke_answer(mut s.strokes,desk,a,mut out)
+        .PushTick => s.push.waiting = false
+        .PushSet(args) => {
+            let e = town.desk.Errand { id: 0, tool: "set_push", with: move args }
+            if push_errand(mut s,desk,e,mut out) is .Refused { why } { let _ = out.ask(.Say { title: "Push", text: why.clone() }) }
+        }
         .Stroke { action, value, amount } => stroke_action(mut s.strokes,desk,action,value,amount,mut out)
         .ToggleKeyboard => s.keyboard = !s.keyboard
         .Chord(action) => chord_action(mut s, desk, action, mut out, mut cmds)
@@ -302,6 +310,7 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
             }
             let outcome = match errand.tool {
                 "set_glass" => set_glass(mut s, desk, errand.with, mut out)
+                "get_push" | "set_push" => push_errand(mut s,desk,errand,mut out)
                 "list_tunings" | "set_tuning" | "audition_tuning" | "stop_audition" => tuning_errand(mut s, desk, errand, mut out)
                 "sung_note" => sung_note(mut s, desk, errand.with, mut out)
                 "get_map" | "map_control" | "unmap_control" | "get_midi_map" | "map_midi_control" | "unmap_midi_control" | "move_control" => map_errand(mut s,desk,errand,mut out,mut cmds)
@@ -316,12 +325,15 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
             let _ = out.ask(.Reply { to: errand.id, outcome: move outcome })
         }
         .Midi { port, bytes } => {
-            if mapped_midi(mut s,desk,port,bytes,mut out,mut cmds) { return }
+            let pedal = bytes.len() == 3 && bytes[0] == 176 && (bytes[1] == 64 || bytes[1] == 69)
+            if (port != s.push.input || s.push.input == "" || pedal) && mapped_midi(mut s,desk,port,bytes,mut out,mut cmds) { return }
+            if push_midi(mut s,desk,port,bytes,mut out,mut cmds) { return }
             let notes: Vec<Sound> = []
             s.midi.read(port,bytes,mut s.router,mut notes)
             emit_sounds(mut s,desk,move notes,mut out)
         }
         .MidiGone { port } => {
+            if port == s.push.input { push_disconnect(mut s,desk,mut out) }
             for id in s.maps.down.keys() { if s.maps.down.get_cloned(id.clone()) == .Some(port.clone()) { let _ = s.maps.down.shift_remove(id) } }
             let notes: Vec<Sound> = []
             s.midi.gone(port,mut s.router,mut notes)
