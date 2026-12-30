@@ -1,0 +1,198 @@
+namespace town.takes
+
+priv struct Sfz {
+    p: Parsed = Parsed {}, level: u64 = 5, sections: Vec<Map<str, str>> = []
+    without: u64 = 0, left: Map<str, u64> = Map.new(), said: Vec<str> = []
+}
+
+priv fn emit_region(mut f: Sfz) fails { Problem } {
+    let a: Map<str, str> = Map.new()
+    let shift = figure(f.sections[4], "note_offset", 0.0) + 12.0 * figure(f.sections[4], "octave_offset", 0.0)
+    let z = FileZone { sample: "" }
+    for i in 0..4u64 {
+        for k in f.sections[i].keys_view() {
+            let overridden = for j in i+1..4u64 { if f.sections[j].contains(k) { break true } } else { false }
+            if overridden { continue }
+            let s = attr(f.sections[i], k, "")
+            f.p.work += s.len() + k.len()
+            if f.p.work > 8000000 { fail bad_file() }
+            match k {
+                "key" | "lokey" | "hikey" | "pitch_keycenter" => {
+                    let x = (midi(s) ?? 0.0) + shift
+                    if k == "key" || k == "lokey" { z.lo = x }
+                    if k == "key" || k == "hikey" { z.hi = x }
+                    if k == "key" || k == "pitch_keycenter" { z.root = x }
+                }
+                "sample" | "trigger" | "loop_mode" | "lovel" | "hivel" | "tune" | "transpose" | "pitch_keytrack" | "volume" | "amplitude" | "pan" | "offset" | "end" | "loop_start" | "loop_end" | "loop_crossfade" | "seq_length" | "seq_position" | "ampeg_attack" | "ampeg_release" => a.insert(k.clone(), s)
+                _ => tally(mut f.p, k)
+            }
+        }
+    }
+    let sample = attr(a, "sample", "")
+    if sample == "" { f.without += 1; return }
+    if sample.starts_with("*") { tally(mut f.p, "sample=$sample"); return }
+    let folder = attr(f.sections[4], "default_path", "")
+    f.p.work += folder.len()
+    if f.p.work > 8000000 || folder.len() + sample.len() > 4096 { fail bad_file() }
+    z.sample = std.text.replace("$folder$sample", "\\", "/")
+    let end = figure(a, "end", 0.0)
+    if end == -1.0 || (z.lo < shift && z.lo < 0.0) || (z.hi < shift && z.hi < 0.0) { return }
+    z.lo = std.f64.max(0.0, z.lo.ceil()); z.hi = std.f64.min(127.0, z.hi.floor())
+    z.soft = std.f64.max(0.0, figure(a, "lovel", 0.0).ceil()); z.loud = std.f64.min(127.0, figure(a, "hivel", 127.0).floor())
+    z.period = std.num.max(1u64, count(figure(a, "seq_length", 1.0)).to_u64())
+    z.position = count(figure(a, "seq_position", 1.0)).to_u64()
+    let reason = match std.text.lower(attr(a, "trigger", "attack")) {
+        "attack" | "first" => "", "legato" => "play only while another note sounds", "release" | "release_key" => "play only when a key is let go", _ => "play only on a trigger this reader does not know"
+    }
+    if reason == "" && (z.lo > z.hi || z.soft > z.loud || z.position < 1 || z.position > z.period) { reason = "never play" }
+    if reason != "" { let n = f.left.get(reason) catch { _ => 0 }; f.left.insert(reason, n + 1); return }
+    z.tune = figure(a, "tune", 0.0) + 100.0 * figure(a, "transpose", 0.0)
+    let amplitude = figure(a, "amplitude", 100.0) / 100.0
+    z.db = figure(a, "volume", 0.0) + (if amplitude > 0.0 { 20.0 * std.f64.log10(amplitude) } else { -96.0 })
+    z.pan = figure(a, "pan", 0.0) / 100.0
+    let track = figure(a, "pitch_keytrack", 100.0)
+    z.track_set = track != 100.0
+    if track < 0.0 || track > 100.0 { f.said.push("pitch_keytrack=${digits(track)} was brought into 0..100") }
+    z.track = std.num.clamp(track / 100.0, 0.0, 1.0)
+    z.start = figure(a, "offset", 0.0)
+    if end > 0.0 { z.end = end + 1.0 }
+    let mode = std.text.lower(attr(a, "loop_mode", ""))
+    let points = a.contains("loop_start") || a.contains("loop_end")
+    match mode {
+        "loop_continuous" | "loop_sustain" => {
+            z.looping = true; z.sustain = mode == "loop_sustain"
+            z.a = figure(a, "loop_start", 0.0); z.b = figure(a, "loop_end", 0.0)
+            if z.b > 0.0 { z.b += 1.0 }
+            z.seconds = figure(a, "loop_crossfade", 0.0)
+            if !points { f.said.push("${z.sample}: loop points kept in the audio file are not read; the whole sound loops") }
+        }
+        "one_shot" => tally(mut f.p, "loop_mode=one_shot")
+        "no_loop" => {}
+        "" => if points { f.said.push("${z.sample}: loop points without a loop_mode do not loop") }
+        _ => f.said.push("loop_mode=$mode is not a loop mode")
+    }
+    if decimal(attr(a, "ampeg_attack", "")) is .Some(x) { f.p.attacks.push(x) }
+    if decimal(attr(a, "ampeg_release", "")) is .Some(x) { f.p.releases.push(x) }
+    if f.p.zones.len() >= 4096 { fail bad_file() }
+    f.p.zones.push(move z)
+}
+
+// A sequence spans a connected set of overlapping key and velocity bands.
+priv fn sequences(mut zones: Vec<FileZone>) {
+    let group: u64 = 0
+    for i in 0..zones.len() {
+        if zones[i].period < 2 || zones[i].group != 0 { continue }
+        group += 1; zones[i].group = group
+        let stack: Vec<u64> = [i]
+        while !stack.is_empty() {
+            let j = stack.pop() catch { _ => { break } }
+            let a = zones[j].clone()
+            for k in i+1..zones.len() {
+                if zones[k].group != 0 || zones[k].period != a.period { continue }
+                if a.lo <= zones[k].hi && a.hi >= zones[k].lo && a.soft <= zones[k].loud && a.loud >= zones[k].soft {
+                    zones[k].group = group; stack.push(k)
+                }
+            }
+        }
+    }
+}
+
+fn digits(n: f64) -> str { let s = ""; std.text.push_f64_trimmed(mut s, n, 6); s }
+
+priv fn setting(mut f: Sfz, opcode: str, s: str) fails { Problem } {
+    if f.level > 4 || opcode == "" { return }
+    if s.len() > 4096 || opcode.len() > 100 || f.sections[f.level].len() >= 256 { fail bad_file() }
+    let k = match opcode { "loopmode" => "loop_mode", "loopstart" => "loop_start", "loopend" => "loop_end", _ => opcode.clone() }
+    if k == "pitch_keycenter" && std.text.lower(s) == "sample" { k = "pitch_keycenter=sample" }
+    let kind = match k {
+        "key" | "lokey" | "hikey" | "pitch_keycenter" => "key"
+        "lovel" | "hivel" | "tune" | "transpose" | "pitch_keytrack" | "volume" | "amplitude" | "pan" | "offset" | "end" | "loop_start" | "loop_end" | "loop_crossfade" | "seq_length" | "seq_position" | "ampeg_attack" | "ampeg_release" => "number"
+        _ => ""
+    }
+    if (kind == "key" && midi(s).is_none()) || (kind == "number" && decimal(s).is_none()) {
+        f.p.warnings.push("$k=$s is not a $kind"); return
+    }
+    let _ = f.sections[f.level].remove(k)
+    f.sections[f.level].insert(k, s.clone())
+}
+
+fn sfz(source: str) -> Parsed fails { Problem } {
+    let f = Sfz {}
+    for _ in 0..5 { f.sections.push(Map.new()) }
+    let block = false
+    let defines: Map<str, str> = Map.new()
+    let work: u64 = 0
+    for line in std.text.split(std.text.replace(source, "\r", "\n"), "\n") {
+        if line.len() > 65536 || f.p.warnings.len() > 8192 { fail bad_file() }
+        let trimmed = std.text.trim(line)
+        if trimmed.starts_with("#define ") {
+            let parts = std.text.split_whitespace(trimmed)
+            if parts.len() >= 3 && defines.len() < 256 { defines.insert(parts[1].clone(), std.text.join(parts.slice(2, parts.len()), " ")) }
+            continue
+        }
+        if trimmed.starts_with("#include ") { f.p.warnings.push("$trimmed was not read"); continue }
+        let expanded = trimmed.clone()
+        if expanded.contains("$") {
+            for k in defines.keys_view() {
+                if expanded.len() > 10000 || k == "" { fail bad_file() }
+                let replacement = attr(defines, k, "")
+                work += expanded.len() + k.len() + replacement.len()
+                if work > 16000000 || expanded.len() * replacement.len() > 1000000 { fail bad_file() }
+                expanded = std.text.replace(expanded, k, replacement)
+                if expanded.len() > 65536 { fail bad_file() }
+            }
+        }
+        let b = std.bytes.of_str(expanded)
+        let i: u64 = 0
+        let key = ""; let v = ""
+        while i < b.len() {
+            if block { if b[i] == 42 && i+1 < b.len() && b[i+1] == 47 { block = false; i += 2 } else { i += 1 }; continue }
+            if b[i] <= 32 { i += 1; continue }
+            if b[i] == 47 && i+1 < b.len() && b[i+1] == 47 { break }
+            if b[i] == 47 && i+1 < b.len() && b[i+1] == 42 { block = true; i += 2; continue }
+            if b[i] == 60 {
+                setting(mut f, key, v)?; key = ""; v = ""
+                if f.level == 3 { emit_region(mut f)? }
+                let start = i+1
+                while i < b.len() && b[i] != 62 { i += 1 }
+                if i == b.len() { fail bad_file() }
+                let tag = std.text.lower(std.text.from_utf8_lossy(b.slice(start, i))); i += 1
+                f.level = match tag { "global" => 0, "master" => 1, "group" => 2, "region" => 3, "control" => 4, _ => 5 }
+                if f.level == 5 && tag != "curve" {
+                    if tag == "effect" || tag == "midi" || tag == "sample" { tally(mut f.p, "<$tag>") }
+                    else { f.p.warnings.push("<$tag> is not a section this reader knows") }
+                }
+                if f.level < 4 { for j in f.level..4u64 { f.sections[j] = Map.new() } }
+                continue
+            }
+            let start = i
+            while i < b.len() && b[i] > 32 && b[i] != 60 { i += 1 }
+            let token = std.text.from_utf8_lossy(b.slice(start, i))
+            if token.contains("=") {
+                setting(mut f, key, v)?
+                let pair = std.text.split_once(token, "=") catch { _ => { fail bad_file() } }
+                key = std.text.lower(pair.before); v = pair.after
+            } else { if v != "" { v.push(" ") }; v.push(token) }
+        }
+        setting(mut f, key, v)?
+    }
+    if f.level == 3 { emit_region(mut f)? }
+    sequences(mut f.p.zones)
+    for k in f.sections[4].keys_view() {
+        if k != "default_path" && k != "note_offset" && k != "octave_offset" && k != "sw_default" { tally(mut f.p, "<control> $k") }
+    }
+    f.p.warnings.append_move(move f.said)
+    let none: Vec<str> = []
+    for why in f.left.keys_view() {
+        let n = f.left.get(why) catch { _ => 0 }
+        let how = if n == 1 { std.text.replace(why, "play", "plays") } else { why.clone() }
+        let what = if n == 1 { "1 region" } else { "$n regions" }
+        let were = if n == 1 { "was" } else { "were" }
+        if f.p.zones.is_empty() { none.push("$what $how") } else { f.p.warnings.push("$what that $how $were left out.") }
+    }
+    if !none.is_empty() { let why = std.text.join(none, " and "); f.p.warnings.push("Nothing plays when a key is struck: $why.") }
+    if f.without > 0 { f.p.warnings.push("${f.without} region(s) without a sample were left out") }
+    if f.p.zones.is_empty() && none.is_empty() { f.p.warnings.push("no playable region was found") }
+    hints(mut f.p, true)
+    f.p
+}

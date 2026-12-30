@@ -7,6 +7,18 @@ pub enum Msg {
     Begin
     Check
     Wake
+    Poll
+    Toggle
+    Settings
+    Draft(str)
+    Send
+    Stop
+    New
+    Give(str)
+    Forget
+    Outside
+    RestoreCommand
+    Info { title: str, words: str }
     /// Comes once for each `out.ask(..)`, with the number that gave.
     Answer(town.desk.Answer)
     /// Something another part or an agent has this part do. It asks a `Reply`.
@@ -21,6 +33,9 @@ pub struct State {
     pending: Vec<Call> = []
     watched: bool = false
     settings: Vec<u64> = []
+    showing_settings: bool = false
+    chat: Chat = Chat {}
+    connect: std.json.Value = .Null
 }
 
 struct Call {
@@ -30,6 +45,7 @@ struct Call {
     name: str
     args: std.json.Value
     ids: Vec<str> = []
+    split_notes: str = ""
 }
 
 fn State.reply(mut s: State, id: u64, result: str) {
@@ -69,7 +85,7 @@ fn State.receive(mut s: State, desk: town.desk.Town, msg: std.json.Value, mut ou
     let until = field(msg, "until").as_u64() ?? 0
     if until <= now { return }
     let call = Call { id, until, name: text(params, "name"), args: arguments(params) }
-    let ask = prepare(call, desk) catch { Refusal { why } => { s.reply(id, outcome(why, true)); return } }
+    let ask = prepare(mut call, desk, out.next) catch { Refusal { why } => { s.reply(id, outcome(why, true)); return } }
     match move ask {
         .Some(what) => { call.ask = out.ask(move what); s.pending.push(move call) }
         .None => s.reply(id, result(call, desk))
@@ -83,21 +99,19 @@ fn State.answered(mut s: State, desk: town.desk.Town, answer: town.desk.Answer) 
         match answer.outcome {
             .Done => s.reply(call.id, result(call, desk))
             .Told(what) => s.reply(call.id, outcome(what.as_str() ?? what.encode(), false))
-            .Rendered(_) => s.reply(call.id, result(call, desk))
+            .Rendered(_) | .Picked(_) => s.reply(call.id, result(call, desk))
             .Refused { why } => s.reply(call.id, outcome(why, true))
         }
         return
     }
 }
 
-/// Draws the talk with the agent, at the right of the field. It draws nothing until this part is built.
-pub fn draw(_s: town.agent.State, _desk: town.desk.Town, mut _v: ui.View<town.agent.Msg>) {}
-
 /// The runner watches this end of the queue for a Wake.
 pub fn inbox(s: State) -> i32 { s.wire.raw }
 
 /// At quit only, give the worker up to 100 ms to answer anyone still waiting.
 pub fn stop(mut s: State) needs { std.os.Libc, System } {
+    if s.chat.wire.raw >= 0 { close(s.chat.wire.raw); s.chat.wire = Wire {} }
     if s.wire.raw >= 0 {
         let _ = System.finish(s.wire.raw, 1)
         let poll = std.os.poll_batch(s.wire.raw, std.os.POLLIN)
@@ -119,16 +133,52 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     let tick = msg is .Check
     match move msg {
         .Begin => {
+            s.chat.wire.raw = spawn_worker(System.talk().raw())
+            s.chat.setting(0, "look", .Null)
+            s.chat.poll(desk, mut out, mut cmds)
+            s.connect = field(json("{\"ok\":true${connections()}}"), "connect")
             s.wire.raw = start()
             // Leave the first status in the socket for the runner's first read wake.
             if s.wire.raw < 0 { s.status = "unavailable" }
             else { cmds.after(std.time.millis(1000), .Check) }
             return
         }
-        .Answer(answer) => { s.answered(desk, answer); if s.wire.output.is_empty() { return } }
+        .Answer(answer) => {
+            if s.chat.waiting is .Some(call) && call.ask == answer.id {
+                s.chat.answer(answer, desk, mut out)
+                s.chat.poll(desk, mut out, mut cmds)
+                return
+            }
+            s.answered(desk, answer); if s.wire.output.is_empty() { return }
+        }
+        .Toggle => { s.chat.open = !s.chat.open; s.showing_settings = false; return }
+        .Settings => { s.showing_settings = !s.showing_settings; return }
+        .Draft(words) => { s.chat.draft = move words; return }
+        .RestoreCommand => return
+        .Info { title, words } => { let _ = out.ask(.Say { title, text: move words }); return }
+        .Outside => {
+            let _ = out.ask(.Have { part: .Agent, tool: "set_outside_agent", with: json("{\"on\":${!s.ready}}") })
+            return
+        }
+        .Poll => { s.chat.ticking = false; s.chat.poll(desk, mut out, mut cmds); return }
+        .Send => { s.chat.send(desk); s.chat.poll(desk, mut out, mut cmds); return }
+        .Stop => { s.chat.halt(false); s.chat.poll(desk, mut out, mut cmds); return }
+        .New => { s.chat.halt(true); s.chat.poll(desk, mut out, mut cmds); return }
+        .Give(value) => { s.chat.give(value); s.chat.poll(desk, mut out, mut cmds); return }
+        .Forget => { s.chat.setting(0, "forget", .Null); s.chat.poll(desk, mut out, mut cmds); return }
         .Wake => s.watched = true
         .Check => {}
         .Do(errand) => {
+            if std.text.split(SETTINGS, " ").contains(errand.tool) {
+                let why = validate(json(TOOLS), errand.tool, errand.with)
+                if !why.is_empty() || s.chat.settings.len() >= 16 {
+                    let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: if why.is_empty() { "The agent is busy." } else { why.clone() } } })
+                } else {
+                    s.chat.setting(errand.id, errand.tool, errand.with)
+                    s.chat.poll(desk, mut out, mut cmds)
+                }
+                return
+            }
             if errand.tool != "set_outside_agent" || s.wire.raw < 0 || s.settings.len() >= 16 {
                 let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: MISSING } })
                 return

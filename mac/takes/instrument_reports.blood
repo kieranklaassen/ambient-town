@@ -1,0 +1,105 @@
+namespace town.takes
+
+priv fn key_name(root: f64) -> str {
+    let names = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
+    let key = (root + 0.5).floor()
+    let octave = (key / 12.0).floor()
+    let name = names[(key - octave * 12.0).to_u64() % 12]
+    "$name${octave.to_i64() - 1}"
+}
+
+priv fn memory(floats: f64) -> str {
+    let size = ""
+    std.text.push_f64(mut size, floats / 262144.0, 1)
+    "$size MB"
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+priv struct Summary {
+    id: str, name: str, from: str, zones: u64, sampled_keys: Vec<str>, memory: str, take_id: u64, sounds: u64, sounds_edited: u64
+}
+
+fn describe_book(dir: str, book: Book, ref: Option<Named>, move out: Map<str, std.json.Value>) -> std.json.Value needs { std.sys.Fs } {
+    let items: Vec<Summary> = []
+    let now: Map<str, std.json.Value> = Map.new()
+    if ref is .Some(n) {
+        now.insert("id", value(n.id))
+        now.insert("name", value(n.name))
+        now.insert("keepsItsOwnEdits", value(n.edits.is_some()))
+        now.insert("soundsThatDifferFromLibrary", value(0u64))
+        now.insert("memoryBudget", value(memory(16000000.0)))
+        now.insert("memoryUsed", value(memory(0.0)))
+        now.insert("here", value(false))
+        now.insert("missing", value("“${n.name}” is not in this library: it was made on another machine and this piece came without it, or it was deleted here."))
+    }
+    for raw in book.instruments {
+        let .Some(r) = recipe(raw) else { continue }
+        let roots: Vec<f64> = []
+        for z in r.zones {
+            let root = number(z, "rootKey") ?? 0.0
+            if !roots.contains(root) { roots.push(root) }
+        }
+        roots.sort()
+        let keys: Vec<str> = []
+        for key in roots { keys.push(key_name(key)) }
+        let changed: u64 = 0
+        for s in r.sounds { if edited(s) { changed += 1 } }
+        if ref is .Some(n) && n.id == r.id {
+            let piece = played(r, n)
+            now.insert("soundsThatDifferFromLibrary", value(differs(piece, r)))
+            now.insert("memoryUsed", value(memory(piece.floats())))
+            if recording_rate(dir, book, r.id).is_none() {
+                now.insert("missing", value("The recording that holds the sounds of “${r.name}” is not on this Mac."))
+            } else if piece.floats() > 16000000.0 {
+                now.insert("missing", value("“${r.name}” does not fit: it needs ${memory(piece.floats())} of sample memory."))
+            } else {
+                now.insert("here", value(true))
+                let _ = now.remove("missing")
+            }
+        }
+        items.push(Summary { id: r.id, name: r.name, from: r.origin, zones: r.zones.len(), sampled_keys: keys, memory: memory(r.floats()), take_id: r.take, sounds: r.sounds.len(), sounds_edited: changed })
+    }
+    out.insert("playing", if ref.is_some() { value(now) } else { .Null })
+    out.insert("instruments", value(items))
+    value(out)
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+priv struct Times {
+    name: str, keys: Vec<str>, made_sec: f64, start_sec: f64, end_sec: f64, plays_sec: f64
+    fade_in_sec: f64, fade_out_sec: f64, gain_db: f64, edited: bool
+}
+
+fn describe_sounds(r: Recipe, ref: Option<Named>, scope: str, rate: f64, move out: Map<str, std.json.Value>) -> std.json.Value {
+    let heard = r.clone()
+    let active = ref is .Some(n) && n.id == r.id
+    if ref is .Some(n) && active {
+        let piece = played(r, n)
+        out.insert("pieceKeepsItsOwnEdits", value(n.edits.is_some()))
+        out.insert("soundsThatDifferFromLibrary", value(differs(piece, r)))
+        if scope == "piece" { heard = move piece }
+    }
+    let sounds: Vec<Times> = []
+    let changed: u64 = 0
+    for s in heard.sounds {
+        let keys: Vec<str> = []
+        for z in heard.zones {
+            if text(z, "sample") != s.name { continue }
+            let key = key_name(number(z, "rootKey") ?? 0.0)
+            if !keys.contains(key) { keys.push(key) }
+        }
+        let c = effective(s.frames, s.edit)
+        if edited(s) { changed += 1 }
+        sounds.push(Times {
+            name: s.name.clone(), keys, made_sec: rounded(s.frames / rate, 1000.0), start_sec: rounded(c.start / rate, 1000.0)
+            end_sec: rounded(c.end / rate, 1000.0), plays_sec: rounded(c.end / rate - c.start / rate, 1000.0)
+            fade_in_sec: rounded(c.fade_in / rate, 1000.0), fade_out_sec: rounded(c.fade_out / rate, 1000.0), gain_db: c.gain_db, edited: edited(s)
+        })
+    }
+    out.insert("instrument", value(Named { id: r.id.clone(), name: r.name.clone() }))
+    out.insert("in", value(scope))
+    out.insert("playing", value(active))
+    out.insert("sounds", value(sounds))
+    out.insert("soundsEdited", value(changed))
+    value(out)
+}

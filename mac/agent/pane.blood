@@ -1,0 +1,75 @@
+/// The conversation and its settings share the space beside the field.
+namespace town.agent
+
+fn info(mut v: ui.View<Msg>, title: str, words: str) {
+    v.on_input { move event => match event.kind {
+        .Move | .Focus => .Send(.Info { title: title.clone(), words: words.clone() }),
+        _ => .Pass
+    } }
+}
+
+fn button(mut v: ui.View<Msg>, label: str, words: str, move msg: Msg) {
+    town.pro.button(mut v, label, label, town.pro.Press { fill: true }, town.pro.Info { title: label.clone(), text: words.clone() },
+        town.pro.Look.own(), { move i => Msg.Info { title: move i.title, words: move i.text } }, move msg)
+}
+
+pub fn draw(s: State, _desk: town.desk.Town, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    let width: f32 = if s.chat.open { 304.0 } else { 80.0 }
+    v.col("talk", ui.Box { w: .Fixed { pt: width }, h: .Fill, gap: l.gap, pad: ui.Insets.all(l.gap), style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
+        if !s.chat.open { button(mut v, "Agent", "Open the conversation beside the field.", .Toggle); return }
+        let plain = v.style(l.words(l.text, l.text_size))
+        let dim = v.style(l.words(l.muted, l.label_size))
+        let field_style = v.style(ui.Style { color: .Some(l.text), bg: .Some(l.sunken) })
+        v.row("head", ui.Box { gap: l.gap }) { mut v =>
+            if s.showing_settings {
+                button(mut v, "Back to chat", "Return to the conversation and your draft.", .Settings)
+            } else {
+                button(mut v, "New", "Stop and start a new conversation. The piece stays.", .New)
+                button(mut v, "Settings", "Manage the model key and access for outside agents.", .Settings)
+            }
+            button(mut v, "Hide", "Hide the talk without stopping it.", .Toggle)
+        }
+        if !s.showing_settings {
+            // A fresh scroll starts at the newest message, even after reading older turns.
+            v.scroll("messages-${s.chat.serial}-${s.chat.turns.len()}", ui.Box { h: .Fill, gap: l.space }) { mut v =>
+                let i = s.chat.turns.len()
+                if i == 0 && !flag(s.chat.key_status, "available") {
+                    v.text("missing", "No API key. Open Settings to add a key from the Claude Console.", plain)
+                    button(mut v, "Add API key", "Open Settings to paste your API key into Keychain.", .Settings)
+                }
+                while i > 0 { i -= 1; v.text("turn-$i", s.chat.turns[i], plain) }
+            }
+            if !s.chat.status.is_empty() { v.text("status", s.chat.status, plain) }
+            v.field("draft", "Ask the agent", s.chat.draft, ui.FieldSpec { style: field_style }, { move value => .Draft(move value) })
+            v.on_key(.Enter, ui.Mods {}, .Send)
+            info(mut v, "Message", "Write what you want to hear or change, then press Enter or Send.")
+            v.row("actions", ui.Box { gap: l.gap }) { mut v =>
+                button(mut v, "Send", "Ask the model with the conversation and the piece as it stands.", .Send)
+                button(mut v, "Stop", "Run no further tool. A change already asked for may still take effect.", .Stop)
+            }
+            return
+        }
+        v.scroll("settings", ui.Box { h: .Fill, gap: l.space }) { mut v =>
+            let status = s.chat.key_status
+            if flag(status, "available") {
+                v.text("key", "${text(status, "model")} · ${text(status, "source")} ${text(status, "hint")}", dim)
+            } else { v.text("key", "No key. Create an API key in the Claude Console.", dim) }
+            v.row("access", ui.Box { gap: l.gap }) { mut v =>
+                // No editor history: the only field ever drawn here is empty.
+                v.text_field("paste", "Paste API key", ui.TextField {}, ui.FieldSpec { style: field_style }, { move change => .Give(move change.text) })
+                info(mut v, "Paste API key", "Paste a complete key to keep it in the Mac's Keychain. It is never shown.")
+                button(mut v, "Forget key", "Remove the key you gave the app from Keychain.", .Forget)
+            }
+            if !s.chat.status.is_empty() { v.text("status", s.chat.status, plain) }
+            button(mut v, if s.ready { "Outside agent: on" } else { "Outside agent: off" }, "Open or close the door for agents on this Mac.", .Outside)
+            // Blood's read-only fields cannot take a selection. Ignore edits and redraw the original command.
+            let spec = ui.FieldSpec { style: field_style, font: .Some(ui.Font.aligned(12.0, ui.FACE_MONO, .Left)) }
+            for (key, label) in [("claudeCode", "Claude Code"), ("codex", "Codex")] {
+                v.text("$key-label", label, dim)
+                v.field(key, label, text(s.connect, key), spec, { move _ => .RestoreCommand })
+                info(mut v, label, "Click the command, press Command-A to select it all, then Command-C to copy it. Paste it into Terminal.")
+            }
+        }
+    }
+}

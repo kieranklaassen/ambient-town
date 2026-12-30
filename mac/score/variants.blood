@@ -1,0 +1,171 @@
+namespace town.score
+
+/// The chord order and how many passes to hold each chord, read from paint.
+pub fn chord_steps(p: std.json.Value) -> Option<(Vec<i64>, u64)> {
+    let .Some(c) = p.get_view("chords") else { return .None }
+    let .Some(.List { items }) = c.get_view("steps") else { return .None }
+    if items.len() == 0 { return .None }
+    let steps: Vec<i64> = []
+    let same = true
+    for i in 0..items.len() {
+        let .Some(n) = items.get(i).as_f64() else { return .None }
+        if i >= 8 { continue }
+        let step = nearest(std.num.clamp(n, -3.0, 3.0)).to_i64()
+        if i > 0 && step != steps[0] { same = false }
+        steps.push(step)
+    }
+    if same { steps.truncate(1); return .Some((steps, 1u64)) }
+    .Some((steps, nearest(std.num.clamp(figure(c, "every", 1.0), 1.0, 64.0)).to_u64()))
+}
+
+/// Read the way from paint. Without a catalogue here, keep unfamiliar ids for a player that knows them.
+pub fn way_passes(p: std.json.Value) -> Option<Passes> {
+    let .Some(raw) = p.get_view("way") else { return .None }
+    let .Some(.Str { value: id }) = raw.get_view("id") else { return .None }
+    let count = figure(raw, "takes", 0.0)
+    if count < 2.0 || count > 8.0 || count != count.floor() { return .None }
+    let takes = count.to_u64()
+    let round: Vec<u64> = []
+    if raw.get_view("round") is .Some(.List { items }) && items.len() <= 32 {
+        for i in 0..items.len() {
+            let n = items.get(i).as_f64() ?? -1.0
+            if n < 0.0 || n >= count || n != n.floor() { round.clear(); break }
+            round.push(n.to_u64())
+        }
+    }
+    if round.is_empty() { for i in 0..takes { round.push(i) } }
+    let order = text(raw, "order")
+    if order != "dealt" && order != "mostly-stays" && order != "grows" { order = "in-turn" }
+    let seed = nearest(figure(raw, "seed", 0.0))
+    .Some(Passes { id: id.clone(), takes, round, order, seed: if seed >= 0.0 && seed <= 4294967295.0 { seed.to_u32() } else { 0 },
+        far: nearest(std.num.clamp(figure(raw, "far", 0.0), 0.0, 100.0)).to_u64(),
+        holds: nearest(std.num.clamp(figure(raw, "holds", 1.0), 1.0, 64.0)).to_u64() })
+}
+
+priv fn paint(c: Clip) -> std.json.Value {
+    if c.meta is .Some(m) && m.get_view("paint") is .Some(p) { return p.to_owned() }
+    .Null
+}
+
+priv fn repaint(mut c: Clip, move p: std.json.Value) {
+    let m = c.meta.clone() ?? .Null
+    put(mut m, "paint", move p)
+    c.meta = .Some(move m)
+}
+
+priv fn hold(mut c: Clip, mut sources: Vec<Source>, mut known: Map<str, u64>) {
+    let p = paint(c)
+    if !p.is_object() { return }
+    let pass = figure(p, "stay", -1.0)
+    let stay: Option<u64> = if pass >= 0.0 && pass <= 9007199254740991.0 && pass == pass.floor() { .Some(pass.to_u64()) } else { .None }
+    let named = text(p, "variant")
+    let changed = p.get_view("variant").is_some()
+    if changed { put(mut p, "variant", .Null) }
+    if stay.is_some() && c.chance is .Some(chance) && chance >= 0.0 && chance < 1.0 {
+        let said = figure(p, "chance", -1.0)
+        if said < 0.0 || said >= 1.0 { put(mut p, "chance", std.json.Value.from_f64(chance)) }
+        c.chance = .None
+        changed = true
+    }
+    if changed { repaint(mut c, p.clone()) }
+    let .Some(index) = known.get_cloned(c.source_id) else { return }
+    let .Some(url) = sources[index].url else { return }
+    let n = sample_number(c.source_id)
+    if url == "" || n < FACTORY || n >= 3 * FACTORY { return }
+    let v = Voice { source: c.source_id.clone(), url: url.clone(), stay }
+    if variant_sound(named) == .Some(c.source_id.clone()) && (sample_number(named) - VARIANT) % SEED_SPAN < CHORD { v.variant = .Some(named) }
+    if n < 2 * FACTORY && chord_steps(p) is .Some((steps, every)) { v.steps = steps; v.every = every }
+    if v.steps.len() <= 1 { v.way = way_passes(p) }
+    if v.way.is_none() && v.steps.is_empty() && v.variant.is_none() { return }
+    let audio = audio_for(v)
+    let duration_sec = sources[index].duration_sec
+    for id in audio.ids {
+        if known.contains(id) { continue }
+        let address = audio.urls.get_cloned(id) ?? audio_url(v.source, v.url, id)
+        let m: std.json.Value = .Null
+        put(mut m, "of", std.json.Value.from_u64(n))
+        known.insert(id.clone(), sources.len())
+        sources.push(Source { id: id.clone(), url: .Some(address), duration_sec, meta: .Some(move m) })
+    }
+    c.source_id = audio.ids[0].clone()
+    if audio.ids.len() > 1 {
+        let ids = std.buf.new<std.json.Value>()
+        for id in audio.ids { ids.push(.Str { value: id.clone() }) }
+        let turns = c.turns.clone() ?? .Null
+        put(mut turns, "sourceIds", .List { items: move ids })
+        put(mut turns, "every", if audio.every > 1 { std.json.Value.from_u64(audio.every) } else { .Null })
+        c.turns = .Some(move turns)
+    } else { c.turns = .None }
+}
+
+priv fn pass_source(s: Source) -> bool {
+    let n = sample_number(s.id)
+    if n < 4 * FACTORY || n >= VARIANT { return false }
+    let .Some(url) = s.url else { return false }
+    (url.starts_with("factory:") || url.starts_with("made:")) && std.text.split(url, "@").len() == 5
+}
+
+priv fn save_clip(mut c: Clip, score: Score, known: Map<str, u64>, mut played: Set<str>) {
+    let p = paint(c)
+    let changed = p.get_view("chance").is_some()
+    if changed {
+        let chance = figure(p, "chance", -1.0)
+        if chance >= 0.0 && chance < 1.0 { c.chance = .Some(chance) }
+        put(mut p, "chance", .Null)
+    }
+    let base = variant_sound(c.source_id)
+    if base is .Some(sound) && !known.contains(sound) { base = .None }
+    if known.get_view(c.source_id) is .Some(i) && pass_source(score.sources[i]) && score.sources[i].meta is .Some(m) {
+        let of = figure(m, "of", -1.0)
+        if of >= 0.0 && of < 3e9 { base = .Some("${of.to_u64()}") }
+    }
+    if base is .Some(sound) {
+        if variant_of(score, sound, c.source_id) is .Some(id) { put(mut p, "variant", .Str { value: id }) }
+        else if !p.is_object() { p = .Object { keys: std.buf.new<str>(), values: std.buf.new<std.json.Value>() } }
+        c.source_id = sound.clone()
+        changed = true
+    }
+    if changed { repaint(mut c, move p) }
+    played.insert(c.source_id.clone())
+    // Ordinary turns are derived. A newer writer's turns need their own fields and their sources too.
+    if c.turns is .Some(t) && t is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            if keys.get(i) == "sourceIds" || keys.get(i) == "every" { continue }
+            if t.get_view("sourceIds") is .Some(.List { items }) {
+                for j in 0..items.len() { if items.get(j).as_str() is .Some(id) { played.insert(id) } }
+            }
+            return
+        }
+    }
+    c.turns = .None
+}
+
+/// Only audio clips change form. Leave every other track and its unknown fields alone.
+priv fn convert(mut s: Score, saving: bool) {
+    let known: Map<str, u64> = Map.new()
+    for i in 0..s.sources.len() { known.insert(s.sources[i].id.clone(), i) }
+    let tracks = std.mem.replace(mut s.tracks, [])
+    let played: Set<str> = Set.new()
+    for track in move tracks {
+        match move track {
+            .Audio { id, name, destination, strip, clips, lookahead_sec, preload_sec, stretch, loop_length_sec, extra } => {
+                for i in 0..clips.len() {
+                    if saving { save_clip(mut clips[i], s, known, mut played) }
+                    else { hold(mut clips[i], mut s.sources, mut known) }
+                }
+                s.tracks.push(.Audio { id, name, destination, strip, clips, lookahead_sec, preload_sec, stretch, loop_length_sec, extra })
+            }
+            other => s.tracks.push(move other)
+        }
+    }
+    if saving {
+        let all = std.mem.replace(mut s.sources, [])
+        for x in move all {
+            let keep = !x.extra.fields.is_empty() || x.analysis.is_some() || (x.meta is .Some(m) && (m.len() > 1 || m.get_view("of").is_none()))
+            if keep || played.contains(x.id) || (variant_sound(x.id).is_none() && !pass_source(x)) { s.sources.push(move x) }
+        }
+    }
+}
+
+priv fn saved_variants(mut s: Score) { convert(mut s, true) }
+priv fn held_variants(mut s: Score) { convert(mut s, false) }

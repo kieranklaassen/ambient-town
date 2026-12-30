@@ -266,6 +266,10 @@ pub fn worker(context: u64) -> u64 {
 }
 
 fn start() -> i32 needs { System, std.os.Libc } {
+    spawn_worker(System.door().raw())
+}
+
+fn spawn_worker(run: u64) -> i32 needs { System, std.os.Libc } {
     let ends = Ends {}
     if System.pair(1, 1, 0, mut ends) != 0 { return -1 }
     for raw in [ends.window, ends.worker] {
@@ -279,7 +283,7 @@ fn start() -> i32 needs { System, std.os.Libc } {
         if !ok { close(ends.window); close(ends.worker); return -1 }
     }
     let thread: u64 = 0
-    if System.start(mut thread, 0, System.door().raw(), ends.worker.to_u64()) != 0 { close(ends.window); close(ends.worker); return -1 }
+    if System.start(mut thread, 0, run, ends.worker.to_u64()) != 0 { close(ends.window); close(ends.worker); return -1 }
     let _ = System.detach(thread)
     ends.window
 }

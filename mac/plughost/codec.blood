@@ -1,0 +1,83 @@
+namespace town.plughost
+
+// JUCE MemoryBlock uses the low six bits first and a decimal byte count.
+// Only the outer Device.state uses standard base64.
+priv const ALPHABET: str = ".ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+"
+const MAX_STATE: u64 = 8388608
+
+fn block(data: [u8]) -> str {
+    let alphabet: [u8] = ALPHABET
+    let out = std.bytes.Bytes.new()
+    out.push_u64(data.len)
+    out.push_byte(46)
+    let bits = 0u64
+    let count = 0u64
+    for byte in data {
+        bits |= byte.to_u64() << count
+        count += 8
+        while count >= 6 {
+            out.push_byte(alphabet[bits & 63])
+            bits >>= 6
+            count -= 6
+        }
+    }
+    if count > 0 { out.push_byte(alphabet[bits & 63]) }
+    out.to_str_ascii() catch { _ => "" }
+}
+
+fn unblock(text: str) -> Option<Vec<u8>> {
+    let pair = std.text.split_once(text, ".") catch { _ => { return .None } }
+    let n = std.num.parse_u64(pair.before) catch { _ => { return .None } }
+    if n > MAX_STATE || pair.after.len != (n * 8 + 5) / 6 { return .None }
+    let digits: [u8] = pair.after
+    let out: Vec<u8> = Vec.new()
+    let bits = 0u64
+    let count = 0u64
+    for byte in digits {
+        let x = byte.to_u64()
+        let digit = if x == 46 { 0u64 } else if x >= 65 && x <= 90 { x - 64 } else if x >= 97 && x <= 122 { x - 70 } else if x >= 48 && x <= 57 { x + 5 } else if x == 43 { 63u64 } else { return .None }
+        bits |= digit << count
+        count += 6
+        if count >= 8 {
+            out.push((bits & 255).to_u8())
+            bits >>= 8
+            count -= 8
+        }
+    }
+    if bits != 0 { return .None }
+    .Some(move out)
+}
+
+fn pack(component: [u8], controller: [u8]) -> str {
+    let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?> <VST3PluginState>"
+    if component.len > 0 { xml.push("<IComponent>${block(component)}</IComponent>") }
+    if controller.len > 0 { xml.push("<IEditController>${block(controller)}</IEditController>") }
+    xml.push("</VST3PluginState>")
+    let data = std.bytes.Bytes.new()
+    data.push_u32_le(0x21324356)
+    data.push_u32_le(xml.len.to_u32())
+    data.push_str(xml)
+    data.push_byte(0)
+    std.enc.base64_str(data.view_of(), .Standard)
+}
+
+priv fn part(xml: str, tag: str) -> Option<Vec<u8>> {
+    let start = std.text.split_once(xml, "<$tag>") catch { _ => { return .Some(Vec.new()) } }
+    let end = std.text.split_once(start.after, "</$tag>") catch { _ => { return .None } }
+    unblock(end.before)
+}
+
+fn unpack(data: [u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    if data.len < 9 || data[0] != 86 || data[1] != 67 || data[2] != 50 || data[3] != 33 { return .None }
+    let n = 0u64
+    for i in 0..4 { n |= data[4 + i].to_u64() << (8 * i) }
+    if n != data.len - 9 || data[data.len - 1] != 0 { return .None }
+    let text = std.bytes.Bytes.new()
+    text.push_bytes(data[8..8 + n])
+    let xml = text.to_str() catch { _ => { return .None } }
+    if !xml.contains("<VST3PluginState>") || !xml.contains("</VST3PluginState>") { return .None }
+    if part(xml, "IComponent") is .Some(a) && part(xml, "IEditController") is .Some(b) && (a.len() > 0 || b.len() > 0) {
+        return .Some((a.clone(), b.clone()))
+    }
+    .None
+}

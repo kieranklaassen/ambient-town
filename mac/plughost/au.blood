@@ -3,14 +3,29 @@ namespace town.plughost
 extern service Audio {
     fn find(after: u64, desc: u64) -> u64 = "AudioComponentFindNext"
     fn make(component: u64, unit: u64) -> i32 = "AudioComponentInstanceNew"
+    fn name(component: u64, out: u64) -> i32 = "AudioComponentCopyName"
+    fn current(unit: u64, id: u32, scope: u32, bus: u32, out: u64) -> i32 = "AudioUnitGetParameter"
     fn set(unit: u64, id: u32, scope: u32, bus: u32, data: u64, size: u32) -> i32 = "AudioUnitSetProperty"
     fn get(unit: u64, id: u32, scope: u32, bus: u32, data: u64, size: u64) -> i32 = "AudioUnitGetProperty"
     fn info(unit: u64, id: u32, scope: u32, bus: u32, size: u64, writable: u64) -> i32 = "AudioUnitGetPropertyInfo"
     fn midi(unit: u64, status: u32, a: u32, b: u32, offset: u32) -> i32 = "MusicDeviceMIDIEvent"
     fn init(unit: u64) -> i32 = "AudioUnitInitialize"
+    @c_symbol("town_plug_latency") fn latency() -> std.ffi.CFn<fn(u64, u64, u32, u32, u32)>
+    fn listen(unit: u64, property: u32, callback: u64, data: u64) -> i32 = "AudioUnitAddPropertyListener"
     fn parameter(unit: u64, id: u32, scope: u32, bus: u32, value: f32, offset: u32) -> i32 = "AudioUnitSetParameter"
     fn render(unit: u64, flags: u64, time: u64, bus: u32, n: u32, io: u64) -> i32 = "AudioUnitRender"
     @c_symbol("town_plug_input") fn input() -> std.ffi.CFn<fn(u64, u64, u64, u32, u32, u64) -> i32>
+}
+
+/// The unit can call from any thread. Leave the property read to the run loop.
+@c_fn("town_plug_latency")
+pub fn latency(p: u64, _unit: u64, id: u32, _scope: u32, _element: u32) {
+    if p != 0 && id == 12 {
+        provide { std.Unsafe } {
+            std.sync.fence(std.sync.Ordering.Release)
+            put(p + RETIME, 1)
+        }
+    }
 }
 
 /// Supplies the input planes requested by the effect, even when it owns the buffers.
@@ -36,7 +51,7 @@ pub fn input(data: u64, _flags: u64, _time: u64, _bus: u32, frames: u32, io: u64
 
 // The first 2048 bytes of the helper's private memory are the four planes.
 // After them come the instance, AudioTimeStamp, flags and AudioBufferList.
-fn audio_unit(p: u64, link: u64, codes: str) -> i32 needs { Audio, std.Unsafe } {
+fn audio_unit(p: u64, link: u64, codes: str) -> i32 needs { Audio, CF, std.Unsafe } {
     let desc = p + 2304
     let bytes: [u8] = codes
     if bytes.len != 14 || bytes[4] != 58 || bytes[9] != 58 { return -50 }
@@ -48,6 +63,8 @@ fn audio_unit(p: u64, link: u64, codes: str) -> i32 needs { Audio, std.Unsafe } 
     if uint(desc) == 0x61756D75 || uint(desc) == 0x61756D66 { put(p + MIDI, 1) }
     let component = Audio.find(0, desc)
     if component == 0 { return -1 }
+    put(p + COMPONENT, component)
+    copy_bytes(p + CLASS, desc, 12)
     let code = Audio.make(component, p + 2048)
     if code != 0 { return code }
     let unit = word(p + 2048)
@@ -90,6 +107,11 @@ fn audio_unit(p: u64, link: u64, codes: str) -> i32 needs { Audio, std.Unsafe } 
         code = Audio.set(unit, 23, 1, 0, desc, 16)
         if code != 0 { return code }
     }
+    if word(p + OFFLINE) != 0 {
+        // kAudioUnitProperty_OfflineRender is optional.
+        int(desc, 1)
+        let _ = Audio.set(unit, 37, 0, 0, desc, 4)
+    }
     code = Audio.init(unit)
     if code != 0 { return code }
     let list = p + SCRATCH
@@ -109,12 +131,21 @@ fn audio_unit(p: u64, link: u64, codes: str) -> i32 needs { Audio, std.Unsafe } 
             int(knob, id)
             sample(knob + 4, value(format + 84))
             sample(knob + 8, value(format + 88))
+            release_info(format)
         }
     }
-    int(desc, 8)
-    code = Audio.get(unit, 12, 0, 0, desc + 8, desc)
-    if code == 0 { town.sound.link_latency(link, (std.ffi.MutPtr.from_raw<f64>(desc + 8).read() * 48000.0 + 0.5).to_u32()) }
+    let _ = Audio.listen(unit, 12, Audio.latency().raw(), p)
+    unit_latency(p, link)
     0
+}
+
+fn unit_latency(p: u64, link: u64) needs { Audio, std.Unsafe } {
+    let tmp = p + CONTROL
+    int(tmp, 8)
+    if Audio.get(word(p + 2048), 12, 0, 0, tmp + 8, tmp) == 0 {
+        let frames = std.ffi.MutPtr.from_raw<f64>(tmp + 8).read() * 48000.0 + 0.5
+        if frames >= 0.0 && frames < 4294967296.0 { town.sound.link_latency(link, frames.to_u32()) }
+    }
 }
 
 fn render(p: u64, start: u64, n: u64) -> i32 needs { Audio, std.Unsafe } {

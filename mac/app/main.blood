@@ -16,6 +16,8 @@ pub enum Msg {
     Look
     // Gives the keys back to the window.
     Keys
+    // Something other than the window has the focus now, or no longer has it.
+    Typing(bool)
 }
 
 pub struct State {
@@ -74,11 +76,20 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
             v.scope("status", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.status(s.panels, s.town, mut v) }
         }
         // The keys of the window come here while nothing else has the focus.
-        v.on_input({ move event => match town.play.hears(s.play, s.town, move event) {
-            .Send(m) => .Send(Msg.Play(move m))
-            .Take => .Take
-            .Pass => .Pass
-        } })
+        // A `v.key` would take Space and Backspace from a text field too.
+        v.on_input({ move event =>
+            if event.kind is .Key { key, repeat } {
+                if key == .Space && event.mods == (ui.Mods {}) {
+                    return if repeat { .Take } else { .Send(Msg.Panels(if s.town.playing is .Stopped { .Play } else { .Stop })) }
+                }
+                if (key == .Backspace || key == .Delete) && event.mods == (ui.Mods {}) { return .Send(Msg.Field(.Act(.Delete))) }
+            }
+            match town.play.hears(s.play, s.town, move event) {
+                .Send(m) => .Send(Msg.Play(move m))
+                .Take => .Take
+                .Pass => .Pass
+            }
+        })
         match s.town.sheet {
             .None => {}
             .Account | .Stations | .Publish => v.scope("cloud", { move m: town.cloud.Msg => Msg.Cloud(move m) }) { mut v => town.cloud.draw(s.cloud, s.town, mut v) }
@@ -121,13 +132,19 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
         .Brush(source) => s.town.brush = move source
         .Carry(carried) => s.town.carried = move carried
         .Open { path } => return open(mut s, move path)
+        .Pick { extensions, folders } => {
+            s.away = true
+            let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions { can_choose_directories: folders, allows_multiple: true, allowed_extensions: extensions }) catch { _ => { return .Refused { why: "The Mac gave no window to pick a file in." } } }
+            let .Some(paths) = picked else { return .Refused { why: "" } }
+            return .Picked(move paths)
+        }
         .Save => { let file = s.town.file.clone(); return save(mut s, move file) }
         .SaveAs { path } => return save(mut s, move path)
         .SaveFile { name, bytes } => {
             let .Some(file) = place(mut s, name, []) else { return .Refused { why: "" } }
             std.sys.Fs.write(file, bytes) catch { _ => { return .Refused { why: "The file could not be written." } } }
         }
-        .Replace(piece) => put(mut s, move piece, .None)
+        .Replace(piece) => return put(mut s, move piece, .None)
         .Give { source, frames } => s.engine.give(source, move frames)
         .Listen { from } => {
             s.engine.listen(from)
@@ -188,6 +205,18 @@ priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs
                 let _ = s.town.shapes.remove(source)
                 s.engine.forget(source)
             }
+            .Made { instrument, edit } => {
+                let .List { items } = s.town.piece.session.made else { return .Refused { why: "This piece keeps its instruments in a way this app does not know." } }
+                let id = instrument.get("id") catch { _ => { return .Refused { why: "The instrument has no id." } } }
+                let made = std.buf.new<std.json.Value>()
+                for i in 0..items.len() {
+                    let other = items[i].get("id") catch { _ => .Null }
+                    if other != id { made.push(items[i].clone()) }
+                }
+                made.push(move instrument)
+                if move edit is .Some(edit) { s.history.does(mut s.town.piece.session.score, move edit)? }
+                s.town.piece.session.made = .List { items: move made }
+            }
             _ => return .Refused { why: "That does not change the piece." }
         }
     } catch {
@@ -197,12 +226,22 @@ priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs
     }
     s.engine.show(s.town.piece.session.score, s.town.catalog)
     s.town.unsaved = true
+    s.town.edits += 1
     s.changed = true
     .Done
 }
 
 // Puts a piece in place of this one, stopped and at its start.
-priv fn put(mut s: State, move piece: town.score.Document, move file: Option<str>) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+// An older piece gets the devices, desks and channels of today before anything plays it. That is no step to undo.
+priv fn amended(mut piece: town.score.Document) -> town.piece.History fails { town.piece.Refused } {
+    let history = town.piece.History.new()
+    let old = town.piece.opening(piece.session.score)?
+    history.amends(mut piece.session.score, old)?
+    move history
+}
+
+priv fn put(mut s: State, move piece: town.score.Document, move file: Option<str>) -> town.desk.Outcome needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    let history = amended(mut piece) catch { _ => { return .Refused { why: "That piece could not be brought up to date." } } }
     piece.number = s.town.piece.number + 1
     s.engine.stop()
     for source in s.town.piece.session.score.sources { s.engine.forget(source.id) }
@@ -215,8 +254,9 @@ priv fn put(mut s: State, move piece: town.score.Document, move file: Option<str
     s.town.shapes = Map.new()
     s.town.file = move file
     s.town.unsaved = false
-    s.history = town.piece.History.new()
+    s.history = move history
     s.changed = true
+    .Done
 }
 
 // Puts the piece in a file in place of this one.
@@ -234,10 +274,13 @@ priv fn open(mut s: State, move path: Option<str>) -> town.desk.Outcome needs { 
     try {
         let piece = town.score.Document.read(std.sys.Fs.read(file)?)?
         put(mut s, move piece, .Some(move file))
-        .Done
     } catch {
         std.sys.IoError { .. } => .Refused { why: "That file could not be read." }
-        town.score.Unreadable.NotASession => .Refused { why: "That file holds no piece of Ambient Town." }
+        town.score.Unreadable.NotASession { reason } => .Refused { why: match reason {
+            .NotFound => "That file holds no piece of Ambient Town."
+            .Damaged { why } => "That file is damaged. $why"
+            .SeveralSessions => "That file holds more than one piece."
+        } }
         town.score.Unreadable.TooNew { .. } => .Refused { why: "That piece was made with a newer Ambient Town." }
     }
 }
@@ -325,6 +368,9 @@ priv fn astray(s: ui.Scene<Msg>) -> bool {
     s.focused() != ui.Id.none() && s.focused() != keys() && s.pressed() == ui.Id.none() && !s.focus_visible()
 }
 
+// Whether something other than the window itself hears the keys.
+priv fn types(s: ui.Scene<Msg>) -> bool { s.focused() != ui.Id.none() && s.focused() != keys() }
+
 priv fn field() -> ui.Id { keys().child("middle").child("paper").child("field").child("field") }
 
 // Hands on what a part wants done later, as this window's own messages.
@@ -343,7 +389,7 @@ priv fn pass<Part>(mut cmds: ui.Cmds<Msg>, move from: ui.Cmds<Part>, own: |move 
     }
 }
 
-priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.ports.Bench, taking: town.takes.Bench, mixer: town.Mixer, reading: town.library.Bench) needs { ui.desktop.Host, std.sys.Fs, std.sys.Env, std.sys.Clock, town.agent.System, town.net.Net, town.sound.Library, town.sound.Dsp, town.ports.CoreMidi, std.os.Libc, std.Unsafe } {
+priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.ports.Bench, taking: town.takes.Bench, mixer: town.Mixer, reading: town.library.Bench) needs { ui.desktop.Host, std.sys.Fs, std.sys.Env, std.sys.Clock, town.agent.System, town.net.Net, town.sound.Library, town.sound.Dsp, town.ports.CoreMidi, town.ports.CoreAudio, std.os.Libc, std.Unsafe } {
     let asks = town.desk.Asks.new(.App, s.asked)
     match move msg {
         .Field(m) => { asks.by = .Field; let c = ui.Cmds.new<town.field.Msg>(); town.field.on(mut s.field, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Field(move m) } }
@@ -371,13 +417,14 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
             cmds.send(Msg.Play(.Begin))
         }
         .Keys => cmds.focus(keys())
+        .Typing(typing) => s.town.typing = typing
         .Look => {
             for slot in 0..2u64 { s.town.inputs[slot] = s.engine.input_state(slot.to_u32()) }
             let quiet = s.town.inputs[0] is .Off && s.town.inputs[1] is .Off
             s.town.bounce = mixer.progress()
-            if mixer.ended() is .Some((id, by, whole)) {
+            if mixer.ended() is .Some((id, by, outcome)) {
                 s.town.bounce = .None
-                tell(mut cmds, by, town.desk.Answer { id, outcome: if whole { .Done } else { .Refused { why: "The file could not be made." } } })
+                tell(mut cmds, by, town.desk.Answer { id, outcome: move outcome })
             }
             if s.town.playing is .Stopped && !s.listening && quiet && s.town.bounce is .None { s.looking = false; return }
             let blocks = s.engine.heard()
@@ -396,7 +443,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
     for request in move turn {
         let (id, by) = (request.id, request.by)
         // While a hand moves, what others ask of the piece waits. Undo does not: it ends the move and takes it back.
-        let edits = request.ask is .Edit(_) || request.ask is .Moving(_) || request.ask is .Cancel || request.ask is .Redo || request.ask is .Forget { .. }
+        let edits = request.ask is .Edit(_) || request.ask is .Moving(_) || request.ask is .Cancel || request.ask is .Redo || request.ask is .Forget { .. } || request.ask is .Made { .. }
         if edits && s.history.is_moving() && s.mover != .Some(by) {
             s.held.push(move request)
             continue
@@ -419,9 +466,17 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
             .Redo => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Redo) })
             .Store { take, file, wav, source, frames, prepare } => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Store { take: move take, file: move file, wav: move wav, source: move source, frames: move frames, prepare: move prepare }) })
             .Forget { source, remove } => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Forget { source: move source, remove: move remove }) })
+            .Made { instrument, edit } => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Made { instrument: move instrument, edit: move edit }) })
             .Bounce { path, from, to, pass } => {
                 if mixer.busy() { tell(mut cmds, by, town.desk.Answer { id, outcome: .Refused { why: "Another file is still being made." } }) } else {
-                    mixer.start(s.engine.job(s.town.piece.session.score, [], from, to, pass, Map.new()), path, id, by)
+                    mixer.start(s.engine.job(s.town.piece.session.score, [], from, to, pass, Map.new()), .Some(move path), id, by)
+                    s.town.bounce = .Some(0.0)
+                    look(mut s, mut cmds)
+                }
+            }
+            .Render { clips, from, to } => {
+                if mixer.busy() { tell(mut cmds, by, town.desk.Answer { id, outcome: .Refused { why: "Another file is still being made." } }) } else {
+                    mixer.start(s.engine.job(s.town.piece.session.score, clips, from, to, town.desk.Pass {}, Map.new()), .None, id, by)
                     s.town.bounce = .Some(0.0)
                     look(mut s, mut cmds)
                 }
@@ -459,7 +514,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         // files
         ui.desktop.Host = ui.desktop.Host.Live, ui.desktop.DesktopSys
         // ports
-        town.ports.CoreMidi, std.os.Libc, std.tasks.PoolTasks
+        town.ports.CoreMidi, town.ports.CoreAudio, std.os.Libc, std.tasks.PoolTasks
         // engine
         town.sound.Library, town.sound.Dsp, town.engine.Core, town.engine.CoreCallback, town.engine.Symbols
         // net
@@ -471,6 +526,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
     } {
         try {
             let document = town.score.Document.read(std.sys.Fs.read(piece)?)?
+            let history = amended(mut document)?
             let catalog = sounds_in(sounds)
             let engine = town.engine.Engine.new(sounds)?
             engine.show(document.session.score, catalog)
@@ -478,7 +534,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 town: town.desk.Town { piece: document, catalog, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
                 engine
                 waiting: Map.new()
-                history: town.piece.History.new()
+                history
                 field: town.field.State {}
                 panels: town.panels.State {}
                 library: town.library.State.new()
@@ -511,9 +567,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                     let agent = town.agent.inbox(s.agent)
                     if agent >= 0 { sh.fd(agent, Msg.Agent(.Wake)) }
                     if s.ports.wake is .Some(fd) { sh.fd(fd, Msg.Ports(.Read)) }
+                    if s.ports.audio_wake is .Some(fd) { sh.fd(fd, Msg.Ports(.Devices)) }
                     if !s.began { sh.at("begin", 0, .Begin) }
                 }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading) }) {
                     let lost = false
+                    let typing = s.town.typing
                     let placed: Option<ui.Rect> = .None
                     if windows.find_slot(ui.app.MAIN) is .Some(at) {
                         if windows.take_slot(at) is .Some(slot) {
@@ -521,6 +579,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                             slot.sh.set_cursor(s.field.cursor)
                             if s.away { s.away = false; slot.sh.set_visible(true) }
                             lost = astray(slot.session.scene)
+                            typing = types(slot.session.scene)
                             placed = slot.session.scene.rect_of(field())
                             windows.restore_slot(at, move slot)
                         }
@@ -531,6 +590,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                             let _ = windows.send(mut s, ui.app.MAIN, Msg.Field(.Placed(rect)), { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading) })
                         }
                     }
+                    if typing != s.town.typing { let _ = windows.send(mut s, ui.app.MAIN, .Typing(typing), { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading) }) }
                     if lost { let _ = windows.send(mut s, ui.app.MAIN, .Keys, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading) }) }
                 }
                 town.agent.stop(mut s.agent)
@@ -552,6 +612,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         } catch {
             std.sys.IoError { .. } => { std.sys.Stdio.eprintln("There is no piece at $piece"); 2 }
             town.score.Unreadable.NotASession | town.score.Unreadable.TooNew { .. } => { std.sys.Stdio.eprintln("$piece is no piece this app can read"); 2 }
+            town.piece.Refused.NothingToUndo | town.piece.Refused.NothingToRedo | town.piece.Refused.DoesNotFit { .. } => { std.sys.Stdio.eprintln("$piece could not be brought up to date"); 2 }
             town.engine.Failed.NoSound => { std.sys.Stdio.eprintln("A sound is missing from $sounds"); 3 }
             town.engine.Failed.NoOutput { code } => { std.sys.Stdio.eprintln("The Mac gave no way to play sound ($code)"); 4 }
         }
