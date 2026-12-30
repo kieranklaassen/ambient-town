@@ -434,8 +434,8 @@ pub fn poll_pieces_network(
     mut out: town.desk.Asks,
     mut cmds: ui.Cmds<Msg>,
 ) needs { std.sys.Random, town.net.Net } {
-    // 1. Refresh list (`GET /arrangements`)
-    if s.list_req is .Some(req) {
+    // Reconcile the startup list once we know which file was opened.
+    if s.checking_file is .None && s.list_req is .Some(req) {
         match town.net.Net.look(req.req_id) {
             .Pending { .. } => {}
             .Answered(ans) => {

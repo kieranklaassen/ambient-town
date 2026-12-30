@@ -8,6 +8,86 @@ priv fn file_account() -> State {
 
 priv fn written(id: u64) -> Msg { .Answer(town.desk.Answer { id, outcome: .Told(num(1048576)) }) }
 
+priv fn dusk_link() -> SessionLink {
+    let doc = test_doc(7)
+    SessionLink {
+        file: .Some("/Here/Dusk.ambient"), server: .Some("https://example.org"), account: .Some("me")
+        name: "Dusk", id: .Some(3), revision: .Some(4)
+        score_hash: std.enc.hex_str(std.crypto.sha256(std.json.encode(doc.session.score)))
+    }
+}
+
+test "explicit Open during startup restores the file link but asks about a newer save even by me" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", "https://example.org")
+        std.sys.Env.TestControl.set("TOWN_KEPT", "/prefs")
+        let s = State {}; let b = Bench.new(); defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        let desk = test_town(test_doc(6), false)
+        let account = Account { email: "me@example.org", id: .Some("me") }
+        let _ = b.jobs.send(.SaveSignIn { dir: "/prefs", server: "https://example.org", account, token: [1u8, 2u8] })
+        assert (try write_kept_link("/prefs", .Some(dusk_link()))) is .Ok(_)
+        turn(mut s, desk, .Begin, b, mut a)
+        desk.piece.number = 7; desk.file = .Some("/Here/Dusk.ambient"); desk.edits = 12
+        turn(mut s, desk, .OpenedFile(7), b, mut a)
+        answer_export("{\"account\":{\"email\":\"me@example.org\",\"id\":\"me\"}}")
+        answer_export("{\"arrangements\":[{\"id\":3,\"name\":\"Dusk\",\"latest\":5,\"saved_by\":{\"you\":true}}]}")
+        for i in 0..4u64 { turn(mut s, desk, .Look, b, mut a) }
+        assert linked_save(s, desk, .Save, 10) is .Some(_) && s.link_mark == 12
+        assert s.newer is .Some(n) && !n.mine && n.theirs.revision == .Some(5)
+        assert town.net.TestControl.sent().len() == 2 && a.all.is_empty() && !has_inflight(s)
+    }
+}
+
+test "explicit Open retries a matching waiting file without writing the file again" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = file_account(); let b = Bench.new(); defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        let desk = test_town(test_doc(8), false); desk.file = .Some("/Here/Dusk.ambient")
+        let l = dusk_link(); l.behind = true
+        assert (try write_kept_link("/prefs", .Some(l))) is .Ok(_)
+        turn(mut s, desk, .Look, b, mut a)
+        assert !has_inflight(s) && s.link is .None
+        turn(mut s, desk, .OpenedFile(8), b, mut a)
+        assert has_inflight(s) && s.link is .None
+        answer_export("{\"arrangements\":[{\"id\":3,\"name\":\"Dusk\",\"revision\":4}]}")
+        answer_export("{\"id\":3,\"name\":\"Dusk\",\"revision\":5}")
+        for i in 0..5u64 { turn(mut s, desk, .Look, b, mut a) }
+        let sent = town.net.TestControl.sent()
+        assert sent.len() == 2 && sent[0].method == "GET" && sent[1].method == "PATCH" && sent[1].url == "https://example.org/arrangements/3"
+        assert a.all.is_empty() && read_kept_link("/prefs") is .Some(saved) && !saved.behind && saved.revision == .Some(5)
+    }
+}
+
+test "an unrelated or stale file check cannot attach a link or send a waiting save" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let b = Bench.new(); defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        let l = dusk_link(); l.behind = true
+        assert (try write_kept_link("/prefs", .Some(l))) is .Ok(_)
+        for reason in ["score", "path", "server", "account", "message", "number", "edit", "moved", "switch", "remote", "save", "link"] {
+            let s = file_account()
+            let desk = test_town(test_doc(8), false); desk.file = .Some("/Here/Dusk.ambient")
+            if reason == "score" { desk.piece.session.score.name = "Rain" }
+            if reason == "path" { desk.file = .Some("/There/Dusk.ambient") }
+            if reason == "server" { s.server = .Some("https://other.example.org") }
+            if reason == "account" { s.account = .Some(Account { email: "other@example.org", id: .Some("other") }) }
+            turn(mut s, desk, .OpenedFile(if reason == "message" { 7 } else { 8 }), b, mut a)
+            if reason == "number" { desk.piece.number += 1 }
+            if reason == "edit" { desk.edits += 1 }
+            if reason == "moved" { desk.file = .Some("/There/Dusk.ambient") }
+            if reason == "switch" { s.account_era += 1 }
+            if reason == "remote" { desk.remote = true }
+            if reason == "save" { turn(mut s, desk, .LinkFile, b, mut a) }
+            if reason == "link" { s.link = .Some(SessionLink { score_hash: "other", id: .Some(9) }) }
+            turn(mut s, desk, .Look, b, mut a)
+            if reason == "link" { assert s.link is .Some(current) && current.id == .Some(9) }
+            else { assert s.link is .None }
+            assert town.net.TestControl.sent().is_empty() && !has_inflight(s)
+        }
+    }
+}
+
 test "a file goes first, only explicit links follow Save, another path leaves the account alone" {
     provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
         let s = file_account(); let b = Bench.new(); defer b.release()

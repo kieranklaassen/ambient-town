@@ -138,6 +138,7 @@ pub struct State {
     pub link_doc_number: u64 = 0u64
     pub link_mark: u64 = 0u64
     pub kept_link: Option<SessionLink> = .None
+    checking_file: Option<FileCheck> = .None
     writing: Option<FileWrite> = .None
     receipt: Option<std.json.Value> = .None
     pub newer: Option<NewerSave> = .None
@@ -181,6 +182,7 @@ pub enum Msg {
     StationTick
     Control(bool)
     Begin
+    OpenedFile(u64)
     Shown
     People(Sharing)
     SharePanel(Option<i64>)
@@ -262,6 +264,7 @@ pub fn ensure_poll(mut s: State, mut cmds: ui.Cmds<Msg>) {
 /// True when any network request or bench job is still in flight.
 pub fn has_inflight(s: State) -> bool {
     !s.started
+        || s.checking_file is .Some(_)
         || kept_busy(s.kept)
         || !s.pub_page.task.is_empty()
         || s.sign_in_req is .Some(_)
@@ -455,6 +458,7 @@ pub fn on(
     mut cmds: ui.Cmds<Msg>,
 ) needs { std.sys.Env, std.sys.Clock, std.sys.Random, town.net.Net } {
     observe_local(mut s, desk, msg)
+    if s.checking_file is .Some(c) && !still_open(s, desk, c) { s.checking_file = .None }
     if msg is .StationTick {
         s.line_timer = false
         resume_control(mut s, desk)
@@ -480,6 +484,7 @@ pub fn on(
 
     match move msg {
         .StationTick => {}
+        .OpenedFile(number) => check_file(mut s, desk, number, bench, mut cmds)
         .Control(enter) => station_choice(mut s, desk, enter, s.line.confirm, .None, bench, mut out)
         .Begin => {
             s.initial_piece = .Some((desk.piece.number, desk.file.clone()))
@@ -674,7 +679,7 @@ pub fn on(
             if s.list_req is .None && std.mem.replace(mut s.people.lookup, .None) is .Some(e) {
                 sharing_errand(mut s, e.id, e.tool, e.with, false, mut out, mut cmds)
             }
-            flush_next(mut s, bench, mut out, mut cmds)
+            if s.checking_file is .None { flush_next(mut s, bench, mut out, mut cmds) }
             if !was_owner && invites(s) && desk.sheet is .Account { s.people.refresh_invitations = true }
             if s.people.refresh_invitations && s.busy is .Idle && s.list_req is .None {
                 s.people.refresh_invitations = false
@@ -867,6 +872,7 @@ priv fn poll_bench(
             .ReadStation { key, score } => read_station(mut s.line, key, move score)
             .Export { key, result } => export_result(mut s, key, move result, bench, mut out, mut cmds)
             .Publish { key, result } => prepared(mut s, key, move result, mut out)
+            .FileChecked { seq, link } => file_checked(mut s, desk, seq, move link, mut cmds)
             .StartupLoaded { account, token, keychain_error, link, pending, number, mark, keeping, cover, control } => {
                 if s.remembered_control is .None {
                     s.remembered_control = control
@@ -876,7 +882,9 @@ priv fn poll_bench(
                 if s.kept.setting == 0 { s.kept.on = keeping }
                 s.started = true
                 s.pending = move pending
-                if number == desk.piece.number && mark == edit_mark(desk) && link is .Some(l) && l.file == desk.file && (l.file is .None || l.server == s.server) {
+                let opened = s.checking_file.take()
+                if opened is .None && s.initial_piece is .Some((_, path)) && path == desk.file
+                    && number == desk.piece.number && mark == edit_mark(desk) && link is .Some(l) && l.file == desk.file && (l.file is .None || l.server == s.server) {
                     s.kept_link = move link
                     s.link_mark = mark
                 }
@@ -892,6 +900,7 @@ priv fn poll_bench(
                         signed_in(mut s, mut cmds)
                     }
                 }
+                if opened is .Some(c) { check_file(mut s, desk, c.number, bench, mut cmds) }
             }
             .SignInSaved { keychain_error } => {
                 s.saving_sign_in = false
