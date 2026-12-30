@@ -26,11 +26,11 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Suggest strokes without painting them | propose_strokes | part | The desk gets the waiting list. No ghosts on the field or new variants. |
-| See what is proposed, who proposed it and why | list_proposals | part | The tools show the note and agent, not the field. |
-| Hear a proposed stroke's sound | audition_sound | no | There is no proposal to click on the field yet. |
-| Keep a proposed stroke, or all of them | resolve_proposals | part | One edit through the tool or an errand from Field. No painting over a ghost or Keep all button. |
-| Drop a proposed stroke, or all of them | resolve_proposals | part | Through the tool or an errand from Field. No erasing a ghost or Drop all button. |
+| Suggest strokes without painting them | propose_strokes | part | Field draws the waiting strokes. No new variants. |
+| See what is proposed, who proposed it and why | list_proposals | yes | Field's Info shows the note and agent. |
+| Hear a proposed stroke's sound | audition_sound | no | Select does not audition a proposal yet. |
+| Keep a proposed stroke, or all of them | resolve_proposals | yes | Paint or Keep all. One drag is one edit. |
+| Drop a proposed stroke, or all of them | resolve_proposals | yes | Erase or Drop all. The piece stays unchanged. |
 | Say what a sketch should sound like and have that sound made and put there | fill_sketch, create_sound, generate_sound | no |  |
 
 ## Mixing
@@ -102,10 +102,10 @@ set_loop and its undo ran too, but its lane lengths were only checked on Linux.
 
 In a Mac build that logged the lists reaching the desk, proposing, changing
 tempo, undoing, keeping and dropping each sent one updated list. A refused
-keep sent none. The `resolve_proposals` errand from Field has run only in
-Linux tests, as has clearing the list when another piece opens. The errand
-records the person's answer and wakes a waiting agent. Field does not draw
-the ghosts yet.
+keep sent none. Field's Mac checks at `093ffc3c` covered keeping two
+proposals in one Paint drag, undo, Erase, Keep all and Drop all. Linux tests
+check that the person's answer wakes a waiting agent and opening another
+piece clears the list.
 
 On a Mac with Field at `73c214c4`, adding a 16-second drone at 2 seconds
 in an 8-second loop gave the same offer in `add_strokes` and `get_state`.
@@ -144,9 +144,9 @@ unchanged depth, age and seed, and where a request for several undos stops.
 | set_depth | part | Piece rewrites the strokes in one edit. No place in the returned stroke descriptions or listening check. |
 | set_age | part | Piece saves the rate and Field reads it. The app does not yet call Piece's `aged` on each pass. No passes left in the descriptions. |
 | set_seed | part | Reads, sets or draws a different seed. Reports the pass and count left to chance. With chance strokes there is no forecast of which sit out. |
-| propose_strokes | part | Up to 64 in memory for the open piece. Notes and free rows, using sounds already in the piece as for add_strokes. No factory variation or ghosts on the field. |
-| list_proposals | part | Waiting proposals, the last 64 answers and a timed wait for those already proposed. Answers distinguish a person from an agent. No field display yet. |
-| resolve_proposals | part | Drop makes no edit. Keep paints the named proposals or all that fit, under the same ids, in one edit. No audio status or field gestures. |
+| propose_strokes | part | Up to 64 in memory for the open piece. Notes and free rows, using sounds already in the piece as for add_strokes. No factory variation. |
+| list_proposals | yes | Waiting proposals, the last 64 answers and a timed wait for those already proposed. Answers distinguish a person from an agent. |
+| resolve_proposals | part | Drop makes no edit. Keep paints the named proposals or all that fit, under the same ids, in one edit. No audio status. |
 | get_mix, set_sound_mix, set_channel_mix, set_control | part | The strips already in the piece and master level. `input.monitor` is the inverse of input mute. Checked on a Mac at 0.49 and 0.5, out of range and with undo, without listening to a microphone. No merged routing, tool states, meters, effects or reverb. Neither get_mix nor get_state lists devices, including those silent here. |
 | undo, redo | part | Several steps, one ask at a time. Reports the count taken and canUndo and canRedo from the next labels, not the sizes of the stacks. No wait for fresh audio renders after a tempo change. |
 | set_transport, seek | part | Play here, stop and seek. No pause, placed start, brace or pass count. The test answers a seek, not the engine. |
