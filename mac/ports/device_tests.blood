@@ -16,6 +16,41 @@ priv fn call(mut s: State, desk: town.desk.Town, tool: str, args: str, mut out: 
     s.audio_errand(desk, town.desk.Errand { id: out.next, tool: tool.clone(), with: std.json.Value.parse(args)? }, permission, mut out)
 }
 
+test "the first device list applies the saved output; wakes coalesce and a late list cannot undo a newer one" {
+    let desk = provide { std.sys.Host } { room()? }
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let s = State {}
+        let out = town.desk.Asks.new(.Ports, 1)
+        let saved = AudioChoices { output: "b", buffer: "512", first: "a", first_name: .Some("Interface") }
+        s.audio.choices = saved.clone()
+        assert s.audio.request_list()
+        for tool in ["get_audio_output", "get_live_input"] {
+            call(mut s, desk, tool, "{}", mut out)?
+            assert out.all.len() == 1
+            let .Reply { outcome: .Told(value), .. } = out.all[0].ask else { assert false; return }
+            let text = value.encode()
+            assert std.text.contains(text, "still being read") && !std.text.contains(text, "not connected")
+        }
+        for (tool, args) in [("set_input_source", r#"{"deviceId":"b"}"#), ("set_audio_output", r#"{"deviceId":"system"}"#), ("set_live_input", r#"{"enabled":true}"#)] {
+            call(mut s, desk, tool, args, mut out)?
+            assert out.all.len() == 1 && out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && std.text.contains(why, "still being read")
+            assert s.audio.choices == saved && !s.audio.requested && !s.audio.asking
+        }
+        out.all.clear()
+        assert !s.audio.request_list() && !s.audio.request_list()
+        let first = DeviceList { serial: 1, inputs: [], outputs: audio_pair() }
+        assert s.audio.receive_list(first.clone(), .Granted, desk, mut out)
+        assert out.all.any({ r => r.ask is .Output { device: .Some("b"), frames: .Some(512) } })
+        assert out.all.any({ r => r.ask is .InputDevices(names) && names.is_empty() })
+        let second = DeviceList { serial: 2, inputs: audio_pair(), outputs: audio_pair() }
+        assert !s.audio.receive_list(move second, .Granted, desk, mut out)
+        out.all.clear()
+        assert s.audio.request_list()
+        assert !s.audio.receive_list(move first, .Denied, desk, mut out)
+        assert out.all.is_empty() && s.audio.inputs == audio_pair() && s.audio.permission == .Granted
+    }
+}
+
 test "old MIDI and export choices survive adding audio; only the output starts on the next run" {
     let desk = provide { std.sys.Host } { room()? }
     provide { std.sys.MemFs, std.sys.Env.Test } {

@@ -69,8 +69,9 @@ test "sheet controls explain themselves, even when unavailable, and the sheets d
     described(mut app)
     app.desk.sheet = .Devices
     app.desk.scheme = .Paper
-    app.ports.audio.inputs = audio_pair()
-    app.ports.audio.outputs = audio_pair()
+    described(mut app)
+    let out = town.desk.Asks.new(.Ports, 1)
+    app.ports.audio.refresh(audio_pair(), audio_pair(), .Granted, app.desk, mut out)
     app.ports.sources = [Source { id: 1, name: "Keys" }]
     described(mut app)
     app.ports.audio.choices.second_on = true

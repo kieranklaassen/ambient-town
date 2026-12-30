@@ -1,0 +1,146 @@
+namespace town.cloud
+
+/// Attaches hover info (`Ask.Say`) to the control just declared in `v`.
+pub fn attach_hover(mut v: ui.View<Msg>, title: str, text: str) {
+    v.on_input({ move ev =>
+        match ev.kind {
+            .Move => .Send(.Hover { title: title.clone(), text: text.clone() })
+            _ => .Pass
+        }
+    })
+}
+
+/// Style for the modal sheet's dimmed backdrop.
+pub fn sheet_backdrop_style(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.45))
+    })
+}
+
+/// Style for the modal sheet's 550 pt card.
+pub fn sheet_card_style(mut v: ui.View<Msg>) -> ui.StyleId {
+    let l = town.pro.Look.own()
+    v.style(ui.Style {
+        bg: .Some(l.panel)
+        border: .Some(l.line)
+        border_w: 1.0
+        radius: l.radius * 2.0
+        pad: ui.Insets.all(20.0)
+    })
+}
+
+/// Draws a single-line text field with Return and Tab bindings and hover info.
+pub fn sheet_text_field(
+    mut v: ui.View<Msg>,
+    key: str,
+    value: str,
+    on_change: |move str| -> Msg,
+    move on_enter: Option<Msg>,
+    move on_tab: Option<Msg>,
+    info_title: str,
+    info_text: str,
+) {
+    let l = town.pro.Look.own()
+    let st = v.style(ui.Style {
+        bg: .Some(l.field)
+        border: .Some(l.line)
+        hover_border: .Some(l.edge)
+        pressed_border: .Some(l.accent)
+        border_w: 1.0
+        radius: l.radius
+        pad: ui.Insets.xy(10.0, 6.0)
+        color: .Some(l.text)
+        caret_ink: .Some(l.accent)
+        font: ui.Font { scale: l.text_size }
+    })
+    v.field(key, "", value, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 30.0 }, style: st }, on_change)
+    match move on_enter {
+        .Some(m) => v.on_key(ui.KeyIn.Enter, ui.Mods {}, move m)
+        .None => {}
+    }
+    match move on_tab {
+        .Some(m) => v.on_key(ui.KeyIn.Tab, ui.Mods {}, move m)
+        .None => {}
+    }
+    attach_hover(mut v, info_title, info_text)
+}
+
+/// Builds a masked display copy of `f` whose every byte is `*`, preserving exact UTF-8 byte offsets
+/// so selection, caret and edits match `f` 1-to-1 while never painting the password on screen.
+pub fn masked_text_field(f: ui.TextField) -> ui.TextField {
+    let stars: str = ""
+    for _i in 0..f.value.len() { stars.push("*") }
+    ui.TextField {
+        read_only: f.read_only
+        ended_preedit: f.ended_preedit
+        value: move stars
+        rev: f.rev
+        selection: f.selection
+        marked_line: ""
+        marked: ui.FieldSelection {}
+        clause: ui.FieldSelection {}
+    }
+}
+
+/// Draws a masked single-line password field with Return, Tab and hover info.
+pub fn sheet_password_field(
+    mut v: ui.View<Msg>,
+    key: str,
+    field: ui.TextField,
+    move on_enter: Option<Msg>,
+    move on_tab: Option<Msg>,
+    info_title: str,
+    info_text: str,
+) {
+    let l = town.pro.Look.own()
+    let st = v.style(ui.Style {
+        bg: .Some(l.field)
+        border: .Some(l.line)
+        hover_border: .Some(l.edge)
+        pressed_border: .Some(l.accent)
+        border_w: 1.0
+        radius: l.radius
+        pad: ui.Insets.xy(10.0, 6.0)
+        color: .Some(l.text)
+        caret_ink: .Some(l.accent)
+        font: ui.Font { scale: l.text_size }
+    })
+    let shown = masked_text_field(field)
+    v.text_field(key, "", shown, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 30.0 }, style: st }, |move ch| .PasswordChanged(move ch))
+    match move on_enter {
+        .Some(m) => v.on_key(ui.KeyIn.Enter, ui.Mods {}, move m)
+        .None => {}
+    }
+    match move on_tab {
+        .Some(m) => v.on_key(ui.KeyIn.Tab, ui.Mods {}, move m)
+        .None => {}
+    }
+    attach_hover(mut v, info_title, info_text)
+}
+
+/// Draws a thin horizontal rule inside the sheet.
+pub fn sheet_divider(mut v: ui.View<Msg>, key: str) {
+    let l = town.pro.Look.own()
+    let st = v.style(ui.Style { bg: .Some(l.line) })
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st })
+}
+
+/// Draws a muted uppercase-style section heading.
+pub fn sheet_heading(mut v: ui.View<Msg>, key: str, label: str) {
+    let l = town.pro.Look.own()
+    v.text(key, label, v.style(l.words(l.muted, l.label_size)))
+}
+
+/// Draws a status note line.
+pub fn sheet_status(mut v: ui.View<Msg>, key: str, text: str) {
+    let l = town.pro.Look.own()
+    v.text(key, text, v.style(l.words(l.muted, l.text_size)))
+}
+
+/// Draws an error line in danger ink.
+pub fn sheet_error(mut v: ui.View<Msg>, key: str, text: str) {
+    let l = town.pro.Look.own()
+    v.text(key, text, v.style(l.words(l.danger, l.text_size)))
+}

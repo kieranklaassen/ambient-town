@@ -1,16 +1,14 @@
 namespace town.field
 
-fn timeline_tool(tool: str) -> bool {
-    match tool { "set_marker" | "remove_marker" | "set_loop" | "set_loop_brace" | "set_length" => true, _ => false }
-}
-
 fn request_timeline(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: town.desk.Asks) fails { town.piece.Refused } {
-    if s.after.is_some() || s.drag.is_some() || s.pull.is_some() { fail .DoesNotFit { why: "Finish the current edit first." } }
+    if s.after.is_some() || s.drag.is_some() || s.pull.is_some() || s.rub.is_some() { fail .DoesNotFit { why: "Finish the current edit first." } }
     let score = desk.piece.session.score
     let end = score.transport.brace.length_sec ?? 32.0
     let a = job.with
     let after = After { id: out.next, job: .Some(job.clone()) }
     let edit = match job.tool {
+        "set_time" => time_edit(score, a)?
+        "erase_span" => erase_tool(desk, a, mut after)?
         "set_marker" | "remove_marker" => {
             let remove = job.tool == "remove_marker"
             if remove { only(a, ["marker", "all"])? } else { only(a, ["marker", "positionSec", "name"])? }
@@ -30,12 +28,7 @@ fn request_timeline(mut s: State, desk: town.desk.Town, job: town.desk.Errand, m
                 result
             }
         }
-        "set_loop" => {
-            only(a, ["enabled"])?
-            let .Some(on) = argument(a, "enabled").as_bool() else { fail .DoesNotFit { why: "Give enabled: true or false." } }
-            settled_loop(score, town.piece.loop_on(score, on)?)?
-        }
-        "set_loop_brace" => {
+        _ => {
             only(a, ["fromSec", "toSec", "strokeIds", "whole"])?
             let whole = argument(a, "whole").as_bool() ?? false
             let times = a.get_view("fromSec").is_some() || a.get_view("toSec").is_some()
@@ -58,30 +51,22 @@ fn request_timeline(mut s: State, desk: town.desk.Town, job: town.desk.Errand, m
                 settled_loop(score, town.piece.loop_around(score, from, to)?)?
             } else { town.piece.loop_on(score, score.transport.brace.enabled)? }
         }
-        _ => {
-            only(a, ["bars", "duplicate"])?
-            let bars = argument(a, "bars").as_u64()
-            if argument(a, "duplicate").as_bool() ?? false {
-                if bars.is_some() { fail .DoesNotFit { why: "Give bars or duplicate, not both." } }
-                timeline_edit(mut s, desk, .Double, out.next)?
-            } else {
-                let n = bars ?? std.f64.round(end / bar_sec(score)).to_u64()
-                if n.to_f64() * meter(score).bar > 1024.0 { fail .DoesNotFit { why: "The piece can hold at most 1024 beats." } }
-                town.piece.bars(score, .None, n)?
-            }
-        }
     }
     if edit.operations.is_empty() {
         if after.hand.is_some() { let _ = out.ask(.Take(.Nothing)) }
-        let _ = out.ask(.Reply { to: job.id, outcome: timeline_reply(desk, job.tool, after.ids) })
+        let _ = out.ask(.Reply { to: job.id, outcome: timeline_reply(mut s, desk, job, after) })
     } else {
         after.id = out.ask(.Edit(edit))
         s.after = .Some(move after)
     }
 }
 
-fn timeline_reply(desk: town.desk.Town, tool: str, ids: Vec<str>) -> town.desk.Outcome {
+fn timeline_reply(mut s: State, desk: town.desk.Town, job: town.desk.Errand, after: After) -> town.desk.Outcome {
     let score = desk.piece.session.score
+    let tool = job.tool
+    if tool == "set_time" { return time_reply(mut s, score, job.with) }
+    if tool == "erase_span" { return erase_reply(score, job.with, after) }
+    let ids = after.ids
     let answer = std.json.object()
     if tool == "set_marker" || tool == "remove_marker" {
         let list = markers(score)
@@ -98,7 +83,6 @@ fn timeline_reply(desk: town.desk.Town, tool: str, ids: Vec<str>) -> town.desk.O
     answer.push("bars", number(std.f64.round(end / bar_sec(score))))
     answer.push("bpm", number(60.0 / beat(score))); answer.push("beatSec", number(beat(score)))
     answer.push("loopLengthSec", number(end)); answer.push("pass", std.json.Value.from_u64(desk.pass + 1))
-    if tool == "set_length" { answer.push("strokes", std.json.Value.from_u64(town.piece.strokes(score).len())) }
     if brace_part(score) is .Some((a, b)) {
         let brace = std.json.object()
         brace.push("fromSec", number(a.to_f64())); brace.push("toSec", number(b.to_f64())); brace.push("lengthSec", number((b-a).to_f64()))

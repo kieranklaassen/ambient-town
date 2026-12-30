@@ -1,0 +1,252 @@
+namespace town.play
+
+priv fn integer(v: std.json.Value, low: i64, high: i64) -> Option<i32> {
+    let .Some(n) = v.as_f64() else { return .None }
+    if n >= low.to_f64() && n <= high.to_f64() && n == std.f64.floor(n) { .Some(n.to_i32()) } else { .None }
+}
+
+priv fn bad_args(tool: str, detail: str) -> town.desk.Outcome {
+    .Refused { why: "Those arguments do not fit ${tool}: $detail" }
+}
+
+priv fn four(v: std.json.Value, high: i64) -> Option<[i32; 4]> {
+    let .List { items } = v else { return .None }
+    if items.len() != 4 { return .None }
+    let result: [i32; 4] = [0, 0, 0, 0]
+    for i in 0u64..4u64 {
+        let .Some(n) = integer(items[i], 0, high) else { return .None }
+        result[i] = n
+    }
+    .Some(result)
+}
+
+priv fn play_tools(mut s: State, desk: town.desk.Town, args: std.json.Value, mut out: town.desk.Asks) -> town.desk.Outcome {
+    let .Object { keys, values } = args else { return bad_args("set_play_tools", "Give the play settings as an object.") }
+    if keys.len() == 0 { return .Refused { why: "Give latch, scaleLock, computerKeys, root, scale or tuning." } }
+    let score = desk.piece.session.score
+    let key = key_of(score)
+    let tuning = tunings_of(score).piece.tuning
+    let computer = s.keys.computer_keys
+    let latch = s.router.latch
+    let lock = s.keys.scale_on
+    for i in 0u64..keys.len() {
+        let k = keys[i]
+        let v = values[i]
+        match k {
+            "latch" | "scaleLock" | "computerKeys" => {
+                let .Some(b) = v.as_bool() else { return bad_args("set_play_tools", "Give $k as true or false.") }
+                if k == "latch" { latch = b } else if k == "scaleLock" { lock = b } else { computer = b }
+            }
+            "root" => {
+                let .Some(n) = integer(v, 0, 11) else { return bad_args("set_play_tools", "Give a root from 0 to 11.") }
+                key.root = n
+            }
+            "scale" => {
+                let .Some(id) = ScaleId.from_id(v.as_str() ?? "") else { return bad_args("set_play_tools", "Give a scale of the piece.") }
+                key.scale = id
+            }
+            "tuning" => {
+                let .Some(id) = TuningId.from_id(v.as_str() ?? "") else { return bad_args("set_play_tools", "Give a tuning of the piece.") }
+                tuning = id
+                if args.get_view("scale") is .None { key.scale = id.scale() ?? key.scale }
+            }
+            _ => return bad_args("set_play_tools", "There is no play setting called $k.")
+        }
+    }
+    let edit = if args.get_view("tuning") is .Some(_) { set_tuning_edit(score, tuning, .None, .Some(key)) } else { set_key_edit(score, key) }
+    if edit is .Some(e) { let _ = out.ask(.Edit(move e)) }
+    s.keys.scale_on = lock
+    sync_router(mut s, desk)
+    let sounds: Vec<Sound> = []
+    s.router.set_latch(latch, mut sounds)
+    emit_sounds(mut s, desk, move sounds, mut out)
+    let status = town.desk.Keys { computer, map: s.mapping }
+    set_keys(mut s, desk, status, mut out)
+    let kit = is_kit_instrument(instrument_id_of(score))
+    s.router.lock = if lock && !kit { .Some(key) } else { .None }
+    let scale = std.json.object()
+    scale.push("on", .Bool { value: lock })
+    if lock && kit { scale.push("skippedFor", .Str { value: "a kit: its keys are drums" }) }
+    scale.push("root", std.json.Value.from_i64(key.root.to_i64()))
+    scale.push("rootName", .Str { value: note_name(key.root) })
+    scale.push("scale", .Str { value: key.scale.id() })
+    scale.push("tuning", .Str { value: tuning.id() })
+    let held = std.buf.new<std.json.Value>()
+    for n in s.router.latched() { held.push(std.json.Value.from_i64(n.to_i64())) }
+    let result = std.json.object()
+    result.push("latch", .Bool { value: latch })
+    result.push("heldNotes", .List { items: move held })
+    result.push("scaleLock", scale.finish())
+    result.push("computerKeys", .Bool { value: computer })
+    .Told(result.finish())
+}
+
+priv fn describe_chords(s: State, setup: ChordSetup, lock: ScaleLock, choices: Option<u64>, swapped: Option<u64>) -> town.desk.Outcome {
+    let result = std.json.object()
+    let hold = s.chords.hold
+    let names = chord_names(setup, lock, hold)
+    let cards = std.buf.new<std.json.Value>()
+    for i in 0u64..4u64 {
+        let card = std.json.object()
+        card.push("slot", std.json.Value.from_i64(i.to_i64()))
+        card.push("degree", std.json.Value.from_i64(setup.degrees[i].to_i64()))
+        card.push("name", .Str { value: names[i].detail.clone() })
+        card.push("colour", std.json.Value.from_i64(setup.colours[i].to_i64()))
+        cards.push(card.finish())
+    }
+    let colours = std.buf.new<std.json.Value>()
+    for option in chord_colours(setup.feel) {
+        let colour = std.json.object()
+        colour.push("id", std.json.Value.from_i64(option.value.to_i64()))
+        colour.push("label", .Str { value: option.label.clone() })
+        colours.push(colour.finish())
+    }
+    if swapped is .Some(slot) { result.push("slot", std.json.Value.from_i64(slot.to_i64())) }
+    result.push("playing", .Bool { value: s.player.playing })
+    result.push("key", .Str { value: chord_key_name(lock) })
+    result.push("feel", std.json.Value.from_i64(setup.feel.to_i64()))
+    result.push("rhythm", std.json.Value.from_i64(setup.rhythm.to_i64()))
+    result.push("length", std.json.Value.from_i64(setup.length.to_i64()))
+    result.push("octave", std.json.Value.from_i64(setup.octave.to_i64()))
+    result.push("chords", .List { items: move cards })
+    let step = if s.player.playing && hold is .Some(h) { h.to_i32() } else { s.player.step() }
+    result.push("sounding", if step < 0 { .Null } else { std.json.Value.from_i64(step.to_i64()) })
+    result.push("hold", match hold { .Some(h) => std.json.Value.from_i64(h.to_i64()), .None => .Null })
+    result.push("target", std.json.Value.from_i64(target(s).to_i64()))
+    result.push("drift", .Bool { value: setup.drift })
+    result.push("colours", .List { items: move colours })
+    if choices is .Some(slot) {
+        let palette = std.buf.new<std.json.Value>()
+        for choice in chord_palette(setup, lock, slot, if hold == choices { hold } else { .None }) {
+            let entry = std.json.object()
+            entry.push("degree", std.json.Value.from_i64(choice.degree.to_i64()))
+            entry.push("name", .Str { value: choice.label.clone() })
+            entry.push("numeral", .Str { value: choice.numeral.clone() })
+            entry.push("notes", .Str { value: choice.notes.clone() })
+            if choice.shared is .Some(count) { entry.push("sharedNotes", std.json.Value.from_i64(count.to_i64())) }
+            if choice.current { entry.push("current", .Bool { value: true }) }
+            if choice.used { entry.push("usedElsewhere", .Bool { value: true }) }
+            palette.push(entry.finish())
+        }
+        result.push("choices", .List { items: move palette })
+    }
+    .Told(result.finish())
+}
+
+fn playing_errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) -> town.desk.Outcome {
+    if e.tool == "set_play_tools" { return play_tools(mut s, desk, e.with, mut out) }
+    let .Object { keys, values } = e.with else { return bad_args(e.tool, "Give the arguments as an object.") }
+    let score = desk.piece.session.score
+    let lock = key_of(score)
+    let current = sounding_chords(s, score)
+    let slot: Option<u64> = .None
+    let step: Option<i32> = .None
+    let degree: Option<i32> = .None
+    let get = e.tool == "get_chords"
+    let swap = e.tool == "swap_chord"
+    let generate = e.tool == "generate_chords"
+    let feel = current.feel
+    let colours: Option<[i32; 4]> = .None
+    let rhythm: Option<i32> = .None
+    let length = current.length
+    let octave = current.octave
+    let degrees = current.degrees
+    let drift = current.drift
+    let playing = s.player.playing
+    let hold = s.chords.hold
+    for i in 0u64..keys.len() {
+        let k = keys[i]
+        let v = values[i]
+        if ((get || swap) && k == "slot") || (generate && k == "replace") || (e.tool == "set_chords" && k == "hold") {
+            if k == "hold" && v is .Null { hold = .None; continue }
+            let .Some(n) = integer(v, 0, 3) else { return bad_args(e.tool, "Give $k as a place from 0 to 3.") }
+            if k == "hold" { hold = .Some(n.to_u64()) } else { slot = .Some(n.to_u64()) }
+        } else if swap && k == "step" {
+            step = integer(v, -1, 1)
+            if step is .None || step == .Some(0) { return bad_args(e.tool, "Give step as -1 or 1.") }
+        } else if swap && k == "degree" {
+            degree = integer(v, 0, 6)
+            if degree is .None { return bad_args(e.tool, "Give degree from 0 to 6.") }
+        } else if e.tool != "set_chords" { return bad_args(e.tool, "${e.tool} does not take $k.") }
+        else {
+            match k {
+                "playing" | "drift" => {
+                    let .Some(b) = v.as_bool() else { return bad_args(e.tool, "Give $k as true or false.") }
+                    if k == "playing" { playing = b } else { drift = b }
+                }
+                "degrees" => {
+                    let .Some(ns) = four(v, 6) else { return bad_args(e.tool, "Give four degrees from 0 to 6.") }
+                    degrees = ns
+                }
+                "colour" | "colours" => {
+                    if colours is .Some(_) { return .Refused { why: "Give colour or colours, not both." } }
+                    if k == "colour" {
+                        let .Some(n) = integer(v, 0, 2147483647) else { return bad_args(e.tool, "Give a colour number.") }
+                        colours = .Some([n, n, n, n])
+                    } else {
+                        colours = four(v, 2147483647)
+                        if colours is .None { return bad_args(e.tool, "Give four colour numbers.") }
+                    }
+                }
+                "feel" | "length" | "rhythm" | "octave" => {
+                    let .Some(n) = integer(v, if k == "octave" { -2147483648 } else { 0 }, 2147483647) else { return bad_args(e.tool, "Give $k as an integer in range.") }
+                    if k == "feel" {
+                        if n < 0 || n > 2 { return .Refused { why: "There is no feel $n. The feels are 0 (House), 1 (Open), 2 (Steps)." } }
+                        feel = n
+                    } else if k == "length" {
+                        if n < 0 || n > 3 { return .Refused { why: "There is no length $n." } }
+                        length = n
+                    } else if k == "rhythm" {
+                        if n < 0 || n > 4 { return .Refused { why: "There is no rhythm $n." } }
+                        rhythm = .Some(n)
+                    } else {
+                        if n < 2 || n > 5 { return .Refused { why: "The chords sit in octave 2, 3, 4, 5; $n is not one of them." } }
+                        octave = n
+                    }
+                }
+                _ => return bad_args(e.tool, "set_chords does not take $k.")
+            }
+        }
+    }
+    if get { return describe_chords(s, current, lock, slot, .None) }
+    if swap {
+        if (degree is .None) == (step is .None) { return .Refused { why: "Give degree or step, one of them." } }
+        let place = slot ?? target(s)
+        let next = match degree { .Some(n) => with_chord(current, place, n), .None => nudge_chord(current, place, step ?? 1) }
+        commit_chords(mut s, score, current, next, "Swap chord", mut out)
+        return describe_chords(s, next, lock, .None, .Some(place))
+    }
+    if generate {
+        let next = roll_chords(mut s.chords, score, current, slot)
+        commit_chords(mut s, score, current, next, if slot is .None { "New chords" } else { "Another chord" }, mut out)
+        return describe_chords(s, next, lock, .None, .None)
+    }
+    if keys.len() == 0 { return .Refused { why: "Give something to change." } }
+    let felt = if feel == current.feel { current.clone() } else { with_feel(current, feel) }
+    let painted = ChordSetup { colours: colours ?? felt.colours, ..felt }
+    for colour in painted.colours {
+        let found = false
+        for option in chord_colours(feel) { if option.value == colour { found = true } }
+        if !found {
+            let offered = ""
+            for option in chord_colours(feel) {
+                if offered != "" { offered = "$offered, " }
+                offered = "$offered${option.value} (${option.label})"
+            }
+            return .Refused { why: "That feel has no colour $colour. It has $offered." }
+        }
+    }
+    if playing && !s.player.playing && instrument_of(score) is .None { return .Refused { why: "There is no instrument to play." } }
+    let timed = ChordSetup { rhythm: rhythm ?? felt.rhythm, length, octave, ..painted }
+    let swapped = ChordSetup { degrees, ..timed }
+    let next = ChordSetup { drift, ..swapped }
+    commit_chords(mut s, score, current, felt, "Chord feel", mut out)
+    commit_chords(mut s, score, felt, painted, "Chord colour", mut out)
+    commit_chords(mut s, score, painted, timed, "Chord settings", mut out)
+    commit_chords(mut s, score, timed, swapped, "Swap chord", mut out)
+    commit_chords(mut s, score, swapped, next, if drift { "Drift on" } else { "Drift off" }, mut out)
+    let kept = if next == current { chords_of(score) } else { next.clone() }
+    play_chords(mut s, desk, kept, playing, mut out, mut cmds)
+    s.chords.set_hold(hold)
+    describe_chords(s, s.chords.sounding(kept, score, s.chords.round), lock, .None, .None)
+}
