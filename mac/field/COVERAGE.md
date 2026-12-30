@@ -4,7 +4,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 Agent owns the stroke list and arrangement tools, tempo, length, loop on/off, depth, age and seed. Library picks the brush and forwards `set_brush` to Field for size and tool. Field handles selection, spans, view, paint tool, time, markers, loop brace and erasing.
 
-On the Mac satellite, 45 field tests passed. They cover a paused marker at 6.125 s with a start at 3 s, and Scatter asking to play from the placed start. The earlier release build covered ruler clicks: a click on the brace sought 8 s and a click outside it sought 4 s. A flag set after a ruler click stayed at 4.036 s. The Mac checks used saved files and Agent replies, not listening. Edits took one undo step unless noted.
+On the Mac satellite, 46 field tests passed. In the release build, Shift-Space paused at 4.064 s with a placed start at 3 s. A marker kept 4.064 s. Going to 7 s stayed paused, and going back with Play resumed. Paused again at 8.95 s, Scatter played from the placed 4.064 s. A click on the brace sought 8 s and a click outside it sought 4 s. The Mac checks used saved files and Agent replies, not listening. Edits took one undo step unless noted.
 
 Checked through Agent on a Mac: `list_strokes`, `set_time`, `erase_span`, `set_paint_tool`, `set_marker`, `go_to_marker`, `remove_marker`, `set_loop_brace`, `set_brush`, `select_span`, `edit_span`, `answer_loop_offer`, `list_sketches`, `fill_sketch` and reading `set_timeline_view`. Not checked on a Mac: Automate's fade grips and label placement after a crossfade.
 
@@ -39,10 +39,10 @@ Checked through Agent on a Mac: `list_strokes`, `set_time`, `erase_span`, `set_p
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Read the field, and where each row sits in its depth | list_strokes | part | Uses the brush track for the sound and Town.shapes for the wave. Visible strokes stack by paint.z then id, as for a press. Lists timing, selection and place, filtered by sound and time. The panel continues below row 24. Passes, ways and chords are missing. Stacking and sizing: Not checked on a Mac. |
-| See whether a stroke plays the same every pass or its passes differ, how many different passes it has, and which one sounds now | list_strokes, list_sounds | no |  |
+| Read the field, and where each row sits in its depth | list_strokes | part | Uses the brush track for the sound and Town.shapes for the wave. Visible strokes stack by paint.z then id, as for a press. Lists timing, selection and place, filtered by sound and time. The panel continues below row 24. No chord tags. Stacking and sizing: Not checked on a Mac. |
+| See whether a stroke plays the same every pass or its passes differ, how many different passes it has, and which one sounds now | list_strokes, list_sounds | part | On a Mac the turns 0, 1, 0, −1 lit marks 1, 2, 1, 3 on Low drone D. The wave follows the current source when available. Counts distinct audio ids, not equivalent notes. No next-wave outline. |
 | Pick the tool: select, paint, erase, automate, sketch | set_paint_tool | part | All five by button, key or tool. No pen input. Sketch by button or tool: Not checked on a Mac. |
-| Have a pen paint whatever tool is picked while a finger selects, or have both use the tool | set_paint_tool | no |  |
+| Have a pen paint whatever tool is picked while a finger selects, or have both use the tool | set_paint_tool | no | Blood 0.0.22 sends no pointer source in ui.InputEvent. The tool refuses pencil settings. |
 | Pick the brush and its size | set_brush | part | Size 1–4 in the row or forwarded by Library. A sound picks Paint. Refuses an unknown sound if the new brush is not yet on the desk or in the piece. No vary. On a Mac, set_brush picked Hill wind at 3 and 2 rows. Row buttons: Not checked on a Mac. |
 | Set how often a new stroke plays another chord | set_brush, add_strokes, list_strokes | no |  |
 | Set how far a new stroke's pace varies | set_brush, add_strokes, list_strokes | no |  |
@@ -66,7 +66,7 @@ Checked through Agent on a Mac: `list_strokes`, `set_time`, `erase_span`, `set_p
 | Set a stroke's own level | update_strokes | part | On a Mac the grip cleared Merged 1, 12 points down gave −6 dB and undo worked. Typing −3 gave −3 dB. The grip uses estimated label width and the name shortens to fit. |
 | Mute, reverse | update_strokes | part | Both keys and menu Mute checked in a saved piece on a Mac. Menu Reverse, row buttons, tool, mirrored wave and muted styling: Not checked on a Mac. |
 | Quantize a stroke, or every selected one: put its start and its end on the grid | update_strokes | part | Command-U on a one-bar grid moved a stroke from 4.3 to 4.0 s on a Mac. |
-| Leave a stroke to chance: it sounds on some passes of the loop and sits the others out | update_strokes, add_strokes | part | Tools and a label on the stroke, no menu. Not checked on a Mac. |
+| Leave a stroke to chance: it sounds on some passes of the loop and sits the others out | update_strokes, add_strokes | part | Low drone D at 1 in 2 dimmed only on pass 1 of four on a Mac, matching set_pass. No menu. |
 | Draw, move and clear level automation | update_strokes, add_strokes | part | On a Mac, key 4, two points added, second moved, first removed with Option-click and removal undone. A stroke keeps its line outside Automate. Clear auto: Not checked on a Mac. |
 | Duplicate | duplicate_strokes | part | Command-D gave start 14 s and length 10 s on the Mac. No menu. Row button and tool: Not checked on a Mac. |
 | Drag a copy of a stroke somewhere else, and leave the stroke where it is | duplicate_strokes | part | Option-drag on a Mac left Hill wind at 4 s with a selected copy at 6 s. One undo. A modifier change switches between move and copy where the host sends it. |

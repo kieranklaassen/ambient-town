@@ -145,11 +145,12 @@ pub fn run_kkf_compile(
     let kkf_abs = std.path.resolve(std.path.join(plugins_dir, kkf_rel))?
     let work = std.path.join(scratch_dir, "kkf-$id-${std.sys.Process.pid()}-${std.sys.Clock.now()}")
     std.sys.Fs.make_dir_all(work)?
-    let out = run_cmd(work, "kkf", ["c", kkf_abs])?
+    let out = run_cmd(work, "kkf", ["c", kkf_abs.clone()])?
     let info = parse_kkf_info(out)?
     let plugin_dir = std.path.join(work, "build/${info.name}/plugin")
     let header_text = read_utf8(std.path.join(plugin_dir, "kk.h"))?
-    let header = parse_kk_header(header_text, SAMPLE_RATE)?
+    let source = if header_text.contains("#define KK_SHOWN ") { read_utf8(kkf_abs)? } else { "" }
+    let header = parse_kk_header(header_text, SAMPLE_RATE, source)?
     CompiledKkf { info, header, plugin_dir }
 }
 

@@ -1,0 +1,45 @@
+namespace town.play
+
+test "Learn takes a letter from the keyboard, keeps it on this Mac, and unmapping gives it back" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        std.sys.Env.Test.set("TOWN_KEPT","/local")
+        let desk = make_town("sine",.None)?
+        let s = State {}
+        let out = town.desk.Asks.new(.Play,1)
+        send_msg(mut s,desk,errand("set_map_mode",r#"{"mode":"key","pick":"action:ui:transport-play"}"#)?,mut out)
+        assert feed_event(mut s,desk,text_down("a",ui.Mods { cmd:true }),mut out) is .Pass
+        assert feed_event(mut s,desk,text_down("a",ui.Mods {}),mut out) is .Send(_)
+        assert note_events(out).is_empty() && out.all.len() == 2
+        let again = State {}
+        send_msg(mut again,desk,.Begin,mut out)
+        send_msg(mut again,desk,errand("map_control",r#"{"control":"strip:synth:mute","key":"A"}"#)?,mut out)
+        assert field_of(told(out),"keys") is .List { items } && items.len() == 2
+        let hit = town.desk.Asks.new(.Play,1)
+        let _ = feed_event(mut again,desk,text_down("a",ui.Mods {}),mut hit)
+        assert feed_event(mut again,desk,text_down("a",ui.Mods {}),mut hit) is .Take
+        assert hit.all.len() == 2 && hit.all[0].ask is .Play && hit.all[1].ask is .Edit(edit) && edit.operations[0] is .Mute { mute:true,.. }
+        let _ = feed_event(mut again,desk,char_up(97,ui.Mods { shift:true }),mut hit)
+        send_msg(mut again,desk,errand("unmap_control",r#"{"map":"key"}"#)?,mut hit)
+        let _ = feed_event(mut again,desk,text_down("a",ui.Mods {}),mut hit)
+        assert note_events(hit) == ["on synth 48"]
+    }
+}
+
+test "MIDI Learn remembers a channel, an omni pad is not a note, and a prior key still releases" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town("sine",.None)?
+        let s = State {}
+        let out = town.desk.Asks.new(.Play,1)
+        send_msg(mut s,desk,errand("map_midi_control",r#"{"controlId":"synth.pan","learn":true}"#)?,mut out)
+        assert field_of(told(out),"learning").as_str() == .Some("synth.pan")
+        for data in [[178u8,20,65],[177u8,20,0],[178u8,20,0]] { send_msg(mut s,desk,.Midi { port:"Port",bytes:[data[0],data[1],data[2]] },mut out) }
+        assert out.all.len() == 2 && out.all[1].ask is .Edit(edit) && edit.operations[0] is .SetStrip { param:"pan", value,.. } && value == -1.0
+        send_msg(mut s,desk,.Midi { port:"Port",bytes:[147,64,85] },mut out)
+        send_msg(mut s,desk,errand("map_control",r#"{"control":"action:ui:transport-stop","kind":"note","number":64}"#)?,mut out)
+        send_msg(mut s,desk,.Midi { port:"Port",bytes:[147,64,0] },mut out)
+        send_msg(mut s,desk,.Midi { port:"Port",bytes:[148,64,12] },mut out)
+        assert note_events(out) == ["on synth 64","off synth 64"] && out.all[out.all.len()-1].ask is .Stop
+        send_msg(mut s,desk,errand("move_control",r#"{"control":"strip:synth:pan","value":0.75}"#)?,mut out)
+        assert out.all[out.all.len()-2].ask is .Edit(turn) && turn.operations[0] is .SetStrip { value: n,.. } && n == 0.5
+    }
+}

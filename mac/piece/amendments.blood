@@ -3,6 +3,20 @@ namespace town.piece
 /// Keep an amendment once, not in every earlier step. Its inverse belongs to the side we are on.
 priv struct Amendment { epoch: u64, operations: Vec<town.score.Operation>, before: Vec<Change> }
 
+priv fn controls(ops: Vec<town.score.Operation>) -> bool {
+    for op in ops { if !(op is .SetStrip { .. } || op is .SetParam { .. }) { return false } }
+    true
+}
+
+/// A device change saves the whole insert, but each of its knobs needs its own replay.
+priv fn same_control(a: town.score.Operation, b: town.score.Operation) -> bool {
+    match a {
+        .SetStrip { owner, param, .. } => b is .SetStrip { owner: o, param: p, .. } && o == owner && p == param
+        .SetParam { device, param, .. } => b is .SetParam { device: d, param: p, .. } && d == device && p == param
+        _ => false
+    }
+}
+
 /// The way back if the step or any amendment no longer fits.
 priv enum Trail { Step(Change), Lift(Vec<Change>), Restore { at: u64, changes: Vec<Change> } }
 
@@ -38,6 +52,19 @@ priv fn align(mut s: town.score.Score, layers: Vec<Amendment>, mut count: u64, e
         trail.push(.Lift(move changes))
     }
     while count < layers.len() && layers[count].epoch <= epoch {
+        // Undo can take away a knob's strip or device. Keep its setting for redo.
+        if controls(layers[count].operations) {
+            let active = layers[count].operations.clone()
+            active.retain { op => match op {
+                .SetParam { device, .. } => locate(s, device).is_some()
+                .SetStrip { owner, .. } => owner == "master" || owners(s).contains(owner)
+                _ => false
+            } }
+            let changes = frame(mut s, active)?
+            trail.push(.Restore { at: count, changes: move changes })
+            count += 1
+            continue
+        }
         let changes = frame(mut s, layers[count].operations)?
         // A new cascade would take a row the step just restored.
         let fits = changes.len() == layers[count].before.len()

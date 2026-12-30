@@ -1,0 +1,52 @@
+namespace town.takes
+
+// Three short attacks 300 ms apart at 16 kHz. Keep the right channel
+// softer so a mono copy cannot stand in for the cut recording.
+priv fn mouth_block(offset: u64, count: u64) -> town.desk.Heard {
+    let audio = town.sound.Frames { rate: 16000.0, left: [], right: [] }
+    for i in offset..(offset+count) {
+        let x = 0.0f64
+        for (start, hz) in [(4000u64, 200.0f64), (8800, 1600.0), (13600, 4800.0)] {
+            if i < start || i >= start + 3520 { continue }
+            let sec = (i-start).to_f64() / 16000.0
+            x = 0.8 * std.f64.exp(-22.0 * sec) * std.f64.cos(2.0 * std.f64.PI * hz * sec)
+        }
+        audio.left.push(x.to_f32()); audio.right.push((x*0.5).to_f32())
+    }
+    town.desk.Heard { from: .DryInput, first: 50000 + offset, at: .Some(3.07 + offset.to_f64()/16000.0), turn: 1, frames: audio }
+}
+
+test "Mouth reports thump, knock and hiss once, then cuts each channel to its own hit lengths" {
+    let m = Mouth {}; let brace = Brace { end: 8.0 }
+    m.hear(mouth_block(0, 4700), brace)
+    assert m.recent().is_empty()
+    m.hear(mouth_block(4700, 4103), brace)
+    m.hear(mouth_block(8803, 17597), brace)
+    let hits = m.recent()
+    assert hits.len() == 3 && hits[0].kind == "low" && hits[1].kind == "mid" && hits[2].kind == "high"
+    assert hits[0].at == 54000 && hits[1].at == 58800 && hits[2].at == 63600
+    let cuts = m.keep(0.0, brace, 120.0, 0, 1.0)
+    assert cuts.len() == 1 && cuts[0].label == "Hits" && cuts[0].notes.is_empty()
+    let audio = cuts[0].audio
+    // Window retains 20 ms before the attack. A slice starts 4 ms before it.
+    for (at, length) in [(320u64, 2880u64), (5120, 1760), (9920, 960)] {
+        assert audio.left[at] == 0.8f32 && audio.right[at] == 0.4f32
+        let end = at - 64 + length
+        assert std.f32.abs(audio.left[end-1]) < 0.001 && audio.left[end] == 0.0
+    }
+    assert m.keep(0.0, brace, 120.0, 0, 1.0).is_empty()
+}
+
+test "Mouth pulls attacks toward the piece grid rather than the start of the cut" {
+    let brace = Brace { end: 8.0 }
+    for (tight, start, first, second) in [(0.0f64, 3.3f64, 320u64, 5120u64), (0.5, 3.2375, 1760, 6160), (1.0, 3.2375, 2200, 6200)] {
+        let m = Mouth {}
+        m.hear(mouth_block(0, 22000), brace)
+        let phrases = m.keep(0.0, brace, 120.0, 4, tight)
+        assert phrases.len() == 1 && phrases[0].spans.len() == 1
+        let span = phrases[0].spans[0]
+        assert std.f64.abs(span.at - start) < 1e-9 && span.fade_in == 0.0 && span.fade_out == 0.0
+        // 3.320 -> 3.375 and 3.620 -> 3.625, with half a step of lead for nonzero pull.
+        assert phrases[0].audio.left[first] == 0.8f32 && phrases[0].audio.left[second] == 0.8f32
+    }
+}

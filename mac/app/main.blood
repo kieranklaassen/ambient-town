@@ -351,12 +351,13 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
 
 // Changes the piece, and lets the engine play what came of it.
 priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
-    let moving = ask is .Moving(_)
+    let moving = ask is .Moving(_) || ask is .Amend(_)
     let restore = ask is .Undo || ask is .Redo
     let entry = town.cloud.entry_for(s.cloud, ask)
     try {
         match move ask {
             .Edit(edit) => s.history.does(mut s.town.piece.session.score, move edit)?
+            .Amend(operations) => s.history.amends(mut s.town.piece.session.score, operations)?
             .Moving(edit) => s.history.moves(mut s.town.piece.session.score, move edit)?
             .Cancel => s.history.cancels(mut s.town.piece.session.score)?
             .Undo => s.history.undo(mut s.town.piece.session.score)?
@@ -554,6 +555,7 @@ priv fn from_station(mut s: State, move action: town.cloud.StationAction, mut cm
 // Later frames of a drag can refer to a stroke created in the first. Show
 // them locally, then take them back and send one operation for the whole drag.
 priv fn remote_request(mut s: State, ask: town.desk.Ask, agent: bool) -> Option<town.desk.Outcome> {
+    if ask is .Amend(_) { return .Some(.Refused { why: "Voice mapping runs on the main station." }) }
     if ask is .Moving(e) {
         let answer = town.cloud.route(mut s.cloud, ask, agent)
         if !(answer is .Some(.Done)) { return move answer }
@@ -908,6 +910,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
                 tell(mut cmds, by, town.desk.Answer { id, outcome: .Done })
             }
             .Edit(edit) => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Edit(move edit)) })
+            .Amend(operations) => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Amend(move operations)) })
             .Moving(edit) => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Moving(move edit)) })
             .Cancel => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Cancel) })
             .Undo => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Undo) })

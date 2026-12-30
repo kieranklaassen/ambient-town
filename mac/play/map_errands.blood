@@ -1,0 +1,106 @@
+namespace town.play
+
+fn Binding.label(b: Binding) -> str {
+    if b.kind == "key" {
+        for letter in LETTERS { if b.code == "Key$letter" { return letter.clone() } }
+        for n in 0u32..10 { if b.code == "Digit$n" { return "$n" } }
+        return b.code.clone()
+    }
+    let source = match b.kind { "cc" => "CC ${b.number}", "note" => "Note ${b.number}", "pitchbend" => "Pitch bend", _ => "Aftertouch" }
+    if b.channel == 0 { "$source · any ch" } else { "$source · ch ${b.channel}" }
+}
+
+fn Destination.continuous(t: Destination) -> bool {
+    !t.id.starts_with("action:") && !(t.id.starts_with("strip:") && (t.param == "mute" || t.param == "solo")) && t.high > t.low && !t.stepped
+}
+
+priv fn read_map(s: State, targets: [Destination], fixed: bool, list: bool) -> std.json.Value {
+    let o = std.json.object()
+    let keys: Vec<std.json.Value> = []; let midi: Vec<std.json.Value> = []; let controls: Vec<std.json.Value> = []
+    let picked = std.json.Value.Null
+    let learning = s.maps.learn.clone()
+    for t in targets {
+        if t.id == learning && t.fixed != "" { learning = t.fixed.clone() }
+        if list || t.id == s.maps.picked {
+            let c = std.json.object(); c.push("control",maker_json(t.id)); c.push("name",maker_json(t.name))
+            if t.continuous() { c.push("value",maker_json(std.f64.clamp((t.current-t.low)/(t.high-t.low),0.0,1.0))) }
+            let row = c.finish()
+            if t.id == s.maps.picked { picked = row.clone() }
+            if list { controls.push(move row) }
+        }
+    }
+    for b in s.maps.table {
+        if fixed && b.kind == "key" { continue }
+        let name = b.control.clone(); let control = if fixed { "" } else { b.control.clone() }
+        for t in targets {
+            if b.control != t.id { continue }
+            name = t.name.clone(); if fixed { control = t.fixed.clone() }; break
+        }
+        if control == "" { continue }
+        let row = std.json.object()
+        row.push(if fixed { "controlId" } else { "control" },maker_json(control)); row.push("name",maker_json(name))
+        if b.kind == "key" {
+            row.push("key",maker_json(b.code)); row.push("keyName",maker_json(b.label())); keys.push(row.finish())
+        } else { row.push("source",maker_json(b.label())); midi.push(row.finish()) }
+    }
+    if fixed {
+        o.push("mappings",maker_json(midi)); o.push("learning",if learning == "" { .Null } else { maker_json(learning) })
+    } else {
+        o.push("mode",maker_json(match s.mapping { .Key => "key", .Midi => "midi", .Off => "off" }))
+        o.push("picked",picked)
+        if s.mapping == .Midi { o.push("waitingForController",maker_json(s.maps.learn != "")) }
+        o.push("keys",maker_json(keys)); o.push("midi",maker_json(midi))
+        if list { o.push("controls",maker_json(controls)) }
+    }
+    o.finish()
+}
+
+fn map_errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) -> town.desk.Outcome {
+    let fixed = e.tool == "get_midi_map" || e.tool == "map_midi_control" || e.tool == "unmap_midi_control"
+    let targets = destinations(s,desk)
+    let args = e.with
+    let field = if fixed { "controlId" } else { "control" }
+    let given = field_of(args,field).as_str() ?? ""
+    let id = ""
+    if has(args,field) {
+        for t in targets { if (if fixed { t.fixed } else { t.id }) == given && given != "" { id = t.id.clone(); break } }
+        if !fixed && s.maps.table.find_index({ row => row.control == given }).is_some() { id = given.clone() }
+        if id == "" { return .Refused { why: "Choose a control listed by get_map." } }
+    }
+    if e.tool == "move_control" {
+        let value = field_of(args,"value").as_f64() ?? -1.0
+        if value < 0.0 || value > 1.0 { return .Refused { why: "Give value from 0 to 1." } }
+        for t in targets {
+            if t.id == id && t.continuous() {
+                apply_mapping(mut s,desk,t,value,false,false,mut out,mut cmds)
+                return .Done
+            }
+        }
+        return .Refused { why: "Choose a knob or fader." }
+    }
+    if e.tool.starts_with("unmap_") {
+        let kind = if fixed { "midi" } else { field_of(args,"map").as_str() ?? "" }
+        if kind != "key" && kind != "midi" { return .Refused { why: "Choose key or midi." } }
+        if !s.maps.remove(kind == "key",id) && id != "" { return .Refused { why: "No mapping to take off." } }
+        if kind == "midi" && (id == "" || id == s.maps.learn) { s.maps.learn = "" }
+        if id == "" || id == s.maps.picked { s.maps.picked = "" }
+    } else if e.tool.starts_with("map_") {
+        if id == "" { return .Refused { why: "Give $field." } }
+        if fixed && has(args,"learn") {
+            let .Some(on) = field_of(args,"learn").as_bool() else { return .Refused { why: "Give learn as true or false." } }
+            s.maps.learn = if on { id } else { "" }
+        } else if !fixed && has(args,"key") {
+            let code = key_code(field_of(args,"key").as_str() ?? "")
+            if code == "" || has(args,"kind") { return .Refused { why: "Give one key such as q, 1 or Space." } }
+            s.maps.bind(Binding { control: id, kind: "key", code })
+        } else {
+            let kind = field_of(args,"kind").as_str() ?? ""
+            if kind != "cc" && kind != "note" && kind != "pitchbend" && kind != "aftertouch" { return .Refused { why: "Choose cc, note, pitchbend or aftertouch." } }
+            let channel = if has(args,"channel") { integer(field_of(args,"channel"),0,16) ?? -1 } else { 0i32 }
+            let number = if kind == "cc" || kind == "note" { integer(field_of(args,"number"),0,127) ?? -1 } else { 0i32 }
+            if number < 0 || channel < 0 { return .Refused { why: "Give a number 0 to 127 and channel 0 to 16." } }
+            s.maps.bind(Binding { control: id, kind, channel, number })
+        }
+    }
+    .Told(read_map(s,targets,fixed,field_of(args,"controls").as_bool() ?? false))
+}

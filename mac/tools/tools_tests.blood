@@ -223,9 +223,13 @@ test "kk.h header parsing reads floats, keyed, tempo, song, and latency" {
 #define KK_TEMPO 1
 #define KK_SONG 1
 #define KK_KEY 1
+#define KK_SHOWN 2
 #define KK_LATENCY(rate) ((unsigned)(0.001 * ((rate) > 192000 ? 192000 : (rate)) + 0.5) + 77)
 """
-    let parsed = parse_kk_header(h, 48000.0)?
+    let parsed = parse_kk_header(h, 48000.0, "  show time in ms\n  show\tamount\n")?
+    assert parsed.shown == ["time", "amount"]
+    let missing = try { let _ = parse_kk_header(h, 48000.0, "show amount")?; false } catch { Problem { .. } => true }
+    assert missing
     assert parsed.floats == 420
     assert parsed.tempo
     assert parsed.song
