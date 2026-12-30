@@ -1,0 +1,26 @@
+namespace town.takes
+
+@derive(std.Json)
+priv struct Mode { mode: str, label: str, what: str }
+
+fn record_mode(mut s: State, e: town.desk.Errand, mut out: town.desk.Asks) {
+    let modes: Vec<Mode> = [
+        Mode { mode: "sing", label: "Sing", what: "Play the keys and move knobs with your voice." },
+        Mode { mode: "freeze", label: "Freeze", what: "Hold one moment of the keys and the live input." }
+    ]
+    if e.with.get_view("mode").is_some() {
+        let name = text(e.with, "mode")
+        if !modes.any({ m => m.mode == name }) { refuse(mut out, e.id, "Choose Sing or Freeze."); return }
+        s.mode = name.clone(); s.inside = true
+        let _ = out.ask(.Turn(.Mic))
+    }
+    let running: Vec<str> = []
+    if s.sing.settings.on { running.push("sing") }
+    if s.freeze.held { running.push("freeze") }
+    let report: Map<str, std.json.Value> = Map.new()
+    report.insert("view", value(if s.inside { "way" } else { "list" }))
+    report.insert("mode", value(s.mode))
+    report.insert("shows", value(if !s.inside { "The list of the ways" } else if s.mode == "freeze" { "Freeze" } else { "Sing" }))
+    report.insert("running", value(running)); report.insert("modes", value(modes))
+    tell(mut out, e.id, report)
+}

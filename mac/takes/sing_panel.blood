@@ -24,12 +24,6 @@ fn sing_panel(sing: Sing, mut v: ui.View<Msg>, l: town.pro.Look) {
     let s = sing.settings
     let label = v.style(l.words(l.muted, l.label_size))
     let row = ui.Box { h: .Hug, gap: 3.0, align: .Center }
-    if !sing.view {
-        v.text("title", "Record", label)
-        choice(mut v, l, "sing", "Sing", s.on, "Hum, sing or whistle to play the instrument on the keys. Opens the controls without starting the microphone.", press("set_record_mode", "mode", value("sing")))
-        v.text("hint", if s.on { "Listening for notes" } else { "Play the keys with your voice" }, label)
-        return
-    }
     v.row("head", row) { mut v =>
         choice(mut v, l, "back", "‹ Record", false, "Back to the list. Sing keeps listening until you stop it.", .Ways)
         let title = if sing.opening.is_some() { "Opening…" } else if s.on { "Stop" } else { "Start listening" }

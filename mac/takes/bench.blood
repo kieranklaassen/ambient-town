@@ -22,6 +22,7 @@ pub fn Bench.release(move b: Bench) {
 }
 
 enum Action {
+    FreezeStart, FreezeRelease
     Capture(Capture)
     Note(Vec<str>)
     Rendered(town.sound.Frames)
@@ -34,6 +35,7 @@ enum Action {
 }
 
 struct Job {
+    freeze_open: bool = false, freeze_generation: u64 = 0, freeze_keep: Option<u64> = .None
     audience: Option<u64> = .None
     voice: VoiceSettings = VoiceSettings {}, generation: u64 = 0
     dir: Option<str>
@@ -47,6 +49,7 @@ struct Job {
 struct Batch { press: u64, keeping: bool, items: Vec<Ready> }
 
 struct Update {
+    frozen: Option<(u64, FrozenView, Option<u64>)> = .None
     listened: Option<(u64, town.desk.Outcome)> = .None
     reading: Option<Reading> = .None
     hits: Option<Vec<Hit>> = .None
@@ -62,6 +65,7 @@ struct Update {
 }
 
 struct Deck {
+    frozen: FrozenAudio = FrozenAudio {}
     capture: Option<Capture> = .None
     previous: Map<str, std.json.Value> = Map.new()
     visible: Vec<town.desk.From> = []
@@ -217,6 +221,7 @@ priv fn tail(mut r: Recorder, mut action: Action, tap: town.desk.From, delay: f6
 priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
     if d.number != j.number { d = Deck { number: j.number } }
     let result = Update { number: j.number, generation: j.generation }
+    frozen_step(mut d, j, mut result)
     if j.audience.is_none() { d.capture = .None }
     if j.action is .Audio(batch) && d.capture.is_some() {
         let .Some(c) = std.mem.replace(mut d.capture, .None) else { return result }
@@ -309,7 +314,7 @@ priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.s
     d.windows = move windows
     match move j.action {
         .Capture(c) => d.capture = .Some(move c)
-        .Sync | .Repatch => {}
+        .Sync | .Repatch | .FreezeStart | .FreezeRelease => {}
         .Note(lines) => d.files.note = move lines
         .Rendered(audio) => {
             let uid = std.Uuid.v4() catch { _ => { result.merge_failed = true; return result } }

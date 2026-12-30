@@ -1,0 +1,100 @@
+namespace town.takes
+
+const ICE: str = "takes:freeze"
+
+struct Freeze {
+    held: bool = false, latch: bool = false, note: str = "", view: FrozenView = FrozenView {}
+    input: bool = false, open: bool = false, warm: f64 = 0.0, catching: bool = false, generation: u64 = 0
+    request: Option<u64> = .None, waiting: Option<u64> = .None, keep: Option<u64> = .None
+}
+
+fn Freeze.device(mut f: Freeze, hold: bool, feed: bool, mut out: town.desk.Asks) {
+    let params: Map<str, f64> = Map.new()
+    for (key, n) in [("mode", 2.0f64), ("sensitivity", 0.5), ("attack", 0.03), ("decay", 1.2), ("glide", 0.05), ("motion", 0.1), ("ensemble", 0.0), ("tone", 0.0), ("lowCut", 20.0), ("mix", 1.0)] { params.insert(key.clone(), n) }
+    params.insert("hold", if hold { 1.0 } else { 0.0 })
+    let fx = town.score.Device { id: ICE, device_id: "sustainer", params }
+    let from: Vec<town.desk.From> = if feed && f.input { [.Keys, .DryInput] } else if feed { [.Keys] } else { [] }
+    f.open = true
+    f.request = .Some(out.ask(.Freeze { id: ICE, device: .Some(move fx), from, level: 1.0 }))
+}
+
+fn Freeze.close(mut f: Freeze, mut out: town.desk.Asks) {
+    if f.open { let _ = out.ask(.Freeze { id: ICE, device: .None, from: [], level: 1.0 }) }
+    f.open = false; f.warm = 0.0; f.request = .None; f.catching = false; f.held = false
+}
+
+fn Freeze.report(f: Freeze, id: u64, mut out: town.desk.Asks, kept: Option<Vec<Kept>> = .None) {
+    let reply: Map<str, std.json.Value> = Map.new()
+    reply.insert("held", value(f.held)); reply.insert("latch", value(f.latch)); reply.insert("inHandSec", value(rounded(f.view.seconds, 100.0)))
+    if f.note != "" { reply.insert("note", value(f.note)) }
+    if kept is .Some(items) { reply.insert("kept", value(items)) }
+    tell(mut out, id, reply)
+}
+
+fn Freeze.answer(mut f: Freeze, a: town.desk.Answer, mut out: town.desk.Asks) {
+    f.request = .None
+    if a.outcome is .Refused { why } {
+        f.note = why.clone(); f.close(mut out)
+        if f.waiting is .Some(id) { refuse(mut out, id, why); f.waiting = .None }
+    } else if f.waiting is .Some(id) && !f.catching { f.report(id, mut out); f.waiting = .None }
+}
+
+fn freeze_order(mut s: State, e: town.desk.Errand, mut out: town.desk.Asks) -> Action needs { std.sys.Env, std.sys.Fs } {
+    let id = e.id
+    let keeping = e.tool == "keep_frozen"
+    if keeping && s.keeping.is_some() { refuse(mut out, id, "A section is already being kept."); return .Sync }
+    if s.freeze.keep.is_some() && !fields(e.with).is_empty() { refuse(mut out, id, "Wait for the frozen sound to die away."); return .Sync }
+    let hold = member(e.with, "hold").as_bool()
+    if member(e.with, "latch").as_bool() is .Some(latch) {
+        s.freeze.latch = latch; remember(s)
+        if !latch && hold.is_none() { hold = .Some(false) }
+    }
+    if member(e.with, "pressed").as_bool() is .Some(pressed) {
+        if !s.freeze.latch { hold = .Some(pressed) } else if pressed { hold = .Some(!s.freeze.held) }
+    }
+    if keeping {
+        if !s.freeze.held && !s.freeze.open && s.freeze.view.seconds == 0.0 { refuse(mut out, id, "Hold a moment of sound before keeping it."); return .Sync }
+        s.keeping = .Some(id); s.freeze.keep = .Some(id); hold = .Some(false)
+    }
+    let .Some(on) = hold else { s.freeze.report(id, mut out); return .Sync }
+    if s.freeze.waiting is .Some(old) { refuse(mut out, old, "The hold changed before the sound was ready."); s.freeze.waiting = .None }
+    if on {
+        s.freeze.generation += 1; s.freeze.note = ""; s.freeze.view = FrozenView {}
+        s.freeze.held = true; s.freeze.catching = true; s.freeze.warm = 0.0; s.freeze.waiting = .Some(id)
+        s.freeze.device(false, true, mut out)
+        return .FreezeStart
+    }
+    if s.freeze.held {
+        s.freeze.held = false; s.freeze.catching = false
+        if !keeping { s.freeze.waiting = .Some(id) }
+        s.freeze.device(false, false, mut out)
+    } else if !keeping { s.freeze.report(id, mut out); return .Sync }
+    .FreezeRelease
+}
+
+fn Freeze.feed(mut f: Freeze, blocks: [town.desk.Heard], mut out: town.desk.Asks) {
+    if !f.catching { return }
+    for b in blocks {
+        if b.from is .After { device } && device == ICE { f.warm += b.frames.left.len().to_f64()/b.frames.rate }
+    }
+    if f.warm >= 0.15 && f.request.is_none() { f.catching = false; f.device(true, true, mut out) }
+}
+
+fn frozen_step(mut d: Deck, j: Job, mut result: Update) needs { std.sys.Clock, std.sys.Random } {
+    match j.action {
+        .FreezeStart => d.frozen.start(j.playhead, j.brace)
+        .FreezeRelease => d.frozen.release()
+        .Audio(batch) => {
+            if !j.freeze_open { return }
+            for b in batch { if b.from is .After { device } && device == ICE { d.frozen.hear(b) } }
+        }
+        _ => return
+    }
+    let view = d.frozen.snapshot()
+    if view.done && j.freeze_keep is .Some(id) {
+        if d.frozen.keep() is .Some(phrase) {
+            bake(mut result, id, true, [move phrase])
+        } else { result.fault = .Some((.Some(id), "There was no held sound to keep.")) }
+    }
+    result.frozen = .Some((j.freeze_generation, move view, j.freeze_keep))
+}

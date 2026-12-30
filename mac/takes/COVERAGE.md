@@ -50,7 +50,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | See what is being played on the field, notes and sound, and press a section to keep it | set_keep_source, keep_played | part | On 30 December on a Mac, played keys were drawn with their notes as they sounded, and a press on the section kept it where it was drawn. The live input was not tried. |
 | Keep what was just played into the live input, with nothing recording | keep_played, set_keep_source | yes | On 30 December with the BlackHole monitor muted, Keep took 0.773 s of dry input at the stopped playhead, 4.608 s. |
 | Choose what Keep listens to: everything played, the keys, the mic, all painted sound, or the mix | set_keep_source | yes | Keep and the picker are in the top bar. All five choices were kept on the Mac on 30 December. |
-| Go into a way of recording in the Record panel, see which ways are at work, and go back to the list of them | set_record_mode | part | Sing opens on the Mac without starting the microphone. Back keeps listening in Blood tests. Other ways are missing. |
+| Go into a way of recording in the Record panel, see which ways are at work, and go back to the list of them | set_record_mode | part | Sing and Freeze open on the Mac without starting the microphone. Back keeps listening in Blood tests. Other ways are missing. |
 | Sing, hum or whistle a line in and have it play the instrument as notes | set_sing | part | A WAV through BlackHole on the Mac returned 57.001, 64.001 and 69.001 for A3, E4 and A4. The Zone Sampler played three notes. No human singer or second input tested. |
 | Play the Keys with the voice, from where the Keys are played | set_sing, set_record_mode | part | Keys has the Voice switch. Started listening from Mic only on the Mac. |
 | Make mouth percussion: beatbox hits sorted into low, middle and high | set_sing | part | Three synthetic attacks through BlackHole on the Mac read low, mid, high. No human beatboxer tried. |
@@ -66,11 +66,11 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Keep the voice itself too when keeping sung notes | set_sing | part | Sing keeps both channels independently of the top bar. No joined test yet. |
 | Keep what was sung: the notes as the instrument played them, or the hits as slices of the voice | keep_sung | part | On 30 December the Mac kept three notes as Keys 10 (1.83 s) and three attacks as Hits 11 (0.91 s). Mute the master for this loopback test or the microphone hears the keys again. Hits cut at the press without waiting for a ringing tail. |
 | See the pitch and the notes or hits that Sing hears, and read why it did not switch on | set_sing | part | Last note in Mic, six seconds of notes by agent. No pitch trace. |
-| Freeze a moment: the instant that sounds now goes on as an endless still sound | freeze_moment | no |  |
-| Hold Freeze from a sustain pedal, a pad or a key, so a foot freezes while the hands play | map_control, get_map, unmap_control | no |  |
-| Latch a frozen moment so it sounds on with the hands free | freeze_moment | no |  |
-| Keep the frozen moment as a take with its stroke | keep_frozen | no |  |
-| See the held sound drawn, and read why nothing was held or kept | freeze_moment | no |  |
+| Freeze a moment: the instant that sounds now goes on as an endless still sound | freeze_moment | yes | On the Mac a silent press caught the next note. Five seconds into the kept sound, a 0.6 s A4 still read 440.1 Hz. Live input not tried. |
+| Hold Freeze from a sustain pedal, a pad or a key, so a foot freezes while the hands play | map_control, get_map, unmap_control | part | Takes reports the hold to Play. No hardware pedal tried. |
+| Latch a frozen moment so it sounds on with the hands free | freeze_moment | yes | Clicked Latch and the pad on the Mac. The moment stayed held until Keep. |
+| Keep the frozen moment as a take with its stroke | keep_frozen | yes | On the Mac kept 11.36 s by agent and undid in one step. Also kept by button. |
+| See the held sound drawn, and read why nothing was held or kept | freeze_moment | yes | Saw Waiting for sound and the held spectrum on the Mac. Blood tests cover the empty catch. |
 | Open a sample, a take or a stroke as a wave to play grains from | open_grains | no |  |
 | Press a spot of the wave and hear grains play from there, and drag it | play_grains | no |  |
 | Keep grains sounding after the press is let go | play_grains | no |  |

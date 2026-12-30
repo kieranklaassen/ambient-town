@@ -30,10 +30,10 @@ test "Sing plays the settled note, leaves the voice out of Keep, and releases on
         r.desk.inputs[0] = live()
         r.send(b, .Begin)
         r.send(b, order(1, "set_record_mode", r#"{"mode":"sing"}"#))
-        assert r.state.sing.view && !r.state.sing.settings.on
+        assert r.state.inside && !r.state.sing.settings.on
         r.send(b, order(2, "set_sing", r#"{"on":true,"pitch":"keys","pull":0.5,"dynamics":0}"#))
         r.send(b, .Ways)
-        assert !r.state.sing.view && r.state.shown.plays_keys
+        assert !r.state.inside && r.state.shown.plays_keys
         r.out.all.clear()
         r.send(b, .Heard([sung(0, 5600, 48000.0, 446.4, 0.4)]))
         r.drain(b)

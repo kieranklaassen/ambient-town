@@ -1,0 +1,146 @@
+namespace town.takes
+
+pub struct FrozenView {
+    pub seconds: f64 = 0.0, pub bands: Vec<f32> = Vec.filled(128, 0.0)
+    pub done: bool = false, pub sounding: bool = false
+}
+
+/// Only the wet output reaches this capture. The hold supplies its placement,
+/// independent of transport starts, stops and jumps during the sound.
+pub struct FrozenAudio {
+    window: Window = Window.new(.Strip { owner: "freeze" }, 48000.0, Brace { end: 0.02 })
+    at: f64 = 0.0, brace: Brace = Brace { end: 0.0 }
+    active: bool = false, first: u64 = 0, loud: u64 = 0
+    released: Option<u64> = .None, done: bool = false
+    spectrum: Vec<f32> = Vec.filled(128, 0.0), drawn: u64 = 0
+}
+
+pub fn FrozenAudio.start(mut f: FrozenAudio, at: f64, brace: Brace) {
+    if f.done { f = FrozenAudio {} }
+    f.brace = brace
+    let length = brace.end - brace.start
+    f.active = length > 0.0 && length.is_finite() && at.is_finite()
+    if !f.active { f.done = true; return }
+    f.at = if brace.looping { brace.start + std.f64.rem_euclid(at-brace.start, length) } else { std.f64.max(0.0, at) }
+    // Keep the quiet confirmation interval outside the pass when there is
+    // room. Window still enforces its own 120 second memory ceiling.
+    f.window.brace = Brace { end: length + 0.15 }
+    f.first = back(f.window.end, frames(f.window, 0.02))
+    if f.window.blocks.front() is .Some(oldest) { f.first = std.num.max(f.first, oldest.heard.first) }
+    f.loud = f.first
+    f.released = .None
+}
+
+pub fn FrozenAudio.release(mut f: FrozenAudio) {
+    if !f.active || f.released.is_some() { return }
+    f.released = .Some(f.window.end)
+    f.done = f.window.end - f.loud >= frames(f.window, 0.15)
+}
+
+pub fn FrozenAudio.hear(mut f: FrozenAudio, b: town.desk.Heard) {
+    let rate = b.frames.rate
+    if f.done || !rate.is_finite() || rate <= 0.0 || b.frames.left.is_empty() { return }
+    let count = if b.frames.right.is_empty() { b.frames.left.len() } else { std.num.min(b.frames.left.len(), b.frames.right.len()) }
+    if f.window.blocks.is_empty() || f.window.end != b.first || rate != f.window.rate {
+        // Never splice across a lost block, or mix rates in a take.
+        if f.released.is_some() { f.done = true; return }
+        f.window = Window.new(.Strip { owner: "freeze" }, rate, f.window.brace)
+        f.first = b.first; f.loud = b.first; f.drawn = b.first
+        f.spectrum = Vec.filled(128, 0.0)
+    }
+    let over = frames(f.window, 0.15)
+    let limit = frames(f.window, 6.0)
+    let end = count
+    if f.active {
+        for i in 0..count {
+            if std.f32.abs(b.frames.left[i]).to_f64() > 0.001 || (!b.frames.right.is_empty() && std.f32.abs(b.frames.right[i]).to_f64() > 0.001) {
+                f.loud = b.first+i+1
+            }
+            if f.released is .Some(rest) && (b.first+i+1-f.loud >= over || b.first+i+1-rest >= limit) {
+                end = i+1; f.done = true; break
+            }
+        }
+    }
+    let lo = 0u64
+    while lo < end {
+        let hi = std.num.min(end, lo+2048)
+        let audio = town.sound.Frames { rate, left: [], right: [] }
+        append(mut audio, b.frames, lo, hi)
+        f.window.hear(town.desk.Heard { from: .Strip { owner: "freeze" }, at: .None, first: b.first+lo, turn: 0, frames: audio })
+        lo = hi
+    }
+    if f.active && !f.done && f.window.end-f.drawn >= frames(f.window, 1.0/60.0) {
+        frozen_spectrum(f.window, mut f.spectrum)
+        f.drawn = f.window.end
+    }
+}
+
+priv fn frozen_first(f: FrozenAudio, end: u64) -> u64 {
+    let pass = frames(f.window, f.brace.end-f.brace.start)
+    std.num.max(f.first, std.num.max(horizon(f.window), back(end, pass)))
+}
+
+pub fn FrozenAudio.snapshot(f: FrozenAudio) -> FrozenView {
+    let view = FrozenView { done: f.done }
+    if !f.active { return view }
+    let first = frozen_first(f, f.loud)
+    view.seconds = back(f.loud, first).to_f64() / f.window.rate
+    view.sounding = !f.done && f.loud > first && f.window.end-f.loud < frames(f.window, 0.15)
+    if !f.done {
+        for i in 0..128 {
+            let db = 20.0 * std.f64.log10(std.f64.max(1e-5, f.spectrum[i].to_f64()))
+            view.bands[i] = std.num.clamp((db+100.0)/70.0, 0.0, 1.0).to_f32()
+        }
+    }
+    view
+}
+
+/// A premature Keep leaves the capture alone. Once done, even an empty cut
+/// consumes the hold, as VoiceCapture.cut does.
+pub fn FrozenAudio.keep(mut f: FrozenAudio) -> Option<Phrase> {
+    if !f.done { return .None }
+    let held = std.mem.replace(mut f, FrozenAudio {})
+    if !held.active { return .None }
+    let rings = held.window.end-held.loud < frames(held.window, 0.15)
+    let end = if rings { held.window.end } else { std.num.min(held.window.end, held.loud+frames(held.window, 0.05)) }
+    let first = frozen_first(held, end)
+    if held.loud <= first || (end-first).to_f64() < held.window.rate*0.1 { return .None }
+    held.window.brace = held.brace
+    // Without a loop voicePhraseKept lays one unbroken stroke.
+    if !held.brace.looping { held.window.brace.end = held.at + (end-first).to_f64()/held.window.rate }
+    let cut = Section { first, end, at: held.at, last: held.loud }
+    let .Some(phrase) = excise(held.window, cut, []) else { return .None }
+    phrase.label = "Freeze"
+    if rings {
+        let fade = frames(held.window, 0.03)
+        soften(mut phrase.audio.left, 0, fade); soften(mut phrase.audio.right, 0, fade)
+    }
+    .Some(move phrase)
+}
+
+// RecordVoice's 256-frame Blackman analyser, smoothed in magnitude. Only
+// the newest frame is drawn; the length of the hold never affects its cost.
+priv fn frozen_spectrum(w: Window, mut spectrum: Vec<f32>) {
+    let samples: [f64; 256] = [0.0; 256]
+    let j = w.blocks.len()
+    while j > 0 {
+        j -= 1
+        let .Some(block) = w.blocks.get(j) else { break }
+        let b = block.heard
+        let distance = w.end-b.first
+        for i in back(distance, 256)..b.frames.left.len() {
+            let k = 256+i-distance
+            let angle = std.f64.TAU*k.to_f64()/256.0
+            let gain = 0.42 - 0.5*std.f64.cos(angle) + 0.08*std.f64.cos(2.0*angle)
+            samples[k] = (b.frames.left[i].to_f64()+b.frames.right[i].to_f64())*0.5*gain
+        }
+        if distance >= 256 { break }
+    }
+    for k in 0..128 {
+        let twice = 2.0*std.f64.cos(std.f64.TAU*k.to_f64()/256.0)
+        let one = 0.0f64; let two = 0.0f64
+        for x in samples { let next = x + twice*one - two; two = one; one = next }
+        let magnitude = std.f64.sqrt(std.f64.max(0.0, one*one+two*two-twice*one*two))/256.0
+        spectrum[k] = 0.6*spectrum[k] + 0.4*magnitude.to_f32()
+    }
+}

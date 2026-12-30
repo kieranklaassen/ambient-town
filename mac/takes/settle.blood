@@ -9,6 +9,7 @@ struct Pending {
 
 fn fault(mut s: State, to: Option<u64>, why: str, mut out: town.desk.Asks) {
     if to is .Some(id) {
+        if s.freeze.keep == .Some(id) { s.freeze.keep = .None; s.freeze.note = why.clone() }
         s.keeping = .None
         refuse(mut out, id, why)
     } else { let _ = out.ask(.Say { title: "Record take", text: why.clone() }) }
@@ -133,6 +134,9 @@ fn answered(mut s: State, a: town.desk.Answer, mut out: town.desk.Asks) {
         s.pending = .Some(move p)
     } else if p.keeping {
         s.keeping = .None
-        keep_reply(s, p.press, .Some(move p.kept), mut out)
+        if s.freeze.keep == .Some(p.press) {
+            s.freeze.keep = .None
+            s.freeze.report(p.press, mut out, .Some(move p.kept))
+        } else { keep_reply(s, p.press, .Some(move p.kept), mut out) }
     } else { s.earlier.push(p.kept[0].sound_id) }
 }

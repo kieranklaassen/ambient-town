@@ -94,7 +94,14 @@ pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
             town.pro.record(mut v, "record", title, town.pro.Press { on: s.recording, off: s.finishing || s.arming.is_some() }, town.pro.Info { title: title.clone(), text }, l, { move i => Msg.Say(move i) }, press("set_recording", "recording", value(!s.recording)))
         }
         v.col("ways", ui.Box { w: .Fixed(320.0), gap: 4.0, ..column }) { mut v =>
-            sing_panel(s.sing, mut v, l)
+            if !s.inside {
+                v.text("title", "Record", label)
+                choice(mut v, l, "sing", "Sing", s.sing.settings.on, "Play the keys and move knobs with your voice.", press("set_record_mode", "mode", value("sing")))
+                v.text("voice", if s.sing.settings.on { "Listening" } else { "Play the keys with your voice" }, label)
+                choice(mut v, l, "freeze", "Freeze", s.freeze.held, "Hold the sound of one moment.", press("set_record_mode", "mode", value("freeze")))
+                v.text("moment", if s.freeze.held { "Holding" } else { "Hold the sound of one moment" }, label)
+            } else if s.mode == "freeze" { freeze_panel(s.freeze, desk.inputs[0] is .On { .. }, mut v, l) }
+            else { sing_panel(s.sing, mut v, l) }
         }
         v.col("made", ui.Box { w: .Fixed(160.0), ..column }) { mut v =>
             v.text("label", "Instruments", label)

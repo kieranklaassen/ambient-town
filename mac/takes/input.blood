@@ -4,7 +4,7 @@ namespace town.takes
 struct InputChoice { record_wet: bool = true }
 
 @std.Json(rename_all: "camelCase") @derive(std.Json)
-priv struct Settings { input: InputChoice, layer_fade_db: f64, keep_from: str }
+priv struct Settings { input: InputChoice, layer_fade_db: f64, keep_from: str, latch: bool = false }
 
 fn valid_source(name: str) -> bool {
     name == "played" || name == "keys" || name == "input" || name == "strokes" || name == "mix"
@@ -19,7 +19,7 @@ fn folder() -> Option<str> needs { std.sys.Env } {
 
 fn remember(s: State) needs { std.sys.Env, std.sys.Fs } {
     let .Some(dir) = folder() else { return }
-    let text = std.json.encode(Settings { input: s.input.clone(), layer_fade_db: s.layer_fade_db, keep_from: s.source.clone() })
+    let text = std.json.encode(Settings { input: s.input.clone(), layer_fade_db: s.layer_fade_db, keep_from: s.source.clone(), latch: s.freeze.latch })
     std.sys.Fs.make_dir_all(dir) catch { _ => { return } }
     std.sys.Fs.write_atomic("$dir/takes.json", std.bytes.of_str(text)) catch { _ => {} }
 }
@@ -30,6 +30,7 @@ fn restore(mut s: State) needs { std.sys.Env, std.sys.Fs } {
     let saved = std.json.decode_bytes<Settings>(bytes) catch { _ => { return } }
     if !valid_source(saved.keep_from) || !valid_fade(saved.layer_fade_db) { return }
     s.source = saved.keep_from
+    s.freeze.latch = saved.latch
     s.layer_fade_db = saved.layer_fade_db
     s.input = saved.input
 }

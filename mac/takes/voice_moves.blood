@@ -93,7 +93,7 @@ fn move_answer(mut v: Sing, desk: town.desk.Town, a: town.desk.Answer, mut out: 
         for i in 0..items.len() { if number(items[i], "value").is_some() { choices.push(items[i].clone()) } }
         if control == "" {
             if choices.is_empty() { refuse(mut out, e.id, "No knobs are available."); return }
-            v.moves.targets = move choices; v.moves.pick = source.clone(); v.view = true; v.page = "moves"
+            v.moves.targets = move choices; v.moves.pick = source.clone(); v.page = "moves"
             let _ = out.ask(.Turn(.Mic)); voice_reply(v, e.id, mut out); return
         }
         let .Some(index) = choices.find_index({ item => text(item, "control") == control }) else { refuse(mut out, e.id, "No knob or fader named $control is available."); return }
