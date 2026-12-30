@@ -76,6 +76,13 @@ priv fn serve(path: std.ffi.CStr, plugin: str, bundle: std.ffi.CStr, cid: str, c
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Fs } {
     let arg = std.sys.Env.arg(0) ?? "512"
     provide { std.Unsafe } { provide { Files, town.sound.Library, Thread, town.sound.Wake, Mac, Cocoa, Audio, Tables, Vst, Changes, Pipe, Streams, CF } {
+        if arg == "scan" { provide { std.mem.Arena, Scan } { return scanner() } }
+        if arg == "survey" {
+            provide { std.os.Libc, std.tasks.PoolTasks, town.plugins.Files } {
+                let exe = std.os.self_path() catch { _ => { return 1 } }
+                return survey(exe, std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "")
+            }
+        }
         if arg == "compare" || arg == "window" {
             provide { std.tasks.PoolTasks, town.plugins.Files, Trouble, town.sound.Sleep } {
                 if arg == "window" {

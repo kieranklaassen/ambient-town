@@ -15,7 +15,10 @@ extern service Pipe {
 }
 
 fn send(fd: i32, move reply: town.plugins.Reply) -> bool needs { Pipe } {
-    let line = std.json.encode(reply)
+    send_line(fd, std.json.encode(reply))
+}
+
+fn send_line(fd: i32, move line: str) -> bool needs { Pipe } {
     line.push("\n")
     let bytes: [u8] = line
     let at = 0u64

@@ -1,0 +1,55 @@
+namespace town.plughost
+
+@derive(std.Json, Eq)
+struct Listed { id: str, name: str, vendor: str, version: str, @std.Json(rename: "isInstrument") instrument: bool }
+@derive(std.Json)
+struct Report { plugins: Vec<Listed> = [], failed: Vec<str> = [], crashed: Vec<str> = [] }
+
+priv fn compare_scan(actual: Report, path: str, key: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let all = try { std.json.decode_bytes<Map<str, Report>>(std.sys.Fs.read(path)?)? } catch { _ => { std.sys.Stdio.eprintln("Cannot read scan fixture $path"); return false } }
+    let want = all.get(key) catch { _ => { std.sys.Stdio.eprintln("Unknown scan fixture key: $key"); return false } }
+    let ok = true
+    for item in want.plugins {
+        if !actual.plugins.contains(item) { std.sys.Stdio.eprintln("Missing ${std.json.encode(item)}"); ok = false }
+    }
+    for item in actual.plugins {
+        if !want.plugins.contains(item) { std.sys.Stdio.eprintln("Unexpected ${std.json.encode(item)}"); ok = false }
+    }
+    for file in want.failed { if !actual.failed.contains(file) { std.sys.Stdio.eprintln("Expected failed: $file"); ok = false } }
+    for file in want.crashed { if !actual.crashed.contains(file) { std.sys.Stdio.eprintln("Expected left out: $file"); ok = false } }
+    ok && want.plugins.len() == actual.plugins.len() && want.failed.len() == actual.failed.len() && want.crashed.len() == actual.crashed.len()
+}
+
+fn survey(exe: str, path: str, key: str) -> u8 needs { std.tasks.Tasks, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio, town.plugins.Files, std.Unsafe, Files } {
+    let b = town.plugins.Bench.new(exe, "")
+    let report = Report {}
+    let start = std.sys.Clock.now()
+    let ok = town.plugins.survey(b, path == "demo")
+    scope {
+        let worker = fork { provide { std.mem.Arena } { town.plugins.work(b) } }
+        while ok {
+            let .Some(event) = town.plugins.progress(b) else { let _ = Files.pause(5000); continue }
+            match move event {
+                .Files(files) => std.sys.Stdio.eprintln("Candidates: ${files.len()}")
+                .Trying(name) => std.sys.Stdio.eprintln("Scanning $name")
+                .Got(row) => {
+                    std.sys.Stdio.eprintln(std.json.encode(row))
+                    if row.left { report.crashed.push(row.source.file.clone()) }
+                    else if row.found.is_empty() { report.failed.push(row.source.file.clone()) }
+                    for p in row.found { report.plugins.push(Listed { id: p.identifier.clone(), name: p.name.clone(), vendor: p.vendor.clone(), version: p.version.clone(), instrument: p.instrument }) }
+                }
+                .Finished(why) => {
+                    if !why.is_empty() { std.sys.Stdio.eprintln(why); ok = false }
+                    break
+                }
+            }
+        }
+        town.plugins.stop(b)
+        worker.join_ok()
+    }
+    town.plugins.release(move b)
+    if path == "demo" { ok = ok && report.crashed == ["abort", "hang", "spin"] && report.failed == ["first", "last"] }
+    else if !path.is_empty() { ok = ok && compare_scan(report, path, key) }
+    std.sys.Stdio.eprintln("$key found=${report.plugins.len()} failed=${report.failed.len()} left_out=${report.crashed.len()} ms=${(std.sys.Clock.now() - start) / 1000000} ok=$ok")
+    if ok { 0 } else { 1 }
+}

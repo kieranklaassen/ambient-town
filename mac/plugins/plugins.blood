@@ -1,6 +1,7 @@
 /// Other makers' instruments and effects, played inside a piece.
 namespace town.plugins
 
+/// Commands shared by the sheet and errands from the desk.
 @derive(Eq)
 pub enum Msg {
     /// Comes once, when the window opens.
@@ -9,17 +10,156 @@ pub enum Msg {
     Answer(town.desk.Answer)
     /// Something another part or an agent has this part do. It asks a `Reply`.
     Do(town.desk.Errand)
+    Scan(bool), Retry(str), Stop, Check, Buffer(u64), Close, Say(town.pro.Info)
 }
 
-pub struct State { pub ready: bool = false }
+@derive(std.Json)
+struct Kept {
+    rows: Vec<Record> = [], stopped: bool = false, unfinished: bool = true, buffer: u64 = 0
+    // During Rescan all only completed probes count as known on the next launch.
+    refreshed: Option<Vec<Record>> = .None
+}
 
-/// Draws the sheet `PlugIns`. It draws nothing until this part is built.
-pub fn draw(_s: town.plugins.State, _desk: town.desk.Town, mut _v: ui.View<town.plugins.Msg>) {}
+/// The sorted classes are separate from the per-file scan history.
+pub struct State {
+    kept: Kept = Kept {}, found: Vec<Found> = [], scanning: bool = false, current: str = ""
+    error: str = "", missing: bool = false, waiting: Vec<(u64, Option<bool>)> = [], folder: str = "", restricted: bool = false
+    listed: Map<str, bool> = Map.new()
+}
 
-pub fn on(mut s: town.plugins.State, _desk: town.desk.Town, move msg: town.plugins.Msg, mut out: town.desk.Asks, mut _cmds: ui.Cmds<town.plugins.Msg>) needs { std.sys.Fs, std.sys.Env } {
+/// Uses the helper beside the app unless the caller supplied another one.
+pub fn Bench.app() -> Bench needs { std.sys.Env, std.os.Libc } {
+    let exe = std.os.self_path() catch { _ => "" }
+    let dir = std.path.parent(exe) catch { _ => "." }
+    Bench.new(std.sys.Env.var("TOWN_PLUGHOST") ?? "$dir/plughost", std.sys.Env.var("TMPDIR") ?? "/tmp")
+}
+
+fn restore(bytes: [u8]) -> Kept {
+    let saved = std.json.decode_bytes<Kept>(bytes) catch { _ => { return Kept {} } }
+    if saved.buffer != 0 && saved.buffer != 512 && saved.buffer != 1024 && saved.buffer != 2048 { return Kept {} }
+    move saved
+}
+
+fn keep(mut s: State) needs { std.sys.Fs } {
+    if s.folder.is_empty() { return }
+    let text = std.json.encode(s.kept)
+    try {
+        std.sys.Fs.make_dir_all(s.folder)?
+        std.sys.Fs.write_atomic("${s.folder}/plugins.json", std.bytes.of_str(text))?
+    } catch { _ => s.error = "Could not save plugins.json." }
+}
+
+priv fn sort(mut s: State) {
+    s.found.clear()
+    for row in s.kept.rows { for item in row.found { s.found.push(item.clone()) } }
+    s.found.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)) }
+}
+
+fn begin(mut s: State, b: Bench, fresh: bool, retry: Vec<str>, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } {
+    if s.scanning || s.missing { return }
+    let known = if fresh { Vec.new<Record>() } else if s.kept.refreshed is .Some(rows) { rows.clone() } else { s.kept.rows.clone() }
+    let _ = b.cancel.try_recv()
+    if !b.searches.try_send(Search { known, retry: retry.clone(), demo: false }).is_ok() {
+        s.error = "Could not start a scan."
+        return
+    }
+    s.error = ""
+    if fresh { s.kept.refreshed = .Some([]) }
+    s.listed = Map.new()
+    s.scanning = true
+    s.kept.stopped = false
+    s.kept.unfinished = true
+    keep(mut s)
+    cmds.after(std.time.millis(50), .Check)
+}
+
+fn halt(mut s: State, b: Bench) needs { std.sys.Fs } {
+    if !s.scanning { return }
+    let _ = b.cancel.try_send(true)
+    s.kept.stopped = true
+    keep(mut s)
+}
+
+priv fn replace(mut rows: Vec<Record>, move row: Record, retain: bool) {
+    for i in 0..rows.len() {
+        if rows[i].source.file != row.source.file { continue }
+        if retain {
+            for old in rows[i].found {
+                let seen = false
+                for item in row.found { if item.identifier == old.identifier { seen = true; break } }
+                if !seen { row.found.push(old.clone()) }
+            }
+        }
+        rows[i] = move row
+        return
+    }
+    rows.push(move row)
+}
+
+fn check(mut s: State, b: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } {
+    let changed = false
+    while b.news.try_recv() is .Ok(event) {
+        match move event {
+            .Trying(name) => s.current = move name
+            .Files(files) => { for f in files { s.listed.insert(f.file.clone(), true) } }
+            .Got(row) => {
+                s.listed.insert(row.source.file.clone(), true)
+                let refreshing = s.kept.refreshed is .Some(_)
+                if refreshing {
+                    let rows = s.kept.refreshed.take() ?? []
+                    replace(mut rows, row.clone(), false)
+                    s.kept.refreshed = .Some(move rows)
+                }
+                replace(mut s.kept.rows, move row, refreshing)
+                changed = true
+            }
+            .Finished(why) => {
+                s.current = ""
+                s.scanning = false
+                s.error = move why
+                s.kept.unfinished = false
+                if !s.kept.stopped && s.error.is_empty() {
+                    if s.kept.refreshed.take() is .Some(rows) { s.kept.rows = move rows }
+                    let i = s.kept.rows.len()
+                    while i > 0 {
+                        i -= 1
+                        if !s.kept.rows[i].found.is_empty() && !s.listed.contains(s.kept.rows[i].source.file) { let _ = s.kept.rows.try_remove(i) }
+                    }
+                }
+                changed = true
+            }
+        }
+    }
+    if changed { sort(mut s); keep(mut s) }
+    if s.scanning { cmds.after(std.time.millis(50), .Check) } else {
+        for waiter in s.waiting { let _ = out.ask(.Reply { to: waiter.0, outcome: .Told(describe(s, waiter.1)) }) }
+        s.waiting.clear()
+    }
+}
+
+/// Routes sheet and agent commands without waiting for a scanner.
+pub fn on(mut s: State, _desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>, b: Bench) needs { std.sys.Fs, std.sys.Env } {
     match move msg {
-        .Begin => s.ready = true
+        .Begin => {
+            if std.sys.Env.var("HOME") is .Some(home) {
+                s.folder = "$home/Library/Application Support/Ambient Town"
+                let bytes = std.sys.Fs.read("${s.folder}/plugins.json") catch { _ => [] }
+                s.kept = restore(bytes)
+                sort(mut s)
+            }
+            s.restricted = std.sys.Env.var("AMBIENT_LIVE_PLUGIN_FOLDERS") is .Some(_)
+            s.missing = (try { let _ = std.sys.Fs.stat(b.helper)?; false } catch { _ => true })
+            if s.missing { s.error = "The plug-in helper is missing at ${b.helper}." }
+            else if !s.kept.stopped && s.kept.unfinished { begin(mut s, b, false, [], mut cmds) }
+        }
         .Answer(_) => {}
-        .Do(errand) => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } }) }
+        .Do(e) => { if tool(mut s, b, e, mut cmds) is .Some(outcome) { let _ = out.ask(.Reply { to: e.id, outcome: move outcome }) } }
+        .Check => check(mut s, b, mut out, mut cmds)
+        .Scan(fresh) => begin(mut s, b, fresh, [], mut cmds)
+        .Stop => halt(mut s, b)
+        .Retry(file) => begin(mut s, b, false, [file.clone()], mut cmds)
+        .Buffer(n) => { s.kept.buffer = n; keep(mut s) }
+        .Close => { let _ = out.ask(.Show(.None)) }
+        .Say(i) => { let _ = out.ask(.Say { title: move i.title, text: move i.text }) }
     }
 }

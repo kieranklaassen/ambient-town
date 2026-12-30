@@ -389,7 +389,7 @@ priv fn pass<Part>(mut cmds: ui.Cmds<Msg>, move from: ui.Cmds<Part>, own: |move 
     }
 }
 
-priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.ports.Bench, taking: town.takes.Bench, mixer: town.Mixer, reading: town.library.Bench) needs { ui.desktop.Host, std.sys.Fs, std.sys.Env, std.sys.Clock, town.agent.System, town.net.Net, town.sound.Library, town.sound.Dsp, town.ports.CoreMidi, town.ports.CoreAudio, std.os.Libc, std.Unsafe } {
+priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.ports.Bench, taking: town.takes.Bench, mixer: town.Mixer, reading: town.library.Bench, plugs: town.plugins.Bench) needs { ui.desktop.Host, std.sys.Fs, std.sys.Env, std.sys.Clock, town.agent.System, town.net.Net, town.sound.Library, town.sound.Dsp, town.ports.CoreMidi, town.ports.CoreAudio, std.os.Libc, std.Unsafe } {
     let asks = town.desk.Asks.new(.App, s.asked)
     match move msg {
         .Field(m) => { asks.by = .Field; let c = ui.Cmds.new<town.field.Msg>(); town.field.on(mut s.field, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Field(move m) } }
@@ -399,7 +399,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
         .Agent(m) => { asks.by = .Agent; let c = ui.Cmds.new<town.agent.Msg>(); town.agent.on(mut s.agent, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Agent(move m) } }
         .Cloud(m) => { asks.by = .Cloud; let c = ui.Cmds.new<town.cloud.Msg>(); town.cloud.on(mut s.cloud, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Cloud(move m) } }
         .Ports(m) => { asks.by = .Ports; let c = ui.Cmds.new<town.ports.Msg>(); town.ports.on(mut s.ports, s.town, move m, mut asks, mut c, bench); pass(mut cmds, move c) { move m => Msg.Ports(move m) } }
-        .Plugins(m) => { asks.by = .Plugins; let c = ui.Cmds.new<town.plugins.Msg>(); town.plugins.on(mut s.plugins, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Plugins(move m) } }
+        .Plugins(m) => { asks.by = .Plugins; let c = ui.Cmds.new<town.plugins.Msg>(); town.plugins.on(mut s.plugins, s.town, move m, mut asks, mut c, plugs); pass(mut cmds, move c) { move m => Msg.Plugins(move m) } }
         .Takes(m) => { asks.by = .Takes; let c = ui.Cmds.new<town.takes.Msg>(); town.takes.on(mut s.takes, s.town, move m, mut asks, mut c, taking); pass(mut cmds, move c) { move m => Msg.Takes(move m) } }
         .Play(m) => { asks.by = .Play; let c = ui.Cmds.new<town.play.Msg>(); town.play.on(mut s.play, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Play(move m) } }
         .Begin => {
@@ -505,7 +505,7 @@ priv fn sounds_in(folder: str) -> town.sound.Catalog needs { std.sys.Fs, std.sys
     town.sound.Catalog { sounds: [] }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
     let sounds = std.sys.Env.var("TOWN_SOUNDS") ?? "sounds"
     let piece = std.sys.Env.var("TOWN_PIECE") ?? "town.ambient"
     let fonts = std.sys.Env.var("TOWN_FONTS") ?? "pro/fonts"
@@ -515,6 +515,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         ui.desktop.Host = ui.desktop.Host.Live, ui.desktop.DesktopSys
         // ports
         town.ports.CoreMidi, town.ports.CoreAudio, std.os.Libc, std.tasks.PoolTasks
+        town.plugins.Files
         // engine
         town.sound.Library, town.sound.Dsp, town.engine.Core, town.engine.CoreCallback, town.engine.Symbols
         // net
@@ -554,11 +555,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             windows.font(town.pro.JOST_LIGHT, "$fonts/Jost-Light.ttf")
             windows.font(town.pro.JOST_MEDIUM, "$fonts/Jost-Medium.ttf")
             let bench = town.ports.Bench.new()
+            let plugs = town.plugins.Bench.app()
             let taking = town.takes.Bench.new()
             let mixer = town.Mixer.new()
             let reading = town.library.Bench.open(sounds)
             scope {
                 let worker = fork { town.ports.work(bench) }
+                let hosting = fork { provide { std.mem.Arena } { town.plugins.work(plugs) } }
                 let taker = fork { town.takes.work(taking) }
                 let mixing = fork { mix(mixer) }
                 let reader = fork { town.library.work(reading) }
@@ -569,7 +572,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                     if s.ports.wake is .Some(fd) { sh.fd(fd, Msg.Ports(.Read)) }
                     if s.ports.audio_wake is .Some(fd) { sh.fd(fd, Msg.Ports(.Devices)) }
                     if !s.began { sh.at("begin", 0, .Begin) }
-                }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading) }) {
+                }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading, plugs) }) {
                     let lost = false
                     let typing = s.town.typing
                     let placed: Option<ui.Rect> = .None
@@ -587,13 +590,15 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                     if placed is .Some(rect) {
                         if s.placed != placed {
                             s.placed = placed
-                            let _ = windows.send(mut s, ui.app.MAIN, Msg.Field(.Placed(rect)), { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading) })
+                            let _ = windows.send(mut s, ui.app.MAIN, Msg.Field(.Placed(rect)), { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading, plugs) })
                         }
                     }
-                    if typing != s.town.typing { let _ = windows.send(mut s, ui.app.MAIN, .Typing(typing), { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading) }) }
-                    if lost { let _ = windows.send(mut s, ui.app.MAIN, .Keys, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading) }) }
+                    if typing != s.town.typing { let _ = windows.send(mut s, ui.app.MAIN, .Typing(typing), { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading, plugs) }) }
+                    if lost { let _ = windows.send(mut s, ui.app.MAIN, .Keys, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading, plugs) }) }
                 }
                 town.agent.stop(mut s.agent)
+                town.plugins.stop(plugs)
+                hosting.join_ok()
                 bench.jobs.close()
                 std.tasks.Task.join_ok(move worker)
                 taking.close()
@@ -605,6 +610,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 reader.join_ok()
             }
             town.ports.Bench.release(move bench)
+            town.plugins.release(move plugs)
             taking.release()
             town.Mixer.release(move mixer)
             reading.release()

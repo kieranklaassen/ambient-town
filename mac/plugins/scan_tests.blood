@@ -1,0 +1,167 @@
+namespace town.plugins
+
+priv fn candidate(name: str) -> Candidate {
+    Candidate { file: "/$name.vst3", name: name.clone(), selector: "/$name.vst3", stamp: "1" }
+}
+
+priv fn good(name: str) -> Record {
+    let src = candidate(name)
+    let item = Found { identifier: "VST3-$name", name: name.clone(), vendor: "Maker", format: "VST3", version: "1", instrument: false, file: src.file.clone(), selector: src.file.clone(), cid: "ab" }
+    Record { source: src, found: [item] }
+}
+
+test "a crash after a good file gets one try alone before the next file" {
+    let b = Bench.new("", "")
+    defer release(move b)
+    let why = run_scan(b, Search { known: [], retry: [], demo: false }) { mut scan, limit =>
+        if !scan.listed {
+            scan.files = [candidate("first"), candidate("bad"), candidate("last")]
+            scan.listed = true
+        } else {
+            let _ = b.news.try_send(.Trying("${scan.next}..$limit"))
+            if scan.next < 2 { scan.next = 1; scan.begun = true } else { scan.next = limit }
+        }
+        ""
+    }
+    assert why == ""
+    assert progress(b) is .Some(.Files(_))
+    assert progress(b) is .Some(.Trying("0..3"))
+    assert progress(b) is .Some(.Trying("1..2"))
+    assert progress(b) is .Some(.Got(r)) && r.left && r.source.name == "bad"
+    assert progress(b) is .Some(.Trying("2..3"))
+    assert progress(b) is .None
+}
+
+test "only a changed success, a new file and an explicit retry are opened" {
+    let known: Vec<Record> = [good("same"), good("changed"), Record { source: candidate("failed") }, Record { source: candidate("left"), left: true }]
+    let changed = candidate("changed")
+    changed.stamp = "2"
+    assert !wanted(candidate("same"), known, ["/left.vst3"])
+    assert wanted(changed, known, []) && wanted(candidate("new"), known, [])
+    assert !wanted(candidate("left"), known, []) && wanted(candidate("left"), known, ["/left.vst3"])
+    assert !wanted(candidate("failed"), known, ["/left.vst3"])
+}
+
+struct Window { desk: town.desk.Town, closed: bool = false, behind: bool = false }
+
+priv fn window(s: Window, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+        v.col("field", ui.Box { h: .Fill }) { mut v =>
+            v.key(.Escape, ui.Mods {}, .Stop)
+            v.button("under", "Behind", .Stop)
+        }
+        v.scope("plugins", { move m: Msg => move m }) { mut v => draw(State {}, s.desk, mut v) }
+    }
+}
+
+priv fn respond(mut s: Window, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .Close { s.closed = true }
+    if msg is .Stop { s.behind = true }
+    move cmds
+}
+
+test "the Plug-ins panel owns Escape and blocks a click outside it" {
+    let session = provide { std.sys.Host } { town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)? }
+    let desk = town.desk.Town { piece: town.score.Document { session, assets: Map.new() }, catalog: town.sound.Catalog { sounds: [] }, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() }, sheet: .PlugIns }
+    for width in [1280.0f32, 640.0f32] {
+        let height = if width == 1280.0 { 720.0f32 } else { 480.0f32 }
+        let w = ui.Scene.open<Msg>(256, width, height)
+        w.prefer(.Instant)
+        let shell = ui.FakeShell {}
+        let app = Window { desk: desk.clone() }
+        let _ = w.step_with(app, mut shell, ui.OutlineText {}, window)
+        let host = ui.key("root").child("plugins").child("backdrop").child("host")
+        let .Some(panel) = w.rect_of(host) else { assert false; return }
+        assert panel.y >= 40.0 && panel.x > 0.0 && panel.x * 2.0 + panel.w == width && panel.y * 2.0 + panel.h == height
+        let .Some(close) = w.rect_of(host.child("header").child("Close")) else { assert false; return }
+        assert close.x + close.w > panel.x + panel.w - 24.0
+        w.input_with(mut app, .Key { key: .Escape }, window, respond)
+        assert app.closed && !app.behind
+        app.closed = false
+        w.input_with(mut app, .Down { x: width * 0.5, y: height * 0.5 }, window, respond)
+        w.input_with(mut app, .Up { x: width * 0.5, y: height * 0.5 }, window, respond)
+        w.input_with(mut app, .Key { key: .Escape }, window, respond)
+        assert app.closed && !app.behind
+        w.input_with(mut app, .Down { x: 5.0, y: 5.0 }, window, respond)
+        w.input_with(mut app, .Up { x: 5.0, y: 5.0 }, window, respond)
+        assert !app.behind
+    }
+}
+
+test "a fresh scan keeps old finds until completion and resumes only the unfinished files" {
+    provide { std.sys.MemFs } {
+        let b = Bench.new("", "")
+        defer release(move b)
+        let s = State { folder: "/town", kept: Kept { rows: [good("old"), good("gone")] } }
+        let out = town.desk.Asks.new(.Plugins, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        begin(mut s, b, true, [], mut cmds)
+        assert b.searches.try_recv() is .Ok(first) && first.known.is_empty()
+        assert s.kept.rows.len() == 2
+        assert b.news.try_send(.Files([candidate("new"), candidate("old")])).is_ok()
+        assert b.news.try_send(.Got(good("new"))).is_ok()
+        check(mut s, b, mut out, mut cmds)
+        assert s.found.len() == 3
+        halt(mut s, b)
+        assert b.news.try_send(.Finished("")).is_ok()
+        check(mut s, b, mut out, mut cmds)
+        let next = State { kept: restore(std.sys.Fs.read("/town/plugins.json")?) }
+        assert next.kept.stopped && next.kept.rows.len() == 3
+        begin(mut next, b, false, [], mut cmds)
+        let .Ok(job) = b.searches.try_recv() else { assert false; return }
+        assert wanted(candidate("old"), job.known, []) && !wanted(candidate("new"), job.known, [])
+        assert b.news.try_send(.Files([candidate("new"), candidate("old")])).is_ok()
+        assert b.news.try_send(.Got(good("old"))).is_ok()
+        assert b.news.try_send(.Finished("")).is_ok()
+        check(mut next, b, mut out, mut cmds)
+        assert next.found.len() == 2 && next.found[0].name == "new" && next.found[1].name == "old"
+    }
+}
+
+test "two scan errands each receive one answer; stop survives a restart without blaming the current file" {
+    let session = provide { std.sys.Host } { town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)? }
+    let desk = town.desk.Town { piece: town.score.Document { session, assets: Map.new() }, catalog: town.sound.Catalog { sounds: [] }, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home")
+        let dir = "/home/Library/Application Support/Ambient Town"
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write_atomic("$dir/plugins.json", std.bytes.of_str("{broken"))?
+        std.sys.Fs.write_atomic("/home/plughost", [])?
+        let b = Bench.new("/home/plughost", "")
+        defer release(move b)
+        let s = State {}
+        let out = town.desk.Asks.new(.Plugins, 100)
+        let cmds = ui.Cmds.new<Msg>()
+        on(mut s, desk, .Begin, mut out, mut cmds, b)
+        assert s.scanning && b.searches.try_recv() is .Ok(_)
+        for id in 1..3 {
+            on(mut s, desk, .Do(town.desk.Errand { id, tool: "scan_plugins", with: .Null }), mut out, mut cmds, b)
+        }
+        assert out.all.is_empty() && b.searches.len() == 0
+        assert b.news.try_send(.Got(good("Piano"))).is_ok()
+        assert b.news.try_send(.Trying("Other")).is_ok()
+        on(mut s, desk, .Check, mut out, mut cmds, b)
+        assert s.current == "Other" && s.found.len() == 1
+        on(mut s, desk, .Do(town.desk.Errand { id: 4, tool: "stop_plugin_scan", with: .Null }), mut out, mut cmds, b)
+        assert b.news.try_send(.Finished("")).is_ok()
+        on(mut s, desk, .Check, mut out, mut cmds, b)
+        on(mut s, desk, .Check, mut out, mut cmds, b)
+        assert out.all.len() == 3
+        assert out.all[2].ask is .Reply { to: 4, outcome: .Told(stopped) } && stopped.get("stopped")?.as_bool() == .Some(true)
+        for i in 0..2 {
+            let .Reply { to, outcome: .Told(value) } = out.all[i].ask else { assert false; return }
+            assert to == i + 1 && value.get("scanStopped")?.as_bool() == .Some(true)
+            assert value.get("plugins")?.at(0)?.get("deviceId")?.as_str() == .Some("native:VST3-Piano")
+        }
+        let next = State {}
+        on(mut next, desk, .Begin, mut out, mut cmds, b)
+        assert !next.scanning && next.kept.stopped && next.kept.rows.len() == 1 && next.found == s.found
+        let args = std.json.Value.parse("{\"retry\":[\"Other\"]}")?
+        on(mut next, desk, .Do(town.desk.Errand { id: 3, tool: "scan_plugins", with: args }), mut out, mut cmds, b)
+        assert out.all.len() == 4 && out.all[3].ask is .Reply { to: 3, outcome: .Refused { .. } }
+        assert !next.scanning
+        let small = std.json.Value.parse("{\"buffer\":256}")?
+        on(mut next, desk, .Do(town.desk.Errand { id: 5, tool: "set_plugin_buffer", with: small }), mut out, mut cmds, b)
+        assert out.all[4].ask is .Reply { to: 5, outcome: .Told(v) } && v.get("buffer")?.as_u64() == .Some(512)
+    }
+}

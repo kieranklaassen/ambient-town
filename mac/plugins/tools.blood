@@ -1,0 +1,97 @@
+namespace town.plugins
+
+priv fn buffer(n: u64) -> std.json.Value { if n == 0 { .Str { value: "auto" } } else { std.json.Value.from_u64(n) } }
+
+fn describe(s: State, stopped: Option<bool>) -> std.json.Value {
+    let result = std.json.object()
+    let failed = std.buf.new<std.json.Value>()
+    let crashed = std.buf.new<std.json.Value>()
+    let plugins = std.buf.new<std.json.Value>()
+    let formats = std.buf.new<std.json.Value>()
+    std.buf.push(mut formats, .Str { value: "VST3" })
+    if !s.restricted { std.buf.push(mut formats, .Str { value: "AudioUnit" }) }
+    result.push("formats", .List { items: move formats })
+    result.push("available", .Bool { value: true })
+    result.push("status", .Str { value: if s.missing { "failed" } else if s.scanning && !s.kept.stopped { "scanning" } else { "ready" } })
+    if !s.error.is_empty() { result.push("error", .Str { value: s.error.clone() }) }
+    if !s.current.is_empty() && !s.kept.stopped { result.push("scanning", .Str { value: s.current.clone() }) }
+    if s.kept.stopped { result.push("scanStopped", .Bool { value: true }) }
+    if stopped is .Some(flag) { result.push("stopped", .Bool { value: flag }) }
+    result.push("buffer", buffer(s.kept.buffer))
+    for item in s.found {
+        let row = std.json.object()
+        row.push("deviceId", .Str { value: "native:${item.identifier}" })
+        row.push("name", .Str { value: item.name.clone() })
+        row.push("vendor", .Str { value: item.vendor.clone() })
+        row.push("format", .Str { value: item.format.clone() })
+        row.push("kind", .Str { value: if item.instrument { "instrument" } else { "effect" } })
+        std.buf.push(mut plugins, std.json.ObjectBuilder.finish(move row))
+    }
+    for r in s.kept.rows {
+        if !r.found.is_empty() { continue }
+        let row = std.json.object()
+        row.push("name", .Str { value: r.source.name.clone() })
+        row.push("file", .Str { value: r.source.file.clone() })
+        if !r.left && !r.why.is_empty() { row.push("why", .Str { value: r.why.clone() }) }
+        if r.left { std.buf.push(mut crashed, std.json.ObjectBuilder.finish(move row)) }
+        else { std.buf.push(mut failed, std.json.ObjectBuilder.finish(move row)) }
+    }
+    result.push("plugins", .List { items: move plugins })
+    result.push("couldNotLoad", .List { items: move failed })
+    result.push("leftOut", .List { items: move crashed })
+    std.json.ObjectBuilder.finish(move result)
+}
+
+priv fn retry_file(s: State, asked: str) -> Option<str> {
+    let wanted = std.text.lower(asked.trim())
+    for path in [true, false] {
+        for r in s.kept.rows {
+            if !r.found.is_empty() { continue }
+            if std.text.lower(if path { r.source.file } else { r.source.name }) == wanted { return .Some(r.source.file.clone()) }
+        }
+    }
+    .None
+}
+
+fn tool(mut s: State, b: Bench, e: town.desk.Errand, mut cmds: ui.Cmds<Msg>) -> Option<town.desk.Outcome> needs { std.sys.Fs } {
+    match e.tool {
+        "get_plugins" => .Some(.Told(describe(s, .None)))
+        "stop_plugin_scan" => {
+            if !s.scanning { return .Some(.Told(describe(s, .Some(false)))) }
+            s.waiting.push((e.id, .Some(!s.kept.stopped)))
+            halt(mut s, b)
+            .None
+        }
+        "set_plugin_buffer" => {
+            let value = e.with.get("buffer") ?? .Null
+            s.kept.buffer = if value.as_str() == .Some("auto") { 0u64 } else { match value.as_u64() {
+                .Some(256) | .Some(512) => 512u64
+                .Some(1024) => 1024u64
+                .Some(2048) => 2048u64
+                _ => { return .Some(.Refused { why: "Choose auto, 256, 512, 1024 or 2048 frames." }) }
+            } }
+            keep(mut s)
+            let result = std.json.object()
+            result.push("buffer", buffer(s.kept.buffer))
+            .Some(.Told(std.json.ObjectBuilder.finish(move result)))
+        }
+        "scan_plugins" => {
+            if s.missing { return .Some(.Refused { why: "The plug-in host is not running: ${s.error}" }) }
+            let fresh = (e.with.get("fresh") ?? .Null).as_bool() == .Some(true)
+            let retry: Vec<str> = []
+            if !fresh && (e.with.get("retry") ?? .Null) is .List { items } {
+                for i in 0..items.len() {
+                    if s.scanning { return .Some(.Refused { why: "A scan is running; try the plug-ins again when it is done." }) }
+                    let asked = items[i].as_str() ?? ""
+                    let .Some(file) = retry_file(s, asked) else { return .Some(.Refused { why: "\"$asked\" is not among the plug-ins that could not be loaded or were left out." }) }
+                    retry.push(file)
+                }
+            }
+            begin(mut s, b, fresh, retry, mut cmds)
+            if !s.scanning { return .Some(.Refused { why: s.error.clone() }) }
+            s.waiting.push((e.id, .None))
+            .None
+        }
+        _ => .Some(.Refused { why: "The new app cannot do this yet." })
+    }
+}
