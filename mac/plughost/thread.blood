@@ -8,6 +8,7 @@ struct Policy { period: u32, computation: u32, constraint: u32, preemptible: u32
 
 extern service Thread {
     @c_symbol("town_plug_worker") fn worker() -> std.ffi.CFn<fn(u64) -> u64>
+    @c_symbol("town_plug_watch") fn watch() -> std.ffi.CFn<fn(u64) -> u64>
     fn start(mut thread: u64, attr: u64, entry: u64, context: u64) -> i32 = "pthread_create"
     fn current() -> u64 = "pthread_self"
     fn port(thread: u64) -> u32 = "pthread_mach_thread_np"
@@ -34,31 +35,48 @@ const CONTEXT: u64 = 2560
 const PRIORITY: u64 = CONTEXT + 16
 const ERROR: u64 = CONTEXT + 24
 
+/// Watches the parent even while the main or render thread is stuck in the plug-in.
+@c_fn("town_plug_watch")
+pub fn watch(parent: u64) -> u64 {
+    provide { Files } {
+        while Files.parent().to_u64() == parent { let _ = Files.pause(250000) }
+        let _ = Files.kill(Files.pid(), 9)
+    }
+    0
+}
+
 /// Renders on one dedicated thread. Only this thread waits on the shared link.
 @c_fn("town_plug_worker")
 pub fn worker(p: u64) -> u64 {
     provide { std.Unsafe } { provide { Thread, Audio, Vst, town.sound.Sleep } {
         let link = word(p + CONTEXT)
-        let effect = word(p + CONTEXT + 8) == 1
+        let au = word(p + CONTEXT + 8) == 1
         let t = Timebase {}
         let status = realtime(mut t)
         put(p + PRIORITY, status.to_u32().to_u64())
         std.sync.fence(std.sync.Ordering.Release)
         put(link + town.sound.LINK_BYTES, 1)
         loop {
-            let (start, n, note) = town.sound.link_take(link, p, p + 512)
-            if note is .Some(v) {
-                if !effect { note_on_list(p + 4096, v) }
+            let (start, n, change) = town.sound.link_take(link, p, p + 512)
+            let code = 0i32
+            if change is .Some(event) {
+                code = dispatch(p, au, event)
             } else if n > 0 {
-                let code = if effect { render(p, start, n) } else { process(p, n) }
-                if code != 0 {
-                    put(p + ERROR + 8, start)
-                    std.sync.fence(std.sync.Ordering.Release)
-                    put(p + ERROR, code.to_u32().to_u64())
-                    break
+                if word(p + INPUTS) == 1 {
+                    for i in 0..n { sample(p + i * 4, (value(p + i * 4) + value(p + 512 + i * 4)) * 0.5) }
                 }
-                town.sound.link_finish(link, start, n, p + 1024, p + 1536)
+                code = if au { render(p, start, n) } else { process(p, n) }
+                if word(p + OUTPUTS) == 1 {
+                    for i in 0..n { sample(p + 1536 + i * 4, value(p + 1024 + i * 4)) }
+                }
+                if code == 0 { town.sound.link_finish(link, start, n, p + 1024, p + 1536) }
             } else { town.sound.link_sleep(link) }
+            if code != 0 {
+                put(p + ERROR + 8, start)
+                std.sync.fence(std.sync.Ordering.Release)
+                put(p + ERROR, code.to_u32().to_u64())
+                break
+            }
         }
     } }
     0

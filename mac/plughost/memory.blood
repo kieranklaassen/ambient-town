@@ -1,5 +1,25 @@
 namespace town.plughost
 
+// Private helper storage. The four 128-frame planes come first. The format
+// keeps its instance and render arguments at 2048, then thread data at 2560.
+const INPUTS: u64 = 2600
+const OUTPUTS: u64 = 2608
+const KNOB_COUNT: u64 = 2624
+const COMPONENT: u64 = 2632
+const CONTROLLER: u64 = 2640
+const PITCH: u64 = 2648
+const MIDI: u64 = 2656
+const EVENTS: u64 = 4096
+// Leave space for note-offs even if every entry in the FIFO starts a note.
+const EVENT_LIMIT: u64 = 1024
+const BUSES: u64 = EVENTS + 96 + EVENT_LIMIT * 48
+const CHANGES: u64 = BUSES + 128 * 24
+const MAX_KNOBS: u64 = 4096
+const HELD: u64 = CHANGES + 96 + (MAX_KNOBS + 1) * 96
+const KNOBS: u64 = HELD + 256 * 16
+const SCRATCH: u64 = KNOBS + MAX_KNOBS * 16
+const STORAGE: u64 = SCRATCH + MAX_KNOBS * 4 + 1024
+
 extern service Files {
     fn open(path: std.ffi.CStr, mode: std.ffi.CStr) -> u64 = "fopen"
     fn descriptor(file: u64) -> i32 = "fileno"
@@ -17,6 +37,7 @@ extern service Files {
 }
 
 fn word(p: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(p).read() }
+fn uint(p: u64) -> u32 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(p).read() }
 fn put(p: u64, x: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(p).write(x) }
 fn int(p: u64, x: u32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(p).write(x) }
 fn value(p: u64) -> f32 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<f32>(p).read() }

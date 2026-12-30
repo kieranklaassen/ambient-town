@@ -69,6 +69,10 @@ priv fn play(link: u64, pid: i32, delay: u64, effect: bool, p: u64, mut line: st
     let diff = 0.0f64
     let gap = Tail {}
     let ok = true
+    // kill requests SIGKILL, but doesn't wait for delivery. The helper can
+    // finish the very request we send immediately afterwards. Allow exactly
+    // that one 512-frame request, then require no answers and exact silence.
+    let drained_at = HALF + delay + 512
     let base = Timebase {}
     let status = realtime(mut base)
     if status == -1 { line.push(" mach_timebase_info failed"); let _ = Files.kill(pid, 9); return false }
@@ -83,9 +87,12 @@ priv fn play(link: u64, pid: i32, delay: u64, effect: bool, p: u64, mut line: st
             let at = request * 512 + offset
             let n = if request % 3 == 0 && offset == 0 { 37u64 } else { std.num.min(128, 512 - offset) }
             if effect {
+                if at == 0 { town.sound.link_knob(link, 0, 1.0, 0) }
                 for i in 0..n { sample(a + i * 4, dry(at + i)) }
             } else if offset == 0 && request < 192 {
                 if request % 48 == 8 { town.sound.link_note(link, 1, 440.0, 0.8, 19) }
+                if request % 48 == 16 { town.sound.link_bend(link, 1, 466.164, 0.5, 17) }
+                if request % 48 == 32 { town.sound.link_bend(link, 1, 440.0, 0.0, 5) }
                 if request % 48 == 42 && request < 144 { town.sound.link_note(link, 1, 440.0, 0.0, 7) }
             }
             let t = std.sys.Clock.now()
@@ -97,7 +104,7 @@ priv fn play(link: u64, pid: i32, delay: u64, effect: bool, p: u64, mut line: st
             } else {
                 later = std.num.max(later, elapsed)
                 after += 1
-                if ready { drained += 1; if at >= HALF + delay { ok = false } }
+                if ready { drained += 1; if at >= drained_at { ok = false } }
             }
             for i in 0..n {
                 let frame = at + i
@@ -115,7 +122,7 @@ priv fn play(link: u64, pid: i32, delay: u64, effect: bool, p: u64, mut line: st
                             gap.record(frame - delay, x)
                         }
                         if !effect && frame < delay + 4115 && x.abs() > 0.0001 { ok = false }
-                    } else if frame >= HALF + delay { silent = std.num.max(silent, x.abs()) }
+                    } else if frame >= drained_at { silent = std.num.max(silent, x.abs()) }
                 }
             }
             offset += n
@@ -142,7 +149,8 @@ priv fn play(link: u64, pid: i32, delay: u64, effect: bool, p: u64, mut line: st
     ok && replies.answered > missed && rms > 0.00001 && last > 0.00001 && after > 0 && silent == 0.0 && longest < 10666667 && later < 10666667 && duration >= 4000000000 && duration < 4300000000
 }
 
-fn proof(plugin: str, effect: bool, delay: u64, mut line: str) -> bool needs { std.Unsafe, Files, Thread, town.sound.Library, town.sound.Wake, std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+fn proof(plugin: str, kind: str, delay: u64, mut line: str) -> bool needs { std.Unsafe, Files, Thread, town.sound.Library, town.sound.Wake, std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+    let effect = kind == "au"
     let p = town.sound.Library.zeroed(1, BYTES + 48 + 1536)
     if p == 0 { return false }
     defer Files.free(p)
@@ -184,7 +192,7 @@ fn proof(plugin: str, effect: bool, delay: u64, mut line: str) -> bool needs { s
             line.push(std.text.replace(std.text.replace(result.stderr, "\n", " "), "\r", " "))
         }
         let killed = result.status == std.sys.Exit.Signal { number: 9 }
-        let saved = ready && wav(p, if effect { c"build/reverb.wav" } else { c"build/dexed.wav" })
+        let saved = ready && wav(p, if effect { c"build/reverb.wav" } else if kind == "dls" { c"build/dls.wav" } else { c"build/dexed.wav" })
         line.push(" SIGKILL=$killed WAV=$saved")
         ok && killed && saved
     }

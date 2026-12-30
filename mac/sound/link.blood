@@ -6,19 +6,28 @@ namespace town.sound
 priv const WRITTEN: u64 = 8
 priv const QUEUED: u64 = 16
 priv const DROPPED: u64 = 24
+priv const LOSS: u64 = 32
+priv const SPILLS: u64 = 40
+priv const LOST_AT: u64 = 48
 priv const DONE: u64 = 64
 priv const TAKEN: u64 = 72
 priv const FIRST: u64 = 80
 priv const ASLEEP: u64 = 88
 priv const LATENCY: u64 = 96
+priv const RECOVERED: u64 = 104
+priv const JUMP: u64 = 112
+priv const CURSOR: u64 = 120
 priv const CAPACITY: u64 = 8192
 priv const INPUT: u64 = 128
 priv const OUTPUT: u64 = INPUT + CAPACITY * 8
 priv const NOTES: u64 = OUTPUT + CAPACITY * 8
+priv const SNAPSHOT: u64 = NOTES + 256 * 24
+priv const BACKUP: u64 = SNAPSHOT + 8
+priv const SLOTS: u64 = 4096 + 256
 priv const LIMIT: u64 = 0x7FFFFFFFFFFFFFFF
 
 /// Map this many bytes in both processes, aligned to eight bytes.
-pub const LINK_BYTES: u64 = NOTES + 256 * 24
+pub const LINK_BYTES: u64 = BACKUP + SLOTS * 24
 
 priv fn read(at: u64) -> u64 needs { std.Unsafe } {
     let v = std.ffi.MutPtr.from_raw<u64>(at).read()
@@ -122,51 +131,143 @@ pub fn link_play(link: u64, in_l: u64, in_r: u64, out_l: u64, out_r: u64, n: u64
     false
 }
 
-/// Queue notes in frame order within the next block. Zero force releases a note. A full queue drops the new note.
-pub fn link_note(link: u64, id: u32, hz: f32, force: f32, offset: u64) needs { std.Unsafe } {
+// Until recovery, stop appending to the FIFO. Keep the last change per
+// control in a dense list. Only the engine writes these slots. Odd stamps
+// mean a replacement is in progress; the helper never waits for one.
+priv fn spill(link: u64, tag: u64, bits: u64, at: u64, loss: u64, fresh: bool) needs { std.Unsafe } {
+    let count = if fresh { 0u64 } else { read(link + SPILLS) }
+    if count > SLOTS || loss >= LIMIT { return }
+    // A moving knob must not postpone the panic indefinitely. Timing is
+    // already lost: apply the coalesced values at the first lost frame.
+    if fresh { publish(link + LOST_AT, at) }
+    if tag >> 32 != 0 {
+        let i = 0u64
+        while i < count && read(link + BACKUP + i * 24 + 8) != tag { i += 1 }
+        if i < SLOTS {
+            let p = link + BACKUP + i * 24
+            publish(p, loss * 2 + 1)
+            std.sync.fence(std.sync.Ordering.SeqCst)
+            publish(p + 8, tag)
+            publish(p + 16, bits)
+            publish(p, loss * 2 + 2)
+            if i == count { count += 1 }
+        }
+    }
+    publish(link + SPILLS, count)
+    publish(link + LOSS, loss + 1)
+}
+
+// The high word of the id distinguishes the three events. Each is sent in
+// frame order before its block.
+priv fn queue(link: u64, kind: u64, id: u32, a: f32, b: f32, offset: u64) needs { std.Unsafe } {
     if link == 0 || offset >= 128 { return }
     let tail = read(link + QUEUED)
     let head = read(link + TAKEN)
     let w = read(link + WRITTEN)
-    if tail >= LIMIT || head > tail || tail - head >= 256 || w >= LIMIT { return }
+    if tail >= LIMIT || head > tail || tail - head > 256 || w >= LIMIT { return }
+    let tag = id.to_u64() | (kind << 32)
+    let bits = std.f32.to_bits(a).to_u64() | (std.f32.to_bits(b).to_u64() << 32)
+    let loss = read(link + LOSS)
+    let fresh = read(link + RECOVERED) == loss
+    if tail - head == 256 || !fresh {
+        spill(link, tag, bits, w + offset, loss, fresh)
+        return
+    }
     let p = link + NOTES + tail % 256 * 24
     publish(p, w + offset)
-    publish(p + 8, id.to_u64())
-    publish(p + 16, std.f32.to_bits(hz).to_u64() | (std.f32.to_bits(force).to_u64() << 32))
+    publish(p + 8, tag)
+    publish(p + 16, bits)
     publish(link + QUEUED, tail + 1)
+}
+
+/// Starts a note at the given frame in the next block. Zero force releases it.
+pub fn link_note(link: u64, id: u32, hz: f32, force: f32, offset: u64) needs { std.Unsafe } {
+    queue(link, 0, id, hz, force, offset)
+}
+
+/// Changes a held note's pitch and pressure at the given frame in the next block.
+pub fn link_bend(link: u64, id: u32, hz: f32, press: f32, offset: u64) needs { std.Unsafe } {
+    queue(link, 1, id, hz, std.num.clamp(press, 0.0, 1.0), offset)
+}
+
+/// Sets a knob by number, from zero to one, at the given frame in the next block.
+pub fn link_knob(link: u64, knob: u32, value: f32, offset: u64) needs { std.Unsafe } {
+    queue(link, 2, knob, std.num.clamp(value, 0.0, 1.0), 0.0, offset)
 }
 
 /// A note at the beginning of a helper slice.
 @derive(Copy)
 pub struct LinkNote { pub id: u32, pub hz: f32, pub force: f32 }
 
-/// Copies up to 128 frames for the helper, stopping at a note. Call again after taking each note, then finish the slice.
-pub fn link_take(link: u64, l: u64, r: u64) -> (u64, u64, Option<LinkNote>) needs { std.Unsafe } {
+/// One change at the first frame of a helper slice.
+@derive(Copy)
+pub enum LinkEvent { Note(LinkNote), Bend { id: u32, hz: f32, press: f32 }, Knob { knob: u32, value: f32 }, ReleaseAll }
+
+priv fn unpack(tag: u64, bits: u64) -> Option<LinkEvent> {
+    let id = tag.to_u32()
+    let a = std.f32.from_bits(bits.to_u32())
+    let b = std.f32.from_bits((bits >> 32).to_u32())
+    match tag >> 32 {
+        0 => .Some(.Note(LinkNote { id, hz: a, force: b }))
+        1 => .Some(.Bend { id, hz: a, press: b })
+        2 => .Some(.Knob { knob: id, value: a })
+        _ => .None
+    }
+}
+
+/// Copies up to 128 frames for the helper, stopping at a change. Take all changes first, then finish the slice.
+pub fn link_take(link: u64, l: u64, r: u64) -> (u64, u64, Option<LinkEvent>) needs { std.Unsafe } {
     let delay = read(link)
     let w = read(link + WRITTEN)
     let start = read(link + DONE)
     let dropped = read(link + DROPPED)
+    let loss = read(link + LOSS)
     let tail = read(link + QUEUED)
     let head = read(link + TAKEN)
     if delay == 0 || delay > CAPACITY / 2 || w > LIMIT || start >= w || dropped > w || tail > LIMIT || head > tail || tail - head > 256 { return (0, 0, .None) }
     if dropped > start || w - start > CAPACITY {
         publish(link + FIRST, w)
+        publish(link + JUMP, 1)
         publish(link + DONE, w)
         return (0, 0, .None)
     }
     let n = std.num.min(w - start, 128)
-    while head < tail {
+    if head < tail {
         let p = link + NOTES + head % 256 * 24
         let at = read(p)
+        if at < start || (at == start && read(link + JUMP) == 0) {
+            let event = unpack(read(p + 8), read(p + 16))
+            publish(link + TAKEN, head + 1)
+            return (start, 0, event)
+        }
+        n = std.num.min(n, at - start)
+    }
+    // Release after all skipped starts, but before the first on-time note.
+    if read(link + JUMP) != 0 {
+        publish(link + JUMP, 0)
+        return (start, 0, .Some(.ReleaseAll))
+    }
+    if head == tail && loss != read(link + RECOVERED) {
+        let count = read(link + SPILLS)
+        let i = read(link + CURSOR)
+        if count > SLOTS || i > count { return (0, 0, .None) }
+        // A replacement behind our cursor must not be acknowledged unseen.
+        if i == 0 { publish(link + SNAPSHOT, loss) }
+        let at = read(link + LOST_AT)
         if at > start {
             n = std.num.min(n, at - start)
-            break
+        } else if i < count {
+            let p = link + BACKUP + i * 24
+            let stamp = read(p)
+            let event = unpack(read(p + 8), read(p + 16))
+            if stamp % 2 != 0 || stamp != read(p) { return (0, 0, .None) }
+            publish(link + CURSOR, i + 1)
+            return (start, 0, event)
+        } else {
+            publish(link + CURSOR, 0)
+            publish(link + RECOVERED, read(link + SNAPSHOT))
+            return (start, 0, .Some(.ReleaseAll))
         }
-        let id = read(p + 8).to_u32()
-        let bits = read(p + 16)
-        head += 1
-        publish(link + TAKEN, head)
-        if at == start { return (start, 0, .Some(LinkNote { id, hz: std.f32.from_bits(bits.to_u32()), force: std.f32.from_bits((bits >> 32).to_u32()) })) }
     }
     transfer(link + INPUT, start, l, r, n, false)
     (start, n, .None)
