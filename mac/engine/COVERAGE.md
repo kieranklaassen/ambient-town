@@ -96,6 +96,13 @@ sound libraries and about 2 % with its effects, against 13 % for both before
 | Play notes | note_on, note_off, play_notes | part | Live notes by track and finger. Three compiled instruments pass the callback test on Linux and macOS 27, and one was played live on macOS 27. Not scheduled performances. |
 | Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | Pitch and pressure by note id. A knob named `slide` gets the finger's travel through `kk_note_set`. Only the queued value was checked on Linux, not a compiled instrument with that knob. |
 
+After the first `show` supplies a catalog, `zone` takes a made instrument's
+sheet and recording. The next matching `show` puts it on `synth`. Supply it
+again when switching back from another instrument. A missing sheet stays
+silent. On Linux and macOS 27 the compiled sampler played four layers of a
+24 kHz stereo recording, bent and released them as one finger, and changed
+recordings while ringing. This was a callback test, not a keyboard session.
+
 ## Export
 
 | What a person does | Agent's tools | Works | What is missing |

@@ -4,11 +4,14 @@ namespace town.engine
 struct Heap {
     root: u64 = 0, delay: u64 = 0, pages: Vec<u64>, retired_audio: Vec<u64>
     native: bool = false, devices: Map<str, Plug>, owners: u64 = 0
+    pending: Option<Sampler> = .None, bank: Option<Sampler> = .None
     states: Map<str, u64>, sounds: Map<str, town.sound.Sound>, meters: Map<str, u64>, keys: Map<str, Keys>
 }
 
 fn Heap.new() -> Heap { Heap { pages: [], retired_audio: [], states: Map.new(), sounds: Map.new(), meters: Map.new(), keys: Map.new(), devices: Map.new() } }
 fn Heap.release(h: Heap) needs { town.sound.Library, std.Unsafe } {
+    if h.pending is .Some(b) { b.release() }
+    if h.bank is .Some(b) { b.release() }
     for p in h.retired_audio { unpin(p) }
     for p in h.pages { town.sound.Library.free(p) }
     for p in h.states.values_view() { town.sound.Library.free(p) }
@@ -170,6 +173,7 @@ priv fn chain(mut h: Heap, first: u64) -> u64 needs { town.sound.Library, std.Un
 
 fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.sound.Catalog, sources: Map<str, u64>, plugs: Plugs, mut old: Heap) -> Heap needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     let h = Heap.new()
+    h.pending = std.mem.replace(mut old.pending, .None)
     h.devices = plugs.devices.clone()
     let buses: Map<str, u64> = Map.new()
     for group in score.groups { buses.insert(group.id.clone(), h.keep(mut old, "bus:${group.id}", BLOCK * 8)) }
@@ -182,10 +186,12 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
             row.tap = KEYS
             let chain = row.first
             row.first = 0
-            insert(mut h, mut old, mut row, device, folder, catalog, false)
+            if device.device_id == "zone-sampler" {
+                if id == "synth" { sampler(mut h, mut old, mut row, device, score, catalog) }
+            } else { insert(mut h, mut old, mut row, device, folder, catalog, false) }
             row.device = row.first
             row.first = chain
-            if row.device != 0 {
+            if row.device != 0 && device.device_id != "zone-sampler" {
                 let ptr = std.ffi.MutPtr.from_raw<Insert>(row.device)
                 let node = ptr.read()
                 if node.plug is .Some(plug) {
