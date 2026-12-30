@@ -215,6 +215,11 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
             wake(mut s, mut cmds)
         }
         .Round { pass } => { s.engine.go(pass); s.town.pass = pass }
+        .MidiPorts { inputs, outputs } => {
+            s.town.midi_inputs = move inputs
+            s.town.midi_outputs = move outputs
+        }
+        .ReserveMidi(name) => cmds.send(Msg.Ports(.ReserveMidi(move name)))
         .MidiIn { port, bytes } => cmds.send(Msg.Play(.Midi { port: move port, bytes: move bytes }))
         .MidiGone { port } => cmds.send(Msg.Play(.MidiGone { port: move port }))
         .MidiOut { port, bytes } => cmds.send(Msg.Ports(.Midi { port: move port, bytes: move bytes }))

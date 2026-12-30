@@ -6,6 +6,7 @@ pub enum Msg {
     /// Comes once, when the window opens.
     Begin
     Choose(Input)
+    ReserveMidi(Option<str>)
     Read
     Devices
     Listed
@@ -40,6 +41,7 @@ pub struct State {
     block: u64 = 0
     medium: u64 = 0
     pub input: Input = .All
+    reserved: Option<str> = .None
     pub sources: Vec<Source> = []
     pub destinations: Vec<Source> = []
     /// The window watches this descriptor for a Read, once the client is open.
@@ -76,6 +78,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         .Configure(settings) => s.configure(desk.piece.session.score, move settings)
         .CallOff => s.call_off(mut out)
         .Reveal(path) => ui.desktop.reveal_file(path) catch { _ => { s.notice = .Some("Finder could not show the file.") } }
+        .ReserveMidi(name) => { s.reserve(move name, mut out); s.listen(mut out) }
         .Read => s.listen(mut out)
         .Midi { port, bytes } => s.send(port, bytes)
         .Export(settings) => s.start(desk.piece.session.score, .Some(move settings), .None, mut out)
