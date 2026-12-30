@@ -1,0 +1,175 @@
+namespace town.piece
+
+/// A removed row goes back at its index, including fields that normalisation would discard.
+priv enum Row<T> { Add { at: u64, item: T }, Drop { at: u64 }, Put { at: u64, item: T }, Move { from: u64, to: u64 } }
+
+priv fn row<T: std.Clone + std.Storable>(mut list: Vec<T>, r: Row<T>) -> Row<T> fails { Refused } {
+    try {
+        match r {
+            .Add { at, item } => { list.insert(at, item.clone())?; .Drop { at } }
+            .Drop { at } => .Add { at, item: list.remove(at)? }
+            .Put { at, item } => .Put { at, item: list.replace(at, item.clone())? }
+            .Move { from, to } => {
+                if to >= list.len() { fail refused("That position is outside the list.") }
+                let item = list.remove(from)?
+                list.insert(to, move item)?
+                .Move { from: to, to: from }
+            }
+        }
+    } catch { _ => fail refused("That position is outside the list.") }
+}
+
+priv enum Change {
+    Whole(town.score.Score), Name(str), Meta(Option<std.json.Value>), Transport(town.score.Transport), Tempo(Vec<town.score.Tempo>)
+    Source(Row<town.score.Source>), Element(Row<std.json.Value>), Track(Row<town.score.Track>), Group(Row<town.score.Group>), Return(Row<town.score.Return>)
+    ElementField { at: u64, field: str, item: std.json.Value }
+    Lane(Row<town.score.Lane>), Modulator(Row<std.json.Value>), Route(Row<town.score.Route>), Scene(Row<town.score.Scene>), Slot(Row<std.json.Value>)
+    Master(f64), Chain(Row<town.score.Device>), Host { id: str, setting: Setting }
+}
+
+priv enum Setting {
+    Name(str), Destination(town.score.Destination), Length(Option<f64>)
+    Level(f64), Pan(f64), Gain(f64), Mute(bool), Solo(bool), Safe(bool)
+    Insert(Row<town.score.Device>), Own(town.score.Device), Send(Row<town.score.Send>)
+    Clip(Row<town.score.Clip>), Position(town.score.Clip), Order(Vec<str>)
+}
+
+/// Only settings which leave every address in the run intact fold together.
+priv fn key(c: Change) -> Option<str> {
+    match c {
+        .Master(_) => .Some("master")
+        .Meta(_) => .Some("meta")
+        .Lane(.Put { at, .. }) => .Some("lane:$at")
+        .Modulator(.Put { at, .. }) => .Some("mod:$at")
+        .Route(.Put { at, .. }) => .Some("route:$at")
+        .Chain(.Put { at, .. }) => .Some("chain:$at")
+        .Host { id, setting } => match setting {
+            .Length(_) => .Some("length:$id")
+            .Level(_) => .Some("level:$id")
+            .Pan(_) => .Some("pan:$id")
+            .Gain(_) => .Some("gain:$id")
+            .Insert(.Put { at, .. }) => .Some("insert:$at:$id")
+            .Own(_) => .Some("own:$id")
+            .Send(.Put { at, .. }) => .Some("send:$at:$id")
+            .Position(clip) => .Some("clip:${id.len()}:$id:${clip.id}")
+            _ => .None
+        }
+        _ => .None
+    }
+}
+
+priv fn record(mut s: town.score.Score, mut log: Vec<Change>, move c: Change) fails { Refused } {
+    log.push(exchange(mut s, c)?)
+}
+
+priv fn exchange(mut s: town.score.Score, c: Change) -> Change fails { Refused } {
+    match c {
+        .Whole(x) => .Whole(std.mem.replace(mut s, x.clone()))
+        .Name(x) => .Name(std.mem.replace(mut s.name, x.clone()))
+        .Meta(x) => .Meta(std.mem.replace(mut s.meta, x.clone()))
+        .Transport(x) => .Transport(std.mem.replace(mut s.transport, x.clone()))
+        .Tempo(x) => .Tempo(std.mem.replace(mut s.tempo, x.clone()))
+        .Master(x) => .Master(std.mem.replace(mut s.master.level, x))
+        .Chain(r) => .Chain(row(mut s.master.inserts, r)?)
+        .Source(r) => .Source(row(mut s.sources, r)?)
+        .Element(r) => .Element(row(mut s.element_tracks, r)?)
+        .ElementField { at, field, item } => {
+            if at >= s.element_tracks.len() { fail refused("The streaming track is gone.") }
+            let track = std.mem.replace(mut s.element_tracks[at], .Null)
+            match move track {
+                .Object { keys, values } => {
+                    defer { s.element_tracks[at] = .Object { keys, values } }
+                    for i in 0..keys.len() {
+                        if keys.get(i) == field {
+                            let old = values.get(i).clone()
+                            values.set(i, item.clone())
+                            return .ElementField { at, field: field.clone(), item: move old }
+                        }
+                    }
+                }
+                other => s.element_tracks[at] = move other
+            }
+            fail refused("This streaming track has no $field.")
+        }
+        .Track(r) => .Track(row(mut s.tracks, r)?)
+        .Group(r) => .Group(row(mut s.groups, r)?)
+        .Return(r) => .Return(row(mut s.returns, r)?)
+        .Lane(r) => .Lane(row(mut s.lanes, r)?)
+        .Modulator(r) => .Modulator(row(mut s.modulators, r)?)
+        .Route(r) => .Route(row(mut s.routes, r)?)
+        .Scene(r) => .Scene(row(mut s.scenes, r)?)
+        .Slot(r) => .Slot(row(mut s.slots, r)?)
+        .Host { id, setting } => .Host { id: id.clone(), setting: host(mut s, id, setting)? }
+    }
+}
+
+priv fn common(mut name: str, mut destination: town.score.Destination, mut strip: town.score.Strip, what: Setting) -> Setting fails { Refused } {
+    match what {
+        .Name(x) => .Name(std.mem.replace(mut name, x.clone()))
+        .Destination(x) => .Destination(std.mem.replace(mut destination, x.clone()))
+        .Level(x) => .Level(std.mem.replace(mut strip.level, x))
+        .Pan(x) => .Pan(std.mem.replace(mut strip.pan, x))
+        .Gain(x) => .Gain(std.mem.replace(mut strip.input_gain, x))
+        .Mute(x) => .Mute(std.mem.replace(mut strip.mute, x))
+        .Solo(x) => .Solo(std.mem.replace(mut strip.solo, x))
+        .Safe(x) => .Safe(std.mem.replace(mut strip.solo_safe, x))
+        .Insert(r) => .Insert(row(mut strip.inserts, r)?)
+        .Send(r) => .Send(row(mut strip.sends, r)?)
+        _ => fail refused("This strip has no such setting.")
+    }
+}
+
+/// Move the track out and put it back, even on refusal. Never copy the clips to move a fader.
+priv fn host(mut s: town.score.Score, owner: str, what: Setting) -> Setting fails { Refused } {
+    if s.groups.find_index({ g => g.id == owner }) is .Some(i) {
+        return group_setting(mut s.groups[i], what)?
+    }
+    if s.returns.find_index({ r => r.id == owner }) is .Some(i) {
+        return return_setting(mut s.returns[i], what)?
+    }
+    let i = track_index(s, owner)?
+    let track = s.tracks.remove(i) catch { _ => fail refused("The track is gone.") }
+    match move track {
+        .Audio { id, name, destination, strip, clips, lookahead_sec, preload_sec, stretch, loop_length_sec, extra } => {
+            defer { let _ = s.tracks.insert(i, .Audio { id, name, destination, strip, clips, lookahead_sec, preload_sec, stretch, loop_length_sec, extra }) catch { _ => () } }
+            match what {
+                .Length(x) => .Length(std.mem.replace(mut loop_length_sec, x))
+                .Clip(r) => .Clip(row(mut clips, r)?)
+                .Position(x) => {
+                    let .Some(at) = clips.find_index({ clip => clip.id == x.id }) else { fail refused("The clip is gone.") }
+                    let old = std.mem.replace(mut clips[at], x.clone())
+                    sort_clips(mut clips)
+                    .Position(move old)
+                }
+                .Order(ids) => {
+                    let old = clips.map { clip => clip.id.clone() }
+                    if old.len() != ids.len() { fail refused("The clips have changed.") }
+                    let rank: Map<str, u64> = Map.new()
+                    for j in 0..ids.len() { rank.insert(ids[j].clone(), j) }
+                    for clip in clips { if !rank.contains(clip.id) { fail refused("The clips have changed.") } }
+                    clips.sort_by { a, b => (rank.get(a.id) ?? 0).cmp(rank.get(b.id) ?? 0) }
+                    .Order(move old)
+                }
+                _ => common(mut name, mut destination, mut strip, what)?
+            }
+        }
+        .Live { id, name, destination, strip, extra } => {
+            defer { let _ = s.tracks.insert(i, .Live { id, name, destination, strip, extra }) catch { _ => () } }
+            common(mut name, mut destination, mut strip, what)?
+        }
+        .Instrument { id, name, destination, strip, device, extra } => {
+            defer { let _ = s.tracks.insert(i, .Instrument { id, name, destination, strip, device, extra }) catch { _ => () } }
+            if what is .Own(x) { return .Own(std.mem.replace(mut device, x.clone())) }
+            common(mut name, mut destination, mut strip, what)?
+        }
+    }
+}
+
+priv fn group_setting(mut g: town.score.Group, what: Setting) -> Setting fails { Refused } {
+    common(mut g.name, mut g.destination, mut g.strip, what)?
+}
+
+priv fn return_setting(mut r: town.score.Return, what: Setting) -> Setting fails { Refused } {
+    if what is .Own(x) { return .Own(std.mem.replace(mut r.device, x.clone())) }
+    common(mut r.name, mut r.destination, mut r.strip, what)?
+}

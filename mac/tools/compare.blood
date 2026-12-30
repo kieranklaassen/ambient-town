@@ -1,0 +1,954 @@
+/// Compares compiled KKF sounds against their live-mix C++ originals (or computed Web Audio reference)
+/// for audio difference, octave-band levels (when both sides use chance), and processor time
+/// on music, silence from start, and silence after music.
+namespace town.tools
+
+pub const BLOCK_SIZE: u64 = 128
+priv const MUSIC_WARM_BLOCKS: u64 = 375
+priv const MUSIC_MEAS_BLOCKS: u64 = 1500
+priv const MUSIC_TOTAL_BLOCKS: u64 = MUSIC_WARM_BLOCKS + MUSIC_MEAS_BLOCKS
+priv const SIL0_WARM_BLOCKS: u64 = 375
+priv const SIL0_MEAS_BLOCKS: u64 = 750
+priv const SIL0_TOTAL_BLOCKS: u64 = SIL0_WARM_BLOCKS + SIL0_MEAS_BLOCKS
+priv const AFTER_SETTLE_BLOCKS: u64 = 1125
+priv const AFTER_MEAS_BLOCKS: u64 = 750
+priv const ROUNDS: u64 = 5
+
+priv const FFT_N: u64 = 2048
+priv const FFT_HOP: u64 = 1024
+
+pub extern service OrigAbi {
+    @indirect fn init(fp: u64, rate: f32, max_block: i32)
+    @indirect fn set_param(fp: u64, id: i32, value: f32)
+    @indirect fn buf(fp: u64) -> u64
+    @indirect fn process(fp: u64, frames: i32)
+    @indirect fn note_on(fp: u64, id: i32, hz: f32, gain: f32)
+    @indirect fn note_off(fp: u64, id: i32)
+}
+
+@derive(Copy)
+priv struct OrigHandle {
+    lib: u64
+    init: u64
+    set_param: u64
+    in_left: u64
+    in_right: u64
+    out_left: u64
+    out_right: u64
+    process: u64
+    note_on: u64
+    note_off: u64
+}
+
+pub struct StereoSignal {
+    pub left: Vec<f32>
+    pub right: Vec<f32>
+}
+
+@derive(Copy)
+priv struct NoteEvent {
+    block: u64
+    on: bool
+    id: i32
+    hz: f32
+    force: f32
+}
+
+pub struct CompareRow {
+    pub id: str
+    pub setting: str
+    pub orig_level_db: f64
+    pub kkf_level_db: f64
+    pub diff_db: f64
+    pub max_diff: f64
+    pub orig_music_ns: Option<f64>
+    pub kkf_music_ns: f64
+    pub orig_silence_ns: Option<f64>
+    pub kkf_silence_ns: f64
+    pub orig_after_ns: Option<f64>
+    pub kkf_after_ns: f64
+    pub note: str
+}
+
+priv fn open_orig_lib(path: str) -> u64 needs { town.sound.Library, std.Unsafe } fails { Problem } {
+    provide { std.mem.Arena } {
+        let cpath = std.ffi.CStr.from_str(path) catch { _ => fail Problem { message: "invalid library path: $path" } }
+        // RTLD_NOW = 2 on both macOS and Linux.
+        let h = town.sound.Library.open(cpath, 2)
+        if h == 0 { fail Problem { message: "dlopen failed for $path" } }
+        h
+    }
+}
+
+priv fn load_orig_handle(path: str, notes: bool) -> OrigHandle needs { town.sound.Library, std.Unsafe } fails { Problem } {
+    let lib = open_orig_lib(path)?
+    let init = town.sound.Library.find(lib, c"device_init")
+    let set_param = town.sound.Library.find(lib, c"device_set_param")
+    let in_left = town.sound.Library.find(lib, c"device_in_left")
+    let in_right = town.sound.Library.find(lib, c"device_in_right")
+    let out_left = town.sound.Library.find(lib, c"device_out_left")
+    let out_right = town.sound.Library.find(lib, c"device_out_right")
+    let process = town.sound.Library.find(lib, c"device_process")
+    if init == 0 || set_param == 0 || in_left == 0 || in_right == 0 || out_left == 0 || out_right == 0 || process == 0 {
+        let _ = town.sound.Library.close(lib)
+        fail Problem { message: "missing live-mix device_api symbols in $path" }
+    }
+    let note_on = town.sound.Library.find(lib, c"device_note_on")
+    let note_off = town.sound.Library.find(lib, c"device_note_off")
+    if notes && (note_on == 0 || note_off == 0) {
+        let _ = town.sound.Library.close(lib)
+        fail Problem { message: "instrument original missing device_note_on/device_note_off in $path" }
+    }
+    OrigHandle { lib, init, set_param, in_left, in_right, out_left, out_right, process, note_on, note_off }
+}
+
+/// Deterministic LCG in [-1, 1) used by the music-like stereo test input.
+priv fn next_rand(mut seed: u64) -> f64 {
+    seed = (seed * 1664525 + 1013904223) % 4294967296
+    let v = seed.to_f64() / 2147483648.0
+    if v < 1.0 { v } else { v - 2.0 }
+}
+
+/// Deterministic music-like stereo input at 48 kHz:
+/// 6 sawtooth oscillators (110.0, 164.8, 220.5, 329.6, 441.3, 987.0 Hz) modulated by two
+/// overlapping exponential phrase envelopes (periods 0.7 s and 1.9 s) with distinct L/R
+/// channel weights, plus LCG noise (seed = 1) scaled by 0.05 on the same envelopes.
+pub fn music_signal(frames: u64) -> StereoSignal {
+    let seed: u64 = 1
+    let hz: Vec<f64> = [110.0, 164.8, 220.5, 329.6, 441.3, 987.0]
+    let phase: Vec<f64> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let left = Vec.with_capacity<f32>(frames)
+    let right = Vec.with_capacity<f32>(frames)
+    for n in 0..frames {
+        let t = n.to_f64() / SAMPLE_RATE
+        let e1 = std.f64.exp(-3.0 * t.rem_euclid(0.7))
+        let e2 = std.f64.exp(-1.1 * (t + 0.3).rem_euclid(1.9))
+        let l = 0.0
+        let r = 0.0
+        for k in 0..6 {
+            phase[k] = (phase[k] + hz[k] / SAMPLE_RATE).fract()
+            let s = 2.0 * phase[k] - 1.0
+            let w_l = 0.5 + 0.1 * k.to_f64()
+            let w_r = 0.9 - 0.1 * k.to_f64()
+            l += s * (if k % 2 == 1 { e1 } else { e2 }) * w_l
+            r += s * (if k % 2 == 1 { e2 } else { e1 }) * w_r
+        }
+        let nl = next_rand(mut seed)
+        let nr = next_rand(mut seed)
+        left.push((0.22 * l + 0.05 * nl * e1).to_f32())
+        right.push((0.22 * r + 0.05 * nr * e2).to_f32())
+    }
+    StereoSignal { left, right }
+}
+
+/// Deterministic polyphonic note sequence for comparing instruments across 5 seconds (1875 blocks):
+/// several pitches (C3..G5) and strengths (0.35..0.90), overlapping chords, and releases.
+priv fn instrument_events() -> Vec<NoteEvent> {
+    [
+        // Opening bass + fifth chord during warmup so slow-attack pads swell into the measured window.
+        NoteEvent { block: 0, on: true, id: 1, hz: 130.81, force: 0.70 }
+        NoteEvent { block: 0, on: true, id: 2, hz: 196.00, force: 0.55 }
+        NoteEvent { block: 180, on: true, id: 3, hz: 261.63, force: 0.85 }
+        // Measured window (blocks 375..1875): soft/medium/strong attacks, chords, and releases.
+        NoteEvent { block: 400, on: true, id: 4, hz: 329.63, force: 0.40 }
+        NoteEvent { block: 550, on: false, id: 2, hz: 0.0, force: 0.0 }
+        NoteEvent { block: 620, on: true, id: 5, hz: 440.00, force: 0.90 }
+        NoteEvent { block: 620, on: true, id: 6, hz: 587.33, force: 0.50 }
+        NoteEvent { block: 850, on: false, id: 1, hz: 0.0, force: 0.0 }
+        NoteEvent { block: 850, on: false, id: 3, hz: 0.0, force: 0.0 }
+        NoteEvent { block: 920, on: true, id: 7, hz: 164.81, force: 0.75 }
+        NoteEvent { block: 920, on: true, id: 8, hz: 392.00, force: 0.35 }
+        NoteEvent { block: 1150, on: false, id: 4, hz: 0.0, force: 0.0 }
+        NoteEvent { block: 1150, on: false, id: 5, hz: 0.0, force: 0.0 }
+        NoteEvent { block: 1250, on: true, id: 9, hz: 783.99, force: 0.80 }
+        NoteEvent { block: 1400, on: false, id: 6, hz: 0.0, force: 0.0 }
+        NoteEvent { block: 1550, on: false, id: 7, hz: 0.0, force: 0.0 }
+        NoteEvent { block: 1650, on: false, id: 8, hz: 0.0, force: 0.0 }
+        NoteEvent { block: 1750, on: false, id: 9, hz: 0.0, force: 0.0 }
+    ]
+}
+
+/// Exact expected output of live-mix's `Utility.ts` Web Audio node graph:
+/// polarity (±1) -> stereo (width) + mono (0.5*(L+R), 1-width) -> StereoPanner (2ch explicit) -> trim gain.
+pub fn utility_expected(gain_db: f64, pan: f64, width: f64, polarity: f64, in_l: f64, in_r: f64) -> (f64, f64) {
+    let pol = if polarity.round() == 1.0 { -1.0 } else { 1.0 }
+    let pl = in_l * pol
+    let pr = in_r * pol
+    let mid = 0.5 * (pl + pr)
+    let wl = pl * width + mid * (1.0 - width)
+    let wr = pr * width + mid * (1.0 - width)
+    let (pan_l, pan_r) = if pan <= 0.0 {
+        let x = (pan + 1.0) * std.f64.HALF_PI
+        (wl + wr * std.f64.cos(x), wr * std.f64.sin(x))
+    } else {
+        let x = pan * std.f64.HALF_PI
+        (wl * std.f64.cos(x), wl * std.f64.sin(x) + wr)
+    }
+    let g = if gain_db <= -60.0 { 0.0 } else { std.f64.pow(10.0, gain_db / 20.0) }
+    (pan_l * g, pan_r * g)
+}
+
+/// Radix-2 in-place FFT (power-of-two length `n`).
+priv fn fft_in_place(mut re: [f64], mut im: [f64]) {
+    let n = re.len()
+    let j: u64 = 0
+    for i in 1..n {
+        let bit = n >> 1
+        while (j & bit) != 0 {
+            j = j ^ bit
+            bit = bit >> 1
+        }
+        j = j ^ bit
+        if i < j {
+            let tr = re[i]; re[i] = re[j]; re[j] = tr
+            let ti = im[i]; im[i] = im[j]; im[j] = ti
+        }
+    }
+    let len: u64 = 2
+    while len <= n {
+        let half = len >> 1
+        let ang = -std.f64.TAU / len.to_f64()
+        let wlen_r = std.f64.cos(ang)
+        let wlen_i = std.f64.sin(ang)
+        let start: u64 = 0
+        while start < n {
+            let wr = 1.0
+            let wi = 0.0
+            for k in 0..half {
+                let u_r = re[start + k]
+                let u_i = im[start + k]
+                let v_r = re[start + k + half] * wr - im[start + k + half] * wi
+                let v_i = re[start + k + half] * wi + im[start + k + half] * wr
+                re[start + k] = u_r + v_r
+                im[start + k] = u_i + v_i
+                re[start + k + half] = u_r - v_r
+                im[start + k + half] = u_i - v_i
+                let next_wr = wr * wlen_r - wi * wlen_i
+                wi = wr * wlen_i + wi * wlen_r
+                wr = next_wr
+            }
+            start += len
+        }
+        len = len << 1
+    }
+}
+
+/// Computes stereo RMS level in dBFS for 8 standard octave bands centered at:
+/// 63, 125, 250, 500, 1000, 2000, 4000, 8000 Hz using a Hann-windowed 2048-point Welch PSD.
+pub fn octave_band_levels(left: [f32], right: [f32]) -> Vec<f64> {
+    let edges: Vec<f64> = [44.2, 88.4, 176.8, 353.6, 707.1, 1414.2, 2828.4, 5656.9, 11313.7]
+    let band_pow: Vec<f64> = Vec.filled(8, 0.0)
+    let n = std.num.min(left.len(), right.len())
+    if n < FFT_N {
+        return Vec.filled(8, std.f64.NEG_INFINITY)
+    }
+    let win: Vec<f64> = Vec.with_capacity(FFT_N)
+    let win_sq = 0.0
+    for i in 0..FFT_N {
+        let w = 0.5 - 0.5 * std.f64.cos(std.f64.TAU * i.to_f64() / FFT_N.to_f64())
+        win.push(w)
+        win_sq += w * w
+    }
+    let bin_hz = SAMPLE_RATE / FFT_N.to_f64()
+    let bin_lo: Vec<u64> = []
+    let bin_hi: Vec<u64> = []
+    for b in 0..8 {
+        let lo = std.num.max(1u64, std.f64.ceil(edges[b] / bin_hz).to_u64())
+        let hi = std.num.min(FFT_N / 2, std.f64.floor(edges[b + 1] / bin_hz).to_u64())
+        bin_lo.push(lo)
+        bin_hi.push(hi)
+    }
+    let re: Vec<f64> = Vec.filled(FFT_N, 0.0)
+    let im: Vec<f64> = Vec.filled(FFT_N, 0.0)
+    let frames: u64 = 0
+    let pos: u64 = 0
+    while pos + FFT_N <= n {
+        // Left then right, averaged for stereo power.
+        for ch in 0..2 {
+            for i in 0..FFT_N {
+                let s = if ch == 0 { left[pos + i].to_f64() } else { right[pos + i].to_f64() }
+                re[i] = s * win[i]
+                im[i] = 0.0
+            }
+            fft_in_place(mut re, mut im)
+            for b in 0..8 {
+                let p = 0.0
+                for k in bin_lo[b]..=bin_hi[b] {
+                    // Two-sided -> one-sided power (factor 2 for 0 < k < N/2).
+                    let scale = if k == FFT_N / 2 { 1.0 } else { 2.0 }
+                    p += scale * (re[k] * re[k] + im[k] * im[k])
+                }
+                band_pow[b] += p
+            }
+        }
+        frames += 1
+        pos += FFT_HOP
+    }
+    // Parseval normalisation: mean-square power per frame per channel = sum(|X[k]|^2) / (N * sum(w^2)).
+    let denom = 2.0 * frames.to_f64() * FFT_N.to_f64() * win_sq
+    let out: Vec<f64> = []
+    for b in 0..8 {
+        let p = band_pow[b] / denom
+        out.push(if p <= 0.0 { std.f64.NEG_INFINITY } else { 10.0 * std.f64.log10(p) })
+    }
+    out
+}
+
+priv fn format_bands(orig_b: [f64], kkf_b: [f64]) -> str {
+    let o_parts: Vec<str> = []
+    let k_parts: Vec<str> = []
+    let d_parts: Vec<str> = []
+    for i in 0..8 {
+        let o = orig_b[i]
+        let k = kkf_b[i]
+        o_parts.push(if o.is_finite() { std.text.fmt_f64_fixed(o, 1) } else { "-inf" })
+        k_parts.push(if k.is_finite() { std.text.fmt_f64_fixed(k, 1) } else { "-inf" })
+        let d = if o.is_finite() && k.is_finite() {
+            let v = k - o
+            let sign = if v >= 0.0 { "+" } else { "" }
+            "$sign${std.text.fmt_f64_fixed(v, 1)}"
+        } else if !o.is_finite() && !k.is_finite() {
+            "0.0"
+        } else {
+            "inf"
+        }
+        d_parts.push(d)
+    }
+    "bands(63..8kHz) orig=[${std.text.join(o_parts, ",")}] kkf=[${std.text.join(k_parts, ",")}] dB=[${std.text.join(d_parts, ",")}]"
+}
+
+priv fn write_f32_buf(dst: u64, src: [f32], offset: u64, n: u64) needs { std.Unsafe } {
+    for i in 0..n {
+        std.ffi.MutPtr.from_raw<f32>(dst + i * 4).write(src[offset + i])
+    }
+}
+
+priv fn zero_f32_buf(dst: u64, n: u64) needs { std.Unsafe } {
+    for i in 0..n {
+        std.ffi.MutPtr.from_raw<f32>(dst + i * 4).write(0.0)
+    }
+}
+
+priv fn read_f32_f32(ptr: u64, i: u64) -> f32 needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<f32>(ptr + i * 4).read()
+}
+
+priv fn run_kkf_block(
+    s: town.sound.Sound, notes: bool, keyed: bool,
+    in_l: u64, in_r: u64, out_l: u64, out_r: u64, n: u64,
+) needs { town.sound.Dsp, std.Unsafe } {
+    if notes {
+        town.sound.Dsp.play(s.run, s.state, out_l, n, out_r, n)
+    } else if keyed {
+        town.sound.Dsp.keyed(s.run, s.state, in_l, n, in_r, n, in_l, n, in_r, n, out_l, n, out_r, n)
+    } else {
+        town.sound.Dsp.through(s.run, s.state, in_l, n, in_r, n, out_l, n, out_r, n)
+    }
+}
+
+/// Live-mix parameter values for a setting (all live-mix params in live-mix's own order).
+priv fn spec_setting_values(spec: DeviceSpec, preset: Option<town.sound.Preset>) -> Vec<f64> {
+    let vals: Vec<f64> = []
+    for p in spec.params {
+        let v = p.start
+        if preset is .Some(pr) {
+            if pr.params.lookup(p.key) is .Some(pv) { v = pv }
+        }
+        vals.push(v)
+    }
+    vals
+}
+
+/// Catalog knob values for a setting (only mapped knobs in `about.knobs`, in live-mix's units).
+priv fn kkf_setting_values(about: town.sound.About, preset: Option<town.sound.Preset>) -> Vec<f64> {
+    let vals: Vec<f64> = []
+    for k in about.knobs {
+        let v = k.start
+        if preset is .Some(pr) {
+            if pr.params.lookup(k.key) is .Some(pv) { v = pv }
+        }
+        vals.push(v)
+    }
+    vals
+}
+
+priv fn reset_kkf_setting(
+    s: town.sound.Sound,
+    about: town.sound.About,
+    vals: [f64],
+) needs { town.sound.Dsp, std.Unsafe } {
+    zero_f32_buf(s.state, about.floats)
+    town.sound.Dsp.init(s.init, s.state, SAMPLE_RATE.to_f32())
+    if s.tempo != 0 { town.sound.Dsp.tempo(s.tempo, s.state, 120.0) }
+    if s.song != 0 { town.sound.Dsp.song(s.song, s.state, 0.0) }
+    for i in 0..about.knobs.len() {
+        let k = about.knobs[i]
+        town.sound.Dsp.set(s.set, s.state, k.index, (vals[i] * k.scale).to_f32())
+    }
+}
+
+priv fn reset_orig_setting(h: OrigHandle, vals: [f64]) needs { OrigAbi, std.Unsafe } {
+    OrigAbi.init(h.init, SAMPLE_RATE.to_f32(), BLOCK_SIZE.to_i32())
+    for i in 0..vals.len() {
+        OrigAbi.set_param(h.set_param, i.to_i32(), vals[i].to_f32())
+    }
+}
+
+priv fn median_ns(mut times: Vec<u64>, samples: u64) -> f64 {
+    times.sort()
+    times[times.len() / 2].to_f64() / samples.to_f64()
+}
+
+priv fn rms_db(sum_sq: f64, count: u64) -> f64 {
+    if sum_sq <= 0.0 || count == 0 { return std.f64.NEG_INFINITY }
+    10.0 * std.f64.log10(sum_sq / count.to_f64())
+}
+
+priv fn rel_diff_db(diff_sq: f64, orig_sq: f64) -> f64 {
+    if diff_sq <= 0.0 { return std.f64.NEG_INFINITY }
+    if orig_sq <= 0.0 { return std.f64.INFINITY }
+    10.0 * std.f64.log10(diff_sq / orig_sq)
+}
+
+priv fn append_note(mut note: str, part: str) {
+    if part.is_empty() { return }
+    if !note.is_empty() { note.push("; ") }
+    note.push(part)
+}
+
+/// Compares one setting of a C++-backed sound (interleaved 128-sample blocks, alternating order).
+priv fn compare_native_setting(
+    about: town.sound.About,
+    setting_name: str,
+    orig_vals: [f64],
+    kkf_vals: [f64],
+    kkf: town.sound.Sound,
+    orig: OrigHandle,
+    signal: StereoSignal,
+    events: [NoteEvent],
+    chance: bool,
+    base_note: str,
+) -> CompareRow needs { town.sound.Library, town.sound.Dsp, OrigAbi, std.sys.Clock, std.Unsafe } fails { Problem } {
+    let kk_in_l = town.sound.Library.zeroed(BLOCK_SIZE, 4)
+    let kk_in_r = town.sound.Library.zeroed(BLOCK_SIZE, 4)
+    let kk_out_l = town.sound.Library.zeroed(BLOCK_SIZE, 4)
+    let kk_out_r = town.sound.Library.zeroed(BLOCK_SIZE, 4)
+    defer town.sound.Library.free(kk_in_l)
+    defer town.sound.Library.free(kk_in_r)
+    defer town.sound.Library.free(kk_out_l)
+    defer town.sound.Library.free(kk_out_r)
+
+    let orig_music_rounds: Vec<u64> = []
+    let kkf_music_rounds: Vec<u64> = []
+    let orig_after_rounds: Vec<u64> = []
+    let kkf_after_rounds: Vec<u64> = []
+    let orig_sil0_rounds: Vec<u64> = []
+    let kkf_sil0_rounds: Vec<u64> = []
+
+    let meas_samples = MUSIC_MEAS_BLOCKS * BLOCK_SIZE
+    let orig_cap: u64 = if chance { meas_samples } else { 0 }
+    let cap_orig_l = Vec.with_capacity<f32>(orig_cap)
+    let cap_orig_r = Vec.with_capacity<f32>(orig_cap)
+    let cap_kkf_l = Vec.with_capacity<f32>(orig_cap)
+    let cap_kkf_r = Vec.with_capacity<f32>(orig_cap)
+
+    let orig_sq = 0.0
+    let kkf_sq = 0.0
+    let diff_sq = 0.0
+    let max_diff = 0.0
+    let bad_sample = false
+    let after_orig_peak = 0.0
+    let after_kkf_peak = 0.0
+
+    // Music + silence-after-music rounds.
+    for round in 0..ROUNDS {
+        reset_orig_setting(orig, orig_vals)
+        reset_kkf_setting(kkf, about, kkf_vals)
+
+        let orig_in_l = OrigAbi.buf(orig.in_left)
+        let orig_in_r = OrigAbi.buf(orig.in_right)
+        let orig_out_l = OrigAbi.buf(orig.out_left)
+        let orig_out_r = OrigAbi.buf(orig.out_right)
+
+        let orig_ns: u64 = 0
+        let kkf_ns: u64 = 0
+        let ev_idx: u64 = 0
+
+        for b in 0..MUSIC_TOTAL_BLOCKS {
+            if about.notes {
+                while ev_idx < events.len() && events[ev_idx].block == b {
+                    let ev = events[ev_idx]
+                    if ev.on {
+                        OrigAbi.note_on(orig.note_on, ev.id, ev.hz, ev.force)
+                        town.sound.Dsp.on(kkf.on, kkf.state, ev.id, ev.hz, ev.force)
+                    } else {
+                        OrigAbi.note_off(orig.note_off, ev.id)
+                        town.sound.Dsp.off(kkf.off, kkf.state, ev.id)
+                    }
+                    ev_idx += 1
+                }
+            } else {
+                let off = b * BLOCK_SIZE
+                write_f32_buf(orig_in_l, signal.left, off, BLOCK_SIZE)
+                write_f32_buf(orig_in_r, signal.right, off, BLOCK_SIZE)
+                write_f32_buf(kk_in_l, signal.left, off, BLOCK_SIZE)
+                write_f32_buf(kk_in_r, signal.right, off, BLOCK_SIZE)
+            }
+
+            if b % 2 == 0 {
+                let t0 = std.sys.Clock.now()
+                OrigAbi.process(orig.process, BLOCK_SIZE.to_i32())
+                let t1 = std.sys.Clock.now()
+                run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+                let t2 = std.sys.Clock.now()
+                if b >= MUSIC_WARM_BLOCKS {
+                    orig_ns += t1 - t0
+                    kkf_ns += t2 - t1
+                }
+            } else {
+                let t0 = std.sys.Clock.now()
+                run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+                let t1 = std.sys.Clock.now()
+                OrigAbi.process(orig.process, BLOCK_SIZE.to_i32())
+                let t2 = std.sys.Clock.now()
+                if b >= MUSIC_WARM_BLOCKS {
+                    kkf_ns += t1 - t0
+                    orig_ns += t2 - t1
+                }
+            }
+
+            if round == 0 && b >= MUSIC_WARM_BLOCKS {
+                for i in 0..BLOCK_SIZE {
+                    let ol32 = read_f32_f32(orig_out_l, i)
+                    let or32 = read_f32_f32(orig_out_r, i)
+                    let kl32 = read_f32_f32(kk_out_l, i)
+                    let kr32 = read_f32_f32(kk_out_r, i)
+                    if chance {
+                        cap_orig_l.push(ol32)
+                        cap_orig_r.push(or32)
+                        cap_kkf_l.push(kl32)
+                        cap_kkf_r.push(kr32)
+                    }
+                    let ol = ol32.to_f64()
+                    let or_ = or32.to_f64()
+                    let kl = kl32.to_f64()
+                    let kr = kr32.to_f64()
+                    if !ol.is_finite() || !or_.is_finite() || !kl.is_finite() || !kr.is_finite() {
+                        bad_sample = true
+                    } else {
+                        let dl = kl - ol
+                        let dr = kr - or_
+                        orig_sq += ol * ol + or_ * or_
+                        kkf_sq += kl * kl + kr * kr
+                        diff_sq += dl * dl + dr * dr
+                        max_diff = std.f64.max(max_diff, std.f64.max(std.f64.abs(dl), std.f64.abs(dr)))
+                    }
+                }
+            }
+        }
+        orig_music_rounds.push(orig_ns)
+        kkf_music_rounds.push(kkf_ns)
+
+        // Silence after music on the same live instances: settle tails, then measure.
+        zero_f32_buf(kk_in_l, BLOCK_SIZE)
+        zero_f32_buf(kk_in_r, BLOCK_SIZE)
+        let after_orig: u64 = 0
+        let after_kkf: u64 = 0
+        for b in 0..(AFTER_SETTLE_BLOCKS + AFTER_MEAS_BLOCKS) {
+            if !about.notes {
+                zero_f32_buf(orig_in_l, BLOCK_SIZE)
+                zero_f32_buf(orig_in_r, BLOCK_SIZE)
+            }
+            if b % 2 == 0 {
+                let t0 = std.sys.Clock.now()
+                OrigAbi.process(orig.process, BLOCK_SIZE.to_i32())
+                let t1 = std.sys.Clock.now()
+                run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+                let t2 = std.sys.Clock.now()
+                if b >= AFTER_SETTLE_BLOCKS {
+                    after_orig += t1 - t0
+                    after_kkf += t2 - t1
+                }
+            } else {
+                let t0 = std.sys.Clock.now()
+                run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+                let t1 = std.sys.Clock.now()
+                OrigAbi.process(orig.process, BLOCK_SIZE.to_i32())
+                let t2 = std.sys.Clock.now()
+                if b >= AFTER_SETTLE_BLOCKS {
+                    after_kkf += t1 - t0
+                    after_orig += t2 - t1
+                }
+            }
+            if round == 0 && b >= AFTER_SETTLE_BLOCKS {
+                for i in 0..BLOCK_SIZE {
+                    after_orig_peak = std.f64.max(after_orig_peak, std.f64.max(std.f64.abs(read_f32_f32(orig_out_l, i).to_f64()), std.f64.abs(read_f32_f32(orig_out_r, i).to_f64())))
+                    after_kkf_peak = std.f64.max(after_kkf_peak, std.f64.max(std.f64.abs(read_f32_f32(kk_out_l, i).to_f64()), std.f64.abs(read_f32_f32(kk_out_r, i).to_f64())))
+                }
+            }
+        }
+        orig_after_rounds.push(after_orig)
+        kkf_after_rounds.push(after_kkf)
+    }
+
+    // Silence from the start on fresh instances.
+    zero_f32_buf(kk_in_l, BLOCK_SIZE)
+    zero_f32_buf(kk_in_r, BLOCK_SIZE)
+    for _ in 0..ROUNDS {
+        reset_orig_setting(orig, orig_vals)
+        reset_kkf_setting(kkf, about, kkf_vals)
+
+        let orig_in_l = OrigAbi.buf(orig.in_left)
+        let orig_in_r = OrigAbi.buf(orig.in_right)
+        let sil_orig: u64 = 0
+        let sil_kkf: u64 = 0
+        for b in 0..SIL0_TOTAL_BLOCKS {
+            if !about.notes {
+                zero_f32_buf(orig_in_l, BLOCK_SIZE)
+                zero_f32_buf(orig_in_r, BLOCK_SIZE)
+            }
+            if b % 2 == 0 {
+                let t0 = std.sys.Clock.now()
+                OrigAbi.process(orig.process, BLOCK_SIZE.to_i32())
+                let t1 = std.sys.Clock.now()
+                run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+                let t2 = std.sys.Clock.now()
+                if b >= SIL0_WARM_BLOCKS {
+                    sil_orig += t1 - t0
+                    sil_kkf += t2 - t1
+                }
+            } else {
+                let t0 = std.sys.Clock.now()
+                run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+                let t1 = std.sys.Clock.now()
+                OrigAbi.process(orig.process, BLOCK_SIZE.to_i32())
+                let t2 = std.sys.Clock.now()
+                if b >= SIL0_WARM_BLOCKS {
+                    sil_kkf += t1 - t0
+                    sil_orig += t2 - t1
+                }
+            }
+        }
+        orig_sil0_rounds.push(sil_orig)
+        kkf_sil0_rounds.push(sil_kkf)
+    }
+
+    let final_note = base_note.clone()
+    if chance {
+        append_note(mut final_note, "chance")
+        let ob = octave_band_levels(cap_orig_l, cap_orig_r)
+        let kb = octave_band_levels(cap_kkf_l, cap_kkf_r)
+        append_note(mut final_note, format_bands(ob, kb))
+    }
+    if after_orig_peak > 1e-6 || after_kkf_peak > 1e-6 {
+        append_note(mut final_note, "after-music tail active")
+    }
+    if bad_sample {
+        append_note(mut final_note, "nonfinite output")
+    }
+
+    CompareRow {
+        id: about.id.clone()
+        setting: setting_name.clone()
+        orig_level_db: rms_db(orig_sq, 2 * meas_samples)
+        kkf_level_db: rms_db(kkf_sq, 2 * meas_samples)
+        diff_db: rel_diff_db(diff_sq, orig_sq)
+        max_diff
+        orig_music_ns: .Some(median_ns(mut orig_music_rounds, meas_samples))
+        kkf_music_ns: median_ns(mut kkf_music_rounds, meas_samples)
+        orig_silence_ns: .Some(median_ns(mut orig_sil0_rounds, SIL0_MEAS_BLOCKS * BLOCK_SIZE))
+        kkf_silence_ns: median_ns(mut kkf_sil0_rounds, SIL0_MEAS_BLOCKS * BLOCK_SIZE)
+        orig_after_ns: .Some(median_ns(mut orig_after_rounds, AFTER_MEAS_BLOCKS * BLOCK_SIZE))
+        kkf_after_ns: median_ns(mut kkf_after_rounds, AFTER_MEAS_BLOCKS * BLOCK_SIZE)
+        note: final_note
+    }
+}
+
+/// Compares one setting of `utility` against its computed Web Audio output.
+/// Original processor times are left unmeasured (`None`) and the row is labeled `computed`.
+priv fn compare_computed_utility_setting(
+    about: town.sound.About,
+    setting_name: str,
+    vals: [f64],
+    kkf: town.sound.Sound,
+    signal: StereoSignal,
+) -> CompareRow needs { town.sound.Library, town.sound.Dsp, std.sys.Clock, std.Unsafe } {
+    let kk_in_l = town.sound.Library.zeroed(BLOCK_SIZE, 4)
+    let kk_in_r = town.sound.Library.zeroed(BLOCK_SIZE, 4)
+    let kk_out_l = town.sound.Library.zeroed(BLOCK_SIZE, 4)
+    let kk_out_r = town.sound.Library.zeroed(BLOCK_SIZE, 4)
+    defer town.sound.Library.free(kk_in_l)
+    defer town.sound.Library.free(kk_in_r)
+    defer town.sound.Library.free(kk_out_l)
+    defer town.sound.Library.free(kk_out_r)
+
+    let kkf_music_rounds: Vec<u64> = []
+    let kkf_after_rounds: Vec<u64> = []
+    let kkf_sil0_rounds: Vec<u64> = []
+
+    let orig_sq = 0.0
+    let kkf_sq = 0.0
+    let diff_sq = 0.0
+    let max_diff = 0.0
+    let gain_db = vals[0]
+    let pan = vals[1]
+    let width = vals[2]
+    let polarity = vals[3]
+
+    for round in 0..ROUNDS {
+        reset_kkf_setting(kkf, about, vals)
+
+        let kkf_ns: u64 = 0
+        for b in 0..MUSIC_TOTAL_BLOCKS {
+            let off = b * BLOCK_SIZE
+            write_f32_buf(kk_in_l, signal.left, off, BLOCK_SIZE)
+            write_f32_buf(kk_in_r, signal.right, off, BLOCK_SIZE)
+            let t0 = std.sys.Clock.now()
+            run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+            let t1 = std.sys.Clock.now()
+            if b >= MUSIC_WARM_BLOCKS { kkf_ns += t1 - t0 }
+
+            if round == 0 && b >= MUSIC_WARM_BLOCKS {
+                for i in 0..BLOCK_SIZE {
+                    let (ol, or_) = utility_expected(
+                        gain_db, pan, width, polarity,
+                        signal.left[off + i].to_f64(),
+                        signal.right[off + i].to_f64(),
+                    )
+                    let kl = read_f32_f32(kk_out_l, i).to_f64()
+                    let kr = read_f32_f32(kk_out_r, i).to_f64()
+                    let dl = kl - ol
+                    let dr = kr - or_
+                    orig_sq += ol * ol + or_ * or_
+                    kkf_sq += kl * kl + kr * kr
+                    diff_sq += dl * dl + dr * dr
+                    max_diff = std.f64.max(max_diff, std.f64.max(std.f64.abs(dl), std.f64.abs(dr)))
+                }
+            }
+        }
+        kkf_music_rounds.push(kkf_ns)
+
+        zero_f32_buf(kk_in_l, BLOCK_SIZE)
+        zero_f32_buf(kk_in_r, BLOCK_SIZE)
+        let after_kkf: u64 = 0
+        for b in 0..(AFTER_SETTLE_BLOCKS + AFTER_MEAS_BLOCKS) {
+            let t0 = std.sys.Clock.now()
+            run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+            let t1 = std.sys.Clock.now()
+            if b >= AFTER_SETTLE_BLOCKS { after_kkf += t1 - t0 }
+        }
+        kkf_after_rounds.push(after_kkf)
+    }
+
+    zero_f32_buf(kk_in_l, BLOCK_SIZE)
+    zero_f32_buf(kk_in_r, BLOCK_SIZE)
+    for _ in 0..ROUNDS {
+        reset_kkf_setting(kkf, about, vals)
+        let sil_kkf: u64 = 0
+        for b in 0..SIL0_TOTAL_BLOCKS {
+            let t0 = std.sys.Clock.now()
+            run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+            let t1 = std.sys.Clock.now()
+            if b >= SIL0_WARM_BLOCKS { sil_kkf += t1 - t0 }
+        }
+        kkf_sil0_rounds.push(sil_kkf)
+    }
+
+    let meas_samples = MUSIC_MEAS_BLOCKS * BLOCK_SIZE
+    CompareRow {
+        id: about.id.clone()
+        setting: setting_name.clone()
+        orig_level_db: rms_db(orig_sq, 2 * meas_samples)
+        kkf_level_db: rms_db(kkf_sq, 2 * meas_samples)
+        diff_db: rel_diff_db(diff_sq, orig_sq)
+        max_diff
+        orig_music_ns: .None
+        kkf_music_ns: median_ns(mut kkf_music_rounds, meas_samples)
+        orig_silence_ns: .None
+        kkf_silence_ns: median_ns(mut kkf_sil0_rounds, SIL0_MEAS_BLOCKS * BLOCK_SIZE)
+        orig_after_ns: .None
+        kkf_after_ns: median_ns(mut kkf_after_rounds, AFTER_MEAS_BLOCKS * BLOCK_SIZE)
+        note: "computed"
+    }
+}
+
+priv fn fmt_db(x: f64) -> str {
+    if !x.is_finite() {
+        if x.is_nan() { return "nan" }
+        return if x < 0.0 { "-inf" } else { "inf" }
+    }
+    std.text.fmt_f64_fixed(x, 2)
+}
+
+priv fn fmt_max(x: f64) -> str {
+    if !x.is_finite() { return "nan" }
+    if x == 0.0 { return "0.000000" }
+    if x < 1e-4 { std.text.fmt_f64_sci(x, 3) } else { std.text.fmt_f64_fixed(x, 6) }
+}
+
+priv fn fmt_ns(x: f64) -> str { std.text.fmt_f64_fixed(x, 2) }
+
+priv fn fmt_opt_ns(x: Option<f64>) -> str {
+    match x { .Some(v) => fmt_ns(v), .None => "not measured" }
+}
+
+priv fn fmt_ratio(orig: Option<f64>, kkf: f64) -> str {
+    match orig {
+        .Some(o) => if o > 0.0 { std.text.fmt_f64_fixed(kkf / o, 3) } else { "inf" }
+        .None => "not measured"
+    }
+}
+
+pub fn tsv_header() -> str {
+    "id\tsetting\torig_level_db\tkkf_level_db\tdiff_db\tmax_diff\torig_music_ns\tkkf_music_ns\tmusic_ratio\torig_silence_ns\tkkf_silence_ns\tsilence_ratio\torig_after_ns\tkkf_after_ns\tafter_ratio\tnote"
+}
+
+pub fn format_row(r: CompareRow) -> str {
+    let cols: Vec<str> = [
+        r.id.clone()
+        r.setting.clone()
+        fmt_db(r.orig_level_db)
+        fmt_db(r.kkf_level_db)
+        fmt_db(r.diff_db)
+        fmt_max(r.max_diff)
+        fmt_opt_ns(r.orig_music_ns)
+        fmt_ns(r.kkf_music_ns)
+        fmt_ratio(r.orig_music_ns, r.kkf_music_ns)
+        fmt_opt_ns(r.orig_silence_ns)
+        fmt_ns(r.kkf_silence_ns)
+        fmt_ratio(r.orig_silence_ns, r.kkf_silence_ns)
+        fmt_opt_ns(r.orig_after_ns)
+        fmt_ns(r.kkf_after_ns)
+        fmt_ratio(r.orig_after_ns, r.kkf_after_ns)
+        r.note.clone()
+    ]
+    std.text.join(cols, "\t")
+}
+
+priv fn compare_one_entry(
+    entry: SoundEntry,
+    about: town.sound.About,
+    spec: DeviceSpec,
+    out_abs: str,
+    scratch_abs: str,
+    live_abs: str,
+    repo_root: str,
+    signal: StereoSignal,
+    events: [NoteEvent],
+    mut lines: Vec<str>,
+    mut rows: Vec<CompareRow>,
+) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, town.sound.Library, town.sound.Dsp, OrigAbi, std.Unsafe } fails { Problem, std.sys.IoError } {
+    let kkf_lib_path = std.path.join(out_abs, about.library)
+    let kkf_sound = try {
+        town.sound.load(kkf_lib_path, about.floats, SAMPLE_RATE.to_f32())?
+    } catch {
+        town.sound.Failed.Missing => fail Problem { message: "${entry.id}: failed to load $kkf_lib_path" }
+    }
+    defer town.sound.Sound.release(kkf_sound)
+
+    if entry.computed {
+        if entry.id != "utility" {
+            fail Problem { message: "${entry.id}: no computed reference implemented" }
+        }
+        let def_vals = kkf_setting_values(about, .None)
+        let row = compare_computed_utility_setting(about, "default", def_vals, kkf_sound, signal)
+        let line = format_row(row)
+        std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))?
+        lines.push(line)
+        rows.push(move row)
+        for p in about.presets {
+            let p_vals = kkf_setting_values(about, .Some(p.clone()))
+            let prow = compare_computed_utility_setting(about, p.name.clone(), p_vals, kkf_sound, signal)
+            let pline = format_row(prow)
+            std.sys.Stdio.write_out(std.bytes.of_str("$pline\n"))?
+            lines.push(pline)
+            rows.push(move prow)
+        }
+        return
+    }
+
+    let orig_lib_path = std.path.join(scratch_abs, "orig-${entry.id}-${std.sys.Process.pid()}-${std.sys.Clock.now()}${lib_suffix()}")
+    compile_cpp_original(spec, entry, live_abs, repo_root, orig_lib_path)?
+    let orig_h = load_orig_handle(orig_lib_path, about.notes)?
+    defer { let _ = town.sound.Library.close(orig_h.lib) }
+
+    let base_note = if spec.vector || entry.vector { "orig uses wasm simd128" } else { "" }
+    let def_orig = spec_setting_values(spec, .None)
+    let def_kkf = kkf_setting_values(about, .None)
+    let row = compare_native_setting(about, "default", def_orig, def_kkf, kkf_sound, orig_h, signal, events, entry.chance, base_note)?
+    let line = format_row(row)
+    std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))?
+    lines.push(line)
+    rows.push(move row)
+    for p in about.presets {
+        let p_orig = spec_setting_values(spec, .Some(p.clone()))
+        let p_kkf = kkf_setting_values(about, .Some(p.clone()))
+        let prow = compare_native_setting(about, p.name.clone(), p_orig, p_kkf, kkf_sound, orig_h, signal, events, entry.chance, base_note)?
+        let pline = format_row(prow)
+        std.sys.Stdio.write_out(std.bytes.of_str("$pline\n"))?
+        lines.push(pline)
+        rows.push(move prow)
+    }
+}
+
+/// Runs the comparison across selected sounds (defaults and every preset), writes `tsv_path`, and prints the TSV.
+pub fn compare_sounds(
+    plugins_dir: str,
+    live_mix_dir: str,
+    out_dir: str,
+    scratch_dir: str,
+    lang_dir_opt: str,
+    tsv_path: str,
+    ids: [str],
+    repo_root: str,
+) -> Vec<CompareRow> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, town.sound.Library, town.sound.Dsp, OrigAbi, std.Unsafe } fails { Problem, std.sys.IoError } {
+    let out_abs = resolve_maybe_new(out_dir)?
+    let scratch_abs = resolve_maybe_new(scratch_dir)?
+    if !repo_root.is_empty() {
+        reject_inside_repo(out_abs, repo_root)?
+        reject_inside_repo(scratch_abs, repo_root)?
+    }
+    let live_abs = std.path.resolve(live_mix_dir)?
+    let catalog_path = std.path.join(out_abs, "catalog.json")
+    let catalog = if std.sys.Fs.exists(catalog_path)? {
+        let raw = std.sys.Fs.read_text(catalog_path) catch {
+            std.Malformed { .. } => fail Problem { message: "$catalog_path: invalid UTF-8" }
+            _ => ?
+        }
+        std.json.decode<town.sound.Catalog>(raw) catch {
+            std.json.Bad { at, .. } => fail Problem { message: "$catalog_path: invalid JSON at $at" }
+        }
+    } else {
+        build_sounds(plugins_dir, live_mix_dir, out_dir, scratch_dir, lang_dir_opt, ids, repo_root)?
+    }
+
+    std.sys.Fs.make_dir_all(scratch_abs)?
+    let entries = select_entries(ids)?
+    let signal = music_signal(MUSIC_TOTAL_BLOCKS * BLOCK_SIZE)
+    let events = instrument_events()
+
+    let rows: Vec<CompareRow> = []
+    let lines: Vec<str> = [tsv_header()]
+    std.sys.Stdio.write_out(std.bytes.of_str("${tsv_header()}\n"))?
+
+    for entry in entries {
+        let .Some(about_view) = town.sound.Catalog.find(catalog, entry.id) else {
+            fail Problem { message: "${entry.id}: not found in $catalog_path (run build first)" }
+        }
+        let about = about_view.clone()
+        if about.library.is_empty() {
+            continue
+        }
+        let spec = load_device_spec(live_abs, entry.id)?
+        compare_one_entry(entry, about, spec, out_abs, scratch_abs, live_abs, repo_root, signal, events, mut lines, mut rows)?
+    }
+
+    if !tsv_path.is_empty() {
+        let tsv_abs = resolve_maybe_new(tsv_path)?
+        if (try std.path.parent(tsv_abs)) is .Ok(parent) {
+            std.sys.Fs.make_dir_all(parent)?
+        }
+        std.sys.Fs.write_atomic(tsv_abs, std.bytes.of_str("${std.text.join(lines, "\n")}\n"))?
+    }
+    rows
+}

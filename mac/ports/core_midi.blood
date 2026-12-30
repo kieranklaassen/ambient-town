@@ -1,0 +1,230 @@
+/// CoreMIDI owns the receive thread. The window owns the names and readers.
+namespace town.ports
+
+pub extern service CoreMidi {
+    @c_symbol("town_midi_read") fn read_proc() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("town_midi_changed") fn notify_proc() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    fn client(name: u64, notify: u64, context: u64, mut client: u32) -> i32 = "MIDIClientCreate"
+    fn input(client: u32, name: u64, read: u64, context: u64, mut port: u32) -> i32 = "MIDIInputPortCreate"
+    fn count() -> u64 = "MIDIGetNumberOfSources"
+    fn source(i: u64) -> u32 = "MIDIGetSource"
+    fn outputs() -> u64 = "MIDIGetNumberOfDestinations"
+    fn destination(i: u64) -> u32 = "MIDIGetDestination"
+    fn output(client: u32, name: u64, mut port: u32) -> i32 = "MIDIOutputPortCreate"
+    fn send(port: u32, destination: u32, @ptr packets: [u8]) -> i32 = "MIDISend"
+    fn integer(source: u32, key: u64, mut value: i32) -> i32 = "MIDIObjectGetIntegerProperty"
+    fn string(source: u32, key: u64, mut value: u64) -> i32 = "MIDIObjectGetStringProperty"
+    fn connect(port: u32, source: u32, connection: u64) -> i32 = "MIDIPortConnectSource"
+    fn disconnect(port: u32, source: u32) -> i32 = "MIDIPortDisconnectSource"
+    fn name(allocator: u64, name: std.ffi.CStr, encoding: u32) -> u64 = "CFStringCreateWithCString"
+    fn length(name: u64) -> u64 = "CFStringGetLength"
+    fn text(name: u64, mut bytes: [u8], encoding: u32) -> u8 = "CFStringGetCString"
+    fn release(name: u64) = "CFRelease"
+}
+
+struct Device {
+    port: u32 = 0
+    output: u32 = 0
+    ring: u64 = 0
+    next: u64 = 1
+    changed: u64 = 0
+}
+
+priv const UTF8: u32 = 0x08000100
+
+priv fn display_name(source: u32, key: u64) -> Option<str> needs { CoreMidi } {
+    let name: u64 = 0
+    if CoreMidi.string(source, key, mut name) != 0 || name == 0 { return .None }
+    defer CoreMidi.release(name)
+    let bytes = std.Vec.zeroed_u8(CoreMidi.length(name) * 3 + 1)
+    if CoreMidi.text(name, mut bytes, UTF8) == 0 { return .None }
+    let end = std.bytes.find_byte_opt(bytes, 0)?
+    bytes.truncate(end)
+    .Some(bytes.into_str() catch { _ => { return .None } })
+}
+
+priv fn endpoints(output: bool) -> Vec<Source> needs { CoreMidi, town.sound.Library, std.Unsafe } {
+    // These symbols are pointers to the system's property keys, not the keys themselves.
+    let unique = town.sound.Library.find((-2i64).to_u64(), c"kMIDIPropertyUniqueID")
+    let display = town.sound.Library.find((-2i64).to_u64(), c"kMIDIPropertyDisplayName")
+    let found: Vec<Source> = []
+    if unique == 0 || display == 0 { return move found }
+    let n = if output { CoreMidi.outputs() } else { CoreMidi.count() }
+    for i in 0..n {
+        let endpoint = if output { CoreMidi.destination(i) } else { CoreMidi.source(i) }
+        let id: i32 = 0
+        if endpoint == 0 || CoreMidi.integer(endpoint, word(unique, 0), mut id) != 0 { continue }
+        let name = display_name(endpoint, word(display, 0)) ?? "MIDI $id"
+        found.push(Source { id, name, endpoint })
+    }
+    move found
+}
+
+// One aligned word per byte and its connection number. Only the window writes HEAD.
+priv const HEAD: u64 = 0
+priv const TAIL: u64 = 1
+priv const CHANGED: u64 = 2
+priv const WAKE: u64 = 3
+priv const ARM: u64 = 4
+priv const DATA: u64 = 5
+priv const SLOTS: u64 = 16384
+
+// A gap must be visible even when there is no room left in the ring for a marker.
+priv fn gap(connection: u64) -> u64 { DATA + SLOTS + connection % SLOTS }
+
+priv fn word(at: u64, i: u64) -> u64 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u64>(at + i * 8).read() }
+priv fn put(at: u64, i: u64, value: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(at + i * 8).write(value) }
+priv fn heard(at: u64, i: u64) -> u64 needs { std.Unsafe } {
+    let value = word(at, i)
+    std.sync.fence(std.sync.Ordering.Acquire)
+    value
+}
+priv fn tell(at: u64, i: u64, value: u64) needs { std.Unsafe } {
+    std.sync.fence(std.sync.Ordering.Release)
+    put(at, i, value)
+}
+
+// Only a wake travels through the nonblocking socket. If full it is already readable.
+priv fn wake(at: u64) needs { std.Unsafe, std.os.Libc } {
+    let fd = word(at, WAKE).to_i32()
+    loop {
+        let _ = std.os.Libc.write(fd, [1]) catch {
+            std.os.Errno { code } => { if code == std.os.EINTR { continue }; return }
+        }
+        return
+    }
+}
+
+// Notifications never write the packet ring.
+@c_fn("town_midi_changed")
+pub fn changed(_notice: u64, at: u64) {
+    provide { std.Unsafe } { provide { std.os.Libc } {
+        tell(at, CHANGED, word(at, CHANGED) + 1)
+        wake(at)
+    } }
+}
+
+// Apple's MIDIReadProc runs on the client's high-priority receive thread. We have one client and one input port.
+@budget(max_heap_allocs: 0)
+@c_fn("town_midi_read")
+pub fn read_packets(list: u64, at: u64, connection: u64) {
+    provide { std.Unsafe } { provide { std.os.Libc } {
+        let head = heard(at, HEAD)
+        let tail = word(at, TAIL)
+        let packet = list + 4
+        for _ in 0..std.ffi.Ptr.from_raw<u32>(list).read().to_u64() {
+            // Eight timestamp bytes, then an unaligned little-endian length. Only ARM pads to four bytes.
+            let p = std.ffi.Ptr.from_raw<u8>(packet)
+            let n = p.read_at(8).to_u64() + 256 * p.read_at(9).to_u64()
+            if tail - head + n > SLOTS {
+                tell(at, gap(connection), word(at, TAIL) + 1)
+                wake(at)
+                return
+            }
+            for j in 0..n {
+                put(at, DATA + tail % SLOTS, (connection << 8) | p.read_at(10 + j).to_u64())
+                tail += 1
+            }
+            packet += 10 + n
+            if word(at, ARM) != 0 { packet = (packet + 3) & 0xfffffffffffffffc }
+        }
+        tell(at, TAIL, tail)
+        wake(at)
+    } }
+}
+
+priv fn drain(mut s: State, mut out: town.desk.Asks) needs { std.Unsafe } {
+    let at = s.device.ring
+    let tail = heard(at, TAIL)
+    for p in mut s.ports {
+        if p.connection == 0 { continue }
+        let lost = heard(at, gap(p.connection))
+        if lost != p.lost { p.lost = lost; p.release(mut out) }
+    }
+    for i in word(at, HEAD)..tail {
+        let data = word(at, DATA + i % SLOTS)
+        for p in mut s.ports {
+            if p.connection != data >> 8 { continue }
+            // Only this input's bytes before the gap are suspect.
+            if i + 1 >= p.lost { p.byte(data.to_u8(), mut out) }
+            break
+        }
+    }
+    tell(at, HEAD, tail)
+}
+
+// Client, ring and wake descriptors live until the app ends, like the engine's chain.
+priv fn open(mut s: State) -> i32 needs { CoreMidi, town.sound.Library, std.Unsafe, std.os.Libc } {
+    let name = CoreMidi.name(0, c"Ambient Town", UTF8)
+    if name == 0 { return -1 }
+    defer CoreMidi.release(name)
+    let at = town.sound.Library.zeroed(DATA + 2 * SLOTS, 8)
+    if at == 0 { return -1 }
+    let (reader, writer) = std.os.unix_pair_nonblocking() catch { _ => { return -1 } }
+    put(at, WAKE, std.os.into_raw(move writer).to_u64())
+    if std.os.host_cpu() is .Aarch64 { put(at, ARM, 1) }
+    let fd = std.os.into_raw(move reader)
+    let client: u32 = 0
+    let code = CoreMidi.client(name, CoreMidi.notify_proc().raw(), at, mut client)
+    if code != 0 { return code }
+    let status = CoreMidi.input(client, name, CoreMidi.read_proc().raw(), at, mut s.device.port)
+    if status != 0 { return status }
+    let output = CoreMidi.output(client, name, mut s.device.output)
+    if output != 0 { s.midi_error = .Some(output) }
+    s.device.ring = at
+    s.wake = .Some(fd)
+    0
+}
+
+fn State.listen(mut s: State, mut out: town.desk.Asks) needs { CoreMidi, town.sound.Library, std.Unsafe, std.os.Libc } {
+    if !s.ready { return }
+    let first = s.wake is .None
+    if first {
+        if s.midi_error is .Some(_) { return }
+        let code = open(mut s)
+        if code != 0 { s.midi_error = .Some(code); return }
+    }
+    let .Some(fd) = s.wake else { return }
+    let bytes = std.Vec.zeroed_u8(1024)
+    let _ = std.os.Libc.read(fd, mut bytes) catch { _ => 0 }
+    let changed = heard(s.device.ring, CHANGED)
+    if first || changed != s.device.changed {
+        s.device.changed = changed
+        s.list(endpoints(false), mut out)
+        s.destinations = endpoints(true)
+    }
+    for endpoint in s.disconnect { let _ = CoreMidi.disconnect(s.device.port, endpoint) }
+    s.disconnect.clear()
+    if s.device.output != 0 { s.midi_error = .None }
+    for i in 0..s.ports.len() {
+        if s.ports[i].connection != 0 { continue }
+        // Neither the old connection's queued bytes nor another input's gap belongs to this one.
+        let id = s.device.next
+        while s.ports.any({ p => p.connection != 0 && gap(p.connection) == gap(id) }) {
+            id += 1
+            if id - s.device.next == SLOTS { break }
+        }
+        if id - s.device.next == SLOTS { s.midi_error = .Some(-1); break }
+        s.device.next = id + 1
+        s.ports[i].lost = heard(s.device.ring, gap(id))
+        let code = CoreMidi.connect(s.device.port, s.ports[i].source.endpoint, id)
+        if code == 0 { s.ports[i].connection = id } else { s.midi_error = .Some(code) }
+    }
+    drain(mut s, mut out)
+}
+
+fn State.send(mut s: State, port: str, bytes: [u8]) needs { CoreMidi } {
+    if s.device.output == 0 || bytes.is_empty() || bytes.len() > 65535 { return }
+    for dest in s.destinations {
+        if dest.name != port { continue }
+        // One packed MIDIPacket, timestamp zero for immediate delivery.
+        let list = std.bytes.Bytes.with_capacity(bytes.len() + 14)
+        list.push_u32_le(1)
+        list.push_u64_le(0)
+        list.push_u16_le(bytes.len().to_u16())
+        list.push_bytes(bytes)
+        let code = CoreMidi.send(s.device.output, dest.endpoint, list.view_of())
+        if code != 0 { s.midi_error = .Some(code) }
+        return
+    }
+}

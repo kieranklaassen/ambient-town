@@ -1,0 +1,307 @@
+namespace town.piece
+
+/// A point on the level line, with position and value both from zero to one.
+@derive(Eq)
+pub struct Point { pub t: f64, pub value: f64 }
+
+/// Steps from the sound's chord, from −3 to 3, and the passes each lasts.
+@derive(Eq, std.Json)
+pub struct Chords { pub steps: Vec<i64>, pub every: u64 = 1 }
+
+/// The order in which a way plays its takes.
+@derive(Eq, std.Json)
+pub enum WayOrder {
+    @std.Json(rename: "in-turn") InTurn
+    @std.Json(rename: "dealt") Dealt
+    @std.Json(rename: "mostly-stays") MostlyStays
+    @std.Json(rename: "grows") Grows
+}
+
+/// A way keeps its original seed, amount in percent and round of zero-based take numbers.
+@derive(Eq, std.Json)
+pub struct Way {
+    pub id: str
+    pub seed: u32
+    pub far: u64
+    pub order: WayOrder
+    pub holds: u64 = 1
+    pub takes: u64
+    pub round: Vec<u64>
+}
+
+/// One painted sound. Source and variant are source ids; stay counts passes from zero.
+@derive(Eq)
+pub struct Stroke {
+    pub id: str
+    pub source: str
+    pub name: str = ""
+    pub url: str = ""
+    pub start_sec: f64
+    pub duration_sec: f64 = 2.0
+    pub offset_sec: f64 = 0.0
+    pub phase_sec: Option<f64> = .None
+    pub source_duration_sec: Option<f64> = .None
+    pub fade_in_sec: f64 = 0.0
+    pub fade_out_sec: f64 = 0.0
+    pub row: u64 = 0
+    pub rows: u64 = 2
+    pub gain_db: f64 = 0.0
+    pub muted: bool = false
+    pub reversed: bool = false
+    pub chance: f64 = 1.0
+    pub automation: Vec<Point> = []
+    pub fixed_length: bool = false
+    pub variant: Option<str> = .None
+    pub chords: Option<Chords> = .None
+    pub stay: Option<u64> = .None
+    pub way: Option<Way> = .None
+}
+
+/// Paint with the caller's id; a given length stays fixed when the sound loads.
+pub fn Stroke.new(id: str, source: town.score.Source, start_sec: f64, duration_sec: Option<f64>, row: u64, rows: u64) -> Stroke {
+    let height = std.num.clamp(rows, 1, 4)
+    Stroke { id: id.clone(), source: source.id.clone(), name: sound_name(source), url: source.url.clone() ?? "",
+        start_sec: std.f64.max(0.0, start_sec), duration_sec: duration_sec ?? (source.duration_sec ?? 2.0),
+        source_duration_sec: source.duration_sec, fixed_length: duration_sec.is_some(), row: std.num.min(24 - height, row), rows: height }
+}
+
+/// The strokes still on the field, settled and in stacking order.
+pub fn strokes(score: town.score.Score) -> Vec<Stroke> { read_strokes(score, .None, 0.0) }
+
+/// Move in seconds without crossing the ends of the field.
+pub fn Stroke.move_time(s: Stroke, delta_sec: f64, loop_sec: f64) -> Stroke {
+    let x = s.clone()
+    x.start_sec = std.num.clamp(x.start_sec + delta_sec, 0.0, std.f64.max(0.0, loop_sec - s.duration_sec))
+    x
+}
+
+/// Move by a signed number of rows within the field.
+pub fn Stroke.move_rows(s: Stroke, delta_rows: i64, field_rows: u64) -> Stroke {
+    let x = s.clone()
+    x.row = std.num.clamp(s.row.to_f64() + delta_rows.to_f64(), 0.0, std.f64.max(0.0, field_rows.to_f64() - s.rows.to_f64())).to_u64()
+    x
+}
+
+/// Move the left edge by seconds, keeping the right edge still.
+pub fn Stroke.trim_start(s: Stroke, delta_sec: f64) -> Stroke {
+    if s.source_duration_sec.is_none() { return s.clone() }
+    let phase = s.phase_sec ?? 0.0
+    let delta = std.f64.max(-std.f64.min(s.offset_sec + phase, s.start_sec), std.f64.min(delta_sec, s.duration_sec - 0.05))
+    if delta == 0.0 { return s.clone() }
+    let x = entered(s, delta)
+    if delta < 0.0 {
+        if phase + delta >= 0.0 { x.phase_sec = .Some(phase + delta) }
+        else { x.phase_sec = .None; x.offset_sec = s.offset_sec + phase + delta }
+    }
+    x.start_sec += delta
+    x.duration_sec -= delta
+    settled(clamp_fades(move x))
+}
+
+/// Move the right edge by seconds, no further than the end of the loop.
+pub fn Stroke.trim_end(s: Stroke, delta_sec: f64, loop_sec: f64) -> Stroke {
+    let .Some(pass) = s.pass_length_sec() else { return s.clone() }
+    let room = loop_sec - s.start_sec
+    let limit = if ends_in_time(s.source) { std.f64.min(room, pass) } else { room }
+    let x = s.clone()
+    x.duration_sec = std.num.clamp(s.duration_sec + delta_sec, 0.05, std.f64.max(0.05, limit))
+    if x.duration_sec == s.duration_sec { return x }
+    settled(clamp_fades(move x))
+}
+
+/// Set the first row and the height of the brush in rows.
+pub fn Stroke.resize(s: Stroke, row: u64, rows: u64) -> Stroke {
+    let x = s.clone()
+    x.rows = std.num.clamp(rows, 1, 4)
+    x.row = std.num.min(row, 24 - x.rows)
+    x
+}
+
+/// Set the fade from the left edge in seconds.
+pub fn Stroke.fade_in(s: Stroke, sec: f64) -> Stroke {
+    let x = s.clone()
+    x.fade_in_sec = std.f64.max(0.0, std.f64.min(sec, s.duration_sec - s.fade_out_sec))
+    x
+}
+
+/// Set the fade to the right edge in seconds.
+pub fn Stroke.fade_out(s: Stroke, sec: f64) -> Stroke {
+    let x = s.clone()
+    x.fade_out_sec = std.f64.max(0.0, std.f64.min(sec, s.duration_sec - s.fade_in_sec))
+    x
+}
+
+/// Set the stroke's own gain before size and depth.
+pub fn Stroke.gain(s: Stroke, db: f64) -> Stroke {
+    let x = s.clone()
+    x.gain_db = brush_gain(db)
+    x
+}
+
+/// Turn the part of the sound that plays around.
+pub fn Stroke.reverse(s: Stroke) -> Stroke {
+    let x = s.clone()
+    x.reversed = !s.reversed
+    let .Some(pass) = s.pass_length_sec() else { return x }
+    if s.looping() {
+        x.phase_sec = .Some(pass - ((s.phase_sec ?? 0.0) + s.duration_sec).rem_euclid(pass))
+        return settled(move x)
+    }
+    x.offset_sec = std.f64.max(0.0, (s.source_duration_sec ?? 0.0) - s.offset_sec - s.duration_sec)
+    x
+}
+
+/// Cut at a timeline second; the right part takes the supplied id.
+pub fn Stroke.split(s: Stroke, at_sec: f64, right_id: str) -> Vec<Stroke> {
+    if s.source_duration_sec.is_none() || !at_sec.is_finite() || at_sec - s.start_sec < 0.05 || end_sec(s) - at_sec < 0.05 { return [s.clone()] }
+    [part(s, s.start_sec, at_sec, s.id, true), part(s, at_sec, end_sec(s), right_id, true)]
+}
+
+/// Keep the playable stretch between two timeline seconds with the original id.
+pub fn Stroke.crop(s: Stroke, from_sec: f64, to_sec: f64) -> Option<Stroke> {
+    if s.source_duration_sec.is_none() || !from_sec.is_finite() || !to_sec.is_finite() { return .None }
+    let a = std.f64.max(s.start_sec, from_sec)
+    let b = std.f64.min(end_sec(s), to_sec)
+    if b - a < 0.05 { return .None }
+    let x = if a - s.start_sec > 1e-6 { part(s, a, end_sec(s), s.id, true) } else { s.clone() }
+    if end_sec(x) - b > 1e-6 { return .Some(part(x, x.start_sec, b, s.id, true)) }
+    .Some(move x)
+}
+
+/// Remove a stretch; a second surviving piece takes the supplied id.
+pub fn Stroke.erase_span(s: Stroke, from_sec: f64, to_sec: f64, right_id: str) -> Vec<Stroke> {
+    let a = std.f64.max(s.start_sec, std.f64.min(from_sec, to_sec))
+    let b = std.f64.min(end_sec(s), std.f64.max(from_sec, to_sec))
+    if b - a <= 1e-6 { return [s.clone()] }
+    let out: Vec<Stroke> = []
+    if a - s.start_sec >= 0.05 { out.push(part(s, s.start_sec, a, s.id, false)) }
+    if end_sec(s) - b >= 0.05 {
+        let id = if out.is_empty() { s.id.clone() } else { right_id.clone() }
+        out.push(part(s, b, end_sec(s), id, false))
+    }
+    out
+}
+
+/// Copy the stroke a given number of seconds later with a new id.
+pub fn Stroke.repeat(s: Stroke, by_sec: f64, id: str) -> Stroke {
+    let x = s.clone()
+    x.start_sec += by_sec
+    x.id = id.clone()
+    x
+}
+
+/// Copy after the stroke, or at the start if there is no room.
+pub fn Stroke.duplicate(s: Stroke, loop_sec: f64, id: str) -> Stroke {
+    s.repeat(if end_sec(s) + s.duration_sec <= loop_sec + 1e-6 { s.duration_sec } else { -s.start_sec }, id)
+}
+
+/// Snap to the given grid in seconds inside the loop.
+pub fn Stroke.quantize(s: Stroke, grid_sec: f64, loop_sec: f64) -> Stroke {
+    if !(grid_sec > 0.0 && loop_sec > 0.0) { return s.clone() }
+    let steps = loop_sec / grid_sec
+    let fits = steps >= 1.0 - 1e-6 && (steps - nearest(steps)).abs() < 1e-6
+    let last = if fits { loop_sec - grid_sec } else { ((loop_sec - 1e-6) / grid_sec).floor() * grid_sec }
+    let a = std.num.clamp(nearest(s.start_sec / grid_sec) * grid_sec, 0.0, std.f64.max(last, 0.0))
+    let end = end_sec(s)
+    let b = nearest(end / grid_sec) * grid_sec
+    if !fits {
+        let left = std.f64.min(loop_sec, (end / grid_sec).floor() * grid_sec)
+        let right = std.f64.min(loop_sec, (end / grid_sec).ceil() * grid_sec)
+        b = if end - left < right - end { left } else { right }
+    }
+    b = std.f64.max(if fits { a + grid_sec } else { std.f64.min(loop_sec, a + grid_sec) }, std.f64.min(b, loop_sec))
+    if s.pass_length_sec() is .Some(pass) && !s.looping() && b - a > pass + 1e-6 { b = std.f64.min(loop_sec, a + std.f64.min(s.duration_sec, pass)) }
+    let x = s.clone()
+    if a != s.start_sec || b != end { x.start_sec = a; x.duration_sec = b - a; x.fixed_length = true }
+    x
+}
+
+/// Add a level point and return the stroke and the point's index.
+pub fn Stroke.add_point(s: Stroke, point: Point) -> (Stroke, u64) {
+    let x = s.clone()
+    let t = std.num.clamp(point.t, 0.0, 1.0)
+    let i = x.automation.find_index({ p => p.t > t }) ?? x.automation.len()
+    x.automation.insert(i, Point { t, value: std.num.clamp(point.value, 0.0, 1.0) }) catch { _ => () }
+    (move x, i)
+}
+
+/// Move a level point without crossing its neighbours.
+pub fn Stroke.move_point(s: Stroke, index: u64, point: Point) -> Stroke {
+    let x = s.clone()
+    if index >= x.automation.len() { return x }
+    let a = if index == 0 { 0.0 } else { s.automation[index-1].t }
+    let b = if index+1 == s.automation.len() { 1.0 } else { s.automation[index+1].t }
+    x.automation[index] = Point { t: std.num.clamp(point.t, a, b), value: std.num.clamp(point.value, 0.0, 1.0) }
+    x
+}
+
+/// Remove the level point at the given index.
+pub fn Stroke.remove_point(s: Stroke, index: u64) -> Stroke {
+    let x = s.clone()
+    let _ = x.automation.remove(index) catch { _ => return x }
+    x
+}
+
+/// The number of passes across the stroke, including a partial pass.
+pub fn Stroke.repeats(s: Stroke) -> f64 {
+    let .Some(pass) = s.pass_length_sec() else { return 1.0 }
+    if (s.phase_sec ?? 0.0) > 0.0 { return if s.looping() { s.duration_sec / pass } else { 1.0 } }
+    std.f64.max(1.0, s.duration_sec / pass)
+}
+
+/// Seconds in one pass, unknown until the sound loads.
+pub fn Stroke.pass_length_sec(s: Stroke) -> Option<f64> {
+    let .Some(n) = s.source_duration_sec else { return .None }
+    .Some(std.f64.max(0.05, n - s.offset_sec))
+}
+
+/// Whether the stroke comes round to the top of the sound.
+pub fn Stroke.looping(s: Stroke) -> bool {
+    let .Some(pass) = s.pass_length_sec() else { return false }
+    (s.duration_sec + (s.phase_sec ?? 0.0)) / pass > 1.0 + 1e-6
+}
+
+/// The level line at a fraction of the stroke, flat at one without points.
+pub fn Stroke.automation_at(s: Stroke, t: f64) -> f64 { level_at(s, t, false) }
+
+/// Fade lengths in seconds and the edges extended by a crossfade.
+@derive(Eq)
+pub struct Fades { pub fade_in_sec: f64, pub fade_out_sec: f64, pub cross_in: bool, pub cross_out: bool }
+
+/// The fades heard at both edges, keyed by stroke id.
+pub fn effective_fades(all: [Stroke]) -> Map<str, Fades> {
+    let indices: Vec<u64> = []
+    let fades: Vec<Fades> = []
+    for i in 0..all.len {
+        indices.push(i)
+        fades.push(Fades { fade_in_sec: all[i].fade_in_sec, fade_out_sec: all[i].fade_out_sec, cross_in: false, cross_out: false })
+    }
+    indices.sort_by { a, b => compare(all[a].start_sec, all[b].start_sec) }
+    for i in 0..all.len {
+        let a = indices[i]
+        let end = end_sec(all[a])
+        for j in (i+1)..all.len {
+            let b = indices[j]
+            if all[b].start_sec >= end { break }
+            if all[b].row >= all[a].row + all[a].rows || all[a].row >= all[b].row + all[b].rows || end_sec(all[b]) <= end { continue }
+            let overlap = std.f64.min(end - all[b].start_sec, std.f64.min(all[a].duration_sec, all[b].duration_sec))
+            if overlap > fades[a].fade_out_sec { fades[a].fade_out_sec = overlap; fades[a].cross_out = true }
+            if overlap > fades[b].fade_in_sec { fades[b].fade_in_sec = overlap; fades[b].cross_in = true }
+        }
+    }
+    let out: Map<str, Fades> = Map.new()
+    for i in 0..all.len { out.insert(all[i].id.clone(), fades[i].clone()) }
+    out
+}
+
+/// The first free starting row up to limit inclusive, or zero when full.
+pub fn free_row(all: [Stroke], start_sec: f64, end_sec: f64, rows: u64, limit: u64) -> u64 {
+    for row in 0..(limit + 1) {
+        let open = true
+        for x in all {
+            if x.start_sec < end_sec && x.start_sec + x.duration_sec > start_sec && x.row + x.rows > row && x.row < row + rows { open = false; break }
+        }
+        if open { return row }
+    }
+    0
+}

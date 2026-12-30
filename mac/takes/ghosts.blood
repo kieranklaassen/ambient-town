@@ -1,0 +1,118 @@
+namespace town.takes
+
+fn bucket(audio: town.sound.Frames) -> (f32, f32) {
+    let low: f32 = 0.0
+    let high: f32 = 0.0
+    for x in audio.left { low = std.f32.min(low, x); high = std.f32.max(high, x) }
+    for x in audio.right { low = std.f32.min(low, x); high = std.f32.max(high, x) }
+    (low, high)
+}
+
+fn outline(w: Window, s: Section, first: u64, end: u64, at: f64, newest: bool) -> Ghost {
+    let g = Ghost { from: channel(w.from), first: s.first, start_sec: at, duration_sec: (end - first).to_f64() / w.rate, newest, open: s.ringing && end == s.end }
+    for i in 0..w.blocks.len() {
+        let .Some(b) = w.blocks.get(i) else { continue }
+        if b.heard.first >= end { break }
+        if b.heard.first + b.heard.frames.left.len() <= first { continue }
+        g.low.push(b.low)
+        g.high.push(b.high)
+    }
+    g
+}
+
+fn grow(mut d: Deck, b: town.desk.Heard, brace: Brace, bpm: f64) {
+    let .Some(at) = b.at else { d.layer = .None; return }
+    let previous = std.mem.replace(mut d.layer, .None)
+    let g = match move previous {
+        .Some(old) if old.turn == b.turn && d.recorder.tempo == bpm => move old
+        _ => Ghost { from: "input", first: b.first, start_sec: at, duration_sec: 0.0, newest: true, open: true, reserve: .Some(brace.end - at), turn: b.turn }
+    }
+    let (low, high) = bucket(b.frames)
+    g.low.push(low)
+    g.high.push(high)
+    g.duration_sec = std.f64.min(brace.end - g.start_sec, (b.first + b.frames.left.len() - g.first).to_f64() / b.frames.rate)
+    d.layer = .Some(move g)
+}
+
+priv fn kept_from(name: str) -> town.desk.Kept {
+    match name { "keys" => .Keys, "input" => .Input, "mix" => .Mix, "strokes" => .Strokes, _ => .Played }
+}
+
+// Both sides of a wrap take the same row. Reserve it for the sections
+// above this one, including when just one of those is kept by name.
+fn stack(mut occupied: Vec<Stroke>, pieces: [Ghost]) {
+    let i: u64 = 0
+    while i < pieces.len() && pieces[i].reserve.is_none() {
+        let first = i
+        let g = pieces[i]
+        i += 1
+        let spans: Vec<Span> = [Span { at: g.start_sec, duration: g.reserve ?? g.duration_sec }]
+        if i < pieces.len() && pieces[i].from == g.from && pieces[i].first == g.first {
+            spans.push(Span { at: pieces[i].start_sec, duration: pieces[i].duration_sec })
+            i += 1
+        }
+        let row = line(occupied, spans, 0.25)
+        for j in first..i {
+            let slot = stroke("", 0, spans[j - first], row, 0, 0.0) catch { _ => { continue } }
+            occupied.push(move slot)
+        }
+    }
+}
+
+priv fn placed(s: State, score: town.score.Score) -> Vec<town.desk.Ghost> {
+    let drawn: Vec<town.desk.Ghost> = []
+    if s.ghosts.is_empty() { return drawn }
+    let top: u64 = 0
+    let beats: Map<str, f64> = Map.new()
+    let occupied = field(score, mut top, 1.0, mut beats)
+    let base = occupied.len()
+    // A recording is laid against other takes still landing, not Keep.
+    // Keep, in turn, stacks only against actual strokes and earlier sections.
+    if s.recording && s.ghosts[s.ghosts.len() - 1].reserve.is_some() {
+        if s.pending is .Some(p) && !p.keeping {
+            for take in p.kept {
+                for c in take.strokes {
+                    let slot = stroke("", 0, Span { at: c.start_sec, duration: c.duration_sec }, c.row, 0, 0.0) catch { _ => { continue } }
+                    occupied.push(move slot)
+                }
+            }
+        }
+        for batch in s.queue {
+            if batch.keeping { continue }
+            for item in batch.items {
+                let span = item.phrase.reserve ?? item.phrase.spans[0]
+                let slot = stroke("", 0, item.phrase.spans[0], line(occupied, [span], 0.0), 0, 0.0) catch { _ => { continue } }
+                occupied.push(move slot)
+            }
+        }
+        let g = s.ghosts[s.ghosts.len() - 1]
+        let row = line(occupied, [Span { at: g.start_sec, duration: g.reserve ?? g.duration_sec }], 0.0)
+        drawn.push(town.desk.Ghost {
+            from: .Input, at: g.start_sec, sec: g.duration_sec, row: row.to_f64()
+            low: g.low.clone(), high: g.high.clone(), notes: [], open: true
+        })
+        while occupied.len() > base { let _ = occupied.try_remove(occupied.len() - 1) }
+    }
+    stack(mut occupied, s.ghosts)
+    for i in 0..s.ghosts.len() {
+        let g = s.ghosts[i]
+        if g.reserve.is_some() || g.from == "mix" || g.from == "strokes" || (g.from == "input" && s.recording) || (s.source != "played" && s.source != g.from) { continue }
+        if base + i >= occupied.len() { break }
+        drawn.push(town.desk.Ghost {
+            from: kept_from(g.from), at: g.start_sec, sec: g.duration_sec, row: occupied[base + i].row.to_f64()
+            low: g.low.clone(), high: g.high.clone(), notes: [], open: g.open
+        })
+    }
+    drawn
+}
+
+fn publish(mut s: State, desk: town.desk.Town, redraw: bool, mut out: town.desk.Asks) {
+    let taking: town.desk.Taking = if s.recording { .On } else if s.arming.is_some() { .Opening } else if s.finishing { .Finishing } else { .Off }
+    let source = kept_from(s.source)
+    if !redraw && taking == s.shown.recording && source == s.shown.keep_from { return }
+    let next = town.desk.Takes { recording: taking, keep_from: source, ghosts: placed(s, desk.piece.session.score) }
+    if next != s.shown {
+        s.shown = next.clone()
+        let _ = out.ask(.Takes(move next))
+    }
+}

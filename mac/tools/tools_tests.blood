@@ -1,0 +1,261 @@
+/// Unit tests for `town.tools`. All tests run without the private KKF or live-mix repositories.
+namespace town.tools
+
+priv fn eq_near(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol }
+
+test "knob scaling: ms, %, and Hz-vs-kHz base units match live-mix endpoints" {
+    // ambient-eq: highCut is Hz in live-mix and Hz base in KKF even though KKF prints kHz (scale 1000).
+    let eq_params: Vec<DeviceParam> = [
+        DeviceParam { key: "lowCut", name: "Low cut", least: 20.0, most: 500.0, start: 20.0, unit: "Hz", taper: "log" }
+        DeviceParam { key: "highCut", name: "High cut", least: 1000.0, most: 20000.0, start: 20000.0, unit: "Hz", taper: "log" }
+        DeviceParam { key: "clear", name: "Clear", least: 0.0, most: 1.0, start: 0.4 }
+    ]
+    let eq_kkf: Vec<KkfKnob> = [
+        KkfKnob { name: "low_cut", min: 20.0, max: 500.0, def: 20.0, scale: 1.0, suffix: "Hz" }
+        KkfKnob { name: "high_cut", min: 1000.0, max: 20000.0, def: 20000.0, scale: 1000.0, suffix: "kHz" }
+        KkfKnob { name: "clear", min: 0.0, max: 1.0, def: 0.4, scale: 1.0, suffix: "%" }
+    ]
+    let eq_matched = match_knobs("ambient-eq", eq_params, eq_kkf, [], [])?
+    assert eq_matched.knobs.len() == 3
+    assert eq_matched.knobs[1].key == "highCut"
+    assert eq_matched.knobs[1].scale == 1.0
+    assert eq_near(eq_matched.knobs[1].least * eq_matched.knobs[1].scale, 1000.0, 1e-6)
+    assert eq_near(eq_matched.knobs[1].most * eq_matched.knobs[1].scale, 20000.0, 1e-6)
+
+    // chorus: depth/spread/feedback 0..100 / -95..95 (%) -> 0..1 / -0.95..0.95 (scale 0.01); delayMs -> 0.001.
+    let ch_params: Vec<DeviceParam> = [
+        DeviceParam { key: "voices", name: "Voices", least: 0.0, most: 1.0, start: 1.0, choices: ["2", "3"] }
+        DeviceParam { key: "depth", name: "Depth", least: 0.0, most: 100.0, start: 50.0, unit: "%" }
+        DeviceParam { key: "delayMs", name: "Delay", least: 5.0, most: 30.0, start: 12.0, unit: "ms" }
+        DeviceParam { key: "feedback", name: "Feedback", least: -95.0, most: 95.0, start: 0.0, unit: "%" }
+        DeviceParam { key: "mix", name: "Mix", least: 0.0, most: 1.0, start: 0.5 }
+    ]
+    let ch_kkf: Vec<KkfKnob> = [
+        KkfKnob { name: "three", min: 0.0, max: 1.0, def: 1.0, scale: 1.0, suffix: "" }
+        KkfKnob { name: "depth", min: 0.0, max: 1.0, def: 0.5, scale: 1.0, suffix: "%" }
+        KkfKnob { name: "time", min: 0.005, max: 0.03, def: 0.012, scale: 0.001, suffix: "ms" }
+        KkfKnob { name: "feedback", min: -0.95, max: 0.95, def: 0.0, scale: 1.0, suffix: "%" }
+        KkfKnob { name: "amount", min: 0.0, max: 1.0, def: 0.5, scale: 1.0, suffix: "%" }
+    ]
+    let ch_maps: Vec<KnobMap> = [
+        KnobMap { key: "voices", kkf: "three" }
+        KnobMap { key: "delayMs", kkf: "time" }
+        KnobMap { key: "mix", kkf: "amount" }
+    ]
+    let ch_matched = match_knobs("chorus", ch_params, ch_kkf, ch_maps, [])?
+    assert ch_matched.knobs[1].scale == 0.01
+    assert eq_near(ch_matched.knobs[1].least * ch_matched.knobs[1].scale, 0.0, 1e-6)
+    assert eq_near(ch_matched.knobs[1].most * ch_matched.knobs[1].scale, 1.0, 1e-6)
+    assert ch_matched.knobs[2].scale == 0.001
+    assert eq_near(ch_matched.knobs[2].least * ch_matched.knobs[2].scale, 0.005, 1e-6)
+    assert eq_near(ch_matched.knobs[2].most * ch_matched.knobs[2].scale, 0.03, 1e-6)
+    assert ch_matched.knobs[3].scale == 0.01
+    assert eq_near(ch_matched.knobs[3].least * ch_matched.knobs[3].scale, -0.95, 1e-6)
+    assert eq_near(ch_matched.knobs[3].most * ch_matched.knobs[3].scale, 0.95, 1e-6)
+    assert ch_matched.knobs[4].scale == 1.0
+}
+
+test "reordered knobs preserve live-mix order with KKF indices, and duplicate mapping fails" {
+    // hall-reverb: KKF puts mix first (index 0), live-mix puts mix last (index 5).
+    let spec = ts_device_spec("hall-reverb") ?? DeviceSpec { id: "", name: "", kind: "", category: "" }
+    assert spec.id == "hall-reverb"
+    let hall_kkf: Vec<KkfKnob> = [
+        KkfKnob { name: "mix", min: 0.0, max: 1.0, def: 0.35, scale: 1.0, suffix: "%" }
+        KkfKnob { name: "predelay", min: 0.02, max: 0.1, def: 0.06, scale: 0.001, suffix: "ms" }
+        KkfKnob { name: "crossover", min: 50.0, max: 1000.0, def: 200.0, scale: 1.0, suffix: "Hz" }
+        KkfKnob { name: "low_decay", min: 1.0, max: 8.0, def: 3.0, scale: 1.0, suffix: "s" }
+        KkfKnob { name: "mid_decay", min: 1.0, max: 8.0, def: 2.0, scale: 1.0, suffix: "s" }
+        KkfKnob { name: "dull_above", min: 1500.0, max: 23520.0, def: 6000.0, scale: 1000.0, suffix: "kHz" }
+    ]
+    let hall_maps: Vec<KnobMap> = [
+        KnobMap { key: "preDelay", kkf: "predelay" }
+        KnobMap { key: "damping", kkf: "dull_above" }
+    ]
+    let matched = match_knobs("hall-reverb", spec.params, hall_kkf, hall_maps, [])?
+    assert matched.knobs[0].key == "preDelay" && matched.knobs[0].index == 1 && matched.knobs[0].scale == 0.001
+    assert matched.knobs[4].key == "damping" && matched.knobs[4].index == 5 && matched.knobs[4].scale == 1.0
+    assert matched.knobs[5].key == "mix" && matched.knobs[5].index == 0 && matched.knobs[5].scale == 1.0
+
+    // Two live-mix params mapped to the same KKF knob must fail.
+    let dup_maps: Vec<KnobMap> = [
+        KnobMap { key: "preDelay", kkf: "predelay" }
+        KnobMap { key: "damping", kkf: "predelay" }
+    ]
+    let dup_failed = try { let _ = match_knobs("hall-reverb", spec.params, hall_kkf, dup_maps, [])?; false } catch { Problem { .. } => true }
+    assert dup_failed
+}
+
+test "missing knob, extra KKF knob, and range mismatch all fail loudly" {
+    let params: Vec<DeviceParam> = [
+        DeviceParam { key: "attack", name: "Attack", least: 10.0, most: 3000.0, start: 300.0, unit: "ms" }
+        DeviceParam { key: "release", name: "Release", least: 0.1, most: 20.0, start: 2.0, unit: "s" }
+    ]
+    // Missing knob in KKF (not declared unmapped).
+    let missing_kkf: Vec<KkfKnob> = [
+        KkfKnob { name: "attack", min: 0.01, max: 3.0, def: 0.3, scale: 0.001, suffix: "ms" }
+    ]
+    let missing_err = try { let _ = match_knobs("comp", params, missing_kkf, [], [])?; false } catch { Problem { .. } => true }
+    assert missing_err
+
+    // Extra unmatched knob in KKF.
+    let extra_kkf: Vec<KkfKnob> = [
+        KkfKnob { name: "attack", min: 0.01, max: 3.0, def: 0.3, scale: 0.001, suffix: "ms" }
+        KkfKnob { name: "release", min: 0.1, max: 20.0, def: 2.0, scale: 1.0, suffix: "s" }
+        KkfKnob { name: "ghost", min: 0.0, max: 1.0, def: 0.0, scale: 1.0, suffix: "" }
+    ]
+    let extra_err = try { let _ = match_knobs("comp", params, extra_kkf, [], [])?; false } catch { Problem { .. } => true }
+    assert extra_err
+
+    // Range mismatch after scaling (max 2.0 instead of 3.0).
+    let bad_range_kkf: Vec<KkfKnob> = [
+        KkfKnob { name: "attack", min: 0.01, max: 2.0, def: 0.3, scale: 0.001, suffix: "ms" }
+        KkfKnob { name: "release", min: 0.1, max: 20.0, def: 2.0, scale: 1.0, suffix: "s" }
+    ]
+    let range_err = try { let _ = match_knobs("comp", params, bad_range_kkf, [], [])?; false } catch { Problem { .. } => true }
+    assert range_err
+
+    // Swapped knobs with incompatible ranges fail.
+    let swap_maps: Vec<KnobMap> = [
+        KnobMap { key: "attack", kkf: "release" }
+        KnobMap { key: "release", kkf: "attack" }
+    ]
+    let ok_kkf: Vec<KkfKnob> = [
+        KkfKnob { name: "attack", min: 0.01, max: 3.0, def: 0.3, scale: 0.001, suffix: "ms" }
+        KkfKnob { name: "release", min: 0.1, max: 20.0, def: 2.0, scale: 1.0, suffix: "s" }
+    ]
+    let swap_err = try { let _ = match_knobs("comp", params, ok_kkf, swap_maps, [])?; false } catch { Problem { .. } => true }
+    assert swap_err
+}
+
+test "declared unmapped knobs are omitted from catalog knobs and reported" {
+    let params: Vec<DeviceParam> = [
+        DeviceParam { key: "cutoff", name: "Cutoff", least: 20.0, most: 20000.0, start: 20000.0, unit: "Hz", taper: "log" }
+        DeviceParam { key: "voiceMode", name: "Voice Mode", least: 0.0, most: 2.0, start: 0.0, choices: ["Poly", "Mono", "Legato"] }
+        DeviceParam { key: "glide", name: "Glide", least: 0.0, most: 2.0, start: 0.0, unit: "s" }
+    ]
+    let kkf: Vec<KkfKnob> = [
+        KkfKnob { name: "cutoff", min: 20.0, max: 20000.0, def: 20000.0, scale: 1.0, suffix: "Hz" }
+    ]
+    let unmapped: Vec<UnmappedKnob> = [
+        UnmappedKnob { key: "voiceMode", reason: "polyphonic only" }
+        UnmappedKnob { key: "glide", reason: "no glide" }
+    ]
+    let matched = match_knobs("ember", params, kkf, [], unmapped)?
+    assert matched.knobs.len() == 1
+    assert matched.knobs[0].key == "cutoff"
+    assert matched.dropped.len() == 2
+    assert matched.dropped[0].key == "voiceMode"
+    assert matched.dropped[1].key == "glide"
+}
+
+test "kk.h header parsing reads floats, keyed, tempo, song, and latency" {
+    let h = """
+#define KK_NAME "ducker"
+#define KK_FLOATS 420
+#define KK_NOTES 0
+#define KK_TEMPO 1
+#define KK_SONG 1
+#define KK_KEY 1
+#define KK_LATENCY(rate) ((unsigned)(0.001 * ((rate) > 192000 ? 192000 : (rate)) + 0.5) + 77)
+"""
+    let parsed = parse_kk_header(h, 48000.0)?
+    assert parsed.floats == 420
+    assert parsed.tempo
+    assert parsed.song
+    assert parsed.keyed
+    assert parsed.latency == 125
+
+    // Mismatched KK_FLOATS vs kkf c JSON must fail.
+    let spec = ts_device_spec("sine") ?? DeviceSpec { id: "", name: "", kind: "", category: "" }
+    let entry = sound_entries()[0]
+    let info = KkfInfo {
+        name: "sine"
+        notes: true
+        floats: 999
+        knobs: [KkfKnob { name: "gain", min: 0.0, max: 2.0, def: 1.0 }]
+    }
+    let bad_hdr = KkfHeader { floats: 373 }
+    let mismatch = try { let _ = build_about(spec, entry, info, bad_hdr, "sine.dylib", [])?; false } catch { Problem { .. } => true }
+    assert mismatch
+}
+
+test "catalog and sources JSON round-trip cleanly" {
+    let spec = ts_device_spec("utility") ?? DeviceSpec { id: "", name: "", kind: "", category: "" }
+    let entry = find_entry(sound_entries(), "utility") ?? SoundEntry { id: "" }
+    let info = KkfInfo {
+        name: "utility"
+        notes: false
+        floats: 28
+        knobs: [
+            KkfKnob { name: "volume", min: -60.0, max: 12.0, def: 0.0 }
+            KkfKnob { name: "pan", min: -1.0, max: 1.0, def: 0.0 }
+            KkfKnob { name: "width", min: 0.0, max: 1.0, def: 1.0, suffix: "%" }
+            KkfKnob { name: "flip", min: 0.0, max: 1.0, def: 0.0, suffix: "on/off" }
+        ]
+    }
+    let hdr = KkfHeader { floats: 28, keyed: true, latency: 0 }
+    let (about, _) = build_about(spec, entry, info, hdr, "utility.dylib", [])?
+    let cat = town.sound.Catalog { rate: 48000.0, sounds: [about] }
+    let encoded = std.json.encode_pretty(cat)
+    let decoded = std.json.decode<town.sound.Catalog>(encoded)?
+    assert decoded == cat
+    assert town.sound.Catalog.find(decoded, "utility").is_some()
+    assert town.sound.Catalog.find(decoded, "missing").is_none()
+    if town.sound.Catalog.find(decoded, "utility") is .Some(found) {
+        assert found.floats == 28
+        assert found.keyed
+        assert found.presets.len() == 4
+    }
+
+    let sources = Sources {
+        kkfonie_plugins: RepoStatus { path: "/tmp/p", commit: "3bc0e05", dirty: true }
+        kkfonie_lang: RepoStatus { path: "/tmp/l", commit: "57f98c7", dirty: false }
+        live_mix: RepoStatus { path: "/tmp/m", commit: "3e6fae9577", dirty: false }
+    }
+    let s_back = std.json.decode<Sources>(std.json.encode_pretty(sources))?
+    assert s_back == sources
+}
+
+test "reject_inside_repo refuses repo root and children, allows external paths" {
+    let inside = try { reject_inside_repo("/home/user/workspace/repo/mac/out", "/home/user/workspace/repo")?; false } catch { Problem { .. } => true }
+    assert inside
+    let root = try { reject_inside_repo("/home/user/workspace/repo", "/home/user/workspace/repo")?; false } catch { Problem { .. } => true }
+    assert root
+    let traversal = try { reject_inside_repo("/tmp/../home/user/workspace/repo/build", "/home/user/workspace/repo")?; false } catch { Problem { .. } => true }
+    assert traversal
+    reject_inside_repo("/tmp/u2/sounds", "/home/user/workspace/repo")?
+    reject_inside_repo("/home/user/workspace/repo-out", "/home/user/workspace/repo")?
+}
+
+test "utility computed Web Audio reference matches node graph" {
+    let (l0, r0) = utility_expected(0.0, 0.0, 1.0, 0.0, 0.6, -0.2)
+    assert eq_near(l0, 0.6, 1e-12) && eq_near(r0, -0.2, 1e-12)
+
+    let (lp, rp) = utility_expected(0.0, 0.0, 1.0, 1.0, 0.6, -0.2)
+    assert eq_near(lp, -0.6, 1e-12) && eq_near(rp, 0.2, 1e-12)
+
+    let (lm, rm) = utility_expected(0.0, 0.0, 0.0, 0.0, 0.6, -0.2)
+    assert eq_near(lm, 0.2, 1e-12) && eq_near(rm, 0.2, 1e-12)
+
+    let (ll, rl) = utility_expected(0.0, -1.0, 1.0, 0.0, 0.6, -0.2)
+    assert eq_near(ll, 0.4, 1e-12) && eq_near(rl, 0.0, 1e-12)
+
+    let (lr, rr) = utility_expected(0.0, 1.0, 1.0, 0.0, 0.6, -0.2)
+    assert eq_near(lr, 0.0, 1e-12) && eq_near(rr, 0.4, 1e-12)
+
+    let (ls, rs) = utility_expected(-60.0, 0.0, 1.0, 0.0, 0.6, -0.2)
+    assert ls == 0.0 && rs == 0.0
+}
+
+test "octave band analysis places a 1 kHz sine tone in the 1 kHz band at -3.01 dBFS" {
+    let n: u64 = 16384
+    let buf: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        buf.push(std.f64.sin(std.f64.TAU * 1000.0 * i.to_f64() / SAMPLE_RATE).to_f32())
+    }
+    let bands = octave_band_levels(buf, buf)
+    assert bands.len() == 8
+    // Band 4 is 707..1414 Hz (1 kHz center): RMS of unit sine is -3.01 dBFS.
+    assert eq_near(bands[4], -3.01, 0.2)
+    assert bands[0] < -60.0 && bands[7] < -60.0
+}

@@ -1,0 +1,175 @@
+namespace town.play
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+priv struct ExpectedTuningCase {
+    tuning: str
+    root: i32
+    chord_root: Option<i32>
+    hz: Vec<f64>
+}
+
+priv fn read_expected_tunings() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { std.sys.Fs.read("play/expected/tunings.json")? } catch {
+        std.sys.IoError { .. } => std.sys.Fs.read("expected/tunings.json")?
+    }
+}
+
+test "all 24 tunings match expected/tunings.json within 1e-12 relative tolerance" {
+    provide { std.sys.Host } {
+        let bytes = read_expected_tunings()?
+        let cases = std.json.decode_bytes<Vec<ExpectedTuningCase>>(bytes)?
+        assert cases.len() == 60
+        for c in cases {
+            let .Some(id) = town.play.TuningId.from_id(c.tuning) else { assert false; return }
+            assert c.hz.len() == 128
+            let ctx = town.play.KeyTuning { tuning: id, root: c.root, chord_root: c.chord_root }
+            for k in 0u64..128u64 {
+                let got = hz(tune_key(k.to_f64(), ctx))
+                let want = c.hz[k]
+                let rel = std.f64.abs(got - want) / want
+                assert rel <= 1e-12
+            }
+        }
+    }
+}
+
+test "tuning catalog covers all 24 ids, labels, kinds and laid scales" {
+    assert ALL_TUNINGS.len() == 24
+    let seen: Set<town.play.TuningId> = Set.new()
+    for i in 0u64..24u64 {
+        let t = ALL_TUNINGS[i]
+        assert town.play.TuningId.from_id(t.id()) == .Some(t)
+        assert t.label().len() > 0
+        assert t.about().len() > 0
+        assert seen.insert(t)
+    }
+    let in_kinds: u64 = 0
+    for k_ix in 0u64..6u64 {
+        let kind = ALL_TUNING_KINDS[k_ix]
+        for t in kind.tunings() {
+            assert t.kind() == kind
+            in_kinds += 1
+        }
+    }
+    assert in_kinds == 24
+    assert town.play.TuningId.Slendro.scale() == .Some(.MajorPentatonic)
+    assert town.play.TuningId.Pelog.scale() == .Some(.Minor)
+    assert town.play.TuningId.Rast.scale() == .Some(.Major)
+    assert town.play.TuningId.Bayati.scale() == .Some(.Minor)
+    assert town.play.TuningId.FiveEqual.scale() == .Some(.MajorPentatonic)
+    assert town.play.TuningId.SevenEqual.scale() == .Some(.Major)
+    assert town.play.TuningId.Sikah.scale() == .Some(.Minor)
+    assert town.play.TuningId.Shur.scale() == .Some(.Minor)
+    assert town.play.TuningId.Hijaz.scale() == .None
+    assert town.play.TuningId.Saba.scale() == .None
+    assert town.play.TuningId.Equal.scale() == .None
+}
+
+test "js_round rounds halves towards +infinity and OWN_OFFSET behaves as live-mix" {
+    assert js_round(0.5) == 1.0
+    assert js_round(1.5) == 2.0
+    assert js_round(-0.5) == 0.0
+    assert js_round(-1.5) == -1.0
+    assert js_round(0.49999999999999994) == 0.0
+    let just = town.play.KeyTuning { tuning: .Just, root: 0, chord_root: .None }
+    let base = tune_key(64.0, just)
+    // Under or equal to 0.025: dropped so the tuning places it itself.
+    assert tune_key(64.02, just) == base
+    assert tune_key(64.024, just) == base
+    assert tune_key(63.98, just) == base
+    assert tune_key(0.025, just) == tune_key(0.0, just)
+    // Strictly over 0.025: rides on top of the tuned pitch (note 64.025 - 64.0 > 0.025 in IEEE-754, same as JS).
+    assert std.f64.abs(tune_key(64.025, just) - (base + (64.025 - 64.0))) < 1e-12
+    assert std.f64.abs(tune_key(64.1, just) - (base + 0.1)) < 1e-12
+    assert std.f64.abs(tune_key(63.9, just) - (base - 0.1)) < 1e-12
+}
+
+priv fn blank_score(meta: Option<std.json.Value>) -> town.score.Score {
+    town.score.Score {
+        id: "s1", name: "Test"
+        transport: town.score.Transport { brace: town.score.Loop { enabled: true, length_sec: .Some(32.0) }, quantize: .Str { value: "none" } }
+        tempo: [], master: town.score.Master { level: 0.8, inserts: [] }
+        sources: [], tracks: [], element_tracks: [], groups: [], returns: []
+        lanes: [], modulators: [], routes: [], scenes: [], slots: [], meta: meta.clone()
+    }
+}
+
+test "tunings_of, tuned_as, own_tunings_from and with_own_tuning match own-tuning.ts" {
+    let empty = blank_score(.None)
+    let t0 = tunings_of(empty)
+    assert t0.piece == EQUAL_TUNING
+    assert t0.own.is_empty()
+
+    let m1 = std.json.Value.parse(r#"{"key":{"root":5,"scale":"minor"},"tuning":{"name":"rast"},"tunings":{"synth":{"name":"hijaz","root":1,"preset":true}}}"#)?
+    let t1 = tunings_of(blank_score(.Some(m1)))
+    assert t1.piece == town.play.KeyTuning { tuning: .Rast, root: 5, chord_root: .None }
+    assert tuned_as(t1, KEYS_TUNED) == town.play.TunedAs { tuning: .Hijaz, root: 1, chord_root: .None, own: true }
+    assert tuned_as(t1, "brush-1") == town.play.TunedAs { tuning: .Rast, root: 5, chord_root: .None, own: false }
+
+    // Explicit root on piece tuning overrides key root; own tuning without root follows piece root.
+    let m2 = std.json.Value.parse(r#"{"key":{"root":5,"scale":"minor"},"tuning":{"name":"rast","root":9},"tunings":{"synth":{"name":"pelog"}}}"#)?
+    let t2 = tunings_of(blank_score(.Some(m2)))
+    assert t2.piece == town.play.KeyTuning { tuning: .Rast, root: 9, chord_root: .None }
+    assert tuned_as(t2, KEYS_TUNED) == town.play.TunedAs { tuning: .Pelog, root: 9, chord_root: .None, own: true }
+
+    // Equal as an own tuning keeps one thing plain in a tuned piece.
+    let m3 = std.json.Value.parse(r#"{"tuning":{"name":"just","root":2},"tunings":{"synth":{"name":"equal"}}}"#)?
+    let t3 = tunings_of(blank_score(.Some(m3)))
+    assert tuned_as(t3, KEYS_TUNED) == town.play.TunedAs { tuning: .Equal, root: 2, chord_root: .None, own: true }
+
+    // Unknown and malformed entries are skipped on read, and preserved on write.
+    let mixed = std.json.Value.parse(r#"{"synth":"just","brush-1":{"name":"nothing"},"brush-2":{"name":"just","root":12}}"#)?
+    let own = own_tunings_from(.Some(mixed))
+    assert own.len() == 1
+    assert own.get_cloned("brush-2") == .Some(town.play.OwnTuning { tuning: .Just, root: .None, preset: false })
+
+    assert with_own_tuning(.None, "synth", .None) == .Null
+    let unknown_only = std.json.Value.parse(r#"{"brush-1":{"name":"nothing"}}"#)?
+    let kept = with_own_tuning(.Some(unknown_only), "synth", .None)
+    assert kept.encode() == r#"{"brush-1":{"name":"nothing"}}"#
+
+    // Adding an own tuning keeps unknown entries intact.
+    let added = with_own_tuning(.Some(unknown_only), "synth", .Some(town.play.OwnTuning { tuning: .Blue, root: .Some(3), preset: false }))
+    assert added.get_view("brush-1") is .Some(_)
+    let own_after = own_tunings_from(.Some(added))
+    assert own_after.get_cloned("synth") == .Some(town.play.OwnTuning { tuning: .Blue, root: .Some(3), preset: false })
+}
+
+test "set_key_edit, set_tuning_edit and meta_with_patch keep file format and unknown entries" {
+    let initial = std.json.Value.parse(r#"{"other":{"future":42},"key":{"root":0,"scale":"major"}}"#)?
+    let score = blank_score(.Some(initial.clone()))
+
+    // Changing to Slendro sets tuning and switches key scale to major-pentatonic in one patch.
+    let .Some(edit) = set_tuning_edit(score, .Slendro, .None) else { assert false; return }
+    assert edit.label == "Change tuning"
+    assert edit.operations.len() == 1
+    if edit.operations[0] is .SetMeta { patch } {
+        let next_meta = meta_with_patch(.Some(initial.clone()), patch)
+        let .Some(m) = next_meta else { assert false; return }
+        // Unknown entry kept verbatim.
+        assert m.get_view("other") is .Some(_)
+        assert tuning_from(m.get_view(TUNING_META)) == .Slendro
+        assert tuning_root_from(m.get_view(TUNING_META)) == .None
+        assert scale_lock_from(m.get_view(KEY_META)) == town.play.ScaleLock { root: 0, scale: .MajorPentatonic }
+
+        // Switching back to Equal removes meta.tuning (null in patch) and keeps other entries.
+        let score2 = blank_score(.Some(m.clone()))
+        let .Some(edit2) = set_tuning_edit(score2, .Equal, .None) else { assert false; return }
+        if edit2.operations[0] is .SetMeta { patch: patch2 } {
+            let .Some(m2) = meta_with_patch(.Some(m), patch2) else { assert false; return }
+            assert m2.get_view(TUNING_META) is .None
+            assert m2.get_view("other") is .Some(_)
+        } else { assert false }
+    } else { assert false }
+}
+
+test "tunes_instrument classifies drums, whole keys and notes" {
+    assert tunes_instrument("organ", false) == .Notes
+    assert tunes_instrument(BUILT_IN_INSTRUMENT, false) == .Notes
+    assert tunes_instrument("felt-piano", false) == .WholeKeys
+    assert tunes_instrument("thesis", false) == .WholeKeys
+    assert tunes_instrument("some-plugin", true) == .WholeKeys
+    assert tunes_instrument("drum-kit", false) == .Drums
+    assert tunes_instrument("glitch-kit", false) == .Drums
+    assert tunes_instrument("club-kit", false) == .Drums
+}

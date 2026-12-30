@@ -1,0 +1,85 @@
+/// Plays the piece into a file on a thread of its own, while the window and the live piece go on.
+namespace town
+
+pub struct Bounce { job: std.sync.Shared<town.engine.Job>, path: str, id: u64, by: town.desk.Part, whole: bool = false }
+
+/// One bounce at a time. `running` holds the window's own share of it, to read how far it is.
+pub struct Mixer {
+    jobs: std.sync.Channel<town.Bounce>
+    done: std.sync.Channel<town.Bounce>
+    running: std.sync.Channel<std.sync.Shared<town.engine.Job>>
+}
+
+pub fn Mixer.new() -> town.Mixer {
+    town.Mixer { jobs: std.sync.Channel.new<town.Bounce>(1), done: std.sync.Channel.new<town.Bounce>(1), running: std.sync.Channel.new<std.sync.Shared<town.engine.Job>>(1) }
+}
+
+// The last share lets go of the audio. Both are let go of on the window's thread.
+priv fn let_go(move job: std.sync.Shared<town.engine.Job>) needs { town.sound.Library, std.Unsafe } {
+    std.sync.Shared.release_with(move job, { move j => j.finish() })
+}
+
+priv fn hand<T: ?Discard + std.Portable>(to: std.sync.Channel<T>, move item: T) -> Option<T> {
+    match to.try_send(move item) {
+        .Ok(_) => .None
+        .Err(.Full { item }) => .Some(move item)
+        .Err(.Closed { item }) => .Some(move item)
+    }
+}
+
+pub fn mix(m: town.Mixer) needs { std.sys.Fs, town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    loop {
+        let town.Bounce { job, path, id, by, .. } = m.jobs.recv() catch { _ => { return } }
+        let whole = job.with { j =>
+            let sound = j.run()
+            !sound.left.is_empty() && town.ports.write_float_wav(path, sound)
+        }
+        // `done` is never closed, so this always finds room.
+        if hand(m.done, town.Bounce { job: move job, path: move path, id, by, whole }) is .Some(left) { drop_bounce(move left) }
+    }
+}
+
+priv fn drop_bounce(move b: town.Bounce) needs { town.sound.Library, std.Unsafe } {
+    let town.Bounce { job, .. } = move b
+    let_go(move job)
+}
+
+pub fn Mixer.busy(m: town.Mixer) -> bool { m.running.len() > 0 }
+
+/// Sends a bounce off. Only when none is `busy`.
+pub fn Mixer.start(m: town.Mixer, move job: town.engine.Job, path: str, id: u64, by: town.desk.Part) needs { town.sound.Library, std.Unsafe } {
+    let shared = std.sync.Shared.new(move job)
+    if hand(m.running, shared.share()) is .Some(left) { let_go(move left) }
+    if hand(m.jobs, town.Bounce { job: move shared, path: path.clone(), id, by }) is .Some(left) { drop_bounce(move left) }
+}
+
+/// How far it is, from 0 to 1, while one runs.
+pub fn Mixer.progress(m: town.Mixer) -> Option<f64> needs { town.sound.Library, std.Unsafe } {
+    let .Ok(job) = m.running.try_recv() else { return .None }
+    let far = job.with { j => j.progress() }
+    if hand(m.running, move job) is .Some(left) { let_go(move left) }
+    .Some(far)
+}
+
+pub fn Mixer.cancel(m: town.Mixer) needs { town.sound.Library, std.Unsafe } {
+    let .Ok(job) = m.running.try_recv() else { return }
+    job.with { j => j.cancel() }
+    if hand(m.running, move job) is .Some(left) { let_go(move left) }
+}
+
+/// The bounce that ended since the last look: who asked for it, and whether the file is whole.
+pub fn Mixer.ended(m: town.Mixer) -> Option<(u64, town.desk.Part, bool)> needs { town.sound.Library, std.Unsafe } {
+    let .Ok(ended) = m.done.try_recv() else { return .None }
+    let town.Bounce { job, id, by, whole, .. } = move ended
+    let_go(move job)
+    if m.running.try_recv() is .Ok(own) { let_go(move own) }
+    .Some((id, by, whole))
+}
+
+/// At the end, after the worker is gone.
+pub fn Mixer.release(move m: town.Mixer) needs { town.sound.Library, std.Unsafe } {
+    let town.Mixer { jobs, done, running } = move m
+    jobs.close_drain({ move b => drop_bounce(move b) })
+    done.close_drain({ move b => drop_bounce(move b) })
+    running.close_drain({ move job => let_go(move job) })
+}

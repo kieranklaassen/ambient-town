@@ -1,0 +1,171 @@
+/// The factory bank: sounds, presets, effect chains and packs read from `bank.zip`.
+namespace town.library
+
+/// One device inside a patch: its catalog id, optional preset name, parameter overrides and bypass flag.
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct PatchDevice {
+    pub device_id: str
+    @std.Json(omit_empty) pub preset: Option<str> = .None
+    @std.Json(omit_empty) pub params: Option<Map<str, f64>> = .None
+    pub bypass: bool = false
+}
+
+/// A note maker standing in front of a patch's instrument.
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct PatchMaker {
+    pub maker_id: str
+    @std.Json(omit_empty) pub preset: Option<str> = .None
+    @std.Json(omit_empty) pub params: Option<Map<str, f64>> = .None
+    @std.Json(omit_empty) pub parts: Option<Map<str, town.library.PatchDevice>> = .None
+    @std.Json(omit_empty) pub key: Option<std.json.Value> = .None
+    pub bypass: bool = false
+}
+
+/// A named instrument and effect chain, or an effect chain on its own.
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct Patch {
+    pub id: str
+    pub name: str
+    pub category: str
+    pub description: str = ""
+    @std.Json(omit_empty) pub instrument: Option<town.library.PatchDevice> = .None
+    @std.Json(omit_empty) pub maker: Option<town.library.PatchMaker> = .None
+    @std.Json(omit_empty) pub tuning: Option<str> = .None
+    pub effects: Vec<town.library.PatchDevice>
+}
+
+/// One note of a phrase, timed in seconds from the start of the render.
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct PhraseNote {
+    pub at_sec: f64
+    pub dur_sec: f64
+    pub note: f64
+    @std.Json(omit_empty) pub gain: Option<f64> = .None
+    @std.Json(omit_empty) pub part: Option<str> = .None
+    @std.Json(omit_empty) pub fingers: Option<std.json.Value> = .None
+}
+
+/// The notes played on a patch's instrument.
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct Phrase {
+    pub notes: Vec<town.library.PhraseNote>
+}
+
+/// Name and description templates carrying note names in braces.
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct Words {
+    pub name: str
+    pub description: str
+}
+
+/// A factory sound recipe: phrase, patch, loop and fade settings.
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct FactorySound {
+    pub id: str
+    pub number: u64 = 0
+    pub name: str
+    pub kind: str
+    pub description: str = ""
+    pub phrase: town.library.Phrase
+    pub duration_sec: f64
+    @std.Json(omit_empty) pub skip_sec: Option<f64> = .None
+    @std.Json(omit_empty) pub loop_crossfade_sec: Option<f64> = .None
+    @std.Json(omit_empty) pub loop_fold: Option<str> = .None
+    @std.Json(omit_empty) pub whole_frame_passes: Option<bool> = .None
+    @std.Json(omit_empty) pub fade_out_sec: Option<f64> = .None
+    @std.Json(omit_empty) pub tuning: Option<str> = .None
+    @std.Json(omit_empty) pub source: Option<str> = .None
+    @std.Json(omit_empty) pub bpm: Option<f64> = .None
+    @std.Json(omit_empty) pub kit: Option<bool> = .None
+    @std.Json(omit_empty) pub kit_level: Option<bool> = .None
+    @std.Json(omit_empty) pub timed_params: Option<Map<str, str>> = .None
+    @std.Json(omit_empty) pub words: Option<town.library.Words> = .None
+    @std.Json(omit_empty) pub pack: Option<str> = .None
+    pub patch: town.library.Patch
+}
+
+/// An instrument preset in the factory bank.
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct FactoryPreset {
+    pub id: str
+    pub name: str
+    pub category: str
+    pub description: str = ""
+    pub instrument: town.library.PatchDevice
+    @std.Json(omit_empty) pub maker: Option<town.library.PatchMaker> = .None
+    @std.Json(omit_empty) pub tuning: Option<str> = .None
+    pub effects: Vec<town.library.PatchDevice>
+    @std.Json(omit_empty) pub preview: Option<std.json.Value> = .None
+    @std.Json(omit_empty) pub pack: Option<str> = .None
+    @std.Json(omit_empty) pub direction: Option<str> = .None
+}
+
+/// An effect chain in the factory bank.
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct FactoryChain {
+    pub id: str
+    pub name: str
+    pub category: str
+    pub description: str = ""
+    pub effects: Vec<town.library.PatchDevice>
+    @std.Json(omit_empty) pub pack: Option<str> = .None
+}
+
+/// One named group inside an instrument set pack.
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct PackDirection {
+    pub name: str
+    pub count: u64
+}
+
+/// A pack of presets, sounds and chains in the factory bank.
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct FactoryPack {
+    pub id: str
+    pub name: str
+    pub description: str = ""
+    pub count: u64
+    pub shelf: str
+    pub sounds: u64 = 0
+    pub chains: u64 = 0
+    @std.Json(omit_empty) pub instrument: Option<str> = .None
+    @std.Json(omit_empty) pub directions: Option<Vec<town.library.PackDirection>> = .None
+}
+
+/// Where the app looks for the factory bank archive: `TOWN_BANK`, else `library/bank.zip`.
+pub fn bank_path() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("TOWN_BANK") {
+        .Some(p) => if p.is_empty() { "library/bank.zip" } else { move p }
+        .None => "library/bank.zip"
+    }
+}
+
+priv fn bank_entry(archive_bytes: [u8], name: str) -> Vec<u8> fails { town.library.RenderError } {
+    let options = zip.Options.default()
+    let archive = zip.Archive.from_bytes_with(archive_bytes, options) catch { _ => { fail .Unreadable { what: "bank archive" } } }
+    archive.bytes(name, options) catch { _ => { fail .Unreadable { what: "bank entry $name" } } }
+}
+
+/// Decodes every factory sound from `bank.zip` bytes.
+pub fn read_sounds(archive_bytes: [u8]) -> Vec<town.library.FactorySound> fails { town.library.RenderError } {
+    let bytes = bank_entry(archive_bytes, "sounds.json")?
+    std.json.decode_bytes<Vec<town.library.FactorySound>>(bytes) catch { _ => { fail .Unreadable { what: "sounds.json" } } }
+}
+
+/// Decodes every factory preset from `bank.zip` bytes.
+pub fn read_presets(archive_bytes: [u8]) -> Vec<town.library.FactoryPreset> fails { town.library.RenderError } {
+    let bytes = bank_entry(archive_bytes, "presets.json")?
+    std.json.decode_bytes<Vec<town.library.FactoryPreset>>(bytes) catch { _ => { fail .Unreadable { what: "presets.json" } } }
+}
+
+/// Decodes every factory effect chain from `bank.zip` bytes.
+pub fn read_chains(archive_bytes: [u8]) -> Vec<town.library.FactoryChain> fails { town.library.RenderError } {
+    let bytes = bank_entry(archive_bytes, "chains.json")?
+    std.json.decode_bytes<Vec<town.library.FactoryChain>>(bytes) catch { _ => { fail .Unreadable { what: "chains.json" } } }
+}
+
+/// Decodes every factory pack from `bank.zip` bytes.
+pub fn read_packs(archive_bytes: [u8]) -> Vec<town.library.FactoryPack> fails { town.library.RenderError } {
+    let bytes = bank_entry(archive_bytes, "packs.json")?
+    std.json.decode_bytes<Vec<town.library.FactoryPack>>(bytes) catch { _ => { fail .Unreadable { what: "packs.json" } } }
+}

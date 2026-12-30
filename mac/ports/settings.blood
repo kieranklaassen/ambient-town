@@ -1,0 +1,63 @@
+namespace town.ports
+
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct Settings {
+    pub format: str = "wav"
+    pub shape: str = "one-shot"
+    pub passes: u64 = 1
+    pub fade_sec: f64 = 20.0
+    pub fade_in: str = "off"
+    pub fade_in_sec: f64 = 30.0
+}
+
+@derive(std.Json)
+priv struct Kept { midi: str, settings: Settings }
+
+priv fn folder() -> Option<str> needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME")?
+    .Some("$home/Library/Application Support/Ambient Town")
+}
+
+fn State.keep(s: State) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = folder() else { return }
+    let midi = match s.input { .None => "", .All => "*", .Named(name) => name.clone() }
+    let text = std.json.encode(Kept { midi, settings: s.settings.clone() })
+    std.sys.Fs.make_dir_all(dir) catch { _ => { return } }
+    std.sys.Fs.write_atomic("$dir/ports.json", std.bytes.of_str(text)) catch { _ => {} }
+}
+
+fn State.restore(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = folder() else { return }
+    let bytes = std.sys.Fs.read("$dir/ports.json") catch { _ => { return } }
+    let kept = std.json.decode_bytes<Kept>(bytes) catch { _ => { return } }
+    s.input = match kept.midi { "" => .None, "*" => .All, _ => .Named(kept.midi.clone()) }
+    if check(kept.settings, 40) is .None { s.settings = move kept.settings }
+}
+
+fn check(settings: Settings, most: u64) -> Option<str> {
+    if settings.format == "mp3" || settings.format == "both" { return .Some("The Mac app cannot write MP3 yet.") }
+    if settings.format != "wav" { return .Some("Choose WAV for the export.") }
+    if settings.fade_in == "layers" { return .Some("The Mac app cannot fade in by layer yet.") }
+    if settings.fade_in != "off" && settings.fade_in != "whole" { return .Some("Choose off or whole for the fade in.") }
+    if settings.shape != "one-shot" && settings.shape != "loop" && settings.shape != "fade-out" { return .Some("Choose a one shot, a loop or a fade out.") }
+    if settings.fade_sec != clamp_fade_sec(settings.fade_sec) || settings.fade_in_sec != clamp_fade_in_sec(settings.fade_in_sec) {
+        return .Some("Fades take a whole number of seconds from 1 to 120.")
+    }
+    let passes = settings.passes
+    if passes < 1 { return .Some("Export at least one pass.") }
+    if passes > most { return .Some("passes $passes is more than an export of this piece has room for: $most at its length and tempo.") }
+    .None
+}
+
+fn choices(previous: Settings, args: std.json.Value, most: u64) -> Option<Settings> {
+    if !args.is_object() { return .None }
+    let settings = previous.clone()
+    settings.passes = std.num.min(settings.passes, most)
+    if args.get_view("format") is .Some(v) { settings.format = v.as_str()? }
+    if args.get_view("shape") is .Some(v) { settings.shape = v.as_str()? }
+    if args.get_view("passes") is .Some(v) { settings.passes = v.as_u64()? }
+    if args.get_view("fadeSec") is .Some(v) { settings.fade_sec = v.as_f64()? }
+    if args.get_view("fadeIn") is .Some(v) { settings.fade_in = v.as_str()? }
+    if args.get_view("fadeInSec") is .Some(v) { settings.fade_in_sec = v.as_f64()? }
+    .Some(move settings)
+}

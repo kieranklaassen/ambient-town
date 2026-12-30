@@ -1,0 +1,290 @@
+/// HTTPS requests through the Mac's own network code, never holding the window's thread up.
+namespace town.net
+
+/// Longest time limit a request may ask for, in seconds (ten minutes).
+pub const MAX_TIMEOUT_SECS: i64 = 600
+/// Longest time limit a request may ask for, in nanoseconds (ten minutes).
+pub const MAX_TIMEOUT_NS: u64 = 600_000_000_000u64
+
+/// One HTTP header name and value.
+@derive(Eq)
+pub struct Header { pub name: str, pub value: str }
+
+/// One request to send. `timeout` is the time limit for the whole request, up to ten minutes.
+@derive(Eq)
+pub struct Request {
+    pub method: str
+    pub url: str
+    pub headers: Vec<Header> = []
+    pub body: Vec<u8> = []
+    pub timeout: std.time.Duration = std.time.seconds(30)
+}
+
+/// What the server answered, for any status including 401, 404, 409, 429, 529 and 500.
+@derive(Eq)
+pub struct Answer {
+    pub status: u16
+    pub headers: Vec<Header>
+    pub body: Vec<u8>
+}
+
+/// Why a request ended without an answer.
+@derive(Copy, Eq, Show)
+pub enum Reason {
+    /// The host could not be reached or the connection dropped.
+    NotReachable
+    /// The request's whole time limit ran out.
+    TimedOut
+    /// TLS refused the server's certificate.
+    CertificateRefused
+    /// The server asked to redirect, and this package follows none.
+    RedirectRefused
+    /// The request was cancelled.
+    Cancelled
+    /// Another failure, such as a disallowed URL or a non-Mac build.
+    Other
+}
+
+/// How a request stands when looked at.
+@derive(Eq)
+pub enum State {
+    /// Still under way, with how many bytes have been sent and received so far.
+    Pending { sent: u64, received: u64 }
+    /// The server answered.
+    Answered(Answer)
+    /// The request ended without an answer.
+    Failed(Reason)
+}
+
+/// Sends HTTPS requests without waiting on the window's thread.
+pub shareable service Net {
+    /// Starts one request and gives its number back at once.
+    fn send(move req: Request) -> u64
+    /// How the request with number `id` stands right now, never waiting.
+    fn look(id: u64) -> State
+    /// Cancels the request with number `id` if it is still under way.
+    fn cancel(id: u64)
+    /// Lets go of the request with number `id` so nothing leaks. Cancels it first if still under way.
+    fn forget(id: u64)
+}
+
+/// The value of the first header named `name`, without regard to case.
+pub fn Answer.header(a: Answer, name: str) -> Option<str> {
+    header_value(a.headers.view_of(), name)
+}
+
+/// Every value of headers named `name`, without regard to case.
+pub fn Answer.headers_named(a: Answer, name: str) -> Vec<str> {
+    header_values(a.headers.view_of(), name)
+}
+
+/// The value of the first header named `name`, without regard to case.
+pub fn Request.header(r: Request, name: str) -> Option<str> {
+    header_value(r.headers.view_of(), name)
+}
+
+/// Whether `a` and `b` match without regard to ASCII letter case.
+pub fn ascii_eq_ignore_case(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        let ca = ascii_lower(a.byte(i))
+        let cb = ascii_lower(b.byte(i))
+        if ca != cb { return false }
+    }
+    true
+}
+
+priv fn ascii_lower(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+priv fn header_value(headers: [Header], name: str) -> Option<str> {
+    for h in headers {
+        if ascii_eq_ignore_case(h.name, name) { return .Some(h.value.clone()) }
+    }
+    .None
+}
+
+priv fn header_values(headers: [Header], name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for h in headers {
+        if ascii_eq_ignore_case(h.name, name) { out.push(h.value.clone()) }
+    }
+    out
+}
+
+/// Clamps `timeout` to `[0, MAX_TIMEOUT_NS]`. A zero or negative limit gives `0`.
+pub fn clamp_timeout_ns(timeout: std.time.Duration) -> u64 {
+    if timeout.ns <= 0i64 { return 0u64 }
+    let ns = timeout.ns.to_u64()
+    if ns > MAX_TIMEOUT_NS { MAX_TIMEOUT_NS } else { ns }
+}
+
+/// Adds `delta` to `now`, stopping at `std.u64.MAX` instead of overflowing.
+pub fn deadline_from(now: u64, delta: u64) -> u64 {
+    if std.u64.MAX - now < delta { std.u64.MAX } else { now + delta }
+}
+
+/// Whether `url` is allowed to be sent: `https://` to any host, or plain `http://` only to `127.0.0.1` or `localhost`.
+pub fn url_allowed(url: str) -> bool {
+    let len = url.len()
+    if len == 0u64 { return false }
+    for i in 0..len {
+        let b = url.byte(i)
+        if b <= 32u8 || b == 127u8 { return false }
+    }
+    let sep = find_scheme_sep(url)
+    let .Some(s) = sep else { return false }
+    let is_https = slice_eq_ignore_case(url, 0u64, s, "https")
+    let is_http = !is_https && slice_eq_ignore_case(url, 0u64, s, "http")
+    if !is_https && !is_http { return false }
+    let auth_start = s + 3u64
+    if auth_start >= len { return false }
+    let auth_end = find_authority_end(url, auth_start)
+    if auth_end <= auth_start { return false }
+    // Refuse userinfo (`@`) and backslashes in the authority so no parser can split the host differently.
+    for i in auth_start..auth_end {
+        let b = url.byte(i)
+        if b == 64u8 || b == 92u8 { return false }
+    }
+    // IPv6 host literal `[...]`: allowed for `https://` only, never plain `http://`.
+    if url.byte(auth_start) == 91u8 {
+        if !is_https { return false }
+        let close = find_byte_in(url, auth_start + 1u64, auth_end, 93u8)
+        let .Some(cl) = close else { return false }
+        if cl <= auth_start + 1u64 { return false }
+        if cl + 1u64 == auth_end { return true }
+        if url.byte(cl + 1u64) != 58u8 { return false }
+        return valid_port(url, cl + 2u64, auth_end)
+    }
+    let colon = find_byte_in(url, auth_start, auth_end, 58u8)
+    let host_end = match colon {
+        .Some(c) => {
+            if !valid_port(url, c + 1u64, auth_end) { return false }
+            c
+        }
+        .None => auth_end
+    }
+    if host_end <= auth_start { return false }
+    if is_https { return true }
+    slice_eq_ignore_case(url, auth_start, host_end, "127.0.0.1")
+        || slice_eq_ignore_case(url, auth_start, host_end, "localhost")
+}
+
+/// Whether `method` is a valid non-empty HTTP token.
+pub fn method_allowed(method: str) -> bool {
+    if method.len() == 0u64 { return false }
+    for i in 0..method.len() {
+        let b = method.byte(i)
+        if !is_token_byte(b) { return false }
+    }
+    true
+}
+
+/// Whether every header has a valid non-empty token name and a value free of NUL, CR and LF.
+pub fn headers_allowed(headers: [Header]) -> bool {
+    for h in headers {
+        if h.name.len() == 0u64 { return false }
+        for i in 0..h.name.len() {
+            if !is_token_byte(h.name.byte(i)) { return false }
+        }
+        for i in 0..h.value.len() {
+            let b = h.value.byte(i)
+            if b == 0u8 || b == 10u8 || b == 13u8 { return false }
+        }
+    }
+    true
+}
+
+/// Whether `req` passes URL, method and header checks before anything is sent.
+pub fn request_allowed(req: Request) -> bool {
+    method_allowed(req.method) && url_allowed(req.url) && headers_allowed(req.headers.view_of())
+}
+
+/// Maps an Apple `NSURLErrorDomain` error code to a `Reason`.
+pub fn reason_from_url_error(is_url_domain: bool, code: i64) -> Reason {
+    if !is_url_domain { return .Other }
+    match code {
+        -999i64 => .Cancelled
+        -1001i64 => .TimedOut
+        -1003i64 | -1004i64 | -1005i64 | -1006i64 | -1009i64 | -1018i64 | -1019i64 | -1020i64 => .NotReachable
+        -1007i64 | -1010i64 => .RedirectRefused
+        -1200i64 | -1201i64 | -1202i64 | -1203i64 | -1204i64 | -1205i64 | -1206i64 => .CertificateRefused
+        _ => .Other
+    }
+}
+
+priv fn reason_to_code(r: Reason) -> u64 {
+    match r {
+        .NotReachable => 0u64
+        .TimedOut => 1u64
+        .CertificateRefused => 2u64
+        .RedirectRefused => 3u64
+        .Cancelled => 4u64
+        .Other => 5u64
+    }
+}
+
+priv fn reason_from_code(c: u64) -> Reason {
+    match c {
+        0u64 => .NotReachable
+        1u64 => .TimedOut
+        2u64 => .CertificateRefused
+        3u64 => .RedirectRefused
+        4u64 => .Cancelled
+        _ => .Other
+    }
+}
+
+priv fn is_token_byte(b: u8) -> bool {
+    if b <= 32u8 || b >= 127u8 { return false }
+    // RFC 9110 tchar excludes delimiters: ( ) < > @ , ; : \ " / [ ] ? = { }
+    !(b == 40u8 || b == 41u8 || b == 60u8 || b == 62u8 || b == 64u8 || b == 44u8 || b == 59u8 || b == 58u8
+        || b == 92u8 || b == 34u8 || b == 47u8 || b == 91u8 || b == 93u8 || b == 63u8 || b == 61u8
+        || b == 123u8 || b == 125u8)
+}
+
+priv fn find_scheme_sep(s: str) -> Option<u64> {
+    if s.len() < 3u64 { return .None }
+    let limit = s.len() - 2u64
+    for i in 0..limit {
+        if s.byte(i) == 58u8 && s.byte(i + 1u64) == 47u8 && s.byte(i + 2u64) == 47u8 {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn find_authority_end(s: str, from: u64) -> u64 {
+    for i in from..s.len() {
+        let b = s.byte(i)
+        if b == 47u8 || b == 63u8 || b == 35u8 { return i }
+    }
+    s.len()
+}
+
+priv fn find_byte_in(s: str, from: u64, to: u64, want: u8) -> Option<u64> {
+    for i in from..to {
+        if s.byte(i) == want { return .Some(i) }
+    }
+    .None
+}
+
+priv fn valid_port(s: str, from: u64, to: u64) -> bool {
+    if to <= from || to - from > 5u64 { return false }
+    let v: u64 = 0u64
+    for i in from..to {
+        let b = s.byte(i)
+        if b < 48u8 || b > 57u8 { return false }
+        v = v * 10u64 + (b - 48u8).to_u64()
+    }
+    v >= 1u64 && v <= 65535u64
+}
+
+priv fn slice_eq_ignore_case(s: str, from: u64, to: u64, lit: str) -> bool {
+    if to - from != lit.len() { return false }
+    for i in 0..lit.len() {
+        if ascii_lower(s.byte(from + i)) != ascii_lower(lit.byte(i)) { return false }
+    }
+    true
+}

@@ -1,0 +1,84 @@
+namespace town.piece
+
+priv fn follow(x: std.json.Value) fails { Refused } {
+    let actions: Vec<str> = ["none", "stop", "again", "previous", "next", "first", "last", "any", "other"]
+    let chance = number(x, "chance")?
+    if !actions.contains(text(x, "a")) || !actions.contains(text(x, "b")) || chance < 0.0 || chance > 1.0 {
+        fail refused("Choose two follow actions and a chance between zero and one.")
+    }
+    if x.get_view("time") is .Some(time) {
+        let unit = text(time, "unit")
+        if (unit != "seconds" && unit != "bars") || number(time, "value")? <= 0.0 { fail refused("Follow time needs a positive number of bars or seconds.") }
+    }
+}
+
+priv fn slot_clip(s: town.score.Score, x: std.json.Value, strict: bool) -> std.json.Value fails { Refused } {
+    let _ = source_at(s, text(x, "sourceId"))?
+    let m = object(x)?
+    if strict {
+        let fields = m.clone()
+        fields.insert("id", .Str { value: "slot" })
+        fields.insert("startSec", std.json.Value.from_u64(0))
+        let _ = tidy_clip(s, read<town.score.Clip>(value(move fields))?, false, true, true, false)?
+    }
+    for k in ["loop", "reversed"] {
+        if x.get_view(k) is .Some(flag) && flag.as_bool() == .Some(false) { let _ = m.shift_remove(k) }
+    }
+    if m.contains("chance") && number(x, "chance")? >= 1.0 { let _ = m.shift_remove("chance") }
+    if x.get_view("turns") is .Some(turns) { m.insert("turns", tidy_turns(s, turns, true, strict)?) }
+    value(move m)
+}
+
+priv fn slot(s: town.score.Score, x: std.json.Value, strict: bool) -> std.json.Value fails { Refused } {
+    let id = text(x, "id")
+    let track = text(x, "track")
+    let scene = text(x, "scene")
+    if !(s.tracks[track_index(s, track)?] is .Audio { .. }) { fail refused("A slot needs an audio track.") }
+    let _ = index(s.scenes.find_index({ r => r.id == scene }), scene)?
+    for other in s.slots {
+        if text(other, "track") == track && text(other, "scene") == scene && text(other, "id") != id { fail refused("There is already a slot in this cell.") }
+    }
+    let mode = text(x, "launchMode")
+    if mode != "gate" && mode != "trigger" && mode != "toggle" { fail refused("Choose gate, trigger or toggle.") }
+    if strict && !(x.get_view("legato") is .Some(.Bool { .. })) { fail refused("Legato must be on or off.") }
+    if x.get_view("quantize") is .Some(q) { grid(q)? }
+    if x.get_view("follow") is .Some(f) { follow(f)? }
+    let m = object(x)?
+    let .Some(c) = x.get_view("clip") else { fail refused("A slot needs a clip or an explicit stop.") }
+    if !c.is_null() { m.insert("clip", slot_clip(s, c, strict)?) }
+    value(move m)
+}
+
+priv fn grid_change(s: town.score.Score, op: town.score.Operation) -> Change fails { Refused } {
+    match op {
+        .AddScene { scene, index } => {
+            if s.scenes.find_index({ r => r.id == scene.id }).is_some() { fail refused("That scene is already here.") }
+            .Scene(.Add { at: index ?? s.scenes.len(), item: scene.clone() })
+        }
+        .RenameScene { id, name } => {
+            let at = index(s.scenes.find_index({ r => r.id == id }), id)?
+            let item = s.scenes[at].clone()
+            item.name = name.clone()
+            .Scene(.Put { at, item })
+        }
+        .MoveScene { id, index: to } => .Scene(.Move { from: index(s.scenes.find_index({ r => r.id == id }), id)?, to })
+        .AddSlot { slot: x, index } => {
+            if s.slots.find_index({ r => text(r, "id") == text(x, "id") }).is_some() { fail refused("That slot is already here.") }
+            .Slot(.Add { at: index ?? s.slots.len(), item: slot(s, x, false)? })
+        }
+        .RemoveSlot { id } => .Slot(.Drop { at: dynamic(s.slots, id)? })
+        .UpdateSlot { id, patch } => {
+            let at = dynamic(s.slots, id)?
+            if patch.get_view("id").is_some() { fail refused("A slot keeps its id.") }
+            let m = object(s.slots[at])?
+            for k in ["scene", "track", "clip", "legato", "launchMode", "quantize", "follow"] {
+                if patch.get_view(k) is .Some(v) {
+                    if v.is_null() && (k == "quantize" || k == "follow") { let _ = m.shift_remove(k) }
+                    else { m.insert(k.clone(), v.to_owned()) }
+                }
+            }
+            .Slot(.Put { at, item: slot(s, value(move m), false)? })
+        }
+        _ => fail refused("Unknown session edit.")
+    }
+}

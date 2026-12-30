@@ -1,0 +1,205 @@
+/// Tests for `town.net`: URL/header validation, error mapping, scripted `Test` layer, worker sharing and non-Mac `Live` fallback.
+namespace town.net
+
+test "url_allowed permits https and loopback http, and refuses plain http to any other host" {
+    assert url_allowed("https://example.com")
+    assert url_allowed("https://api.anthropic.com/v1/messages?beta=true")
+    assert url_allowed("HTTPS://AMBIENT.TOWN:443/device")
+    assert url_allowed("https://[::1]:8443/up")
+    assert url_allowed("http://127.0.0.1:3000/device")
+    assert url_allowed("http://localhost:3000/up?check=1")
+    assert url_allowed("HTTP://LOCALHOST:8080/api")
+    assert url_allowed("http://127.0.0.1/up")
+    assert url_allowed("http://localhost/up")
+
+    assert !url_allowed("")
+    assert !url_allowed("http://example.com/device")
+    assert !url_allowed("http://example.com:8080/device")
+    assert !url_allowed("HTTP://example.com/device")
+    assert !url_allowed("http://127.0.0.2:3000/up")
+    assert !url_allowed("http://localhost.evil.com:3000/up")
+    assert !url_allowed("http://127.0.0.1.evil.com:3000/up")
+    assert !url_allowed("http://localhost:3000@evil.com/up")
+    assert !url_allowed("http://localhost\\@evil.com/up")
+    assert !url_allowed("http://[::1]:3000/up")
+    assert !url_allowed("http://localhost:0/up")
+    assert !url_allowed("http://localhost:65536/up")
+    assert !url_allowed("http://localhost:/up")
+    assert !url_allowed("http://localhost:abc/up")
+    assert !url_allowed("file:///etc/passwd")
+    assert !url_allowed("ftp://localhost:21/file")
+    assert !url_allowed("https://example.com/a b")
+    assert !url_allowed("https://example.com/a\nb")
+    assert !url_allowed("https://example.com/a\0b")
+    assert !url_allowed("https://user@example.com/path")
+}
+
+test "method_allowed and headers_allowed reject empty or control inputs" {
+    assert method_allowed("GET") && method_allowed("POST") && method_allowed("DELETE")
+    assert !method_allowed("") && !method_allowed("G ET") && !method_allowed("GET\r\n")
+    assert headers_allowed([Header { name: "Content-Type", value: "application/json" }, Header { name: "X-Empty", value: "" }])
+    assert !headers_allowed([Header { name: "", value: "x" }])
+    assert !headers_allowed([Header { name: "Bad:Name", value: "x" }])
+    assert !headers_allowed([Header { name: "X-Test", value: "a\r\nb" }])
+    assert !headers_allowed([Header { name: "X-Test", value: "a\0b" }])
+}
+
+test "header lookup ignores ASCII case" {
+    let ans = Answer {
+        status: 200u16
+        headers: [
+            Header { name: "Content-Type", value: "application/json" }
+            Header { name: "X-Rate-Limit", value: "10" }
+            Header { name: "x-rate-limit", value: "20" }
+        ]
+        body: []
+    }
+    assert ans.header("content-type") == .Some("application/json")
+    assert ans.header("CONTENT-TYPE") == .Some("application/json")
+    assert ans.header("Missing") is .None
+    assert ans.headers_named("X-RATE-LIMIT") == ["10", "20"]
+
+    let req = Request { method: "GET", url: "https://example.com", headers: [Header { name: "Accept", value: "*/*" }] }
+    assert req.header("accept") == .Some("*/*")
+}
+
+test "clamp_timeout_ns and reason_from_url_error map limits and Apple error codes" {
+    assert clamp_timeout_ns(std.time.seconds(0)) == 0u64
+    assert clamp_timeout_ns(std.time.millis(-50)) == 0u64
+    assert clamp_timeout_ns(std.time.seconds(30)) == 30_000_000_000u64
+    assert clamp_timeout_ns(std.time.seconds(600)) == MAX_TIMEOUT_NS
+    assert clamp_timeout_ns(std.time.seconds(999)) == MAX_TIMEOUT_NS
+    assert deadline_from(std.u64.MAX - 10u64, 100u64) == std.u64.MAX
+
+    assert reason_from_url_error(true, -999i64) == .Cancelled
+    assert reason_from_url_error(true, -1001i64) == .TimedOut
+    assert reason_from_url_error(true, -1003i64) == .NotReachable
+    assert reason_from_url_error(true, -1004i64) == .NotReachable
+    assert reason_from_url_error(true, -1005i64) == .NotReachable
+    assert reason_from_url_error(true, -1009i64) == .NotReachable
+    assert reason_from_url_error(true, -1007i64) == .RedirectRefused
+    assert reason_from_url_error(true, -1010i64) == .RedirectRefused
+    assert reason_from_url_error(true, -1200i64) == .CertificateRefused
+    assert reason_from_url_error(true, -1202i64) == .CertificateRefused
+    assert reason_from_url_error(true, -1204i64) == .CertificateRefused
+    assert reason_from_url_error(true, -1206i64) == .CertificateRefused
+    assert reason_from_url_error(true, -1011i64) == .Other
+    assert reason_from_url_error(false, -1001i64) == .Other
+}
+
+test "Test layer runs concurrent requests, treats all HTTP statuses as answers, tracks progress, timeout, cancel and forget" {
+    provide { std.sys.Clock.Test, Test } {
+        // Error statuses like 401, 404, 409, 429, 529 and 500 are answers, not failures.
+        for code in [200u16, 401u16, 404u16, 409u16, 429u16, 529u16, 500u16] {
+            TestControl.push(.Answer(Answer { status: code, headers: [Header { name: "X-Code", value: "$code" }], body: std.bytes.of_str("body") }))
+            let id = Net.send(Request { method: "GET", url: "https://example.com/status/$code" })
+            match Net.look(id) {
+                .Answered(ans) => {
+                    assert ans.status == code
+                    assert ans.header("x-code") == .Some("$code")
+                    assert ans.body == std.bytes.of_str("body")
+                }
+                _ => assert false
+            }
+            Net.forget(id)
+        }
+        assert TestControl.active() == 0u64
+
+        // Two concurrent requests: stepped progress and hold-until-cancel.
+        TestControl.push(.Steps {
+            progress: [(128u64, 0u64), (128u64, 512u64)]
+            then: .Answered(Answer { status: 201u16, headers: [], body: std.bytes.of_str("ok") })
+        })
+        TestControl.push(.Hold { sent: 64u64, received: 0u64 })
+        let a = Net.send(Request { method: "POST", url: "http://127.0.0.1:3000/a", body: std.bytes.of_str("payload") })
+        let b = Net.send(Request { method: "GET", url: "http://localhost:3000/b" })
+        assert a != b
+        assert TestControl.active() == 2u64
+
+        assert Net.look(a) == .Pending { sent: 128u64, received: 0u64 }
+        assert Net.look(b) == .Pending { sent: 64u64, received: 0u64 }
+        assert Net.look(a) == .Pending { sent: 128u64, received: 512u64 }
+        assert Net.look(a) == .Answered(Answer { status: 201u16, headers: [], body: std.bytes.of_str("ok") })
+
+        Net.cancel(b)
+        assert Net.look(b) == .Failed(.Cancelled)
+        assert TestControl.cancelled() == [b]
+
+        Net.forget(a)
+        Net.forget(b)
+        assert TestControl.active() == 0u64
+
+        // Whole-request timeout enforced by monotonic clock even while request is held pending.
+        TestControl.push(.Hold { sent: 10u64, received: 20u64 })
+        let c = Net.send(Request { method: "GET", url: "https://example.com/slow", timeout: std.time.seconds(5) })
+        std.sys.Clock.Test.advance(std.time.seconds(4))
+        assert Net.look(c) == .Pending { sent: 10u64, received: 20u64 }
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        assert Net.look(c) == .Failed(.TimedOut)
+        Net.forget(c)
+
+        // Plain http to a non-loopback host is refused before anything is sent or recorded.
+        let before = TestControl.sent().len()
+        let bad = Net.send(Request { method: "GET", url: "http://example.com/leak?token=secret" })
+        assert Net.look(bad) == .Failed(.Other)
+        assert TestControl.sent().len() == before
+        Net.forget(bad)
+
+        // RedirectRefused and CertificateRefused match cleanly.
+        TestControl.push(.Fail(.RedirectRefused))
+        let r = Net.send(Request { method: "GET", url: "https://example.com/redir" })
+        assert Net.look(r) == .Failed(.RedirectRefused)
+        Net.forget(r)
+
+        TestControl.push(.Fail(.CertificateRefused))
+        let cert = Net.send(Request { method: "GET", url: "https://example.com/badcert" })
+        assert Net.look(cert) == .Failed(.CertificateRefused)
+        Net.forget(cert)
+
+        // Large body passes through cleanly.
+        let big = std.Vec.zeroed_u8(2_000_000u64)
+        TestControl.push(.Answer(Answer { status: 200u16, headers: [], body: big.clone() }))
+        let lid = Net.send(Request { method: "POST", url: "https://example.com/upload", body: big })
+        match Net.look(lid) {
+            .Answered(ans) => assert ans.body.len() == 2_000_000u64
+            _ => assert false
+        }
+        Net.forget(lid)
+        assert TestControl.active() == 0u64
+    }
+}
+
+test "Net is shareable and usable from a forked worker" {
+    provide { std.tasks.PoolTasks, std.sys.Clock.Fixed, Test } {
+        TestControl.push(.Answer(Answer { status: 200u16, headers: [], body: std.bytes.of_str("from-worker") }))
+        let got: u16 = scope {
+            let t = fork {
+                let id = Net.send(Request { method: "GET", url: "https://example.com/worker" })
+                let st = Net.look(id)
+                Net.forget(id)
+                match st {
+                    .Answered(ans) => ans.status
+                    _ => 0u16
+                }
+            }
+            std.tasks.Task.join_ok(move t)
+        }
+        assert got == 200u16
+        assert TestControl.sent().len() == 1u64
+    }
+}
+
+test "Live layer compiles and answers Failed on non-macOS without trapping" {
+    if !(std.os.target() is .MacOs) {
+        provide { std.sys.Clock.Fixed, Mac, Live } {
+            let id1 = Net.send(Request { method: "GET", url: "https://example.com" })
+            let id2 = Net.send(Request { method: "GET", url: "http://127.0.0.1:3000/up" })
+            assert id1 != id2
+            assert Net.look(id1) == .Failed(.Other)
+            assert Net.look(id2) == .Failed(.Other)
+            Net.cancel(id1)
+            Net.forget(id1)
+            Net.forget(id2)
+        }
+    }
+}

@@ -6,7 +6,10 @@ pub struct Knob {
     pub key: str
     /// Which knob of the KKF file it is, counted from 0 as `kk_set` counts.
     pub index: u32
-    pub name: str, pub least: f64, pub most: f64, pub start: f64, pub unit: str = "", pub taper: str = "linear", pub choices: Vec<str>, pub scale: f64 = 1.0 }
+    pub name: str, pub least: f64, pub most: f64, pub start: f64, pub unit: str = "", pub taper: str = "linear", pub choices: Vec<str>
+    /// What turns the number a piece or a preset holds into the one `kk_set` takes, by multiplying.
+    pub scale: f64 = 1.0
+}
 
 @std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
 pub struct Preset { pub id: str, pub name: str, pub params: Map<str, f64> }

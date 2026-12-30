@@ -9,7 +9,7 @@ pub enum Operation {
     /// Reads a length that is left out as `.Unchanged`. Written, that would say there is none, so an operation made here always names the length.
     @std.Json(rename: "transport.loop") SetLoop { @std.Json(omit_empty) enabled: Option<bool>, @std.Json(default: true) length_sec: std.FieldPatch<f64> }
     @std.Json(rename: "transport.seed") SetSeed { seed: f64 }
-    @std.Json(rename: "transport.quantize") SetQuantize { quantize: str }
+    @std.Json(rename: "transport.quantize") SetQuantize { quantize: std.json.Value }
     @std.Json(rename: "tempo.set") SetTempo { segments: Vec<town.score.Tempo> }
     @std.Json(rename: "source.add") AddSource { source: town.score.Source, @std.Json(omit_empty) index: Option<u64> }
     @std.Json(rename: "source.remove") RemoveSource { id: str }

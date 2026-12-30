@@ -1,0 +1,137 @@
+/// A change is only a request. Read back what the app did when it answers.
+namespace town.agent
+
+struct Refusal { why: str }
+const MISSING: str = "The new Mac app cannot do this yet."
+
+fn json(s: str) -> std.json.Value { std.json.Value.parse(s) ?? .Null }
+fn array(items: Vec<str>) -> str { "[${std.text.join(items, ",")}]" }
+
+fn tempo(score: town.score.Score) -> f64 {
+    if !score.tempo.is_empty() && score.tempo[0].bpm > 0.0 { return score.tempo[0].bpm }
+    120.0
+}
+
+fn length(score: town.score.Score) -> f64 { score.transport.brace.length_sec ?? (3840.0 / tempo(score)) }
+
+fn count(score: town.score.Score) -> u64 {
+    let n: u64 = 0
+    for track in score.tracks {
+        if track is .Audio { id, clips, .. } && id.starts_with("brush-") {
+            for clip in clips { if !flag(paint(clip), "gone") { n += 1 } }
+        }
+    }
+    n
+}
+
+fn transport(desk: town.desk.Town, more: str) -> str {
+    let score = desk.piece.session.score
+    let state = if desk.playing is .Stopped { "stopped" } else { "playing" }
+    let bpm = tempo(score)
+    let sec = length(score)
+    let at = (desk.at * 100.0).round() / 100.0
+    "{\"state\":\"$state\",\"positionSec\":$at,\"loop\":${score.transport.brace.enabled},\"bpm\":$bpm,\"bars\":${(sec * bpm / 240.0).round()},\"loopLengthSec\":$sec,\"beatSec\":${60.0 / bpm}$more}"
+}
+
+fn prepare(c: Call, desk: town.desk.Town) -> Option<town.desk.Ask> fails { Refusal } {
+    let score = desk.piece.session.score
+    let ops: Vec<town.score.Operation> = []
+    let label = match c.name {
+        "get_state" | "get_mix" | "list_strokes" | "list_sounds" | "get_sound" => return .None
+        "set_theme" => return .Some(.Dress(scheme(text(c.args, "theme"))?))
+        "new_session" => return .Some(.New)
+        // Save writes the file, not the browser's recovery copy (save_now).
+        "save_session_file" => {
+            if desk.file is .None || flag(c.args, "saveAs") || c.args.get_view("account") is .Some { fail Refusal { why: MISSING } }
+            return .Some(.Save)
+        }
+        "undo" | "redo" => {
+            if number(c.args, "steps", 1.0) != 1.0 { fail Refusal { why: "The new Mac app can only ask for one step at a time." } }
+            if c.name == "undo" { return .Some(.Undo) }
+            return .Some(.Redo)
+        }
+        "seek" => {
+            let sec = number(c.args, "positionSec", 0.0)
+            if sec > length(score) { fail Refusal { why: "positionSec is past the end of the piece." } }
+            return .Some(.Seek { sec })
+        }
+        "set_transport" => {
+            if text(c.args, "state") == "stopped" { return .Some(.Stop) }
+            let from = text(c.args, "from")
+            if text(c.args, "state") == "paused" || (from != "" && from != "here") { fail Refusal { why: MISSING } }
+            return .Some(.Play)
+        }
+        "set_loop" => {
+            let sec: std.FieldPatch<f64> = if score.transport.brace.length_sec is .Some(value) { .Set { value } } else { .Clear }
+            ops.push(.SetLoop { enabled: .Some(flag(c.args, "enabled")), length_sec: sec })
+            "Loop"
+        }
+        "set_sound_mix" | "set_channel_mix" | "set_control" => mix_edit(c, score, mut ops)?
+        _ => {
+            if std.text.split(WAITING, " ").contains(c.name) { fail Refusal { why: "This tool is waiting for the part that edits strokes." } }
+            for (part, names) in errands() {
+                if std.text.split(names, " ").contains(c.name) {
+                    return .Some(.Have { part, tool: c.name.clone(), with: c.args.clone() })
+                }
+            }
+            fail Refusal { why: MISSING }
+        }
+    }
+    if ops.is_empty() { return .None }
+    .Some(.Edit(town.score.Edit { operations: move ops, label }))
+}
+
+fn result(c: Call, desk: town.desk.Town) -> str {
+    let score = desk.piece.session.score
+    let body = match c.name {
+        "get_state" => {
+            let rows = sounds(score, .Null, false)
+            "{\"transport\":${transport(desk, "")},\"timeline\":{\"strokes\":${count(score)},\"fieldRows\":24,\"sounds\":${array(rows)}},\"session\":{\"name\":${quote(score.name)}}}"
+        }
+        "list_sounds" | "get_sound" => {
+            if flag(c.args, "analyze") { return outcome(MISSING, true) }
+            for key in ["source", "family", "pack", "tag"] { if !field(c.args, key).is_null() { return outcome(MISSING, true) } }
+            let rows = sounds(score, c.args, true)
+            if c.name == "get_sound" {
+                if rows.is_empty() { return outcome("That sound is not in the piece.", true) }
+                return outcome(rows[0], false)
+            }
+            let offset = field(c.args, "offset").as_u64() ?? 0
+            let limit = field(c.args, "limit").as_u64() ?? 60
+            let page: Vec<str> = []
+            for i in offset..rows.len() { if page.len() >= limit { break }; page.push(rows[i].clone()) }
+            "{\"total\":${rows.len()},\"offset\":$offset,\"sounds\":${array(page)}}"
+        }
+        "undo" => "{\"undone\":1,\"strokes\":${count(score)}}"
+        "redo" => "{\"redone\":1,\"strokes\":${count(score)}}"
+        "new_session" => "{\"name\":${quote(score.name)}}"
+        "set_theme" => "{\"theme\":${field(c.args, "theme").encode()}}"
+        "set_transport" | "seek" | "set_loop" => transport(desk, "")
+        "get_mix" | "set_sound_mix" | "set_channel_mix" | "set_control" => mix_result(c, score)
+        "list_strokes" => stroke_result(c, score)
+        _ => "Done."
+    }
+    outcome(body, false)
+}
+
+fn sounds(score: town.score.Score, args: std.json.Value, detail: bool) -> Vec<str> {
+    let rows: Vec<str> = []
+    for source in score.sources {
+        let id = std.text.parse_i64(source.id) catch { _ => continue }
+        if (field(args, "soundId").as_i64() ?? id) != id { continue }
+        let name = text(source.meta ?? .Null, "name")
+        let kind = field(source.analysis ?? .Null, "kind")
+        if !std.text.lower(name).contains(std.text.lower(text(args, "query"))) { continue }
+        if !field(args, "kind").is_null() && field(args, "kind") != kind { continue }
+        let strokes: u64 = 0
+        for tr in score.tracks {
+            if tr is .Audio { id: owner, clips, .. } && owner == "brush-$id" {
+                for clip in clips { if !flag(paint(clip), "gone") { strokes += 1 } }
+            }
+        }
+        if field(args, "onTimeline").as_bool() is .Some(on) && on != (strokes > 0) { continue }
+        let more = if detail { ",\"kind\":${kind.encode()},\"durationSec\":${std.json.encode(source.duration_sec)}" } else { "" }
+        rows.push("{\"soundId\":$id,\"name\":${quote(name)},\"strokes\":$strokes$more}")
+    }
+    rows
+}
