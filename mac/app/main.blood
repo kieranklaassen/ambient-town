@@ -59,6 +59,41 @@ pub struct State {
     placed: Option<ui.Rect> = .None
 }
 
+priv fn page_keys(s: State, back: bool, x: f32, room: f32, end: f32, mut v: ui.View<town.panels.Msg>) {
+    let l = town.pro.Look.of(s.town.scheme)
+    let next = std.f32.clamp(x + room * (if back { -0.8f32 } else { 0.8f32 }), 0.0, end)
+    let key = if back { "earlier" } else { "later" }
+    v.button_box(key, if back { "‹" } else { "›" }, .Fixed(24.0), .Fixed(l.row), v.style(l.words(if x == next { l.off } else { l.text }, l.text_size)), .Rack(.Scroll { owner: "synth", x: next }))
+    town.panels.attach_info(mut v, s.panels.hovered_info, town.panels.Info { key, title: "Scroll Keys", text: if back { "Show earlier controls." } else { "Show later controls and effects." } })
+}
+
+priv fn draw_keys(s: State, mut v: ui.View<Msg>) {
+    let width = town.play.keys_width(s.play, s.town) + town.panels.keys_chain_width(s.town)
+    let available = v.width() - (if s.town.browser { 280.0f32 } else { 0.0f32 }) - 120.0
+    let room = std.f32.max(1.0, if width > available { available - 48.0 } else { available })
+    let end = std.f32.max(0.0, width - room)
+    let x = if s.panels.rack.scrolled == "synth" { std.f32.min(s.panels.rack.scroll, end) } else { 0.0f32 }
+    v.row("keys", ui.Box { h: .Fixed(300.0), align: .Center }) { mut v =>
+        v.scope("strip", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v =>
+            town.panels.keys_strip(s.panels, s.town, mut v)
+            if end > 0.0 { page_keys(s, true, x, room, end, mut v) }
+        }
+        v.stack("view", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.col("offset", ui.Box { w: .Fixed(width - x), h: .Fill, align: .End }) { mut v =>
+                v.row("blocks", ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
+                    v.scope("play", { move m: town.play.Msg => Msg.Play(move m) }) { mut v => town.play.draw(s.play, s.town, mut v) }
+                    v.scope("chain", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.keys_chain(s.panels, s.town, mut v) }
+                }
+            }
+        }
+        v.on_input { move e => match e.kind {
+            .Wheel { dx, dy, .. } => .Send(.Panels(.Rack(.Scroll { owner: "synth", x: std.f32.clamp(x + (if dx != 0.0 { dx } else { dy }), 0.0, end) })))
+            _ => .Pass
+        } }
+        if end > 0.0 { v.scope("next", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => page_keys(s, false, x, room, end, mut v) } }
+    }
+}
+
 priv fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
         v.col("town", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(town.pro.Look.own().ground) }) }) { mut v =>
@@ -78,11 +113,13 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                         }
                         v.scope("agent", { move m: town.agent.Msg => Msg.Agent(move m) }) { mut v => town.agent.draw(s.agent, s.town, mut v) }
                     }
+                    v.scope("section", { move m: town.visuals.Msg => Msg.Visuals(move m) }) { mut v => town.visuals.section(s.visuals, s.town, town.field.axis(s.field, s.town, v.width()), mut v) }
                     v.scope("tabs", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.tabs(s.panels, s.town, mut v) }
                     match s.town.tab {
                         .Mix | .Sound => v.scope("bottom", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.bottom(s.panels, s.town, mut v) }
                         .Mic => if s.panels.bottom { v.scope("mic", { move m: town.takes.Msg => Msg.Takes(move m) }) { mut v => town.takes.draw(s.takes, s.town, mut v) } }
-                        .Keys | .Perform => if s.panels.bottom { v.scope("keys", { move m: town.play.Msg => Msg.Play(move m) }) { mut v => town.play.draw(s.play, s.town, mut v) } }
+                        .Keys => if s.panels.bottom { draw_keys(s, mut v) }
+                        .Perform => if s.panels.bottom { v.scope("perform", { move m: town.play.Msg => Msg.Play(move m) }) { mut v => town.play.draw(s.play, s.town, mut v) } }
                     }
                 }
             }
@@ -615,10 +652,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         let exe = std.os.self_path() catch { _ => return 1 }
         let dir = std.path.parent(exe) catch { _ => return 1 }
         let bundled = dir.ends_with(".app/Contents/MacOS")
-        if bundled {
+        if bundled { provide { std.mem.Arena } {
             let resources = std.ffi.CStr.from_str("$dir/../Resources") catch { _ => return 1 }
             if Bundle.enter(resources) != 0 { std.sys.Stdio.eprintln("Cannot open Ambient Town resources"); return 1 }
-        }
+        } }
         let sounds = if bundled { "sounds" } else { std.sys.Env.var("TOWN_SOUNDS") ?? "sounds" }
         let piece = if bundled { "town.ambient" } else { std.sys.Env.var("TOWN_PIECE") ?? "town.ambient" }
         let fonts = if bundled { "pro/fonts" } else { std.sys.Env.var("TOWN_FONTS") ?? "pro/fonts" }
