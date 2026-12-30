@@ -7,20 +7,21 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
 | See the whole session | get_state, get_guide | no |  |
-| Start a new session | new_session | part | File and ⌘N ask New, and the info view says it cannot be done yet. The window does not handle New yet. |
+| Start a new session | new_session | part | File and ⌘N ask for confirmation first. On macOS 27 Escape left the piece alone and New session cleared it. No tool here. |
 | Open a session from a file | open_session_file | part | File and ⌘O ask Open (Linux preview). No recent files in Town. |
 | Save the session to a file on disk, and as another file | save_session_file | part | File, the save state, ⌘S and ⇧⌘S ask Save or SaveAs. ⇧⌘S opens the Mac's save window; no file was written in that check. |
 | Export the piece to a file | export_audio | part | Export opens the sheet (checked on macOS 27).  |
-| Show and hide the agent | set_layout | no | No ask to hide or show the column. |
+| Show and hide the agent | set_layout | part | Agent asks Talk. Only a person can open or close it. The layout reports `agentOpen` (Linux tests). |
 | Have audio running; try again when it failed to start | start_audio | no |  |
 | Click or press a key once so the browser lets sound through |  | no |  |
 | Change the colour scheme | set_theme | no |  |
 | Change how the effects and instruments are drawn: studio (3D, photographed from above) or flat | set_plate_look | no | Flat only. The catalog gives a category, not the original plate colours. |
 | Resize the browser, the bottom bar and the docked agent pane | set_layout | no |  |
 | Switch the bottom bar between the chain and the mix | set_layout | part | Mix draws the strips (macOS 27). Sound shows the picked chain or a list of sounds (Linux preview). |
-| Jump to the mixer along the bottom, and put it away again | set_layout | part | The Mix cell of the status bar and M do it (checked on macOS 27). Not in focus mode, which is not there yet. |
+| Jump to the mixer along the bottom, and put it away again | set_layout | part | The Mix cell of the status bar and M do it (checked on macOS 27). Not checked in focus mode. |
+| Enter focus mode and leave it | set_layout | part | Focus, Escape to leave and `focus` ask the window (Linux tests). The window decides what stays visible. |
 | Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | set_layout, find_tools | part | Mix, the tabs, status bar and info view have entries. Long text scrolls. ? shows and hides it (checked on macOS 27). The top bar and its menus have entries too. |
-| Show the browser and put it away; on a narrow screen it is a drawer over the field | set_layout | no | Side chooses Library or Visuals, not whether the column shows. |
+| Show the browser and put it away; on a narrow screen it is a drawer over the field | set_layout | part | Browser hides and restores the column (macOS 27). `browserShown` asks the window (Linux tests). No drawer here. |
 | Fold the bottom bar down to one row, and open it again | set_layout | part | Folds every tab. |
 | Fold Randomize at the head of a sound's chain to a spine, and open it again | set_layout | no |  |
 | Draw the whole page larger on a touch screen, for a finger | set_layout | no |  |
@@ -34,7 +35,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 |---|---|---|---|
 | Play, pause, stop | set_transport | part | Play, Pause, Stop and the clock (checked on macOS 27). No separate pause state or last ruler position in Town. |
 | Loop on or off | set_loop | part | Top bar edits only the loop switch (checked on macOS 27). No tool here. |
-| Record the input, keep a pass and choose what to keep | set_recording, keep_played, set_keep_source | part | The buttons and list ask Takes. Keep and its list were checked on macOS 27, Record not: no microphone. |
+| Record the input, keep a pass and choose what to keep | set_recording, keep_played, set_keep_source | part | Keep, ⇧⌘C and the source list reached Takes on macOS 27. Record was not checked: no microphone. |
 | Set the key of the piece | set_play_tools | part | One edit for the root or scale; a root and its undo were checked on macOS 27. |
 | Set the tuning of the piece, and the note it is built on | set_play_tools, set_tuning | part | The list changes tuning and any associated scale together (checked on macOS 27). No tuning root picker. |
 | Make the piece longer or shorter | set_length | no |  |
@@ -47,7 +48,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Read the mixer and the output meter | get_mix | part | The strips show left and right peaks. Top bar shows the louder side of Master (Linux preview). Town has no RMS or limiter reduction. No get_mix yet. |
+| Read the mixer and the output meter | get_mix | part | The strips show left and right peaks. The top bar and Out showed the Master while town.ambient played on macOS 27 with its compiled KKF sounds. No RMS or limiter reduction here yet. |
 | Read what an effect's display shows while the sound plays: a compressor's gain reduction, where an LFO stands, what a tracker follows | listen, get_mix | no |  |
 | Level, pan, mute and solo a sound | set_sound_mix | part | In Mix, including sounds sharing a strip. No tool yet. |
 | Mute and solo the keys and the mic | set_channel_mix | part | In Mix. No tool yet. |
@@ -78,7 +79,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Drag a point on an effect's display: an EQ band, a filter's cutoff, a compressor's threshold | update_effect | no |  |
 | Reorder effects | move_effect | part | Drag the name. No tool here. |
 | Remove an effect | remove_effect | part | The cross removes an insert. No tool here. |
-| Drag an effect into a chain, between two of its effects | add_effect | part | Search and add at the end, before the Master limiter. Drag the name afterwards to move it. |
+| Drag an effect into a chain, between two of its effects | add_effect | part | A browser drop on Sound, Master or Keys inserts the preset between plates, after trim and before the Master limiter. Linux tests send the pickup and drop directly. Not checked through the window. No Mic chain here. |
 | Swap an effect for another, in its place in the chain | replace_effect | part | Swap cell or Q, then search. No tool here. |
 
 On macOS 27, with a stand-in catalog, the Master chain paged to the last
