@@ -1,0 +1,174 @@
+namespace town.ports
+
+// MPEG-1 scalefac_compress widths, packed as 4*slen1+slen2 (CC0 minimp3.h g_scfc_decode).
+const SCALE_WIDTHS: [u64; 16] = [0,1,2,3,12,5,6,7,9,10,11,13,14,15,18,19]
+
+struct Band {
+    start: u64, end: u64, bark: f64, energy: f64, masker: f64, peak: f64
+    target: f64 = 0.0, mask: f64 = 0.0, offset: u64 = 0, scale: u64 = 0
+}
+
+struct Spectrum {
+    kind: u64
+    lines: Vec<f64> = []
+    power: Vec<f64> = []
+    bands: Vec<Band> = []
+    q: Vec<u64>
+    weight: f64 = 0.0
+    gain: u64 = 0
+    compress: u64 = 0
+    plan: Layout = Layout {}
+}
+
+// Short windows are coded band first, then in time order within each band.
+fn spectrum(raw: [f64], kind: u64, rate: f64, index: u64) -> Spectrum {
+    let s = Spectrum { kind, q: std.Vec.filled(576, 0u64) }
+    let short = kind == 2
+    let count: u64 = if short { 39 } else { 22 }
+    let windows: u64 = if short { 3 } else { 1 }
+    let total = 0.0
+    for i in 0..count {
+        let n = if short { SHORT_WIDTH[index * 39 + i] } else { LONG_WIDTH[index * 22 + i] }
+        let start = s.lines.len()
+        let base = (start - i % windows * n) / windows
+        let first = base + i % windows * 192
+        let energy = 0.0
+        let peak = 0.0
+        let absolute = 0.0
+        for j in first..first + n {
+            let amplitude = std.f64.abs(raw[j])
+            s.lines.push(raw[j])
+            s.power.push(std.f64.sqrt(amplitude * std.f64.sqrt(amplitude)))
+            energy += amplitude * amplitude
+            absolute += amplitude
+            peak = std.f64.max(peak, amplitude)
+        }
+        total += energy
+        // A single line masks less than the same power spread as noise.
+        let flat = absolute * absolute / (n.to_f64() * energy + 1e-90)
+        let masker = energy / n.to_f64() * std.f64.exp2(-9.0 + 5.0 * flat)
+        let hz = (base.to_f64() + n.to_f64() * 0.5) * rate * windows.to_f64() / 1152.0
+        let bark = 13.0 * std.f64.atan(0.00076 * hz) + 3.5 * std.f64.atan(hz * hz / 56250000.0)
+        s.bands.push(Band { start, end: start + n, bark, energy, masker, peak })
+    }
+    if total == 0.0 { return move s }
+    let highest = -1000.0
+    for i in 0..count {
+        let band = s.bands[i]
+        if band.energy == 0.0 { continue }
+        let mask = total * 1e-14
+        // Power spreads up in pitch more readily than down. Never let a loud
+        // short window hide a quiet one earlier in the same granule.
+        for j in 0..count {
+            if i % windows != j % windows { continue }
+            let d = band.bark - s.bands[j].bark
+            mask += s.bands[j].masker * std.f64.exp2(if d > 0.0 { -5.0 * d } else { 8.0 * d })
+        }
+        let n = (band.end - band.start).to_f64()
+        let power = band.energy / n
+        s.bands[i].mask = mask * n
+        s.weight += n * std.f64.log2(1.0 + power / mask)
+        // For reconstruction step * q^(4/3), the local error variance is
+        // proportional to step^(3/2) * amplitude^(1/2). Solve for the step.
+        let target = (8.0 / 3.0) * std.f64.log2(mask / std.f64.sqrt(std.f64.sqrt(power)))
+        s.bands[i].target = target
+        if power > mask * 0.1 { highest = std.f64.max(highest, target) }
+    }
+    // The upper bands have only seven steps. Following the full target
+    // difference pins them all at seven, leaving no way to shape the noise.
+    // Let global gain cover the first seven octaves of step size, then
+    // spend one scale factor per octave before refining against actual error.
+    for band in mut s.bands {
+        let octaves = (highest - band.target) / 4.0
+        band.offset = std.num.min(15u64, std.f64.max(0.0, octaves - 7.0).round().to_u64())
+    }
+    // Don't starve a few isolated harmonics of the bits to describe their peaks.
+    s.weight = 16.0 + std.f64.sqrt(s.weight)
+    move s
+}
+
+priv fn Spectrum.quantize(mut s: Spectrum, gain: u64) -> Layout {
+    let short = s.kind == 2
+    let split: u64 = if short { 18 } else { 11 }
+    let coded: u64 = if short { 36 } else { 21 }
+    let step = std.f64.exp2((gain.to_f64() - 210.0) / 4.0)
+    for i in 0..s.bands.len() {
+        let band = s.bands[i]
+        let scale = if i < coded { std.num.min(band.offset, if i < split { 15 } else { 7 }) } else { 0 }
+        // Reduce a scale factor before allowing its loudest line to saturate.
+        while scale > 0 && band.peak > 165500.0 * step * std.f64.exp2(-0.5 * scale.to_f64()) { scale -= 1 }
+        s.bands[i].scale = scale
+        let factor = std.f64.exp2((210.0 - gain.to_f64() + 2.0 * scale.to_f64()) * 0.1875)
+        for j in band.start..band.end {
+            let y = s.power[j] * factor
+            if y >= 8206.5 { return Layout { bits: 65536 } }
+            s.q[j] = (y + if y < 1.0 { 0.4053964425 } else { 0.49 }).to_u64()
+        }
+    }
+    let first = if s.kind == 0 { s.bands[7].end } else { 36u64 }
+    let second = if s.kind == 0 { s.bands[15].end } else { 576u64 }
+    let plan = layout_mp3(s.q, first, second)
+    let low: u64 = 0
+    let high: u64 = 0
+    for i in 0..split { low = std.num.max(low, s.bands[i].scale) }
+    for i in split..coded { high = std.num.max(high, s.bands[i].scale) }
+    let cost: u64 = 65536
+    for i in 0..16u64 {
+        let a = SCALE_WIDTHS[i] / 4
+        let b = SCALE_WIDTHS[i] % 4
+        let bits = a * split + b * (coded - split)
+        if low < 1u64 << a && high < 1u64 << b && bits < cost { s.compress = i; cost = bits }
+    }
+    plan.bits += cost
+    plan
+}
+
+// With the gain fixed, measure the actual error after inverse quantization.
+// Spend remaining bits on the bands with the most noise relative to their mask.
+priv fn noise(s: Spectrum, band: Band, scale: u64, inverse: [f64]) -> f64 {
+    let exponent = (s.gain.to_f64() - 210.0 - 2.0 * scale.to_f64()) * 0.25
+    let step = std.f64.exp2(exponent)
+    let factor = std.f64.exp2(-0.75 * exponent)
+    let sum = 0.0
+    for i in band.start..band.end {
+        let y = s.power[i] * factor
+        if y >= 8206.5 { return std.f64.INFINITY }
+        let q = (y + if y < 1.0 { 0.4053964425 } else { 0.49 }).to_u64()
+        let diff = std.f64.abs(s.lines[i]) - inverse[q] * step
+        sum += diff * diff
+    }
+    sum / band.mask
+}
+
+fn Spectrum.fit(mut s: Spectrum, budget: u64, inverse: [f64]) {
+    if s.weight == 0.0 { return }
+    let lo: u64 = 0
+    let hi: u64 = 255
+    while lo < hi {
+        let gain = (lo + hi) / 2
+        if s.quantize(gain).bits > budget { lo = gain + 1 } else { hi = gain }
+    }
+    let plan = s.quantize(lo)
+    if plan.bits > budget { return }
+    s.gain = lo
+    s.plan = plan
+    let count: u64 = if s.kind == 2 { 36 } else { 21 }
+    let split: u64 = if s.kind == 2 { 18 } else { 11 }
+    let improvements = std.Vec.filled(count, 0.0f64)
+    for i in 0..count {
+        let band = s.bands[i]
+        if band.mask == 0.0 || band.scale >= if i < split { 15 } else { 7 } { continue }
+        improvements[i] = noise(s, band, band.scale, inverse) - noise(s, band, band.scale + 1, inverse)
+    }
+    for _ in 0..count {
+        let best: u64 = 0
+        for i in 1..count { if improvements[i] > improvements[best] { best = i } }
+        if improvements[best] <= 0.0 || s.plan.bits == budget { break }
+        improvements[best] = 0.0
+        let old = s.bands[best].offset
+        s.bands[best].offset = s.bands[best].scale + 1
+        let trial = s.quantize(lo)
+        if trial.bits <= budget { s.plan = trial }
+        else { s.bands[best].offset = old; s.plan = s.quantize(lo) }
+    }
+}
