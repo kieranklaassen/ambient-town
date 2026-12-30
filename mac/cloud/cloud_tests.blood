@@ -1587,7 +1587,7 @@ test "agent errands work, refuse sign-in/out, and leak no other person email or 
 // ---------------------------------------------------------------------------
 
 test "bench runs keychain and file persistence on a real worker thread" {
-    provide { std.tasks.PoolTasks, std.sys.MemFs, Keychain.Memory } {
+    provide { std.tasks.PoolTasks, std.sys.MemFs, Keychain.Memory, std.sys.Clock.Fixed, town.net.Test } {
         let bench = Bench.new()
         defer Bench.release(move bench)
         scope {

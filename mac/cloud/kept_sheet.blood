@@ -1,0 +1,90 @@
+namespace town.cloud
+
+priv fn kept_info(move info: town.pro.Info) -> Msg { .Hover { title: info.title, text: info.text } }
+
+fn draw_kept(s: State, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    let backdrop = sheet_backdrop_style(mut v)
+    let card = sheet_card_style(mut v)
+    v.col("kept_backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop }) { mut v =>
+        v.col("kept_card", ui.Box { w: .Fixed { pt: 610.0 }, h: .Hug, max_h: 640.0, gap: 12.0, style: card }) { mut v =>
+            v.row("header", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                town.pro.word(mut v, "export", "‹ Export", town.pro.Press {}, town.pro.Info { title: "Export", text: "Returns to the settings and files of the last export." }, l, kept_info, .Kept(.Back))
+                v.text("title", "Kept", v.style(l.words(l.text, l.title_size)))
+                town.pro.word(mut v, "close", "×", town.pro.Press {}, town.pro.Info { title: "Close", text: "Closes this panel. A file on its way keeps going." }, l, kept_info, .Close)
+            }
+            v.scroll("body", ui.Box { w: .Fill, h: .Hug, max_h: 540.0 }) { mut v =>
+                v.col("contents", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v => kept_contents(s, mut v) }
+            }
+        }
+        v.on_input({ move ev => match ev.kind { .Down { .. } => .Take, _ => .Pass } })
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .Close)
+    }
+    v.on_input({ move ev => match ev.kind { .Down { .. } => .Send(.Close), _ => .Pass } })
+}
+
+priv fn kept_contents(s: State, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    let k = s.kept
+    if s.line.following { sheet_status(mut v, "remote", "Choose Play here before working with this Mac’s exports."); return }
+    if s.server is .None { sheet_status(mut v, "none", "No account server is configured for this app."); return }
+    v.row("setting", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+        sheet_status(mut v, "where", if s.account is .None { "Sign in to keep exports in your account." } else if k.on { "Exports are kept in your account" } else { "Exports stay on this computer" })
+        town.pro.button(mut v, "keeping", if k.on { "Keep exports: On" } else { "Keep exports: Off" }, town.pro.Press { on: k.on }, town.pro.Info { title: "Keep exports", text: "When on, this Mac sends each new export to your account as well as saving it to Downloads." }, l, kept_info, .Kept(.Set(!k.on)))
+    }
+    if !k.error.is_empty() { sheet_error(mut v, "error", k.error) }
+    if !k.notice.is_empty() { sheet_status(mut v, "notice", k.notice) }
+    if s.account is .None { return }
+    for f in k.files {
+        if f.round != k.round { continue }
+        let line = match f.state {
+            "sending" => "Sending to your account, ${100 * f.sent / f.file.bytes}%"
+            "waiting" => "Waiting to be sent"
+            "kept" => "In your account"
+            "failed" => "Not kept: ${f.error}"
+            _ => "On this Mac only"
+        }
+        sheet_status(mut v, f.uid, "${f.file.name} · $line")
+    }
+    if can_keep_last(s) {
+        town.pro.button(mut v, "last", "Keep", town.pro.Press {}, town.pro.Info { title: "Keep", text: "Sends the files of the last export that did not get to your account. An interrupted file carries on where it stopped." }, l, kept_info, .Kept(.Last))
+    }
+    sheet_divider(mut v, "line")
+    let busy = k.request is .Some(_)
+    v.row("room", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+        if !k.limits.is_null() {
+            let used = count_at(k.used, "bytes").to_f64() / 1048576.0
+            let limit = count_at(k.limits, "bytes") / 1048576
+            let n = count_at(k.used, "files")
+            let max = count_at(k.limits, "files")
+            sheet_heading(mut v, "quota", "$n of $max files, ${std.text.fmt_f64_fixed(used, 1)} of $limit MB")
+        } else if busy { sheet_status(mut v, "loading", "Reading kept exports…") }
+        town.pro.word(mut v, "again", "Look again", town.pro.Press { off: busy }, town.pro.Info { title: "Look again", text: "Reads the list again, including exports made on another machine." }, l, kept_info, .Kept(.Refresh))
+    }
+    if !k.limits.is_null() && k.rows.is_empty() { sheet_status(mut v, "empty", "No exports kept yet.") }
+    for i in 0..k.rows.len() {
+        let row = k.rows[i]
+        let uid = text_at(row, "uid")
+        let name = text_at(row, "name")
+        let length = std.text.fmt_f64_fixed(field(row, "duration").as_f64() ?? 0.0, 1)
+        let size = std.text.fmt_f64_fixed(count_at(row, "byte_size").to_f64() / 1048576.0, 1)
+        let details = "$length s · $size MB"
+        if field(row, "lufs").as_f64() is .Some(level) { details.push(" · ${std.text.fmt_f64_fixed(level, 1)} LUFS") }
+        if json_str_field(row, "made_on") is .Some(where) { details.push(" · $where") }
+        if json_str_field(row, "kept_at") is .Some(date) && date.len() >= 10 && date.is_char_boundary(10) { details.push(" · ${slice_str(date, 0, 10)}") }
+        v.row("file$i", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+            v.col("label", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.text("name", name, v.style(l.words(l.text, l.text_size)))
+                sheet_status(mut v, "details", if uid == k.asking { "Delete from the account on every machine?" } else { details })
+            }
+            if uid == k.asking {
+                town.pro.button(mut v, "delete", "Delete", town.pro.Press { off: busy }, town.pro.Info { title: "Delete export", text: "Deletes this export for good from your account. Copies in Downloads stay there." }, l, kept_info, .Kept(.Delete(uid.clone())))
+                town.pro.word(mut v, "cancel", "Cancel", town.pro.Press {}, town.pro.Info { title: "Cancel", text: "Leaves this export in your account." }, l, kept_info, .Kept(.Ask("")))
+            } else {
+                let label = if k.request is .Some(r) && r.uid == uid && r.stage == "audio" { "${r.percent}%" } else { "Save" }
+                town.pro.button(mut v, "save", label, town.pro.Press { off: busy }, town.pro.Info { title: "Save here", text: "Saves this file to Downloads without replacing a file already there." }, l, kept_info, .Kept(.Save(uid.clone())))
+                town.pro.word(mut v, "ask", "Delete", town.pro.Press { off: busy }, town.pro.Info { title: "Delete export", text: "Asks before deleting this export from your account." }, l, kept_info, .Kept(.Ask(uid.clone())))
+            }
+        }
+    }
+}

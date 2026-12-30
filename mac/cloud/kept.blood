@@ -1,0 +1,305 @@
+namespace town.cloud
+
+pub enum Keep { Back, Refresh, Set(bool), Last, Save(str), Ask(str), Delete(str) }
+
+struct Kept {
+    on: bool = true, setting: u64 = 0, number: Option<u64> = .None, era: u64 = 0
+    files: Vec<Upload> = [], round: u64 = 0
+    rows: Vec<std.json.Value> = [], limits: std.json.Value = .Null, used: std.json.Value = .Null
+    request: Option<KeptRequest> = .None, refresh: bool = false
+    asking: str = "", error: str = "", notice: str = ""
+}
+
+struct KeptRequest {
+    eid: Option<u64>, tool: str, uid: str, deadline: u64 = 0, waited: str = ""
+    stage: str = "list", id: Option<u64> = .None, job: u64 = 0
+    name: str = "", size: u64 = 0, percent: u64 = 0, folder: str = ""
+}
+
+fn kept_busy(k: Kept) -> bool {
+    if k.request is .Some(_) || k.setting != 0 || k.refresh || sending(k) { return true }
+    for f in k.files { if f.job != 0 { return true } }
+    false
+}
+
+fn cancel_kept(k: Kept) needs { town.net.Net } {
+    for f in k.files { if f.req is .Some(id) { town.net.Net.cancel(id); town.net.Net.forget(id) } }
+    if k.request is .Some(r) && r.id is .Some(id) { town.net.Net.cancel(id); town.net.Net.forget(id) }
+}
+
+fn clear_kept(mut k: Kept, mut out: town.desk.Asks, why: str) {
+    if k.request is .Some(r) && r.eid is .Some(eid) { refuse_errand(mut out, eid, why) }
+    k = Kept { on: k.on, setting: k.setting }
+}
+
+fn check_exports(mut s: State, number: u64, mut out: town.desk.Asks) needs { town.net.Net } {
+    if s.kept.number is .Some(n) && (n != number || s.kept.era != s.account_era) {
+        cancel_kept(s.kept)
+        clear_kept(mut s.kept, mut out, "The account or piece changed.")
+    }
+    s.kept.number = .Some(number)
+    s.kept.era = s.account_era
+}
+
+fn mb(bytes: u64) -> std.json.Value { tenth(bytes.to_f64() / 1048576.0) }
+
+priv fn describe_kept(s: State) -> std.json.Value {
+    let k = s.kept
+    let b = std.json.object()
+    let state = if s.server is .None { "no-server" } else if s.account is .None { "signed-out" } else if !k.on { "off" } else { "ready" }
+    b.push("state", word(state))
+    b.push("keeping", flag(k.on))
+    if state == "no-server" { b.push("needs", word(ERRAND_NO_SERVER)) }
+    if state == "signed-out" { b.push("needs", word("Sign in to keep exports in your account.")) }
+    if state == "off" { b.push("needs", word("Keep exports is off. set_keep_exports with keep true switches it on, and keepLast true sends the last export.")) }
+    let files = std.buf.new<std.json.Value>()
+    for f in k.files {
+        if f.round != k.round || f.state == "local" { continue }
+        let row = std.json.object()
+        row.push("exportId", word(f.uid))
+        row.push("file", word(f.file.name))
+        row.push("format", word(export_format(f.file.name)))
+        row.push("state", word(f.state))
+        if f.state == "failed" { row.push("error", word(f.error)) }
+        if f.state == "sending" { row.push("sentMb", mb(f.sent)); row.push("totalMb", mb(f.file.bytes)) }
+        files.push(row.finish())
+    }
+    b.push("lastExport", .List { items: move files })
+    b.push("canKeepLast", flag(can_keep_last(s)))
+    if !k.limits.is_null() {
+        let rows = std.buf.new<std.json.Value>()
+        for item in k.rows {
+            let row = std.json.object()
+            let uid = text_at(item, "uid")
+            let server = s.server ?? ""
+            row.push("exportId", word(uid))
+            row.push("file", field(item, "name"))
+            row.push("format", field(item, "format"))
+            row.push("durationSec", tenth(field(item, "duration").as_f64() ?? 0.0))
+            row.push("sizeMb", mb(count_at(item, "byte_size").to_u64()))
+            for (source, dest) in [("lufs", "lufs"), ("peak", "truePeakDb"), ("piece", "piece"), ("made_on", "madeOn"), ("kept_at", "keptAt")] {
+                let value = field(item, source)
+                if value.as_str() is .Some(_) || value.as_f64() is .Some(_) { row.push(dest, value) }
+            }
+            row.push("address", word("$server/exports/$uid/audio"))
+            rows.push(row.finish())
+        }
+        b.push("exports", .List { items: move rows })
+        b.push("used", wire([("files", field(k.used, "files")), ("mb", mb(count_at(k.used, "bytes").to_u64()))]))
+        b.push("limits", wire([("files", field(k.limits, "files")), ("mb", mb(count_at(k.limits, "bytes").to_u64())), ("fileMb", mb(count_at(k.limits, "file_bytes").to_u64()))]))
+    }
+    if k.request is .Some(r) && r.stage == "audio" { b.push("saving", wire([("exportId", word(r.uid)), ("percent", std.json.Value.from_u64(r.percent))])) }
+    if !k.error.is_empty() { b.push("error", word(k.error)) }
+    b.finish()
+}
+
+priv fn read_list(mut k: Kept, ans: town.net.Answer) -> bool {
+    let v = std.json.Value.parse_bytes(ans.body.view_of()) catch { _ => return false }
+    let .Some(.List { items }) = v.get_view("exports") else { return false }
+    let limits = field(v, "limits")
+    let used = field(v, "used")
+    if items.len() > 100 || count_at(limits, "files") < 0 || count_at(limits, "bytes") < 0 || count_at(limits, "file_bytes") < 0 || count_at(used, "bytes") < 0 || count_at(used, "files") < 0 { return false }
+    let rows: Vec<std.json.Value> = []
+    for i in 0..items.len() {
+        let row = items.get(i)
+        let uid = text_at(row, "uid")
+        let format = export_format(text_at(row, "name"))
+        let size = count_at(row, "byte_size")
+        if !allowed(.ExportAudio, "GET", "/exports/$uid/audio") || format.is_empty() || format != text_at(row, "format") || text_at(row, "status") != "kept" || size < 1024 || size > EXPORT_MAX.to_i64() { return false }
+        rows.push(row.clone())
+    }
+    k.rows = move rows
+    k.limits = move limits
+    k.used = move used
+    true
+}
+
+priv fn kept_error(mut s: State, eid: Option<u64>, why: str, mut out: town.desk.Asks) {
+    s.kept.error = why.clone()
+    if eid is .Some(id) { refuse_errand(mut out, id, why) }
+}
+
+fn kept_action(mut s: State, move action: Keep, b: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net, std.sys.Env, std.sys.Clock } {
+    if action is .Delete(uid) && uid != s.kept.asking { return }
+    s.kept.asking = ""
+    match move action {
+        .Back => { let _ = out.ask(.Show(.Export)) }
+        .Ask(uid) => s.kept.asking = move uid
+        .Delete(uid) => kept_tool(mut s, .None, "delete_kept_export", wire([("exportId", word(uid))]), b, mut out, mut cmds)
+        .Save(uid) => kept_tool(mut s, .None, "save_kept_export", wire([("exportId", word(uid))]), b, mut out, mut cmds)
+        .Refresh => kept_tool(mut s, .None, "get_kept_exports", .Null, b, mut out, mut cmds)
+        .Set(on) => kept_tool(mut s, .None, "set_keep_exports", wire([("keep", flag(on))]), b, mut out, mut cmds)
+        .Last => kept_tool(mut s, .None, "set_keep_exports", wire([("keepLast", flag(true))]), b, mut out, mut cmds)
+    }
+}
+
+fn kept_tool(mut s: State, eid: Option<u64>, tool: str, args: std.json.Value, b: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net, std.sys.Env, std.sys.Clock } {
+    if tool == "get_kept_exports" && (s.server is .None || s.account is .None) {
+        if eid is .Some(id) { tell_errand(mut out, id, describe_kept(s)) }
+        return
+    }
+    if s.server is .None { kept_error(mut s, eid, ERRAND_NO_SERVER, mut out); return }
+    s.kept.error = ""
+    s.kept.notice = ""
+    if tool == "set_keep_exports" {
+        if json_bool_field(args, "keep") is .Some(on) {
+            let key = take_seq(mut s)
+            s.kept.setting = key
+            s.kept.on = on
+            let _ = b.jobs.send(.Export { key, job: .Setting { dir: s.kept_dir.clone(), on } })
+            ensure_poll(mut s, mut cmds)
+        }
+        if json_bool_field(args, "keepLast") == .Some(true) {
+            if s.account is .None { kept_error(mut s, eid, ERRAND_SIGNED_OUT, mut out); return }
+            if !can_keep_last(s) { kept_error(mut s, eid, "There is no export here to send. Nothing was sent.", mut out); return }
+            queue_last(mut s, b)
+            ensure_poll(mut s, mut cmds)
+        }
+        if eid is .Some(id) { tell_errand(mut out, id, describe_kept(s)) }
+        return
+    }
+    if s.account is .None { kept_error(mut s, eid, ERRAND_SIGNED_OUT, mut out); return }
+    let uid = text_at(args, "exportId")
+    if tool != "get_kept_exports" && !allowed(.ExportAudio, "GET", "/exports/$uid/audio") { kept_error(mut s, eid, "Choose an export by its exportId.", mut out); return }
+    if s.kept.request is .Some(_) {
+        if eid is .None && tool == "get_kept_exports" { s.kept.refresh = true; return }
+        if eid is .Some(id) && tool == "get_kept_exports" && s.kept.request is .Some(active) && active.stage == "audio" {
+            tell_errand(mut out, id, describe_kept(s))
+            return
+        }
+        kept_error(mut s, eid, "Wait for the account to finish with the other export.", mut out)
+        return
+    }
+    let r = KeptRequest { eid, tool: tool.clone(), uid }
+    if tool == "save_kept_export" {
+        let home = std.sys.Env.var("HOME") ?? ""
+        if home.is_empty() { kept_error(mut s, eid, "Downloads could not be found.", mut out); return }
+        r.folder = "$home/Downloads"
+    }
+    let wait = json_i64_field(args, "waitSec") ?? 0
+    if wait < 0 || wait > 120 { kept_error(mut s, eid, "Wait for 0 to 120 seconds.", mut out); return }
+    if wait > 0 && sending(s.kept) { r.deadline = std.sys.Clock.now() + wait.to_u64() * 1000000000 }
+    s.kept.request = .Some(move r)
+    start_kept_list(mut s, mut out)
+    ensure_poll(mut s, mut cmds)
+}
+
+priv fn start_kept_list(mut s: State, mut out: town.desk.Asks) needs { town.net.Net, std.sys.Clock } {
+    let .Some(r) = s.kept.request.take() else { return }
+    if r.deadline > 0 {
+        if sending(s.kept) && std.sys.Clock.now() < r.deadline { s.kept.request = .Some(move r); return }
+        r.waited = if sending(s.kept) { "the wait ran out with the export still on its way" } else { "the export got to the account, or failed to" }
+        r.deadline = 0
+    }
+    s.kept.refresh = false
+    match piece_request(s, "GET", "/exports", .None, [], REQUEST_TIMEOUT) {
+        .Ok(id) => { r.id = .Some(id); s.kept.request = .Some(move r) }
+        .Err(why) => kept_error(mut s, r.eid, why, mut out)
+    }
+}
+
+priv fn finish_list(s: State, r: KeptRequest, mut out: town.desk.Asks) {
+    let .Some(id) = r.eid else { return }
+    let value = describe_kept(s)
+    if !r.waited.is_empty() { value = set_json_key(value, "waited", word(r.waited)) }
+    if r.stage == "delete" { value = set_json_key(value, "deleted", word(r.name)) }
+    tell_errand(mut out, id, move value)
+}
+
+priv fn after_list(mut s: State, move r: KeptRequest, mut out: town.desk.Asks) needs { town.net.Net } {
+    if r.stage == "delete" {
+        for f in mut s.kept.files { if f.uid == r.uid { f.state = "local" } }
+        s.kept.notice = "Deleted ${r.name} from the account."
+    }
+    if r.stage == "delete" || r.tool == "get_kept_exports" { finish_list(s, r, mut out); return }
+    for row in s.kept.rows {
+        if text_at(row, "uid") != r.uid { continue }
+        r.name = text_at(row, "name")
+        r.size = count_at(row, "byte_size").to_u64()
+        let req = if r.tool == "save_kept_export" {
+            r.stage = "audio"
+            send_http(.ExportAudio, s.server ?? DEFAULT_SERVER, bearer_header(s), "GET", "/exports/${r.uid}/audio", .None, [], AUDIO_TIMEOUT)
+        } else {
+            r.stage = "delete"
+            piece_request(s, "DELETE", "/exports/${r.uid}", .None, [], REQUEST_TIMEOUT)
+        }
+        match req {
+            .Ok(id) => { r.id = .Some(id); s.kept.request = .Some(move r) }
+            .Err(why) => kept_error(mut s, r.eid, why, mut out)
+        }
+        return
+    }
+    kept_error(mut s, r.eid, "No kept export has that id. Look again.", mut out)
+}
+
+priv fn kept_answer(mut s: State, move r: KeptRequest, move status: town.net.State, b: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net } {
+    if status is .Pending { received, .. } {
+        if r.stage == "audio" { r.percent = 100 * std.num.min(received, r.size) / r.size }
+        s.kept.request = .Some(move r)
+        return
+    }
+    if r.id.take() is .Some(id) { town.net.Net.forget(id) }
+    let why = ""
+    let server = s.server ?? DEFAULT_SERVER
+    match move status {
+        .Failed(reason) => why = net_failure_message(server, reason, false)
+        .Answered(ans) => {
+            if ans.status == 401 {
+                s.kept.request = .Some(move r)
+                force_sign_out(mut s, b, mut out, mut cmds, .Some(ERRAND_SIGNED_OUT))
+                return
+            }
+            if ans.status != 200 { why = refusal_message(parse_refusal(server, ans)) }
+            else if r.stage == "audio" {
+                if ans.body.len() != r.size { why = "The file stopped arriving. Try again." }
+                else {
+                    r.job = take_seq(mut s)
+                    r.percent = 100
+                    let _ = b.jobs.send(.Export { key: r.job, job: .Download { folder: r.folder.clone(), name: r.name.clone(), body: move ans.body } })
+                    s.kept.request = .Some(move r)
+                    return
+                }
+            } else if read_list(mut s.kept, ans) { after_list(mut s, move r, mut out); return }
+            else { why = "This Mac could not read the list of kept exports." }
+        }
+        _ => return
+    }
+    if r.tool == "get_kept_exports" { s.kept.error = move why; finish_list(s, r, mut out) }
+    else { kept_error(mut s, r.eid, why, mut out) }
+}
+
+fn export_result(mut s: State, key: u64, move result: ExportResult, b: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net } {
+    match move result {
+        .Setting(ok) => if key == s.kept.setting {
+            s.kept.setting = 0
+            if !ok { s.kept.error = "This Mac could not keep that choice for next time." }
+        }
+        .Received(status) => if s.kept.request is .Some(req) && req.job == key && s.kept.request.take() is .Some(r) {
+            r.job = 0
+            kept_answer(mut s, move r, move status, b, mut out, mut cmds)
+        }
+        .Downloaded(name) => if s.kept.request is .Some(req) && req.job == key && s.kept.request.take() is .Some(r) {
+            if name is .Some(leaf) {
+                s.kept.notice = "Saved $leaf to Downloads."
+                if r.eid is .Some(id) { tell_errand(mut out, id, wire([("saved", word(leaf)), ("sizeMb", mb(r.size)), ("where", word("The person's downloads"))])) }
+            } else { kept_error(mut s, r.eid, "The file could not be saved to Downloads.", mut out) }
+        }
+        .Inspected(hashes) => upload_result(mut s, key, .Inspected(move hashes))
+        .Slice(body) => upload_result(mut s, key, .Slice(move body))
+    }
+}
+
+fn poll_kept(mut s: State, b: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net, std.sys.Clock } {
+    poll_upload(mut s, b, mut out, mut cmds)
+    if s.kept.request is .None && s.kept.refresh && !sending(s.kept) {
+        s.kept.request = .Some(KeptRequest { eid: .None, tool: "get_kept_exports", uid: "" })
+    }
+    let .Some(r) = s.kept.request.take() else { return }
+    if r.job != 0 { s.kept.request = .Some(move r); return }
+    let .Some(id) = r.id else { s.kept.request = .Some(move r); start_kept_list(mut s, mut out); return }
+    if r.stage == "audio" {
+        r.job = take_seq(mut s)
+        let _ = b.jobs.send(.Export { key: r.job, job: .Receive(id) })
+        s.kept.request = .Some(move r)
+    } else { kept_answer(mut s, move r, town.net.Net.look(id), b, mut out, mut cmds) }
+}
