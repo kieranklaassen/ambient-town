@@ -129,13 +129,10 @@ pub fn clock_parts(sec: f64) -> (str, str) {
     ("$mins:${two_digits(secs)}", ".${two_digits(cs)}")
 }
 
-/// Formats loop length as "m:ss" matching `clockText(sec, 0)` in time-text.ts.
+/// Only a fractional length needs hundredths.
 pub fn clock_length(sec: f64) -> str {
-    let clamped = if sec > 0.0 && std.f64.is_finite(sec) { sec } else { 0.0 }
-    let total_s = std.f64.round(clamped).to_u64()
-    let mins = total_s / 60
-    let secs = total_s % 60
-    "$mins:${two_digits(secs)}"
+    let (whole, rest) = clock_parts(sec)
+    if rest == ".00" { whole } else { "$whole$rest" }
 }
 
 /// Splits a strip name into two balanced lines when it does not fit comfortably on one.
@@ -325,12 +322,12 @@ pub fn paint_town_mark(mut c: ui.canvas.Ctx, ink: ui.Color, bg: ui.Color) {
 }
 
 pub fn paint_play_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
-    c.tri_solid(ui.canvas.Pt.new(2.0, 1.0), ui.canvas.Pt.new(9.0, 5.0), ui.canvas.Pt.new(2.0, 9.0), ink, 0u32)
+    c.tri_solid(ui.canvas.Pt.new(2.4, 1.2), ui.canvas.Pt.new(10.8, 6.0), ui.canvas.Pt.new(2.4, 10.8), ink, 0u32)
 }
 
 pub fn paint_stop_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
-    let st = ui.canvas.StrokeStyle { width: 6.5, ink }
-    c.line(ui.canvas.Pt.new(5.0, 1.8), ui.canvas.Pt.new(5.0, 8.2), st)
+    let st = ui.canvas.StrokeStyle { width: 8.4, ink }
+    c.line(ui.canvas.Pt.new(6.0, 1.8), ui.canvas.Pt.new(6.0, 10.2), st)
 }
 
 pub fn paint_loop_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
@@ -345,10 +342,11 @@ pub fn paint_loop_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
     c.line(ui.canvas.Pt.new(4.2, 8.7), ui.canvas.Pt.new(2.5, 7.0), st)
 }
 
-pub fn paint_record_icon(mut c: ui.canvas.Ctx, ink: ui.Color, filled: bool) {
-    c.arc(ui.canvas.Pt.new(6.0, 6.0), 4.5, 0.0, 6.28318, ui.canvas.StrokeStyle { width: 1.4, ink })
-    if filled {
-        c.arc(ui.canvas.Pt.new(6.0, 6.0), 2.2, 0.0, 6.28318, ui.canvas.StrokeStyle { width: 4.4, ink })
+pub fn paint_record_icon(mut c: ui.canvas.Ctx, ink: ui.Color, taking: town.desk.Taking) {
+    c.arc(ui.canvas.Pt.new(6.0, 6.0), 4.75, 0.0, 6.28318, ui.canvas.StrokeStyle { width: 1.5, ink })
+    if !(taking is .Off) {
+        let size = if taking is .On { 4.75f32 } else { 2.0f32 }
+        c.arc(ui.canvas.Pt.new(6.0, 6.0), size / 2.0, 0.0, 6.28318, ui.canvas.StrokeStyle { width: size, ink })
     }
 }
 
@@ -448,7 +446,7 @@ pub fn paint_scale_marks(mut c: ui.canvas.Ctx, h: f32, l: town.pro.Look) {
     let travel: f32 = h - 16.0
     let major = ui.canvas.StrokeStyle { width: 1.0, ink: l.edge }
     let minor = ui.canvas.StrokeStyle { width: 1.0, ink: l.line }
-    let zero_st = ui.canvas.StrokeStyle { width: 1.5, ink: l.text }
+    let zero_st = ui.canvas.StrokeStyle { width: 1.0, ink: l.press_muted }
     for step in 0u64..12u64 {
         let db = 6.0 - step.to_f64() * 6.0
         let y = top + (1.0 - db_to_fader_place(db)) * travel
@@ -574,16 +572,16 @@ pub fn pan_dial(
             let top_angle: f32 = -1.5707964
             let from = top_angle - sweep / 2.0
             let to = from + sweep * at
-            c.arc(mid, 13.5, from, from + sweep, ui.canvas.StrokeStyle { width: 2.0, ink: l.line })
+            c.arc(mid, 14.5, from, from + sweep, ui.canvas.StrokeStyle { width: 2.75, ink: l.line })
             if !is_center {
                 if to > top_angle {
-                    c.arc(mid, 13.5, top_angle, to, ui.canvas.StrokeStyle { width: 2.0, ink: hue })
+                    c.arc(mid, 14.5, top_angle, to, ui.canvas.StrokeStyle { width: 2.75, ink: hue })
                 } else {
-                    c.arc(mid, 13.5, to, top_angle, ui.canvas.StrokeStyle { width: 2.0, ink: hue })
+                    c.arc(mid, 14.5, to, top_angle, ui.canvas.StrokeStyle { width: 2.75, ink: hue })
                 }
             }
-            c.arc(mid, 5.5, 0.0, 6.28318, ui.canvas.StrokeStyle { width: 11.0, ink: l.sunken })
-            c.arc(mid, 11.0, 0.0, 6.28318, ui.canvas.StrokeStyle { width: 1.0, ink: l.edge })
+            c.arc(mid, 5.25, 0.0, 6.28318, ui.canvas.StrokeStyle { width: 10.5, ink: l.raised })
+            c.arc(mid, 10.5, 0.0, 6.28318, ui.canvas.StrokeStyle { width: 1.0, ink: l.edge })
             let dx = std.f32.cos(to)
             let dy = std.f32.sin(to)
             c.line(ui.canvas.Pt.new(16.0 + 3.5 * dx, 16.0 + 3.5 * dy), ui.canvas.Pt.new(16.0 + 9.5 * dx, 16.0 + 9.5 * dy), ui.canvas.StrokeStyle { width: 1.6, ink: l.text, caps: ui.CAP_ROUND })
@@ -658,20 +656,28 @@ pub fn channel_fader(
             let top: f32 = 8.0
             let travel: f32 = h - 16.0
             // Groove outline and dark inner slot.
-            c.line(ui.canvas.Pt.new(cx, top), ui.canvas.Pt.new(cx, top + travel), ui.canvas.StrokeStyle { width: 5.0, ink: l.line, caps: ui.CAP_ROUND })
-            c.line(ui.canvas.Pt.new(cx, top), ui.canvas.Pt.new(cx, top + travel), ui.canvas.StrokeStyle { width: 3.0, ink: l.sunken, caps: ui.CAP_ROUND })
+            c.line(ui.canvas.Pt.new(cx, top), ui.canvas.Pt.new(cx, top + travel), ui.canvas.StrokeStyle { width: 4.0, ink: l.edge, caps: ui.CAP_ROUND })
+            c.line(ui.canvas.Pt.new(cx, top), ui.canvas.Pt.new(cx, top + travel), ui.canvas.StrokeStyle { width: 2.0, ink: l.sunken, caps: ui.CAP_ROUND })
             // 0 dB mark on the track.
             let y0 = top + (1.0 - db_to_fader_place(0.0)) * travel
-            c.line(ui.canvas.Pt.new(cx - 8.0, y0), ui.canvas.Pt.new(cx + 8.0, y0), ui.canvas.StrokeStyle { width: 1.0, ink: l.edge })
+            c.line(ui.canvas.Pt.new(cx + 9.0, y0), ui.canvas.Pt.new(cx + 14.0, y0), ui.canvas.StrokeStyle { width: 1.0, ink: l.press_muted })
+            if owner == "master" {
+                for step in 0u64..12 {
+                    let y = top + step.to_f32() * travel / 11.0
+                    c.line(ui.canvas.Pt.new(if step % 2 == 1 { 23.0 } else { 27.0 }, y), ui.canvas.Pt.new(31.0, y), ui.canvas.StrokeStyle { width: 1.0, ink: if step % 2 == 1 { l.edge } else { l.line } })
+                }
+            }
             // Cap position.
             let cy = top + (1.0 - place) * travel
             // Cap outer bevel, fill and center line.
-            c.line(ui.canvas.Pt.new(cx - 12.0, cy), ui.canvas.Pt.new(cx + 12.0, cy), ui.canvas.StrokeStyle { width: 16.0, ink: l.edge })
-            c.line(ui.canvas.Pt.new(cx - 11.0, cy), ui.canvas.Pt.new(cx + 11.0, cy), ui.canvas.StrokeStyle { width: 14.0, ink: l.raised })
-            for i in 0u64..3 {
-                let y = cy + i.to_f32() * 3.0 - 3.0
-                c.line(ui.canvas.Pt.new(cx - 10.0, y), ui.canvas.Pt.new(cx + 10.0, y), ui.canvas.StrokeStyle { width: 1.0, ink: if i == 1 { l.text } else { l.edge } })
+            for inset in [0.0f32, 1.0f32] {
+                let ink = if inset == 0.0 { l.edge } else { l.raised }
+                c.line(ui.canvas.Pt.new(cx - 12.0 + inset, cy), ui.canvas.Pt.new(cx + 12.0 - inset, cy), ui.canvas.StrokeStyle { width: 10.0, ink })
+                for y in [cy - 5.0, cy + 5.0] {
+                    c.line(ui.canvas.Pt.new(cx - 9.0, y), ui.canvas.Pt.new(cx + 9.0, y), ui.canvas.StrokeStyle { width: 6.0 - inset * 2.0, ink, caps: ui.CAP_ROUND })
+                }
             }
+            c.line(ui.canvas.Pt.new(cx - 8.0, cy), ui.canvas.Pt.new(cx + 8.0, cy), ui.canvas.StrokeStyle { width: 1.5, ink: l.text })
         }
     }
     v.on_input { move e =>

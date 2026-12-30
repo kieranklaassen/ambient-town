@@ -7,6 +7,11 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
 | See the whole session | get_state, get_guide | no |  |
+| Start a new session | new_session | part | File and ⌘N ask New (Linux preview). The window does not handle New yet. |
+| Open a session from a file | open_session_file | part | File and ⌘O ask Open (Linux preview). No recent files in Town. |
+| Save the session to a file on disk, and as another file | save_session_file | part | File, the save state, ⌘S and ⇧⌘S ask Save or SaveAs (Linux preview). Not tried with the Mac file picker. |
+| Export the piece to a file | export_audio | part | Export asks for the sheet (Linux preview). Ports does not draw it yet. |
+| Show and hide the agent | set_layout | no | No ask to hide or show the column. |
 | Have audio running; try again when it failed to start | start_audio | no |  |
 | Click or press a key once so the browser lets sound through |  | no |  |
 | Change the colour scheme | set_theme | no |  |
@@ -14,8 +19,8 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Resize the browser, the bottom bar and the docked agent pane | set_layout | no |  |
 | Switch the bottom bar between the chain and the mix | set_layout | part | Mix draws the strips. Sound still shows only track names. The mixer was checked on macOS 27. |
 | Jump to the mixer along the bottom, and put it away again | set_layout | part | The Mix cell of the status bar and M do it (checked on macOS 27). Not in focus mode, which is not there yet. |
-| Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | set_layout, find_tools | part | Mix, the tabs, status bar and info view have entries. Long text scrolls. ? shows and hides it (checked on macOS 27). |
-| Show the browser and put it away; on a narrow screen it is a drawer over the field | set_layout | no |  |
+| Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | set_layout, find_tools | part | Mix, the tabs, status bar and info view have entries. Long text scrolls. ? shows and hides it (checked on macOS 27). The top bar and its menus have entries (Linux preview). |
+| Show the browser and put it away; on a narrow screen it is a drawer over the field | set_layout | no | Side chooses Library or Visuals, not whether the column shows. |
 | Fold the bottom bar down to one row, and open it again | set_layout | part | Folds every tab. |
 | Fold Randomize at the head of a sound's chain to a spine, and open it again | set_layout | no |  |
 | Draw the whole page larger on a touch screen, for a finger | set_layout | no |  |
@@ -27,9 +32,14 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
+| Play, pause, stop | set_transport | part | Play, Stop, Seek and the clock (Linux preview). No separate pause state or last ruler position in Town. |
+| Loop on or off | set_loop | part | Top bar edits only the loop switch (Linux preview). No tool here. |
+| Record the input, keep a pass and choose what to keep | set_recording, keep_played, set_keep_source | part | The buttons and list ask Takes (Linux preview). Not tried with a microphone. |
+| Set the key of the piece | set_play_tools | part | One edit for the root or scale (Linux preview). Not tried on Mac. |
+| Set the tuning of the piece, and the note it is built on | set_play_tools, set_tuning | part | The list changes tuning and any associated scale together (Linux preview). No tuning root picker. |
 | Make the piece longer or shorter | set_length | no |  |
 | Choose how long before the piece comes round to the same place: every pass, a time, or never | set_realign | no |  |
-| See which pass of the loop is playing; go on or back a pass, or to the first | set_pass | no |  |
+| See which pass of the loop is playing; go on or back a pass, or to the first | set_pass | part | More reads the pass and asks Round (Linux preview). The window does not handle Round yet. |
 | Tap the tempo in | set_tempo | no |  |
 | Set the tempo | set_tempo | no |  |
 
@@ -37,7 +47,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Read the mixer and the output meter | get_mix | part | The strips show left and right peaks. Town has no RMS or limiter reduction. No get_mix yet. |
+| Read the mixer and the output meter | get_mix | part | The strips show left and right peaks. Top bar shows the louder side of Master (Linux preview). Town has no RMS or limiter reduction. No get_mix yet. |
 | Read what an effect's display shows while the sound plays: a compressor's gain reduction, where an LFO stands, what a tracker follows | listen, get_mix | no |  |
 | Level, pan, mute and solo a sound | set_sound_mix | part | In Mix, including sounds sharing a strip. No tool yet. |
 | Mute and solo the keys and the mic | set_channel_mix | part | In Mix. No tool yet. |
