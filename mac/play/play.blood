@@ -34,6 +34,7 @@ pub enum Msg {
     Perform(town.play.DeckAction)
     Stroke { action: str, value: str = "", amount: i64 = 0 }
     Tune(town.play.TuneAction)
+    Glass(town.play.GlassAction)
     SetKeyRoot { root: i32 }
     SetScale { scale: town.play.ScaleId }
     SetTuning { tuning: town.play.TuningId }
@@ -56,6 +57,7 @@ pub struct State {
     agent: AgentKeys = AgentKeys {}
     preview: TuningPreview = TuningPreview {}
     browser: TuningBrowser = TuningBrowser {}
+    glass: Glass = Glass {}
     makers: Map<str, MakerSpec> = maker_catalog()
     maker: KeysMaker = KeysMaker {}
     setting: MakerEntry = MakerEntry { maker_id: "" }
@@ -202,8 +204,13 @@ pub fn on(
 ) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     // The 5 ms request wakes the player; a frame can deliver it much later.
     s.chords.clock_ns = std.sys.Clock.now()
+    if msg is .Begin && !s.ready { s.glass.prefs = load_glass() }
+    let glass_before = s.glass.prefs
     if s.keys.menu_turn != desk.turns { s.keys.menu.take(.Close) }
     let reset = s.chords.document != .Some(desk.piece.number) || s.router.instrument != .Some(instrument_id_of(desk.piece.session.score))
+    if reset || desk.turns != s.glass.turns || desk.tab != .Keys || desk.sheet != .None || msg is .ComputerKeysBlur {
+        release_glass(mut s, desk, mut out)
+    }
     if reset {
         let sounds: Vec<Sound> = []
         let _ = s.agent.stop(mut s.router, mut sounds)
@@ -232,8 +239,9 @@ pub fn on(
         emit_sounds(mut s, desk, move sounds, mut out)
     }
     dispatch(mut s, desk, move msg, mut out, mut cmds)
+    if glass_before != s.glass.prefs { keep_glass(s.glass.prefs) }
     s.deck.rig.publish(desk, mut out)
-    if !s.player.playing && !s.maker.waiting() && !s.deck.rig.ticking() && s.agent.phrase.is_empty() && s.preview.steps.is_empty() { s.pending = false }
+    if !s.player.playing && !s.maker.waiting() && !s.deck.rig.ticking() && s.agent.phrase.is_empty() && s.preview.steps.is_empty() && s.glass.touches.is_empty() { s.pending = false }
     else if !s.pending {
         s.pending = true
         s.chords.timer += 1
@@ -255,9 +263,15 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
         .Notes(action) => maker_action(mut s, desk, action, mut out)
         .Perform(action) => deck_action(mut s.deck, desk, action, mut out)
         .Tune(action) => tune_action(mut s, desk, action, mut out)
+        .Glass(action) => glass_action(mut s, desk, action, mut out)
         .ChordTick(id) => {
             if !s.pending || id != s.chords.timer { return }
             s.pending = false
+            if !s.glass.touches.is_empty() {
+                let sounds: Vec<Sound> = []
+                s.glass.tick(s.chords.clock_ns.to_f64()/1e6, mut s.router, mut sounds)
+                emit_sounds(mut s, desk, move sounds, mut out)
+            }
             if !s.preview.steps.is_empty() { s.preview.tick(desk, s.chords.clock_ns.to_f64() / 1e9, mut out) }
             if !s.agent.phrase.is_empty() {
                 let sounds: Vec<Sound> = []
@@ -276,6 +290,7 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
                 return
             }
             let outcome = match errand.tool {
+                "set_glass" => set_glass(mut s, desk, errand.with, mut out)
                 "list_tunings" | "set_tuning" | "audition_tuning" | "stop_audition" => tuning_errand(mut s, desk, errand, mut out)
                 "note_on" | "note_off" | "bend_note" | "play_notes" => note_errand(mut s, desk, errand, mut out)
                 "get_perform" | "go_to_scene" | "set_sound_in" | "set_dial" | "play_cue" | "reset_performance"

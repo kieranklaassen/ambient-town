@@ -285,17 +285,20 @@ const WRITES_WIDTH: f32 = 216.0
 /// Main scrolls these blocks and the instrument strip as a single row.
 pub fn keys_width(s: town.play.State, desk: town.desk.Town) -> f32 {
     let made = s.makers.contains(maker_of(desk.piece.session.score).maker_id)
-    PLAY_WIDTH + CHORDS_WIDTH + NOTES_WIDTH + 2.0 + (if made { CONTROLS_WIDTH + WRITES_WIDTH + 2.0 } else { 0.0 })
+    let glass = if s.glass.prefs.shown { GLASS_WIDTH + 1.0 } else { 0.0f32 }
+    PLAY_WIDTH + CHORDS_WIDTH + NOTES_WIDTH + 2.0 + glass + (if made { CONTROLS_WIDTH + WRITES_WIDTH + 2.0 } else { 0.0 })
 }
 
 pub fn draw_keys_tab(s: town.play.State, desk: town.desk.Town, mut v: ui.View<town.play.Msg>) {
     let l = town.pro.Look.of(desk.scheme)
+    if desk.focus { glass_panel(s, desk, l, mut v); return }
     let width = keys_width(s, desk)
     v.stack("keys-tab", ui.Box { w: .Fixed(width), h: .Fixed(300.0), style: v.style(ui.Style { bg: .Some(l.ground) }) }) { mut v =>
         let entry = maker_of(desk.piece.session.score)
         let spec = s.makers.get_cloned(entry.maker_id.clone())
         v.row("blocks", ui.Box { w: .Fixed(width), h: .Fill, gap: 1.0 }) { mut v =>
             draw_play(s, desk, l, mut v)
+            if s.glass.prefs.shown { glass_panel(s, desk, l, mut v) }
             draw_chords(s, desk, l, mut v)
             draw_notes(s, desk, entry, spec, l, mut v)
         }
@@ -376,6 +379,7 @@ priv fn draw_play(s: State, desk: town.desk.Town, l: town.pro.Look, mut v: ui.Vi
                 }
                 town.pro.switch(mut v, "computer-keys-toggle", if s.keys.computer_keys { "Computer keys" } else { "Computer keys off" },
                     town.pro.Press { on: s.keys.computer_keys }, info_of("Computer keys", ck_info), l, say, .ToggleComputerKeys)
+                glass_toggle(s, l, mut v)
             }
             v.row("setup", ui.Box { h: .Hug, justify: .End }) { mut v =>
                 small_button(mut v, "inputs", "Set up inputs", l, "Set up inputs",
@@ -408,6 +412,7 @@ priv fn draw_keyboard(s: State, desk: town.desk.Town, l: town.pro.Look, mut v: u
             v.row("kb-head", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 v.text("kb-title", "Keyboard", v.style(l.words(l.muted, l.label_size)))
                 v.text("kb-range", "${low_label}–${high_label}", v.style(l.words(l.text, l.label_size)))
+                glass_toggle(s, l, mut v)
                 small_button(
                     mut v,
                     "oct-down",

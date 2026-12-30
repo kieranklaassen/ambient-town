@@ -1,0 +1,93 @@
+namespace town.play
+
+priv fn glass_folder() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("TOWN_KEPT") is .Some(dir) && dir.trim() != "" { return dir.trim() }
+    if std.sys.Env.var("HOME") is .Some(home) && home != "" { return "$home/Library/Application Support/Ambient Town" }
+    ".ambient-town"
+}
+
+priv fn glass_change(before: GlassPrefs, args: std.json.Value) -> GlassPrefs fails { PlayingError } {
+    arguments(args, ["keysChain", "layout", "octave", "rows", "settle", "slideToPress", "heightPx"])?
+    let p = before
+    if has(args, "keysChain") {
+        p.shown = match field_of(args,"keysChain").as_str() {
+            .Some("keys") => false, .Some("glass") => true, _ => fail .Bad("Choose keys or glass.")
+        }
+    }
+    if has(args, "layout") {
+        p.layout = match field_of(args,"layout").as_str() {
+            .Some("scale") => .Scale, .Some("semitones") => .Semitones, .Some("ribbon") => .Ribbon
+            _ => fail .Bad("Choose scale, semitones or ribbon.")
+        }
+    }
+    for (key, low, high) in [("octave", -3i64, 3i64), ("rows", 0, 6), ("heightPx", 0, 4000)] {
+        if !has(args, key) { continue }
+        let .Some(n) = integer(field_of(args,key), low, high) else { fail .Bad("Give $key as a whole number from $low to $high.") }
+        if key == "octave" { p.octave = n } else if key == "rows" { p.rows = n } else { p.height = if n == 0 { 0 } else { std.num.max<i32>(120,n) } }
+    }
+    for key in ["settle", "slideToPress"] {
+        if !has(args,key) { continue }
+        let .Some(on) = field_of(args,key).as_bool() else { fail .Bad("Give $key as true or false.") }
+        if key == "settle" { p.settle = on } else { p.moving = .Some(on) }
+    }
+    p
+}
+
+priv fn glass_json(p: GlassPrefs, kept: bool, focus: bool) -> std.json.Value {
+    let o = std.json.object()
+    o.push(if kept { "keysChain" } else { "keysChainShows" }, maker_json(if p.shown { "glass" } else { "keys" }))
+    if focus { o.push("focusModeShows", maker_json("play")) }
+    o.push("layout", maker_json(p.layout.id())); o.push("octave", maker_json(p.octave))
+    o.push("rows", if p.rows == 0 && !kept { maker_json("auto") } else { maker_json(p.rows) })
+    o.push("settle", maker_json(p.settle))
+    if !kept || p.moving.is_some() { o.push("slideToPress", maker_json(p.by_moving())) }
+    if p.moving is .None && !kept { o.push("slideToPressBy", maker_json(if p.felt { "this screen feels how a finger lies" } else { "this screen has not felt a finger press yet" })) }
+    o.push("heightPx", if p.height == 0 && !kept { maker_json("auto") } else { maker_json(p.height) })
+    o.finish()
+}
+
+fn load_glass() -> GlassPrefs needs { std.sys.Env, std.sys.Fs } {
+    let data = std.sys.Fs.read("${glass_folder()}/glass.json") catch { _ => return GlassPrefs {} }
+    let object = std.json.decode_bytes<std.json.Value>(data) catch { _ => return GlassPrefs {} }
+    let p = glass_change(GlassPrefs {}, field_of(object,"prefs")) catch { _ => return GlassPrefs {} }
+    p.felt = field_of(object,"felt").as_bool() ?? false
+    p
+}
+
+fn keep_glass(p: GlassPrefs) needs { std.sys.Env, std.sys.Fs } {
+    let dir = glass_folder()
+    let o = std.json.object()
+    o.push("prefs", glass_json(p,true,false)); o.push("felt", maker_json(p.felt))
+    std.sys.Fs.make_dir_all(dir) catch { _ => return }
+    std.sys.Fs.write_atomic("$dir/glass.json", std.bytes.of_str(o.finish().encode())) catch { _ => return }
+}
+
+fn set_glass(mut s: State, desk: town.desk.Town, args: std.json.Value, mut out: town.desk.Asks) -> town.desk.Outcome {
+    let p = glass_change(s.glass.prefs, args) catch { PlayingError.Bad(why) => return .Refused { why } }
+    if p != s.glass.prefs {
+        release_glass(mut s, desk, mut out)
+        s.glass.prefs = p
+    }
+    .Told(glass_json(p, false, desk.focus && desk.tab == .Keys))
+}
+
+fn release_glass(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) {
+    if s.glass.touches.is_empty() { return }
+    let sounds: Vec<Sound> = []
+    s.glass.release(mut s.router, mut sounds)
+    emit_sounds(mut s, desk, move sounds, mut out)
+}
+
+fn glass_action(mut s: State, desk: town.desk.Town, a: GlassAction, mut out: town.desk.Asks) {
+    if a is .Change(args) { let _ = set_glass(mut s, desk, args, mut out); return }
+    if a is .Resize { height, done } {
+        s.glass.resizing = if done { .None } else { .Some(height) }
+        if done { let _ = set_glass(mut s, desk, one_arg("heightPx", maker_json(height)), mut out) }
+        return
+    }
+    let piece = glass_piece(s, desk)
+    let sounds: Vec<Sound> = []
+    s.glass.turns = desk.turns
+    s.glass.touch(a, piece, s.chords.clock_ns.to_f64()/1e6, mut s.router, mut sounds)
+    emit_sounds(mut s, desk, move sounds, mut out)
+}
