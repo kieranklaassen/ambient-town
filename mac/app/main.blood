@@ -206,6 +206,11 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
             wake(mut s, mut cmds)
         }
         .Seek { sec } => { s.engine.seek(sec); s.town.at = sec }
+        .Click(on) => {
+            if on && s.town.catalog.tick is .None { return .Refused { why: "This sound build has no metronome." } }
+            s.engine.click(on)
+            s.town.click = on
+        }
         .Tape { speed } => s.engine.tape(speed)
         .NoteOn { track, note } => { s.engine.note_on(track, note); wake(mut s, mut cmds) }
         .Bend { track, id, hz, press, slide } => s.engine.bend(track, id, hz, press, slide)
