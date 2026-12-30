@@ -15,9 +15,9 @@ fn errands() -> Vec<(town.desk.Part, str)> {
     ]
 }
 
-const ARRANGEMENT: str = "add_strokes update_strokes duplicate_strokes split_strokes remove_strokes clear_strokes set_tempo set_length set_depth set_age set_seed propose_strokes list_proposals resolve_proposals"
+const ARRANGEMENT: str = "add_strokes update_strokes duplicate_strokes split_strokes remove_strokes clear_strokes set_tempo set_length set_depth set_age set_seed set_loop propose_strokes list_proposals resolve_proposals"
 const SETTINGS: str = "set_agent_key set_agent_model"
-const UNBUILT: str = "ask_app_permission get_performance render_audio_preview save_now set_app_update set_start set_tape_speed set_vibe"
+const UNBUILT: str = "ask_app_permission get_performance save_now set_app_update set_start set_tape_speed set_vibe"
 
 fn scheme(name: str) -> town.desk.Scheme fails { Refusal } {
     match name {
