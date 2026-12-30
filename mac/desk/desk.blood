@@ -199,7 +199,8 @@ pub enum Ask {
     Render { source: str, clips: Vec<str>, from: f64, to: f64 }
     /// Everything, into a WAV of 32-bit floats on disk. The answer comes when the file is whole.
     Bounce { path: str, from: f64, to: f64, pass: town.desk.Pass }
-    New, Open { path: str }, Save, SaveAs { path: str }
+    /// Without a path the Mac asks the person for one. `Refused` with no `why` is a person who thought better of it.
+    New, Open { path: Option<str> }, Save, SaveAs { path: Option<str> }
     /// Puts a piece that came from the account or a station in place of this one.
     Replace(town.score.Document)
     Show(town.desk.Sheet), Turn(town.desk.Tab), Side(town.desk.Side)

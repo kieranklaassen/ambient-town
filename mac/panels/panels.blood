@@ -2,7 +2,7 @@
 namespace town.panels
 
 @derive(Eq)
-pub enum Msg { Begin, Answer(town.desk.Answer), Do(town.desk.Errand), Play, Stop }
+pub enum Msg { Begin, Answer(town.desk.Answer), Do(town.desk.Errand), Play, Stop, Open }
 
 pub struct State { pub bottom: bool = true }
 
@@ -12,9 +12,10 @@ pub fn top(_s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
         v.text("name", desk.piece.session.score.name, v.style(l.words(l.text, 1.0)))
         let on = !(desk.playing is .Stopped)
         v.button_styled("play", if on { "Stop" } else { "Play" }, v.style(ui.Style {
-            pad: ui.Insets.xy(12.0, 4.0), radius: l.radius, font: ui.Font { scale: l.text_size }
+            pad: ui.Insets.xy(12.0, 4.0), radius: l.radius, font: ui.Font { scale: l.text_size, face: town.pro.JOST }
             color: .Some(if on { l.on_accent } else { l.text }), bg: .Some(if on { l.accent } else { l.raised })
         }), if on { .Stop } else { .Play })
+        v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .Open)
         v.key(ui.KeyIn.Space, ui.Mods {}, if on { .Stop } else { .Play })
         v.text("time", "${(desk.at * 10.0).round() / 10.0}", v.style(l.words(l.muted, 1.0)))
     }
@@ -43,6 +44,7 @@ pub fn on(mut _s: town.panels.State, _desk: town.desk.Town, move msg: town.panel
     match move msg {
         .Play => { let _ = out.ask(.Play) }
         .Stop => { let _ = out.ask(.Stop) }
+        .Open => { let _ = out.ask(.Open { path: .None }) }
         .Begin | .Answer(_) => {}
         .Do(errand) => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } }) }
     }
