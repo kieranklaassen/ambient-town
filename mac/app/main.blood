@@ -586,12 +586,13 @@ priv fn sounds_in(folder: str) -> town.sound.Catalog needs { std.sys.Fs, std.sys
     town.sound.Catalog { sounds: [] }
 }
 
+extern service Bundle {
+    fn enter(path: std.ffi.CStr) -> i32 = "chdir"
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
-    let sounds = std.sys.Env.var("TOWN_SOUNDS") ?? "sounds"
-    let piece = std.sys.Env.var("TOWN_PIECE") ?? "town.ambient"
-    let fonts = std.sys.Env.var("TOWN_FONTS") ?? "pro/fonts"
     provide { std.Unsafe } { provide {
-        ui.WindowHost, ui.MacUnsafeHost, town.visuals.Metal, town.visuals.Work
+        Bundle, ui.WindowHost, ui.MacUnsafeHost, town.visuals.Metal, town.visuals.Work
         // files
         ui.desktop.Host = ui.desktop.Host.Live, ui.desktop.DesktopSys
         // ports
@@ -608,6 +609,18 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         // agent
         town.agent.System
     } {
+        // Finder may start us anywhere. Resolve the same layout as the development
+        // tree before any worker starts or reads a relative path.
+        let exe = std.os.self_path() catch { _ => return 1 }
+        let dir = std.path.parent(exe) catch { _ => return 1 }
+        let bundled = dir.ends_with(".app/Contents/MacOS")
+        if bundled {
+            let resources = std.ffi.CStr.from_str("$dir/../Resources") catch { _ => return 1 }
+            if Bundle.enter(resources) != 0 { std.sys.Stdio.eprintln("Cannot open Ambient Town resources"); return 1 }
+        }
+        let sounds = if bundled { "sounds" } else { std.sys.Env.var("TOWN_SOUNDS") ?? "sounds" }
+        let piece = if bundled { "town.ambient" } else { std.sys.Env.var("TOWN_PIECE") ?? "town.ambient" }
+        let fonts = if bundled { "pro/fonts" } else { std.sys.Env.var("TOWN_FONTS") ?? "pro/fonts" }
         try {
             let document = town.score.Document.read(std.sys.Fs.read(piece)?)?
             let history = amended(mut document)?
