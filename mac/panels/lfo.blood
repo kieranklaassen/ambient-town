@@ -1,0 +1,226 @@
+namespace town.panels
+
+@derive(Copy, Eq)
+pub enum LfoDial { Rate, Depth }
+
+pub struct LfoPanel {
+    id: str = "", param: str = "", number: u64 = 0, settings: bool = false
+    pub moving: Option<(LfoDial, bool)> = .None
+    typing: Option<LfoDial> = .None, text: str = ""
+}
+
+pub enum LfoMsg {
+    Open { id: str, param: str, x: f32, y: f32 }, Pick(str), Shape(str)
+    Slide(LfoDial, f64), End(bool)
+    Type(LfoDial, ui.Id, str), Text(str), Apply, Discard
+}
+
+// Pro owns the gesture. Its dial does not pass unhandled buttons to a parent.
+fn knob_input(mut v: ui.View<Msg>, s: State, id: str, param: str, info: Info, place: f32, lfo: Option<town.piece.KnobLfo>, l: town.pro.Look) {
+    v.canvas("swing", ui.Size { w: 52.0, h: 36.0 }) { mut c, _ =>
+        if lfo is .Some(wave) {
+            let a = -4.014257f32 + 4.886922*ui.clamp01(place-wave.depth.to_f32())
+            let b = -4.014257f32 + 4.886922*ui.clamp01(place+wave.depth.to_f32())
+            if b > a { c.arc(ui.canvas.Pt.new(26.0,18.0),16.0,a,b,ui.canvas.StrokeStyle { width: 2.0, ink: l.record }) }
+            c.arc(ui.canvas.Pt.new(26.0,33.0),1.0,0.0,6.28318,ui.canvas.StrokeStyle { width: 2.0, ink: l.record })
+        }
+    }
+    let held = s.rack.grip.holding(info.key)
+    let help = info.clone()
+    help.text = "${info.text} Shift makes a fine change. Double-click to reset. Click the value to type it."
+    v.on_input { move e =>
+        let x = e.x-26.0
+        let y = e.y-18.0
+        let turn: town.pro.Turned = match e.kind {
+            .Down { button, .. } if button is .Right || e.mods.ctrl => return .Send(.Lfo(.Open { id: id.clone(), param: param.clone(), x: e.rect.x+e.x, y: e.rect.y+e.y }))
+            .Down { button: .Left, clicks } => if clicks >= 2 { .Reset } else { .Grab { x, y, travel: .Middle, shift: e.mods.shift, free: e.mods.cmd } }
+            .Move if held => .Drag { x, y, shift: e.mods.shift, free: e.mods.cmd }
+            .Mods if held => .Mods { shift: e.mods.shift, free: e.mods.cmd }
+            .Up { button: .Left } if held => .Release
+            .Cancel if held => .Cancel
+            _ => return hover_reply(s.hovered_info, help, e.kind)
+        }
+        .Send(.Rack(.Turn { id: id.clone(), param: param.clone(), turn }))
+    }
+}
+
+fn finish_lfo(mut s: State, cancel: bool, mut out: town.desk.Asks) {
+    let .Some((_, true)) = std.mem.take(mut s.lfo.moving) else { return }
+    ask_named(mut s, mut out, "Change LFO", if cancel { town.desk.Ask.Cancel } else { .Edit(town.score.Edit { operations: [], label: "" }) })
+}
+
+priv fn rate_label(hz: f64) -> str {
+    if hz <= 0.0 { return "—" }
+    if hz <= 0.1 { return "${(1.0/hz).round().to_u64()} s" }
+    if hz < 1.0 { return "${format_peak(1.0/hz)} s" }
+    if hz >= 10.0 { return "${format_peak(hz)} Hz" }
+    let n = (hz*100.0).round().to_u64()
+    "${n/100}.${(n/10)%10}${n%10} Hz"
+}
+
+priv fn typed_lfo(dial: LfoDial, raw: str, hz: f64) -> Option<f64> {
+    let text = std.text.ascii_lower_str(raw.trim()).replace(",", ".")
+    if dial is .Depth {
+        let n = std.num.parse_f64(text.replace("±", "").replace("%", "").trim()) catch { std.Malformed { .. } => return .None }
+        return if n.is_finite() { .Some(n/100.0) } else { .None }
+    }
+    if raw.trim() == rate_label(hz) { return .None }
+    let ms = text.ends_with("ms")
+    let seconds = text.ends_with("s") || (!text.ends_with("hz") && hz < 1.0)
+    let n = std.num.parse_f64(text.replace("ms", "").replace("hz", "").replace("s", "").trim()) catch { std.Malformed { .. } => return .None }
+    if !n.is_finite() || n <= 0.0 { return .None }
+    .Some(if ms { 1000.0/n } else if seconds { 1.0/n } else { n })
+}
+
+priv fn patch_for(dial: LfoDial, value: f64) -> town.piece.LfoPatch {
+    if dial is .Rate { town.piece.LfoPatch { rate_hz: .Some(value) } } else { town.piece.LfoPatch { depth: .Some(value) } }
+}
+
+fn lfo_on(mut s: State, desk: town.desk.Town, move event: LfoMsg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    if event is .End(cancel) { finish_lfo(mut s, cancel, mut out); return }
+    if event is .Open { id, param, x, y } {
+        s.lfo = LfoPanel { id: id.clone(), param: param.clone(), number: desk.piece.number }
+        s.menu = .Lfo
+        s.popup.take(.Open { key: "lfo", x, y }, desk.turns)
+        cmds.focus(ui.Id.none())
+        return
+    }
+    if !menu_open(s, desk) || !(s.menu is .Lfo) || s.lfo.number != desk.piece.number { return }
+    let score = desk.piece.session.score
+    let id = s.lfo.id.clone()
+    let param = s.lfo.param.clone()
+    let current = town.piece.knob_lfo_of(score, id, param)
+    let patch = match move event {
+        .Open { .. } | .End(_) => return
+        .Pick(action) => {
+            if action == "remove" {
+                s.menu = .None
+                let edit = town.piece.remove_knob_lfo(score, id, param)
+                if !edit.operations.is_empty() { ask_named(mut s, mut out, "Remove LFO", .Edit(move edit)) }
+                return
+            }
+            s.lfo.settings = true
+            if action != "add" || current.is_some() { return }
+            town.piece.LfoPatch {}
+        }
+        .Shape(shape) => town.piece.LfoPatch { shape: .Some(move shape) }
+        .Slide(dial, n) => { if s.lfo.moving.is_none() { s.lfo.moving = .Some((dial, false)) }; patch_for(dial,n) }
+        .Type(dial, field, text) => { s.lfo.typing = .Some(dial); s.lfo.text = move text; cmds.focus(field); return }
+        .Text(text) => { s.lfo.text = move text; return }
+        .Discard => { s.lfo.typing = .None; return }
+        .Apply => {
+            let .Some(dial) = std.mem.take(mut s.lfo.typing) else { return }
+            let .Some(wave) = current else { return }
+            let .Some(n) = typed_lfo(dial,s.lfo.text,wave.rate_hz) else { return }
+            patch_for(dial,n)
+        }
+    }
+    let edit = town.piece.set_knob_lfo(score, id, param, patch) catch {
+        town.piece.Refused.DoesNotFit { why } => { s.menu = .None; let _ = out.ask(.Say { title: "LFO", text: why }); return }
+        town.piece.Refused.NothingToUndo | town.piece.Refused.NothingToRedo => return
+    }
+    if edit.operations.is_empty() { return }
+    if s.lfo.moving is .Some((dial, _)) {
+        s.lfo.moving = .Some((dial, true))
+        ask_named(mut s, mut out, "Change LFO", .Moving(move edit))
+    } else { ask_named(mut s, mut out, "LFO", .Edit(move edit)) }
+}
+
+priv fn lfo_slider(mut v: ui.View<Msg>, s: State, dial: LfoDial, wave: town.piece.KnobLfo, l: town.pro.Look) {
+    let (name, value, range, shown, text) = match dial {
+        .Rate => ("Rate", wave.rate_hz, town.pro.Range { least: 0.01, most: 20.0, start: 0.25, step: 0.001, taper: .Log }, rate_label(wave.rate_hz), "How fast the LFO goes round: from one cycle in 100 seconds to 20 a second. It runs on the clock, not on the tempo, so it drifts against the piece. Drag it, or click the figure and type one: seconds for a cycle, or how many a second with Hz behind it.")
+        .Depth => ("Depth", wave.depth, town.pro.Range { least: 0.0, most: 1.0, start: 0.15, step: 0.01 }, "±${(wave.depth*100.0).round().to_u64()}%", "How far the value swings each way from where the knob is set, as a share of the knob's whole travel. It stops at the knob's ends. Drag it, or click the figure and type one.")
+    }
+    let info = Info { key: "LFO $name", title: "LFO $name", text }
+    let held = s.lfo.moving is .Some((which, _)) && dial == which
+    v.row(name, ui.Box { h: .Fixed(28.0), gap: 4.0, align: .Center }) { mut v =>
+        v.text_box("name", name, .Fixed(44.0), .Hug, v.style(l.words(l.text,l.label_size)))
+        v.canvas("bar", ui.Size { w: 158.0, h: 22.0 }) { mut c, _ =>
+            let x = 3.0+152.0*range.place(value.to_f32())
+            c.line(ui.canvas.Pt.new(3.0,11.0),ui.canvas.Pt.new(155.0,11.0),ui.canvas.StrokeStyle { width: 4.0, ink: l.sunken })
+            c.line(ui.canvas.Pt.new(3.0,11.0),ui.canvas.Pt.new(x,11.0),ui.canvas.StrokeStyle { width: 4.0, ink: l.accent })
+            c.line(ui.canvas.Pt.new(x,6.0),ui.canvas.Pt.new(x,16.0),ui.canvas.StrokeStyle { width: 6.0, ink: l.text })
+        }
+        v.on_input { move e =>
+            let n = range.clean(range.value((e.x-3.0)/152.0)).to_f64()
+            match e.kind {
+                .Down { button: .Left, clicks } => .Send(.Lfo(.Slide(dial, if clicks >= 2 { range.start.to_f64() } else { n })))
+                .Move if held => .Send(.Lfo(.Slide(dial,n)))
+                .Up { button: .Left } if held => .Send(.Lfo(.End(false)))
+                .Cancel if held => .Send(.Lfo(.End(true)))
+                _ => hover_reply(s.hovered_info,info,e.kind)
+            }
+        }
+        if s.lfo.typing == .Some(dial) {
+            v.field("field",name,s.lfo.text,ui.FieldSpec { w: .Fill, h: .Fixed(22.0), style: v.style(l.words(l.text,l.label_size)) }) { move t => Msg.Lfo(.Text(move t)) }
+            v.on_key(.Enter, ui.Mods {}, .Lfo(.Apply))
+            v.on_key(.Escape, ui.Mods {}, .Lfo(.Discard))
+            v.on_input { move e => if e.kind is .Blur { .Send(.Lfo(.Apply)) } else { hover_reply(s.hovered_info,info,e.kind) } }
+        } else {
+            let field = v.scope_id().child("field")
+            town.pro.word(mut v,"value",shown,town.pro.Press { fill: true },words_for(info.title,info.text),l,say_sheet,.Lfo(.Type(dial,field,shown.clone())))
+        }
+    }
+}
+
+fn lfo_menu(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, l: town.pro.Look) {
+    let p = s.lfo
+    let score = desk.piece.session.score
+    if p.number != desk.piece.number { return }
+    let .Some(d) = device_at(score,p.id) else { return }
+    let .Some(a) = desk.catalog.find(d.device_id) else { return }
+    let .Some(i) = a.knobs.find_index({ k => k.key == p.param }) else { return }
+    let name = "${a.name} ${a.knobs[i].name}"
+    let remove = words_for("Remove LFO", "Takes the LFO off this knob. The knob stays where it is set, and undo brings the LFO back.")
+    let current = town.piece.knob_lfo_of(score,p.id,p.param)
+    let shapes = [
+        ("sine","Sine","Sine","Swings smoothly up and down around where the knob is set."),
+        ("triangle","Tri","Triangle","Goes up and down in straight lines, turning at each end."),
+        ("rampUp","Up","Ramp up","Rises steadily, then drops back and rises again."),
+        ("rampDown","Down","Ramp down","Falls steadily, then jumps back up and falls again."),
+        ("square","Sq","Square","Switches between the high end and the low end, half a cycle each."),
+        ("steps","Step","Steps","Jumps to a new random place once a cycle and holds it."),
+        ("drift","Drift","Drift","Wanders between random places, gliding from each to the next.")
+    ]
+    if !p.settings || current.is_none() {
+        let menu = s.popup.clone()
+        menu.key = "lfo"
+        menu.walk.open = true
+        town.pro.menu(mut v,"lfo",menu,name,l,say_sheet,{ move e => Msg.Menu(move e) }) { mut rows =>
+            rows.head(name, "")
+            if current is .Some(wave) {
+                let shape = wave.shape.clone()
+                for (id, _, label, _) in shapes { if wave.shape == id { shape = label.clone() } }
+                rows.item("settings", "LFO: $shape, ${rate_label(wave.rate_hz)}, ±${(wave.depth*100.0).round().to_u64()}%", words_for("LFO settings", "Opens the settings of the LFO on this knob: its shape, how fast it goes and how far it swings."))
+                rows.item("remove", "Remove LFO", remove)
+            } else {
+                rows.item("add", "Add LFO", words_for("Add LFO", "Puts an LFO on this knob. It starts as sine, 4.0 s, ±15% and its settings open at once. The settings are saved with the piece."))
+            }
+        }
+        return
+    }
+    let .Some(wave) = current else { return }
+    let left = std.f32.clamp(s.popup.x-150.0,4.0,std.f32.max(4.0,v.width()-304.0))
+    let top = if s.popup.y > 185.0 { s.popup.y-181.0 } else { s.popup.y+18.0 }
+    v.stack("lfo",ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        if p.typing.is_none() { v.key(.Escape,ui.Mods {},.CloseMenu) }
+        v.rect("outside",ui.Box { h: .Fill })
+        v.on_click(.CloseMenu)
+        v.col("position",ui.Box { h: .Fill, pad: ui.Insets { left,top } }) { mut v =>
+            v.col("panel",ui.Box { w: .Fixed(300.0), h: .Fixed(160.0), pad: ui.Insets.xy(10.0,6.0), style: v.style(ui.Style { bg: .Some(l.raised), radius: 9.0, border: .Some(l.edge), border_w: 1.0, blocks_input: true }) }) { mut v =>
+                v.row("head",ui.Box { h: .Fixed(32.0), align: .Center }) { mut v =>
+                    v.text_box("title","LFO on $name",.Fill,.Hug,v.style(l.words(l.text,l.text_size)))
+                    town.pro.word(mut v,"esc","esc",town.pro.Press {},words_for("Escape","Closes the panel. What was set stays: every change is made as it is set."),l,say_sheet,.CloseMenu)
+                }
+                v.row("shape", ui.Box { h: .Fixed(32.0), align: .Center }) { mut v =>
+                    for (id, short, label, text) in shapes {
+                        town.pro.chosen(mut v,id,short,town.pro.Press { on: id == wave.shape, fill: true },words_for(label,text),l,say_sheet,.Lfo(.Shape(id.clone())))
+                    }
+                }
+                lfo_slider(mut v,s,.Rate,wave,l)
+                lfo_slider(mut v,s,.Depth,wave,l)
+                town.pro.word(mut v,"remove","Remove LFO",town.pro.Press { fill: true },remove,l,say_sheet,.Lfo(.Pick("remove")))
+            }
+        }
+    }
+}
