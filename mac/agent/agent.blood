@@ -42,6 +42,7 @@ struct Call {
     name: str
     args: std.json.Value
     ids: Vec<str> = []
+    split_notes: str = ""
 }
 
 fn State.reply(mut s: State, id: u64, result: str) {
@@ -81,7 +82,7 @@ fn State.receive(mut s: State, desk: town.desk.Town, msg: std.json.Value, mut ou
     let until = field(msg, "until").as_u64() ?? 0
     if until <= now { return }
     let call = Call { id, until, name: text(params, "name"), args: arguments(params) }
-    let ask = prepare(call, desk) catch { Refusal { why } => { s.reply(id, outcome(why, true)); return } }
+    let ask = prepare(mut call, desk, out.next) catch { Refusal { why } => { s.reply(id, outcome(why, true)); return } }
     match move ask {
         .Some(what) => { call.ask = out.ask(move what); s.pending.push(move call) }
         .None => s.reply(id, result(call, desk))

@@ -15,17 +15,6 @@ fn button(mut v: ui.View<Msg>, label: str, words: str, move msg: Msg) {
     info(mut v, label, words)
 }
 
-fn paragraph(mut v: ui.View<Msg>, key: str, words: str, style: ui.StyleId) {
-    let start: u64 = 0
-    while start < words.len() {
-        let end = std.num.min(words.len(), start + 39)
-        while end < words.len() && words.byte(end) >= 128 && words.byte(end) < 192 { end -= 1 }
-        for i in start..end { if words.byte(i) == 10 { end = i; break } }
-        v.text("$key-$start", words[start..end], style)
-        start = if end < words.len() && words.byte(end) == 10 { end + 1 } else { end }
-    }
-}
-
 pub fn draw(s: State, _desk: town.desk.Town, mut v: ui.View<Msg>) {
     let l = town.pro.Look.own()
     let width: f32 = if s.chat.open { 304.0 } else { 56.0 }
@@ -39,17 +28,17 @@ pub fn draw(s: State, _desk: town.desk.Town, mut v: ui.View<Msg>) {
             button(mut v, "Hide", "Hide the talk without stopping it.", .Toggle)
         }
         v.scroll("messages", ui.Box { h: .Fill, gap: l.gap }) { mut v =>
-            let i = s.chat.lines.len()
-            while i > 0 { i -= 1; paragraph(mut v, "line-$i", s.chat.lines[i], plain) }
+            for i in 0..s.chat.lines.len() { v.text("line-$i", s.chat.lines[i], plain) }
         }
-        paragraph(mut v, "status", s.chat.status, plain)
+        if !s.chat.status.is_empty() { v.text("status", s.chat.status, plain) }
         v.field("draft", "Ask the agent", s.chat.draft, ui.FieldSpec { style: field_style }, { move value => .Draft(move value) })
-        info(mut v, "Message", "Write what you want to hear or change, then press Send.")
+        v.on_key(.Enter, ui.Mods {}, .Send)
+        info(mut v, "Message", "Write what you want to hear or change, then press Enter or Send.")
         v.row("actions", ui.Box { gap: l.gap }) { mut v =>
             button(mut v, "Send", "Ask the model with the conversation and the piece as it stands.", .Send)
             button(mut v, "Stop", "Run no further tool. A change already asked for may still take effect.", .Stop)
         }
-        v.scroll("settings", ui.Box { h: .Fixed { pt: 135.0 }, gap: l.gap }) { mut v =>
+        v.scroll("settings", ui.Box { h: .Fixed { pt: 220.0 }, gap: l.gap }) { mut v =>
             let status = s.chat.key_status
             if flag(status, "available") {
                 v.text("key", "${text(status, "model")} · ${text(status, "source")} ${text(status, "hint")}", dim)
@@ -61,8 +50,8 @@ pub fn draw(s: State, _desk: town.desk.Town, mut v: ui.View<Msg>) {
                 button(mut v, "Forget key", "Remove the key you gave the app from Keychain.", .Forget)
             }
             button(mut v, if s.ready { "Outside agent: on" } else { "Outside agent: off" }, "Open or close the door for agents on this Mac.", .Outside)
-            paragraph(mut v, "claude", text(s.connect, "claudeCode"), dim)
-            paragraph(mut v, "codex", text(s.connect, "codex"), dim)
+            v.text("claude", text(s.connect, "claudeCode"), dim)
+            v.text("codex", text(s.connect, "codex"), dim)
         }
     }
 }

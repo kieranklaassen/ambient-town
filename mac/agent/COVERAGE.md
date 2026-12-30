@@ -49,9 +49,16 @@ undo an ask already sent. New conversation lets the old messages go.
 Linux tests used a headless pane, an in-memory Keychain, a private socket and
 `town.net.Test`, not a Mac, real credentials or Anthropic. They checked the
 request, failures and retry, two rounds of calls, stopping and a late answer.
-Actual typing, pasting, scrolling, Keychain prompts and Mac networking have
-not been tried here. The model worker sleeps when idle. The window checks for
-its answers only while a request or change of settings is outstanding.
+On a Mac against a stand-in for Anthropic, the previous build was checked
+with no key, a wrong key (401), the right key and two rounds of tools, Stop
+during a slow answer, and Forget. The key was not in files, logs, arguments
+or request bodies. The model worker sleeps when idle. The window checks for
+answers only while a request or change of settings is outstanding.
+
+The pane now reads downwards and uses Blood's text wrapping. Enter sends from
+the message field. Settings have their own 220 pt scroll area. These changes
+have not been checked on a Mac. Follow to the end is missing. Window shortcuts
+can still take keystrokes from a field.
 
 `agent.json` keeps the model and automatic lookup. A key left there by the
 older app is preserved but never used. Only a person's paste gives the new
@@ -65,26 +72,27 @@ then `build/town-stdio`. It reads `bridge.json` in `AMBIENT_LIVE_HOME` or
 can list the last tools without the app but cannot run them. Put `town-stdio`
 beside the app's executable for the two connection commands to work.
 
-The Linux tests use the piece that ships with the site. They check the asks,
-not an edit applied to a running Mac app. The app still refuses Edit, Undo and
-Redo. No tool that depends on one of them is marked yes.
-
-The previous door ran on a Mac: denied calls, listing, reads, seek and stdio.
-The changes below ran on Linux. A stand-in window answered after 32 seconds
-over stdio. The tests pass an errand and answer back, and shut and reopen the
-listener through `Do`. The runner's file watch and quit hook still need the
-app to call them. Neither wake-ups nor CPU use have been measured here.
+The app now carries out Edit, Undo and Redo. Linux tests use the site's
+sample piece and the same `town.piece.History` as the app. They apply edits,
+read the answer from the changed piece and compare the score after undo
+with the score before. They do not play the piece or run the Mac app.
+The door tests send errands and switch the listener off and on through `Do`.
 
 | Tools | Works | What ran and what is missing |
 |---|---|---|
 | get_state | part | The transport, the piece's name, its sounds and stroke count. No history, account, engine status, settings or other panels. |
 | list_sounds, get_sound | part | Numeric sources in the piece only. No catalog, tags, packs, recipes, source and family filters or fresh analysis. |
-| list_strokes | part | The clips on brush tracks, with time and sound filters. No selection, variants or pass descriptions. |
-| add_strokes, update_strokes, duplicate_strokes, split_strokes, remove_strokes, clear_strokes, set_tempo, set_length | no | Refused until Piece can write the strokes, crossfades, level lanes, ageing and beats together. |
+| list_strokes | part | Piece's strokes in stacking order, filtered by time and sound, with selection, field settings and pass. No selected span, place, variants, chords, ways, passes left or chance forecasts. These omissions also apply to edit results. |
+| add_strokes | part | Paints sounds already in the score, choosing free rows where needed. No library lookup, new variants, selection, loop offer or audio status. |
+| update_strokes | part | Times, rows, size, fades, gain, mute, reverse, chance, offset, phase and automation. As for painting, a grid that restarts at each bar needs exact times with snap off. A change that does nothing makes no step. |
+| duplicate_strokes | part | Copies after each original or at zero if it would not fit. Explicit shifts keep copies inside the field. Does not select the last copy. |
+| split_strokes | part | Cuts at a second by id, sound or across the field. Reports unchanged named strokes and changes to fades and chance. Tested on a repeating stroke, not by listening. |
+| remove_strokes, clear_strokes | part | Removes named strokes or clears the field, not the mixer strips. Does not change the selection. |
+| set_tempo, set_length | part | A length query reads the current transport and stroke count. Piece still refuses tempo, bars and doubling the loop. |
 | get_mix, set_sound_mix, set_channel_mix, set_control | part | The strips already in the piece and master level. No merged routing, tool states, meters, effects, monitor, reverb or device settings. Town does not report whether audio is available. |
 | undo, redo | part | One ask for one step. No history counts or several steps at once. |
 | set_transport, seek | part | Play here, stop and seek. No pause, placed start, brace or pass count. The test answers a seek, not the engine. |
-| set_loop | part | Asks for loop on or off. The app still refuses the edit. |
+| set_loop | part | Changes loop on or off without changing length. Tested through History, not during playback. |
 | set_outside_agent | yes | Reports the agents and both connection commands. Only the app can reopen a closed door. |
 | get_guide, get_notes, find_tools | yes | The local guide, two pages of notes, lookup by name, area or words. No remote station is connected. |
 | set_theme | part | Dress reaches the desk. The Mac window has not been checked for the new colours. |
@@ -93,8 +101,13 @@ app to call them. Neither wake-ups nor CPU use have been measured here.
 | set_agent_model | part | Reports the choices and saves a choice for the next request. Tested with a stand-in, not a live model. |
 | ask_app_permission, get_performance, list_proposals, open_session_file, propose_strokes, render_audio_preview, resolve_proposals, save_now, set_age, set_app_update, set_depth, set_seed, set_start, set_tape_speed, set_vibe | no | Not built. Save to a file is not the browser's save_now. Open does not check recent files yet. |
 
-**No: routed, the part does not answer yet.** These 208 tools go to the parts
-in `routes.blood`. The groups below are the areas from the tool catalog.
+**Routed to other parts.** These 208 tools go to the parts in `routes.blood`.
+Field handles select_stroke, set_paint_tool and set_timeline_view in part;
+Visuals handles get_visuals, list_visual_styles and show_visuals; Ports handles
+export_audio; Takes handles set_recording, set_keep_source, keep_played,
+save_take and delete_take. See each part's coverage for its limits. These
+routes were not checked end to end here. For the other names in the groups
+below: **no, routed, the part does not answer yet.**
 
 - devices: get_channel, show_channel, set_instrument, set_instrument_params, audition_instrument_preset, audition_effect_preset, add_effect, update_effect, set_knob_lfo, remove_knob_lfo, move_effect, remove_effect, replace_effect, save_effect_preset, delete_effect_preset, open_device_window, get_plugins, scan_plugins, stop_plugin_scan, set_plugin_buffer, pull_instrument, import_instrument, export_instrument, list_instruments, audition_instrument, edit_instrument_sounds, load_instrument, rename_instrument, delete_instrument
 - input: sample_instrument, walk_catch, take_catch, set_live_input, get_live_input, set_input_source, set_second_input, get_audio_output, set_audio_output, set_recording, keep_played, set_keep_source, set_sing, map_voice, unmap_voice, keep_sung, save_take, delete_take, measure_latency, get_midi_map, map_midi_control, unmap_midi_control, export_audio, set_record_mode, freeze_moment, keep_frozen, open_grains, play_grains, keep_grains, answer_piece, keep_answer, show_prompt, tape_reel, shadow_playing, keep_tape, scrub_grains, clean_sound, set_clean, keep_cleaned, open_window, keep_moment, get_soundcloud, set_soundcloud, upload_to_soundcloud, get_published, set_published, unpublish_piece, get_kept_exports, set_keep_exports, save_kept_export, delete_kept_export, get_map, set_map_mode, map_control, unmap_control, get_push, set_push
