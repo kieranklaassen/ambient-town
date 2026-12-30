@@ -5,6 +5,8 @@ pub extern service Library {
     fn open(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
     fn find(library: u64, name: std.ffi.CStr) -> u64 = "dlsym"
     fn zeroed(count: u64, size: u64) -> u64 = "calloc"
+    fn free(at: u64) = "free"
+    fn close(handle: u64) -> i32 = "dlclose"
 }
 
 pub shareable extern service Dsp {
@@ -12,6 +14,16 @@ pub shareable extern service Dsp {
     @indirect fn set(fp: u64, state: u64, knob: u32, value: f32)
     @indirect fn on(fp: u64, state: u64, id: i32, hz: f32, force: f32)
     @indirect fn off(fp: u64, state: u64, id: i32)
+    @indirect fn bend(fp: u64, state: u64, semitones: f32)
+    @indirect fn note_bend(fp: u64, state: u64, id: i32, semitones: f32)
+    @indirect fn note_set(fp: u64, state: u64, id: i32, knob: i32, value: f32)
+    @indirect fn pedal(fp: u64, state: u64, down: i32)
+    @indirect fn active(fp: u64, state: u64) -> i32
+    @indirect fn load(fp: u64, state: u64, slot: u32, data: u64, frames: i32, rate: f32)
+    @indirect fn tempo(fp: u64, state: u64, bpm: f32)
+    @indirect fn song(fp: u64, state: u64, beat: f64)
+    @indirect fn expect(fp: u64, state: u64, which: i32, a: f32, b: f32, c: f32)
+    @indirect fn keyed(fp: u64, state: u64, il: u64, iln: u64, ir: u64, irn: u64, kl: u64, kln: u64, kr: u64, krn: u64, l: u64, ln: u64, r: u64, rn: u64)
     @indirect fn play(fp: u64, state: u64, l: u64, l_len: u64, r: u64, r_len: u64)
     @indirect fn through(fp: u64, state: u64, in_l: u64, in_l_len: u64, in_r: u64, in_r_len: u64, l: u64, l_len: u64, r: u64, r_len: u64)
 }
@@ -21,7 +33,16 @@ pub struct Frames { pub rate: f64, pub left: Vec<f32>, pub right: Vec<f32> }
 
 /// The functions of a sound and one copy of its state. A sound that takes no notes has 0 for `on` and `off`.
 @derive(Copy)
-pub struct Sound { pub state: u64, pub set: u64, pub run: u64, pub on: u64, pub off: u64 }
+pub struct Sound {
+    pub library: u64, pub state: u64, pub init: u64, pub set: u64, pub run: u64
+    pub on: u64, pub off: u64, pub bend: u64, pub note_bend: u64, pub note_set: u64
+    pub pedal: u64, pub active: u64, pub load: u64, pub tempo: u64, pub song: u64, pub expect: u64
+}
+
+pub fn Sound.release(s: Sound) needs { Library } {
+    Library.free(s.state)
+    let _ = Library.close(s.library)
+}
 
 pub enum Failed { Missing }
 
@@ -29,16 +50,30 @@ pub enum Failed { Missing }
 pub fn load(path: str, floats: u64, rate: f32) -> Sound needs { Library, Dsp, std.Unsafe } fails { Failed } {
     provide { std.mem.Arena } {
         let at = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => { fail .Missing } }
-        let library = Library.open(at, 6)
+        if floats == 0 { fail .Missing }
+        let library = Library.open(at, 2)
         if library == 0 { fail .Missing }
         let state = Library.zeroed(floats, 4)
         let init = Library.find(library, c"kk_init")
-        if state == 0 || init == 0 { fail .Missing }
+        let run = Library.find(library, c"kk_run")
+        let set = Library.find(library, c"kk_set")
+        if state == 0 || init == 0 || run == 0 || set == 0 {
+            Library.free(state)
+            let _ = Library.close(library)
+            fail .Missing
+        }
         Dsp.init(init, state, rate)
         Sound {
-            state
-            set: Library.find(library, c"kk_set")
-            run: Library.find(library, c"kk_run")
+            library, state, init, set, run
+            bend: Library.find(library, c"kk_bend")
+            note_bend: Library.find(library, c"kk_note_bend")
+            note_set: Library.find(library, c"kk_note_set")
+            pedal: Library.find(library, c"kk_pedal")
+            active: Library.find(library, c"kk_active")
+            load: Library.find(library, c"kk_load")
+            tempo: Library.find(library, c"kk_tempo")
+            song: Library.find(library, c"kk_song")
+            expect: Library.find(library, c"kk_expect")
             on: Library.find(library, c"kk_note_on")
             off: Library.find(library, c"kk_note_off")
         }
