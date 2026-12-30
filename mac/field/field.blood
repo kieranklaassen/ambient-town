@@ -4,7 +4,7 @@ namespace town.field
 @derive(Eq)
 pub enum Msg {
     Begin, Answer(town.desk.Answer), Do(town.desk.Errand), Placed(ui.Rect), Marker(bool)
-    Pointer(ui.InputEvent), Select, Paint, Toggle, Escape, Delete, Undo, Redo, Zoom(f32), Follow, Watch
+    Pointer(ui.InputEvent), Select, Paint, Toggle, Escape, Act(Action), Undo, Redo, Zoom(f32), Follow, Watch
 }
 
 /// What is the field's own and in no piece, such as the tool in hand and how far it is zoomed.
@@ -12,13 +12,16 @@ pub struct State {
     pub zoom: f32 = 1.0, pub scroll: f32 = 0.0
     pub area: Option<ui.Rect> = .None
     pub painting: bool = false, pub follow: bool = true
+    rows: u64 = 2
     more: bool = false, held: bool = false, watching: bool = false
     playing: bool = false, at: f64 = 0.0
     pub cursor: ui.PointerCursor = .Default
     ghost: Option<u64> = .None
     drag: Option<Drag> = .None
     pending: Option<u64> = .None
-    deleting: Option<u64> = .None
+    copied: Vec<town.piece.Stroke> = []
+    after: Option<After> = .None
+    piece_row: bool = false
 }
 
 pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field.Msg>) {
@@ -56,6 +59,8 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
         }
     }
     let plain = ui.Mods {}
+    // A `v.key` comes before a text field, which has its own use for letters, arrows, and Command with C, X, V and Z.
+    if desk.typing { return }
     v.key(.Char { ch: ',' }, plain, .Marker(false))
     v.key(.Char { ch: '.' }, plain, .Marker(true))
     v.key(.Char { ch: '1' }, plain, .Select)
@@ -67,9 +72,22 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
     v.key(.Char { ch: '+' }, ui.Mods { shift: true }, .Zoom(2.0))
     v.key(.Char { ch: '-' }, plain, .Zoom(0.5))
     v.key(.Escape, plain, .Escape)
+    v.key(.Char { ch: '0' }, plain, .Act(.Mute))
+    v.key(.Char { ch: 'r' }, plain, .Act(.Reverse))
+    v.key(.Left, plain, .Act(.Nudge(-1, 0)))
+    v.key(.Right, plain, .Act(.Nudge(1, 0)))
+    v.key(.Up, plain, .Act(.Nudge(0, -1)))
+    v.key(.Down, plain, .Act(.Nudge(0, 1)))
     v.key(.Char { ch: 'f' }, ui.Mods { shift: true, opt: true }, .Follow)
     // The Linux host reports Control as the primary modifier, `cmd`.
     for primary in [true, false] {
+        let mod = ui.Mods { cmd: primary, ctrl: !primary }
+        v.key(.Char { ch: 'd' }, mod, .Act(.Duplicate))
+        v.key(.Char { ch: 'c' }, mod, .Act(.Copy))
+        v.key(.Char { ch: 'x' }, mod, .Act(.Cut))
+        v.key(.Char { ch: 'v' }, mod, .Act(.Paste))
+        v.key(.Char { ch: 'e' }, mod, .Act(.Split))
+        v.key(.Char { ch: 'u' }, mod, .Act(.Quantize))
         v.key(.Char { ch: 'f' }, ui.Mods { cmd: primary, ctrl: !primary, shift: true }, .Follow)
         v.key(.Char { ch: 'z' }, ui.Mods { cmd: primary, ctrl: !primary }, .Undo)
         v.key(.Char { ch: 'z' }, ui.Mods { cmd: primary, ctrl: !primary, shift: true }, .Redo)
@@ -119,12 +137,28 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
         .Placed(area) => s.area = .Some(area)
         .Pointer(e) => pointer(mut s, desk, e, mut out)
         .Do(job) => {
+            match job.tool {
+                "set_brush" | "add_strokes" | "update_strokes" | "remove_strokes" | "duplicate_strokes" | "split_strokes" | "clear_strokes" => {
+                    try {
+                        if job.tool == "set_brush" {
+                            let result = set_brush(mut s, desk, job.with, mut out)?
+                            let _ = out.ask(.Reply { to: job.id, outcome: result })
+                        } else { stroke_tool(mut s, desk, job, mut out)? }
+                    } catch { e => {
+                        say_refusal(mut out, e)
+                        let text = if e is .DoesNotFit { why } { why.clone() } else { "The piece refused this edit." }
+                        let _ = out.ask(.Reply { to: job.id, outcome: .Refused { why: text } })
+                    } }
+                    return
+                }
+                _ => {}
+            }
             let outcome = perform(mut s, desk, job, mut out)
             let _ = out.ask(.Reply { to: job.id, outcome })
         }
-        .Select => s.painting = false
-        .Paint => s.painting = true
-        .Toggle => s.painting = !s.painting
+        .Select => { s.painting = false; s.piece_row = false }
+        .Paint => { s.painting = true; s.piece_row = false }
+        .Toggle => { s.painting = !s.painting; s.piece_row = false }
         .Zoom(by) => step_zoom(mut s, desk, by)
         .Escape => {
             if s.more { s.more = false }
@@ -133,26 +167,34 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
         }
         .Undo => { cancel(mut s, mut out); let _ = out.ask(.Undo) }
         .Redo => { cancel(mut s, mut out); let _ = out.ask(.Redo) }
-        .Delete => {
-            if desk.hand is .Clips { track, ids } {
-                if brush_id(track) is .None || ids.len() == 0 { return }
-                cancel(mut s, mut out)
-                if playing { s.held = s.follow }
-                s.deleting = .Some(out.ask(.Edit(remove_strokes(track, ids))))
-            }
-        }
+        .Act(action) => act(mut s, desk, action, mut out) catch { e => say_refusal(mut out, e) }
         .Answer(answer) => {
             if s.pending == .Some(answer.id) {
                 s.pending = .None
-                if answer.outcome is .Refused { .. } { let _ = out.ask(.Cancel) }
+                if answer.outcome is .Refused { why } {
+                    cancel(mut s, mut out)
+                    let _ = out.ask(.Say { title: "Stroke", text: why.clone() })
+                }
             }
-            if s.deleting == .Some(answer.id) {
-                s.deleting = .None
-                if answer.outcome is .Done { let _ = out.ask(.Take(.Nothing)) }
+            if s.after is .Some(waiting) && waiting.id == answer.id {
+                if answer.outcome is .Done {
+                    if waiting.hand is .Some(hand) { let _ = out.ask(.Take(hand.clone())) }
+                    if waiting.seek is .Some(sec) { let _ = out.ask(.Seek { sec }) }
+                }
+                if waiting.job is .Some(job) {
+                    let result = if answer.outcome is .Done { stroke_reply(desk, job, waiting.ids) } else { answer.outcome.clone() }
+                    let _ = out.ask(.Reply { to: job.id, outcome: result })
+                }
+                if answer.outcome is .Refused { why } { let _ = out.ask(.Say { title: "Stroke", text: why.clone() }) }
+                s.after = .None
             }
         }
         .Begin => {}
     }
     // The desk changes playing without sending a field message. Watch for the next Play only while waiting.
     if s.held && !s.watching { s.watching = true; cmds.after(std.time.millis(100), .Watch) }
+}
+
+fn say_refusal(mut out: town.desk.Asks, e: town.piece.Refused) {
+    if e is .DoesNotFit { why } { let _ = out.ask(.Say { title: "Stroke", text: why.clone() }) }
 }

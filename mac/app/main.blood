@@ -16,6 +16,8 @@ pub enum Msg {
     Look
     // Gives the keys back to the window.
     Keys
+    // Something other than the window has the focus now, or no longer has it.
+    Typing(bool)
 }
 
 pub struct State {
@@ -80,7 +82,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                 if key == .Space && event.mods == (ui.Mods {}) {
                     return if repeat { .Take } else { .Send(Msg.Panels(if s.town.playing is .Stopped { .Play } else { .Stop })) }
                 }
-                if (key == .Backspace || key == .Delete) && event.mods == (ui.Mods {}) { return .Send(Msg.Field(.Delete)) }
+                if (key == .Backspace || key == .Delete) && event.mods == (ui.Mods {}) { return .Send(Msg.Field(.Act(.Delete))) }
             }
             match town.play.hears(s.play, s.town, move event) {
                 .Send(m) => .Send(Msg.Play(move m))
@@ -347,6 +349,9 @@ priv fn astray(s: ui.Scene<Msg>) -> bool {
     s.focused() != ui.Id.none() && s.focused() != keys() && s.pressed() == ui.Id.none() && !s.focus_visible()
 }
 
+// Whether something other than the window itself hears the keys.
+priv fn types(s: ui.Scene<Msg>) -> bool { s.focused() != ui.Id.none() && s.focused() != keys() }
+
 priv fn field() -> ui.Id { keys().child("middle").child("paper").child("field").child("field") }
 
 // Hands on what a part wants done later, as this window's own messages.
@@ -393,6 +398,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
             cmds.send(Msg.Play(.Begin))
         }
         .Keys => cmds.focus(keys())
+        .Typing(typing) => s.town.typing = typing
         .Look => {
             for slot in 0..2u64 { s.town.inputs[slot] = s.engine.input_state(slot.to_u32()) }
             let quiet = s.town.inputs[0] is .Off && s.town.inputs[1] is .Off
@@ -537,6 +543,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                     if !s.began { sh.at("begin", 0, .Begin) }
                 }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading) }) {
                     let lost = false
+                    let typing = s.town.typing
                     let placed: Option<ui.Rect> = .None
                     if windows.find_slot(ui.app.MAIN) is .Some(at) {
                         if windows.take_slot(at) is .Some(slot) {
@@ -544,6 +551,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                             slot.sh.set_cursor(s.field.cursor)
                             if s.away { s.away = false; slot.sh.set_visible(true) }
                             lost = astray(slot.session.scene)
+                            typing = types(slot.session.scene)
                             placed = slot.session.scene.rect_of(field())
                             windows.restore_slot(at, move slot)
                         }
@@ -554,6 +562,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                             let _ = windows.send(mut s, ui.app.MAIN, Msg.Field(.Placed(rect)), { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading) })
                         }
                     }
+                    if typing != s.town.typing { let _ = windows.send(mut s, ui.app.MAIN, .Typing(typing), { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading) }) }
                     if lost { let _ = windows.send(mut s, ui.app.MAIN, .Keys, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading) }) }
                 }
                 town.agent.stop(mut s.agent)
