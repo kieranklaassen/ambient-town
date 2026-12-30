@@ -31,12 +31,20 @@ on macOS 27, where the piece also played on while its audio was given again
 and the graph replaced about 200 times. Nobody has listened to these edits at
 the speakers.
 
+On Linux a room that sleeps after its last overlap gives the same bits on
+waking as a room kept running. A stopped desk without devices, delays or
+sends can rest once the controls settle and the tails end. The callback
+keeps the rooms staggered. On macOS 27 the
+sound thread of the stopped town took about 0.3 % of a processor without
+sound libraries and about 2 % with its effects, against 13 % for both before
+(built with `--lto thin`).
+
 ## Keys
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
 | Play notes | note_on, note_off, play_notes | part | Live notes by track and finger. Three compiled instruments pass the callback test on Linux and macOS 27, and one was played live on macOS 27. Not scheduled performances. |
-| Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | Pitch and pressure by note id. No separate slide value in the desk request. |
+| Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | Pitch and pressure by note id. The engine does not use the desk's slide value yet. |
 
 ## Export
 
