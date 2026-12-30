@@ -230,7 +230,7 @@ priv fn tab_item(
 
 // The agent sits above the tabs. Only the browser takes width from the bar.
 fn bar_width(desk: town.desk.Town, window: f32) -> f32 {
-    if desk.browser { window - 280.0 } else { window }
+    if desk.browser && !desk.focus { window - 280.0 } else { window }
 }
 
 /// Draws the row of tabs at the head of the bottom bar.
@@ -427,6 +427,8 @@ pub fn tabs(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
                             title: if folded { "Open the bottom bar" } else { "Fold the bottom bar" }
                             text: if folded {
                                 "Opens the bottom bar again: the Mix, or the chain it was showing, at the height it had."
+                            } else if desk.focus {
+                                "Puts the whole bar away and gives its rows back to the field. M brings the mixer back."
                             } else {
                                 "Folds the bottom bar down to one row and gives its rows to the field. What plays through it goes on playing."
                             }

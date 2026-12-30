@@ -1,0 +1,233 @@
+namespace town.panels
+
+pub struct MixJob {
+    call: town.desk.Errand, number: u64, joining: Option<Joining> = .None, capturing: bool = false
+}
+
+fn rounded(n: f64, scale: f64) -> std.json.Value { std.json.Value.from_f64((n*scale).round()/scale) }
+
+fn sample_json(id: str) -> std.json.Value { std.json.Value.from_i64(std.num.parse_i64(id) ?? 0) }
+
+priv fn named_sound(score: town.score.Score, id: str) -> std.json.Value {
+    let row = std.json.object()
+    row.push("soundId", sample_json(id))
+    row.push("name", .Str { value: sound_label(score,id) })
+    row.finish()
+}
+
+priv fn mix_row(s: State, desk: town.desk.Town, sample: str) -> std.json.Value {
+    let score = desk.piece.session.score
+    let row = std.json.object()
+    row.push("soundId", sample_json(sample))
+    row.push("name", .Str { value: sound_label(score,sample) })
+    for t in score.tracks {
+        if t is .Audio { id, clips, .. } && id == "brush-$sample" { row.push("strokes", std.json.Value.from_u64(clips.len())); break }
+    }
+    let leader = town.piece.channel_of(score,sample)
+    if leader != sample { row.push("playsThrough", named_sound(score,leader)) }
+    else {
+        let others = std.buf.new<std.json.Value>()
+        for id in town.piece.merged_into(score,sample) { others.push(named_sound(score,id)) }
+        if others.len() > 0 { row.push("carries", .List { items: move others }) }
+    }
+    for c in channels(desk) {
+        if c.sample != leader { continue }
+        row.push("level", rounded(c.strip.level,10000.0))
+        row.push("pan", rounded(c.strip.pan,10000.0))
+        row.push("mute", .Bool { value: c.strip.mute })
+        row.push("solo", .Bool { value: c.strip.solo })
+        let db = held_peak_db(s,desk,c.owner)
+        if db.is_finite() { row.push("peakDb", rounded(db,10.0)) }
+        row.push("tools", tool_states(c.strip.inserts,false))
+        row.push("effects", effect_ids(c.strip.inserts,c.owner))
+        break
+    }
+    row.finish()
+}
+
+priv fn join_report(s: State, desk: town.desk.Town, j: Joining) -> std.json.Value {
+    let score = desk.piece.session.score
+    let result = std.json.object()
+    if j.into is .Some(b) {
+        result.push("merged", named_sound(score,j.from.sample))
+        result.push("keptEffectsOf", .Str { value: sound_label(score,if j.choice == "from" { j.from.sample.clone() } else { b.sample.clone() }) })
+        result.push("into", mix_row(s,desk,b.sample))
+    } else {
+        let split = std.buf.new<std.json.Value>()
+        for id in j.from.members {
+            if j.choice == j.from.sample || j.choice == id { split.push(mix_row(s,desk,id)) }
+        }
+        result.push("split", .List { items: move split })
+    }
+    result.finish()
+}
+
+priv fn joining_tool(desk: town.desk.Town, call: town.desk.Errand) -> Joining fails { ChainError } {
+    let score = desk.piece.session.score
+    let args = call.with
+    let value = args.get("soundId") ?? .Null
+    let .Some(id) = value.as_i64() else { fail .Invalid("Give soundId as a whole number.") }
+    if call.tool == "split_channel" {
+        let leader = town.piece.channel_of(score,"$id")
+        let from = side(score,leader)
+        if from.members.is_empty() { fail .Invalid("Sound $id is not merged with another sound.") }
+        return Joining { number: desk.piece.number, from, choice: "$id" }
+    }
+    let other = args.get("intoSoundId") ?? .Null
+    let .Some(target) = other.as_i64() else { fail .Invalid("Give intoSoundId as a whole number.") }
+    let .Some(pair) = town.piece.channel_choice(score,"$id","$target") else { fail .Invalid("Choose two sounds with separate channels in the mix.") }
+    let choice = if pair.keep is .From { "from" } else { "into" }
+    if args.get_view("keep") is .Some(k) {
+        if k.as_str() != .Some("from") && k.as_str() != .Some("into") { fail .Invalid("Give keep as 'from' or 'into'.") }
+        if pair.ask { choice = k.as_str() ?? "" }
+    } else if pair.ask {
+        fail .Invalid("Both channels have effects. Give keep 'from' for ${pair.from.name} or 'into' for ${pair.into.name}.")
+    }
+    Joining { number: desk.piece.number, from: side(score,pair.from.sample_id), into: .Some(side(score,pair.into.sample_id)), choice }
+}
+
+priv fn plan_mix(desk: town.desk.Town, mut job: MixJob) -> town.score.Edit fails { ChainError, town.piece.Refused } {
+    let score = desk.piece.session.score
+    match job.call.tool {
+        "set_realign" => return realign_edit(score,job.call.with)?
+        "set_strip_tools" => return strip_tools_edit(desk,job.call.with)?
+        "set_desk" => return desk_tool_edit(score,job.call.with)?
+        _ => {}
+    }
+    if job.joining is .Some(j) {
+        if !current(desk,j) { fail .Invalid("The channels changed. Nothing was moved.") }
+        job.capturing = false
+        return channel_edit(score,j)?
+    }
+    let j = joining_tool(desk,job.call)?
+    job.capturing = has_native(j.from) || (j.into is .Some(b) && has_native(b))
+    let edit = if job.capturing { town.score.Edit { operations: [], label: "" } } else { channel_edit(score,j)? }
+    job.joining = .Some(move j)
+    move edit
+}
+
+priv fn mix_reply(s: State, desk: town.desk.Town, job: MixJob, changed: bool, mut out: town.desk.Asks) {
+    let result: town.desk.Outcome = if job.joining is .Some(j) { .Told(join_report(s,desk,j)) }
+        else if job.call.tool == "set_realign" { realign_report(desk,job.call.with) }
+        else if job.call.tool == "set_desk" { desk_report(desk,changed) }
+        else { strip_report(desk,job.call.with) }
+    let _ = out.ask(.Reply { to: job.call.id, outcome: move result })
+}
+
+priv fn run_mix(mut s: State, desk: town.desk.Town, move job: MixJob, mut out: town.desk.Asks) {
+    let to = job.call.id
+    let edit = plan_mix(desk,mut job) catch {
+        ChainError.Invalid(why) | town.piece.Refused.DoesNotFit { why } => { let _ = out.ask(.Reply { to, outcome: .Refused { why } }); return }
+        _ => { let _ = out.ask(.Reply { to, outcome: .Refused { why: "The mix cannot change now." } }); return }
+    }
+    let id = if job.capturing { out.ask(.Have { part: .Plugins, tool: "capture_states", with: std.json.object().finish() }) }
+        else if edit.operations.is_empty() { mix_reply(s,desk,job,false,mut out); return }
+        else { out.ask(.Edit(move edit)) }
+    s.mixes.insert(id,move job)
+}
+
+fn mix_tool(mut s: State, desk: town.desk.Town, call: town.desk.Errand, mut out: town.desk.Asks) {
+    run_mix(mut s,desk,MixJob { call: call.clone(), number: desk.piece.number },mut out)
+}
+
+fn answer_mix(mut s: State, desk: town.desk.Town, move job: MixJob, ans: town.desk.Answer, mut out: town.desk.Asks) {
+    let to = job.call.id
+    if !(ans.outcome is .Done) { let _ = out.ask(.Reply { to, outcome: ans.outcome.clone() }); return }
+    if job.number != desk.piece.number { let _ = out.ask(.Reply { to, outcome: .Refused { why: "The piece changed." } }); return }
+    if job.capturing { run_mix(mut s,desk,move job,mut out); return }
+    mix_reply(s,desk,job,true,mut out)
+}
+
+priv fn strip_tools() -> Vec<(str, StripTool)> { [("eq", .Eq), ("comp", .Comp), ("limit", .Limit)] }
+
+priv fn tool_states(inserts: Vec<town.score.Device>, master: bool) -> std.json.Value {
+    let tools = std.json.object()
+    for (key,tool) in strip_tools() {
+        if tool is .Limit && !master { continue }
+        let state = match find_tool_device(inserts,tool) { .None => "none", .Some((_,true)) => "off", .Some((_,false)) => "on" }
+        tools.push(key.clone(), .Str { value: state })
+    }
+    tools.finish()
+}
+
+priv fn effect_ids(inserts: Vec<town.score.Device>, owner: str) -> std.json.Value {
+    let ids = std.buf.new<std.json.Value>()
+    for d in inserts { if d.id != "$owner-trim" { ids.push(.Str { value: d.device_id.clone() }) } }
+    .List { items: move ids }
+}
+
+fn switch_tool(mut edit: town.score.Edit, desk: town.desk.Town, owner: str, channel: StripChannel, kind: SoundKind, tool: StripTool, on: bool) {
+    let score = desk.piece.session.score
+    let inserts = owner_inserts(score,owner)
+    let (device_id,name,preset) = tool_spec(tool,channel,kind)
+    if find_tool_device(inserts,tool) is .Some((id,bypass)) {
+        if bypass != on { return }
+        edit.operations.push(.Bypass { device: id.clone(), bypass: !on })
+    } else {
+        if !on { return }
+        let id = fresh_device_id(score,device_id)
+        let params = preset_params(desk.catalog,device_id,preset)
+        // Earlier tools added in this batch precede the same limiter or desk strip.
+        let added = 0u64
+        for op in edit.operations { if op is .AddDevice { .. } { added += 1 } }
+        let index: Option<u64> = .None
+        for i in 0u64..inserts.len() {
+            let later = inserts[i].device_id
+            if (tool is .Eq && later == "ambient-comp") || later == "ambient-limiter"
+                || (owner != "master" && i+1 == inserts.len() && inserts[i].id.starts_with("desk:")) {
+                index = .Some(i+added)
+                break
+            }
+        }
+        edit.operations.push(.AddDevice { owner: owner.clone(), device: town.score.Device { id, device_id, params }, index })
+    }
+    if edit.label != "" { edit.label = "${edit.label}, " }
+    let action = if on { "on" } else { "off" }
+    edit.label = "${edit.label}$name $action"
+}
+
+priv fn strip_target(desk: town.desk.Town, args: std.json.Value) -> (str,StripChannel,SoundKind) fails { ChainError } {
+    let owner = chain_owner(desk.piece.session.score,args)?
+    if owner == "master" { return (owner,.Master,.Pad) }
+    for c in channels(desk) { if c.owner == owner { return (owner,c.channel,c.kind) } }
+    fail .Invalid("That channel cannot take those tools.")
+}
+
+priv fn strip_tools_edit(desk: town.desk.Town, args: std.json.Value) -> town.score.Edit fails { ChainError } {
+    let (owner,channel,kind) = strip_target(desk,args)?
+    let edit = town.score.Edit { label: "", operations: [] }
+    let asked = false
+    for (key,tool) in strip_tools() {
+        let .Some(v) = args.get_view(key) else { continue }
+        asked = true
+        let .Some(on) = v.as_bool() else { fail .Invalid("Give $key as true or false.") }
+        if tool is .Limit && !(channel is .Master) { fail .Invalid("Only the master strip has limit.") }
+        let (id,_,_) = tool_spec(tool,channel,kind)
+        if desk.catalog.find(id).is_none() { fail .Invalid("This engine does not have $id, so nothing was changed.") }
+        switch_tool(mut edit,desk,owner,channel,kind,tool,on)
+    }
+    if !asked { fail .Invalid("Give eq, comp or limit: true to switch it on, false to bypass it.") }
+    move edit
+}
+
+priv fn strip_report(desk: town.desk.Town, args: std.json.Value) -> town.desk.Outcome {
+    let (owner,channel,kind) = strip_target(desk,args) catch { ChainError.Invalid(why) => return .Refused { why } }
+    let score = desk.piece.session.score
+    let inserts = owner_inserts(score,owner)
+    let result = std.json.object()
+    result.push("channel",args.get("channel") ?? .Null)
+    if args.get_view("soundId") is .Some(v) && v.as_i64() is .Some(n) { result.push("sound",named_sound(score,"$n")) }
+    let starts = std.json.object()
+    for (key,tool) in strip_tools() {
+        let .Some(v) = args.get_view(key) else { continue }
+        let (id,name,preset) = tool_spec(tool,channel,kind)
+        if v.as_bool() == .Some(true) && desk.catalog.find(id) is .Some(a) && silent(desk,a) != "" {
+            return .Refused { why: "$name could not be loaded here, so it makes no sound. Undo takes it out of the piece." }
+        }
+        starts.push(key.clone(),.Str { value: preset })
+    }
+    result.push("tools",tool_states(inserts,channel is .Master))
+    result.push("startsFrom",starts.finish())
+    result.push("effects",effect_ids(inserts,owner))
+    .Told(result.finish())
+}

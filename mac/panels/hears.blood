@@ -25,7 +25,10 @@ pub fn hears(s: State, desk: town.desk.Town, move event: ui.InputEvent) -> ui.Re
         if event.kind is .Key { key: .Escape, repeat: false } { return .Send(.Sheets(.Close)) }
         return .Pass
     }
-    if event.kind is .Key { key: .Escape, repeat: false } && desk.focus && desk.sheet is .None { return .Send(.Focus) }
+    if event.kind is .Key { key: .Escape, repeat: false } && desk.focus && desk.sheet is .None {
+        if focus_mix_open(s,desk) { return .Send(.ToggleFold) }
+        return .Send(.Focus)
+    }
     let (ch, repeat) = match event.kind {
         .KeyUp { .. } => return .Pass
         .Key { key: .F { n }, repeat } if !mods.shift && n >= 1 && n <= 8 => {

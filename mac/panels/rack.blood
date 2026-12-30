@@ -76,8 +76,12 @@ fn rack_owner(desk: town.desk.Town) -> str {
 }
 
 fn silent(desk: town.desk.Town, about: town.sound.About) -> str {
-    if about.id.starts_with("native:") && !about.missing.is_empty() { return about.missing.clone() }
-    if !about.library.is_empty() || about.id.starts_with("native:") {
+    if about.id.starts_with("native:") {
+        if !about.missing.is_empty() { return about.missing.clone() }
+        if desk.silent.contains(about.id) { return "${about.name} is not connected yet." }
+        return ""
+    }
+    if !about.library.is_empty() {
         for id in desk.silent { if id == about.id { return "The audio engine could not load ${about.name}." } }
         return ""
     }
@@ -208,7 +212,8 @@ fn carry_effect(mut s: State, desk: town.desk.Town, move effect: town.desk.Carri
         }
         return
     }
-    if !s.bottom || owner == "" || effect.y < height - 320.0 || effect.y >= height - 20.0 { return }
+    let foot = if desk.focus { height } else { height - 20.0 }
+    if !s.bottom || owner == "" || effect.y < foot - 300.0 || effect.y >= foot { return }
     let score = desk.piece.session.score
     let all = devices(score, owner)
     let start = if desk.tab is .Keys || desk.tab is .Mic {
