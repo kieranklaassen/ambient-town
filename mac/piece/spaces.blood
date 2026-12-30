@@ -1,0 +1,108 @@
+namespace town.piece
+
+/// The size a piece keeps, to the nearest hundredth.
+pub fn clamp_size(size: f64) -> f64 {
+    if size.is_finite() { nearest(std.num.clamp(size, 0.0, 1.0) * 100.0) / 100.0 } else { 0.5 }
+}
+
+/// What the field calls this much space.
+pub fn size_word(size: f64) -> str {
+    if size < 1.0 / 3.0 { "small" } else if size < 2.0 / 3.0 { "medium" } else { "large" }
+}
+
+/// Four significant figures. At a half, recover the part lost in multiplying by a power of ten.
+priv fn four(x: f64) -> f64 {
+    if x == 0.0 { return 0.0 }
+    let scale = 1.0
+    while x * scale < 1000.0 { scale *= 10.0 }
+    if x >= 10000.0 { return nearest(x / 10.0) * 10.0 }
+    let n = x * scale
+    if n - n.floor() == 0.5 {
+        let high = std.f64.from_bits(x.to_bits() & 0xfffffffff8000000u64)
+        if (high * scale - n) + (x - high) * scale < 0.0 { return n.floor() / scale }
+    }
+    nearest(n) / scale
+}
+
+priv fn between(a: f64, b: f64, size: f64) -> f64 { four(a + (b - a) * size) }
+priv fn ratio(a: f64, b: f64, size: f64) -> f64 { four(a * std.f64.pow(b / a, size)) }
+
+priv fn plate(mix: f64, decay: f64, damping: f64, delay: f64) -> Map<str, f64> {
+    let p: Map<str, f64> = Map.new()
+    p.insert("mix", mix); p.insert("decay", decay); p.insert("damping", damping); p.insert("predelayMs", delay)
+    p
+}
+
+priv fn plate_preset(name: str) -> Map<str, f64> {
+    match name {
+        "Small plate" => plate(0.25, 0.45, 0.5, 10.0)
+        "Long plate" => plate(0.4, 0.9, 0.2, 40.0)
+        "Tight room" => plate(0.18, 0.2, 0.6, 0.0)
+        "Dark plate" => plate(0.4, 0.75, 0.85, 15.0)
+        "Bright plate" => plate(0.35, 0.6, 0.0, 5.0)
+        "Faint sheen" => plate(0.12, 0.8, 0.1, 90.0)
+        "Endless wash" => plate(0.36, 0.97, 0.4, 60.0)
+        "Distant haze" => plate(0.75, 0.85, 0.65, 0.0)
+        "Full wet send" => plate(1.0, 0.6, 0.2, 0.0)
+        _ => plate(0.35, 0.7, 0.3, 20.0)
+    }
+}
+
+priv fn space_kind(id: str) -> str {
+    match id {
+        "plate" => "plate-reverb", "hall" => "hall-reverb", "wash" => "ether-reverb", "tides" => "fdn-reverb",
+        "expanse" => "expanse", "shimmer" => "shimmer", "bloom" => "bloom-reverb", "choir" => "vowel-reverb",
+        "cavern" => "swarm-reverb", "spring" => "spring-reverb", _ => ""
+    }
+}
+
+/// Times and frequencies marked by ratio travel by ear. Choices switch at halfway.
+priv fn space_knobs(start: PieceStart) -> Map<str, f64> {
+    let x = clamp_size(start.size)
+    let p: Map<str, f64> = Map.new()
+    if start.plugin is .Some(host) { p.insert(host.mix_param.clone(), between(0.2, 0.36, x)); return p }
+    match start.space {
+        "plate" => return plate(between(0.25, 0.4, x), between(0.45, 0.9, x), between(0.5, 0.2, x), between(10.0, 40.0, x))
+        "hall" => {
+            p.insert("preDelay", between(30.0, 80.0, x)); p.insert("lowDecay", ratio(1.5, 7.0, x))
+            p.insert("midDecay", ratio(1.2, 6.0, x)); p.insert("damping", ratio(5000.0, 3500.0, x)); p.insert("mix", between(0.25, 0.42, x))
+        }
+        "wash" => {
+            p = plate(between(0.25, 0.2, x), ratio(1.2, 8.0, x), between(0.55, 0.25, x), between(10.0, 40.0, x))
+            p.insert("size", between(0.3, 0.78, x))
+        }
+        "tides" => {
+            p.insert("mix", between(0.28, 0.42, x)); p.insert("decay", ratio(1.2, 8.0, x)); p.insert("damping", between(0.5, 0.35, x))
+            p.insert("size", between(0.7, 1.4, x)); p.insert("breathDepth", between(0.0, 0.2, x))
+        }
+        "expanse" => {
+            p.insert("mix", between(0.28, 0.4, x)); p.insert("size", between(0.2, 0.85, x)); p.insert("decay", ratio(2.0, 20.0, x))
+            p.insert("density", 0.9); p.insert("modDepth", between(0.3, 0.5, x)); p.insert("modRate", ratio(0.6, 0.25, x))
+            p.insert("lowCut", ratio(100.0, 70.0, x)); p.insert("highCut", ratio(5000.0, 6500.0, x))
+        }
+        "shimmer" => {
+            p.insert("mix", between(0.25, 0.3, x)); p.insert("decay", ratio(4.0, 14.0, x)); p.insert("shimmer", between(0.15, 0.3, x))
+            p.insert("interval", 0.0); p.insert("size", between(0.4, 0.85, x)); p.insert("tone", ratio(6000.0, 4800.0, x))
+            p.insert("modulation", 0.3); p.insert("predelay", between(15.0, 40.0, x))
+        }
+        "bloom" => {
+            p.insert("bloom", between(0.2, 0.5, x)); p.insert("direction", 0.0); p.insert("season", 1.0); p.insert("decay", ratio(3.0, 12.0, x))
+            p.insert("seed", 0.0); p.insert("mix", between(0.3, 0.42, x)); p.insert("interval", 1.0); p.insert("width", between(0.5, 0.65, x))
+        }
+        "choir" => {
+            p.insert("vowel", 0.4); p.insert("resonance", 0.45); p.insert("voice", 0.4); p.insert("motion", 0.3)
+            p.insert("decay", ratio(3.0, 14.0, x)); p.insert("size", between(0.35, 0.95, x)); p.insert("preDelay", between(10.0, 40.0, x))
+            p.insert("highCut", ratio(10000.0, 7000.0, x)); p.insert("mix", between(0.25, 0.4, x))
+        }
+        "cavern" => {
+            p.insert("length", ratio(0.2, 0.9, x)); p.insert("blur", between(0.5, 0.85, x)); p.insert("feedback", between(0.45, 0.8, x))
+            p.insert("highCut", ratio(6500.0, 4000.0, x)); p.insert("mix", between(0.25, 0.38, x))
+        }
+        "spring" => {
+            p.insert("mix", between(0.2, 0.32, x)); p.insert("decay", ratio(1.6, 4.5, x)); p.insert("tension", 0.5)
+            p.insert("springs", if x < 0.5 { 1.0 } else { 2.0 }); p.insert("tone", 3200.0); p.insert("drip", 0.25); p.insert("drive", 0.1)
+        }
+        _ => return plate_preset("")
+    }
+    p
+}

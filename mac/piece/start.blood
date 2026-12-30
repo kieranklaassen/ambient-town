@@ -1,0 +1,196 @@
+namespace town.piece
+
+/// A plain, empty field at 120 bpm, with the sine, live input, plate and limiter.
+pub fn plain_score() -> town.score.Score {
+    let strip = town.score.Strip { inserts: [], sends: [] }
+    let knobs: Map<str, f64> = Map.new()
+    knobs.insert("ceiling", -0.3); knobs.insert("gain", 0.0); knobs.insert("release", 1.5); knobs.insert("ride", 1.0); knobs.insert("autoGain", 12.0)
+    let limiter = town.score.Device { id: "ambient-limiter-1", device_id: "ambient-limiter", params: knobs }
+    let reverb = town.score.Device { id: "reverb", device_id: "plate-reverb", params: plate_preset("") }
+    let sine = town.score.Device { id: "sine-1", device_id: "sine", params: Map.new() }
+    sine.params.insert("gain", 0.2)
+    let meta: Map<str, std.json.Value> = Map.new()
+    meta.insert("masterLimiter", member("given", .Bool { value: true }))
+    meta.insert("mix", member("held", .Bool { value: true }))
+    meta.insert("reverb", member("mix", std.json.Value.from_u64(0)))
+    let versions: Map<str, std.json.Value> = Map.new()
+    versions.insert("compressor", std.json.Value.from_u64(2)); versions.insert("filter", std.json.Value.from_u64(2))
+    meta.insert("deviceVersions", value(move versions))
+    meta.insert("oneChannel", member("pan", std.json.Value.from_u64(2)))
+    town.score.Score { id: "ambient-live", name: "Ambient Town", meta: .Some(value(move meta)),
+        transport: town.score.Transport { brace: town.score.Loop { enabled: true, length_sec: .Some(32.0) }, quantize: .Str { value: "bar" }, seed: .Some(1.0) },
+        tempo: [town.score.Tempo { at_sec: 0.0, bpm: 120.0 }], master: town.score.Master { level: 0.8, inserts: [reverb, limiter] },
+        tracks: [.Instrument { id: "synth", name: "Instrument", destination: .Master, strip: strip.clone(), device: sine },
+            .Live { id: "input", name: "Live input", destination: .Master, strip: strip.clone() }],
+        groups: [town.score.Group { id: "clips", name: "Clips", destination: .Master, strip }],
+        sources: [], element_tracks: [], returns: [], lanes: [], modulators: [], routes: [], scenes: [], slots: [] }
+}
+
+/// Start a new piece without creating a step of history.
+pub fn started_score(start: PieceStart) -> town.score.Score fails { Refused } {
+    let s = plain_score()
+    let edit = set_start(s, start, false)?
+    let _ = frame(mut s, edit.operations)?
+    s
+}
+
+/// New draws a start from six numbers. Give none to turn chance off.
+pub fn new_piece(random: [f64], options: DrawOptions) -> town.score.Score fails { Refused } {
+    if random.len == 0 { return plain_score() }
+    started_score(draw_start(random, options)?)?
+}
+
+priv fn own_plate(d: town.score.Device) -> bool {
+    d.id == "reverb" && (d.device_id == "plate-reverb" || d.device_id == "dattorro")
+}
+
+/// Return the new position only if the plate had to be put back.
+priv fn put_plate(mut ops: Vec<town.score.Operation>, s: town.score.Score, move params: Map<str, f64>) -> Option<u64> fails { Refused } {
+    for d in s.master.inserts {
+        if !own_plate(d) { continue }
+        let preset = plate_preset(d.preset ?? "")
+        for key in params.keys_view() {
+            if (d.params.get_cloned(key) ?? preset.get_cloned(key) ?? 0.0) != (params.get_cloned(key) ?? 0.0) {
+                ops.push(.SetParams { device: d.id.clone(), params: json(params)? })
+                break
+            }
+        }
+        if d.bypass { ops.push(.Bypass { device: d.id.clone(), bypass: false }) }
+        return .None
+    }
+    if locate(s, "reverb").is_some() { return .None }
+    let at = if !s.master.inserts.is_empty() && s.master.inserts[0].id.starts_with("desk:") { 1u64 } else { 0u64 }
+    let device = town.score.Device { id: "reverb", device_id: "plate-reverb", params }
+    ops.push(.AddDevice { owner: "master", device, index: .Some(at) })
+    .Some(at)
+}
+
+/// Write out Master and Glue so a later factory preset cannot change this piece.
+priv fn tool_knobs(kind: str) -> Map<str, f64> {
+    let p: Map<str, f64> = Map.new()
+    if kind == "ambient-eq" {
+        p.insert("lowCut", 25.0); p.insert("low", 0.0); p.insert("body", 0.0); p.insert("presence", 0.0)
+        p.insert("air", 0.0); p.insert("highCut", 20000.0); p.insert("clear", 0.3); p.insert("clearTime", 3.0)
+    } else {
+        p.insert("threshold", -18.0); p.insert("ratio", 1.5); p.insert("attack", 600.0); p.insert("release", 4.0)
+        p.insert("knee", 18.0); p.insert("tails", 0.0); p.insert("scLowCut", 90.0); p.insert("makeup", 0.0); p.insert("mix", 1.0)
+    }
+    p
+}
+
+priv fn start_insert(mut ops: Vec<town.score.Operation>, mut chain: Vec<str>, s: town.score.Score, kind: str, move params: Map<str, f64>, at: u64) -> str fails { Refused } {
+    let id = available(s, kind)
+    chain.insert(at, kind.clone()) catch { _ => fail refused("There is no place for the effect on the master.") }
+    let device = town.score.Device { id: id.clone(), device_id: kind.clone(), params }
+    ops.push(.AddDevice { owner: "master", device, index: .Some(at) })
+    id
+}
+
+priv fn start_words(mut ops: Vec<town.score.Operation>, s: town.score.Score, start: PieceStart, space_only: bool, added: str) fails { Refused } {
+    let old = entry(s.meta, "start")
+    let kept = fields(old)
+    let k = if space_only { start_key(entry(s.meta, "key")) } else { start.key.clone() }
+    let seed = if space_only { start_seed(s.transport.seed ?? 0.0) } else { start.seed }
+    if !space_only {
+        ops.push(.SetMeta { patch: member("key", recipe(entry(s.meta, "key"), json(k)?)) })
+        if (s.transport.seed ?? 0.0) != seed.to_f64() { ops.push(.SetSeed { seed: seed.to_f64() }) }
+    }
+    kept.insert("space", json(start.space)?); kept.insert("size", json(clamp_size(start.size))?)
+    kept.insert("key", recipe(field_of(old, "key"), json(k)?)); kept.insert("seed", json(seed)?)
+    if start.plugin is .Some(p) { kept.insert("plugin", recipe(field_of(old, "plugin"), json(p)?)) }
+    else { let _ = kept.shift_remove("plugin") }
+    if added != "" { kept.insert("device", json(added)?) } else { let _ = kept.shift_remove("device") }
+    ops.push(.SetMeta { patch: member("start", value(move kept)) })
+}
+
+/// One step. A space-only change keeps the key and seed the piece plays now.
+pub fn set_start(score: town.score.Score, start: PieceStart, space_only: bool) -> town.score.Edit fails { Refused } {
+    let ops: Vec<town.score.Operation> = []
+    let inserts = score.master.inserts
+    let old = text(entry(score.meta, "start"), "device")
+    let kind = if start.plugin is .Some(p) { "native:${p.id}" } else { space_kind(start.space) }
+    let other = kind != "" && kind != "plate-reverb"
+    let chain: Vec<str> = []
+    let replace: Option<u64> = .None
+    for d in inserts {
+        if d.id == old { replace = .Some(chain.len()); ops.push(.RemoveDevice { id: old.clone() }) }
+        else if !other || !own_plate(d) { chain.push(d.device_id.clone()) }
+    }
+    let added = ""
+    if other {
+        if old != "reverb" && inserts.find_index({ d => own_plate(d) }).is_some() { ops.push(.RemoveDevice { id: "reverb" }) }
+        let first = chain.find_index({ id => id == "ambient-eq" || id == "ambient-comp" || id == "ambient-limiter" })
+        added = start_insert(mut ops, mut chain, score, kind, space_knobs(start), replace ?? first ?? chain.len())?
+    } else if put_plate(mut ops, score, space_knobs(start))? is .Some(at) {
+        chain.insert(at, "plate-reverb") catch { _ => fail refused("The plate needs a place on the master.") }
+    }
+    let first = start_of(score).is_none()
+    let tools: Vec<str> = ["ambient-eq", "ambient-comp"]
+    for tool in tools {
+        if chain.contains(tool) {
+            if first && inserts.find_index({ d => d.device_id == tool }) is .Some(i) && inserts[i].bypass {
+                ops.push(.Bypass { device: inserts[i].id.clone(), bypass: false })
+            }
+        } else {
+            let at = chain.find_index({ id => id == "ambient-limiter" || (tool == "ambient-eq" && id == "ambient-comp") }) ?? chain.len()
+            let _ = start_insert(mut ops, mut chain, score, tool, tool_knobs(tool), at)?
+        }
+    }
+    start_words(mut ops, score, start, space_only, added)?
+    town.score.Edit { operations: ops, label: if space_only { "Another space" } else { "Another start" } }
+}
+
+/// Another avoids the previous space. Once painted, only an explicit all changes the key and seed.
+pub fn another_start(score: town.score.Score, random: [f64], move options: DrawOptions, size: Option<f64>, all: bool) -> town.score.Edit fails { Refused } {
+    options.after = start_of(score)
+    let start = draw_start(random, options)?
+    if size is .Some(x) { start.size = clamp_size(x) }
+    set_start(score, start, !all && !strokes(score).is_empty())?
+}
+
+/// Restore the plate and switch the tools off, leaving their settings, key and seed alone.
+pub fn plain_start(score: town.score.Score) -> town.score.Edit fails { Refused } {
+    let ops: Vec<town.score.Operation> = []
+    let old = text(entry(score.meta, "start"), "device")
+    if score.master.inserts.find_index({ d => d.id == old }).is_some() { ops.push(.RemoveDevice { id: old }) }
+    let _ = put_plate(mut ops, score, plate_preset(""))?
+    for tool in ["ambient-eq", "ambient-comp"] {
+        for d in score.master.inserts {
+            if d.device_id == tool && !d.bypass { ops.push(.Bypass { device: d.id.clone(), bypass: true }) }
+        }
+    }
+    if score.meta is .Some(m) && m.get_view("start").is_some() { ops.push(.SetMeta { patch: member("start", .Null) }) }
+    town.score.Edit { operations: ops, label: "Plain start" }
+}
+
+/// A name, a hosted reverb's saved state and the settings an older build omitted aren't edits.
+pub fn is_untouched_start(score: town.score.Score) -> bool {
+    if !score.sources.is_empty() || score.tracks.len() > 2 { return false }
+    let .Some(start) = start_of(score) else { return false }
+    try {
+        let fresh = started_score(start)?
+        let s = score.clone()
+        let settings = current_settings(s)?
+        let _ = frame(mut s, settings)?
+        let mix: Vec<town.score.Operation> = []
+        mix_upgrades(mut mix, s)
+        if !s.tracks.is_empty() && s.tracks[0] is .Instrument { device, .. } && device.device_id == "sine" && device.params.is_empty() {
+            mix.push(.SetParam { device: device.id.clone(), param: "gain", value: 0.2 })
+        }
+        let _ = frame(mut s, mix)?
+        let id = text(entry(s.meta, "start"), "device")
+        if s.master.inserts.find_index({ d => d.id == id }) is .Some(i) { s.master.inserts[i].state = .None }
+        let meta = fields(s.meta ?? .Null)
+        meta.insert("reverb", entry(fresh.meta, "reverb"))
+        s.meta = .Some(value(move meta))
+        s.name = fresh.name.clone()
+        alike(json(s)?, json(fresh)?)
+    } catch { _ => false }
+}
+
+/// Amend only an untouched start. The caller must also check there is nothing to undo or redo.
+pub fn redraw_start(score: town.score.Score, start: PieceStart) -> Vec<town.score.Operation> fails { Refused } {
+    if !is_untouched_start(score) { fail refused("The piece is no longer on an untouched start.") }
+    let edit = set_start(score, start, false)?
+    move edit.operations
+}
