@@ -7,6 +7,7 @@ enum Grip { Brush, Body, Left, Right }
 struct Drag {
     grip: Grip, track: str, clips: Vec<town.score.Clip>
     sec: f64, y: f32, source: f64, limit: f64
+    mods: ui.Mods, last_x: f32, last_y: f32
     prepare: Vec<town.score.Operation> = []
     moving: bool = false
 }
@@ -101,7 +102,7 @@ fn press(mut s: State, desk: town.desk.Town, p: Pane, x: f32, y: f32, e: ui.Inpu
         let source = sound.duration_sec ?? 0.0
         let track = "brush-${sound.id}"
         let setup = prepare(score, sound, track)
-        return .Some(Drag { grip: .Brush, track, clips: [clip], sec, y, source, limit: length, prepare: move setup })
+        return .Some(Drag { grip: .Brush, track, clips: [clip], sec, y, source, limit: length, prepare: move setup, mods: e.mods, last_x: x, last_y: y })
     }
     let i = score.tracks.len()
     while i > 0 {
@@ -132,7 +133,7 @@ fn press(mut s: State, desk: town.desk.Town, p: Pane, x: f32, y: f32, e: ui.Inpu
                 }
             }
             let source = seconds_of(score, "$key")
-            return .Some(Drag { grip, track: id.clone(), clips: move group, sec, y, source, limit: length })
+            return .Some(Drag { grip, track: id.clone(), clips: move group, sec, y, source, limit: length, mods: e.mods, last_x: x, last_y: y })
         }
     }
     s.held = false
@@ -192,7 +193,8 @@ fn grip_at(r: ui.Rect, x: f32) -> Grip {
 }
 
 fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.desk.Asks) {
-    if e.kind is .Leave { s.cursor = .Default; return }
+    if e.kind is .Mods && s.drag is .None { return }
+    if e.kind is .Leave { s.cursor = .Default; s.ghost = .None; return }
     if e.kind is .Cancel { cancel(mut s, mut out); return }
     let top = town.pro.Look.own().bar
     let x = e.x - 40.0
@@ -226,13 +228,18 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
             }
             return
         }
+        if x >= 0.0 && y >= -20.0 && y < 0.0 {
+            if marker_at(p, score, x) is .Some(m) { s.held = false; let _ = out.ask(.Seek { sec: m.sec }) }
+        }
         if x >= 0.0 && y >= 0.0 && y < p.y(24.0) {
+            if ghost_at(p, desk, x, y, s.painting) is .Some((i, _)) { keep(desk.takes.ghosts[i], mut out); return }
             s.drag = press(mut s, desk, p, x, y, e, mut out)
         }
         return
     }
     let .Some(d) = s.drag.take() else {
         s.cursor = .Default
+        if y >= -20.0 && y < 0.0 && marker_at(p, score, x) is .Some(_) { s.cursor = .Pointer }
         if !s.painting && x >= 0.0 && y >= 0.0 {
             for track in score.tracks {
                 let .Audio { id, clips, .. } = track else { continue }
@@ -243,15 +250,22 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
                 }
             }
         }
+        s.ghost = .None
+        if x >= 0.0 && y >= 0.0 && ghost_at(p, desk, x, y, s.painting) is .Some((i, _)) {
+            s.ghost = .Some(i); s.cursor = .Pointer
+        }
         let (title, text) = info(s, desk, e.x, e.y, e.rect.w, e.rect.h)
         if desk.info is .Some((a, b)) { if a == title && b == text { return } }
         let _ = out.ask(.Say { title, text })
         return
     }
     let done = e.kind is .Up { .. }
-    let free = if d.grip == .Body { e.mods.cmd } else { e.mods.opt }
+    // Blood's Mac host sends modifiers on the press and on changes, not on moves or release.
+    if e.kind is .Mods { d.mods = e.mods }
+    else { d.last_x = x; d.last_y = y }
+    let free = if d.grip == .Body { d.mods.cmd } else { d.mods.opt }
     let step = if free { 0.0f64 } else { beat(score) }
-    let edit = pulled(d, p, x, y, step, desk, done)
+    let edit = pulled(d, p, d.last_x, d.last_y, step, desk, done)
     if edit is .Some(change) {
         if desk.playing is .Playing { s.held = s.follow }
         if done { s.pending = .Some(out.ask(.Edit(change))) }
