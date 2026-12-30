@@ -8,7 +8,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 |---|---|---|---|
 | See the whole session | get_state, get_guide | no |  |
 | Start a new session | new_session | part | File and ⌘N ask for confirmation first. On macOS 27 Escape left the piece alone and New session cleared it. No tool here. |
-| Open a session from a file | open_session_file | part | File and ⌘O ask Open (Linux preview). No recent files in Town. |
+| Open a session from a file | open_session_file | part | File → Open loaded town.ambient on macOS 27. After relaunch, Open recent reopened it. No tool here. |
 | Save the session to a file on disk, and as another file | save_session_file | part | File, the save state, ⌘S and ⇧⌘S ask Save or SaveAs. ⇧⌘S opens the Mac's save window; no file was written in that check. |
 | Export the piece to a file | export_audio | part | Export opens the sheet (checked on macOS 27).  |
 | Show and hide the agent | set_layout | part | Agent asks Talk. Only a person can open or close it. The layout reports `agentOpen` (Linux tests). |
@@ -26,8 +26,8 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Fold Randomize at the head of a sound's chain to a spine, and open it again | set_layout | no |  |
 | Draw the whole page larger on a touch screen, for a finger | set_layout | no |  |
 | Go full screen, and back to the window | set_layout | no |  |
-| Find anything the app can do by its name, and do it or read where it is done | find_tools | part | ⌘K runs local commands and lists up to five web references from Agent. References cannot run. Only the panel commands are in the local list. |
-| Open the keyboard-shortcut sheet | set_layout | part | ⌘/ and Settings open the panel shortcuts. Other parts' keys are absent. |
+| Find anything the app can do by its name, and do it or read where it is done | find_tools | part | ⌘K runs panel commands, field tools and marker jumps. It lists up to five web references from Agent. References cannot run. |
+| Open the keyboard-shortcut sheet | set_layout | part | ⌘/ and Settings open the shortcuts. The list covers panel keys, field tools and marker jumps only. |
 
 ## Transport and history
 
@@ -66,7 +66,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Show the chain of another channel: a sound, the Keys, the Mic or the Master | show_channel | part | Chain of, tabs and strip arrows. Sound and Master have sideways page buttons. Keys needs the window to host the strip and chain beside Play. Mic has no chain here. |
+| Show the chain of another channel: a sound, the Keys, the Mic or the Master | show_channel | part | Chain of, tabs and strip arrows. Sound and Master have sideways page buttons. Keys scrolls beside Play. Mic has no chain here. |
 | Open the effects of the sound a stroke or a sample plays | show_channel | part | Sound follows the selection or brush. Merged sounds share a chain. |
 | Read a channel's instrument and effects | get_channel | part | Flat plates use the catalog. Missing libraries and devices the engine could not load show why they are silent. No tool here. |
 | Turn the instrument's knobs | set_instrument_params | part | Keys shows the chain after Play. Sine to Drone checked on macOS 27. No tool here. |
@@ -81,6 +81,11 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Remove an effect | remove_effect | part | The cross removes an insert. No tool here. |
 | Drag an effect into a chain, between two of its effects | add_effect | part | A browser drop on Sound, Master or Keys inserts the preset between plates, after trim and before the Master limiter. Linux tests send the pickup and drop directly. Not checked through the window. No Mic chain here. |
 | Swap an effect for another, in its place in the chain | replace_effect | part | Swap cell or Q, then search. No tool here. |
+
+On macOS 27, Settings → Plug-ins opened the host. In Keys, swapping Sine
+for Dexed and adding AUReverb2 put both plates in the chain. Edit opened
+each plug-in's own window. Dexed paged to the second of 16 sets of knobs.
+The plates use normalized values. Use Edit for each plug-in's own units.
 
 On macOS 27, the compiled KKF sounds for town.ambient played on Space and
 drove the Master meters. With a stand-in catalog, the Master chain paged to the last
