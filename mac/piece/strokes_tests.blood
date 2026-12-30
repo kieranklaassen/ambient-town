@@ -1,5 +1,86 @@
 namespace town.piece
 
+test "painting and erasing the last stroke take the desk strip along, but a strip switched off stays off" {
+    let s = plain_score()
+    let sum = std.json.decode<town.score.Device>(r#"{"id":"desk:master","deviceId":"broadcast-desk","params":{"place":2,"strip":1,"amount":1.4,"hiss":-73}}"#)?
+    s.master.inserts.insert(0, move sum)?
+    let before = s.clone()
+    let h = History.new()
+    let sound = town.score.Source { id: "7", duration_sec: .Some(4.0) }
+    let e = paint(s, [Stroke.new("rain", sound, 0.0, .None, 0, 2)], [sound.clone()], "Paint")?
+    h.does(mut s, move e)?
+    let painted = s.clone()
+    // The keys and input count even when their strips are off the desk.
+    let chain = strip(s, "brush-7")?.inserts
+    assert chain.len() == 2 && chain[1].id == "desk:brush-7" && chain[1].device_id == "broadcast-desk"
+    assert chain[1].params.get("strip")? == 3.0 && chain[1].params.get("place")? == 0.0
+    assert chain[1].params.get("amount")? == 1.4 && chain[1].params.get("hiss")? == -73.0
+    h.undo(mut s)?
+    assert s == before
+    h.redo(mut s)?
+    assert s == painted
+    let gone = erase(s, ["rain"], "Erase")?
+    h.moves(mut s, move gone)?
+    assert locate(s, "desk:brush-7").is_none()
+    h.cancels(mut s)?
+    assert s == painted
+    h.does(mut s, edit(r#"{"type":"device.remove","id":"desk:brush-7"}"#)?)?
+    let more = paint(s, [Stroke.new("more", sound, 6.0, .None, 0, 2)], [], "Paint")?
+    h.does(mut s, move more)?
+    assert locate(s, "desk:brush-7").is_none()
+}
+
+test "merging two sounds carries the first strip and its automation and undo restores both strips" {
+    let s = plain_score()
+    let h = History.new()
+    let sum = town.score.Device { id: "desk:master", device_id: "iron-desk", params: Map.new() }
+    s.master.inserts.insert(0, move sum)?
+    let a = town.score.Source { id: "7", duration_sec: .Some(4.0) }
+    let b = town.score.Source { id: "8", duration_sec: .Some(4.0) }
+    let e = paint(s, [Stroke.new("rain", a, 0.0, .None, 0, 2), Stroke.new("sea", b, 4.0, .None, 2, 2)], [a, b], "Paint")?
+    h.does(mut s, move e)?
+    h.does(mut s, edit(r#"{"type":"batch","ops":[
+        {"type":"device.setParams","device":"desk:brush-7","params":{"strip":19,"amount":1.7,"drive":0.3}},
+        {"type":"device.bypass","device":"desk:brush-7","bypass":true},
+        {"type":"lane.add","lane":{"id":"drive","target":{"kind":"device","device":"desk:brush-7","param":"drive","future":3},"breakpoints":[{"timeSec":2,"value":0.5}]}},
+        {"type":"modulator.add","modulator":{"id":"m","kind":"macro","value":0}},
+        {"type":"route.add","route":{"id":"route","source":"m","target":{"kind":"device","device":"desk:brush-7","param":"amount"},"depth":1,"polarity":"bipolar"}}
+    ]}"#)?)?
+    let before = s.clone()
+    h.does(mut s, edit(r#"{"type":"batch","ops":[
+        {"type":"group.add","group":{"id":"channel-7","name":"Water","destination":{"kind":"master"},"strip":{"inserts":[],"sends":[]}}},
+        {"type":"strip.route","id":"brush-7","destination":{"kind":"group","id":"channel-7"}},
+        {"type":"strip.route","id":"brush-8","destination":{"kind":"group","id":"channel-7"}}
+    ]}"#)?)?
+    let d = strip(s, "channel-7")?.inserts[0]
+    assert d.id == "desk:channel-7" && d.bypass && d.params.get("strip")? == 19.0 && d.params.get("place")? == 1.0
+    assert d.params.get("amount")? == 1.7 && d.params.get("drive")? == 0.3
+    assert locate(s, "desk:brush-7").is_none() && locate(s, "desk:brush-8").is_none()
+    assert s.lanes[2].target is .Device { device: "desk:channel-7", extra, .. } && extra.fields.contains("future")
+    assert s.routes[0].target is .Device { device: "desk:channel-7", .. }
+    let merged = s.clone()
+    // The bus still owns the lane. Adding it again on a split would give two lanes the same id.
+    let split = edit(r#"{"type":"strip.route","id":"brush-8","destination":{"kind":"master"}}"#)?
+    h.moves(mut s, move split)?
+    let own = strip(s, "brush-8")?.inserts[1]
+    assert own.id == "desk:brush-8" && own.bypass && own.params.get("drive")? == 0.3
+    assert own.params.get("strip")? == 3.0
+    assert s.lanes == merged.lanes && s.routes == merged.routes
+    h.undo(mut s)?
+    assert s == merged
+    h.undo(mut s)?
+    assert s == before
+    h.redo(mut s)?
+    assert s == merged
+    h.does(mut s, edit(r#"{"type":"group.remove","id":"channel-7"}"#)?)?
+    let first = strip(s, "brush-7")?.inserts[1]
+    let second = strip(s, "brush-8")?.inserts[1]
+    assert first.params.get("strip")? == 19.0 && second.params.get("strip")? == 4.0
+    assert first.bypass && second.bypass && second.params.get("drive")? == 0.3
+    assert s.lanes[2].target is .Device { device: "desk:brush-7", .. }
+    assert s.routes[0].target is .Device { device: "desk:brush-7", .. }
+}
+
 test "only rhythmic factory sounds follow tempo and only fills and lifts stop at the end" {
     let score = sample()?
     let edges: Vec<u64> = [233, 234, 268, 269, 436, 437, 442, 443, 470, 471, 479, 480, 481, 482, 491, 502, 503, 1001]

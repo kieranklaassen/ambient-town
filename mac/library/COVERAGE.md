@@ -6,22 +6,22 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Switch the browser between samples, presets and chains, and between its tabs | set_layout | part | The five main tabs switch. The lists, their own tabs and set_layout are still to come. |
-| Turn Play on click on and off: whether a click on a browser row also plays it | set_layout | no |  |
-| Set the preview volume: how loud a browser row is heard | set_layout | no |  |
+| Switch the browser between samples, presets and chains, and between its tabs | set_layout | part | The five main tabs switch. Only Factory has a list. No set_layout yet. |
+| Turn Play on click on and off: whether a click on a browser row also plays it | set_layout | no | Hidden until the app can play previews. |
+| Set the preview volume: how loud a browser row is heard | set_layout | no | Hidden until the app can play previews. |
 
 ## Sounds
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Browse factory, made, library and local sounds, with kind, tempo and length | list_sounds, get_sound | no |  |
+| Browse factory, made, library and local sounds, with kind, tempo and length | list_sounds, get_sound | part | Factory only. The foot shows the written tempo where the bank gives one. No other lists yet. On a Mac the wheel does not scroll the list yet; the arrow keys and the search do reach every sound. |
 | Tell what pitch a sample is tuned to, how bright it is and whether it is in the key of the piece | get_sound | no |  |
-| Narrow the factory sounds to one pack, to the factory bank or to every pack, and read what a pack is | list_packs, list_sounds | no |  |
-| Search the samples, and narrow them to one kind | list_sounds | no |  |
-| Show only the samples in the piece, the ones picked lately, or the starred | list_sounds, get_picks | no |  |
-| Star a sample, and take the star off | set_starred | no |  |
-| Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | set_brush, audition_sound, stop_audition | no |  |
-| Play and stop a sound | audition_sound, stop_audition | no |  |
+| Narrow the factory sounds to one pack, to the factory bank or to every pack, and read what a pack is | list_packs, list_sounds | part | In the window. No agent tools yet. |
+| Search the samples, and narrow them to one kind | list_sounds | part | Factory only. |
+| Show only the samples in the piece, the ones picked lately, or the starred | list_sounds, get_picks | part | Factory only. Recent and starred last until close. |
+| Star a sample, and take the star off | set_starred | part | Factory only, until close. |
+| Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | set_brush, audition_sound, stop_audition | part | Arrows and set_brush pick a Factory sound and ask the field for Paint. No rows or vary through the library, or Space to preview. |
+| Play and stop a sound | audition_sound, stop_audition | no | Preview controls are hidden until the app accepts Hear. |
 | Put the play anywhere in a sound that is heard, or start it from there: skip and scrub through a long sample | audition_sound, stop_audition, get_state | no |  |
 | Upload a sound to the library | save_sound_to_library | no |  |
 | Delete a library sound | delete_library_sound | no |  |

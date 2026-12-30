@@ -1,0 +1,144 @@
+/// Single HTTP request choke point for `town.cloud`: enforces `allowed`, sets
+/// `User-Agent`, `Accept` and `Authorization` headers, and parses server refusals.
+/// Never logs or prints a URL query, header, token, or body.
+namespace town.cloud
+
+/// Timeout for quick account checks and sign-out (`LOOK_TIMEOUT_MS` in `desktop/account.mjs`).
+pub const LOOK_TIMEOUT: std.time.Duration = std.time.seconds(8)
+
+/// Timeout for ordinary JSON requests (list, open metadata, save, rename, delete).
+pub const REQUEST_TIMEOUT: std.time.Duration = std.time.seconds(30)
+
+/// Timeout for audio uploads and downloads (up to tens of MB).
+pub const AUDIO_TIMEOUT: std.time.Duration = std.time.seconds(600)
+
+/// Parsed refusal from a non-2xx HTTP answer.
+@derive(Eq)
+pub enum ServerRefusal {
+    /// 401 Unauthorized (token ended on any request other than `POST /device`).
+    Unauthorized { message: str }
+    /// 409 Conflict with the account's current summary.
+    Conflict { message: str, current: SavedSummary }
+    /// 403 Forbidden with `{ "share": "ended" }`.
+    ShareEnded { message: str }
+    /// 404 Not Found, with optional `account` id of who answered.
+    NotFound { message: str, account: Option<str> }
+    /// Any other non-2xx status.
+    Other { status: u16, message: str }
+}
+
+/// The only function in `town.cloud` that calls `town.net.Net.send`.
+/// Refuses immediately if `(gate, method, path)` is not on the allowlist.
+pub fn send_http(
+    gate: Gate,
+    server: str,
+    bearer: Option<str>,
+    method: str,
+    path: str,
+    content_type: Option<str>,
+    move body: Vec<u8>,
+    timeout: std.time.Duration,
+) -> Result<u64, str> needs { town.net.Net } {
+    if !allowed(gate, method, path) {
+        return .Err("The app does not ask the account for that.")
+    }
+    let headers: Vec<town.net.Header> = [
+        town.net.Header { name: "Accept", value: "application/json" }
+        town.net.Header { name: "User-Agent", value: USER_AGENT }
+    ]
+    if bearer is .Some(auth) {
+        headers.push(town.net.Header { name: "Authorization", value: auth.clone() })
+    }
+    if content_type is .Some(ct) {
+        headers.push(town.net.Header { name: "Content-Type", value: ct.clone() })
+    }
+    let url = "$server$path"
+    let id = town.net.Net.send(town.net.Request {
+        method: method.clone()
+        url
+        headers
+        body: move body
+        timeout
+    })
+    .Ok(id)
+}
+
+/// Human-readable message for a network transport failure (`town.net.Reason`).
+pub fn net_failure_message(server: str, reason: town.net.Reason, for_piece: bool) -> str {
+    let host = server_name(server)
+    match reason {
+        .CertificateRefused => "$host's security certificate was refused."
+        .RedirectRefused => "$host tried to redirect the request, which this app refuses."
+        .TimedOut => {
+            if for_piece {
+                "The server took too long to answer. Nothing was lost: this Mac still has the session."
+            } else {
+                "$host took too long to answer."
+            }
+        }
+        .Cancelled => "The request was cancelled."
+        .NotReachable | .Other => {
+            if for_piece {
+                "The server could not be reached. Nothing was lost: this Mac still has the session."
+            } else {
+                "$host could not be reached."
+            }
+        }
+    }
+}
+
+/// Classifies a non-2xx HTTP `town.net.Answer` into a structured `ServerRefusal`.
+pub fn parse_refusal(server: str, ans: town.net.Answer) -> ServerRefusal {
+    let host = server_name(server)
+    let fallback = "$host answered ${ans.status}."
+    let parsed: Option<std.json.Value> = if ans.body.is_empty() {
+        .None
+    } else {
+        match try std.json.Value.parse_bytes(ans.body.view_of()) {
+            .Ok(v) => .Some(move v)
+            .Err(_) => .None
+        }
+    }
+    let said: str = match parsed {
+        .Some(v) => json_str_field(v, "error") ?? fallback
+        .None => fallback
+    }
+    if ans.status == 401u16 {
+        return .Unauthorized { message: said }
+    }
+    if ans.status == 409u16 {
+        if parsed is .Some(v) {
+            if v.get_view("current") is .Some(cur) {
+                if summary_from_json(cur) is .Some(summary) {
+                    return .Conflict { message: said, current: move summary }
+                }
+            }
+        }
+    }
+    if ans.status == 403u16 {
+        if parsed is .Some(v) {
+            if json_str_field(v, "share") is .Some(sh) && sh == "ended" {
+                return .ShareEnded { message: said }
+            }
+        }
+    }
+    if ans.status == 404u16 {
+        let acct: Option<str> = match parsed {
+            .Some(v) => json_str_field(v, "account")
+            .None => .None
+        }
+        return .NotFound { message: said, account: acct }
+    }
+    .Other { status: ans.status, message: said }
+}
+
+/// Extracts the error text from a `ServerRefusal`.
+pub fn refusal_message(r: ServerRefusal) -> str {
+    match r {
+        .Unauthorized { message } => message.clone()
+        .Conflict { message, .. } => message.clone()
+        .ShareEnded { message } => message.clone()
+        .NotFound { message, .. } => message.clone()
+        .Other { message, .. } => message.clone()
+    }
+}
