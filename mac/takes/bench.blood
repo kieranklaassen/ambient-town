@@ -22,6 +22,7 @@ pub fn Bench.release(move b: Bench) {
 }
 
 enum Action {
+    Capture(Capture)
     Note(Vec<str>)
     Rendered(town.sound.Frames)
     Sync
@@ -33,6 +34,7 @@ enum Action {
 }
 
 struct Job {
+    audience: Option<u64> = .None
     voice: VoiceSettings = VoiceSettings {}, generation: u64 = 0
     dir: Option<str>
     files: Option<Vec<str>> = .None, next: u64 = 0
@@ -45,6 +47,7 @@ struct Job {
 struct Batch { press: u64, keeping: bool, items: Vec<Ready> }
 
 struct Update {
+    listened: Option<(u64, town.desk.Outcome)> = .None
     reading: Option<Reading> = .None
     hits: Option<Vec<Hit>> = .None
     generation: u64 = 0, edges: Vec<VoiceEdge> = [], voice_clock: Option<(u64, f64)> = .None
@@ -59,6 +62,8 @@ struct Update {
 }
 
 struct Deck {
+    capture: Option<Capture> = .None
+    previous: Map<str, std.json.Value> = Map.new()
     visible: Vec<town.desk.From> = []
     listener: Listener = Listener {}
     files: Files = Files {}
@@ -212,6 +217,12 @@ priv fn tail(mut r: Recorder, mut action: Action, tap: town.desk.From, delay: f6
 priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
     if d.number != j.number { d = Deck { number: j.number } }
     let result = Update { number: j.number, generation: j.generation }
+    if j.audience.is_none() { d.capture = .None }
+    if j.action is .Audio(batch) && d.capture.is_some() {
+        let .Some(c) = std.mem.replace(mut d.capture, .None) else { return result }
+        if c.collect_audio(batch, mut d.previous) is .Some(reply) { result.listened = .Some((c.token, move reply)) }
+        else { d.capture = .Some(move c) }
+    }
     if d.listener.generation != j.generation { d.listener = Listener { generation: j.generation } }
     if j.voice.on && j.action is .Audio(_) {
         let .Audio(blocks) = std.mem.replace(mut j.action, .Sync) else { return result }
@@ -297,6 +308,7 @@ priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.s
     }
     d.windows = move windows
     match move j.action {
+        .Capture(c) => d.capture = .Some(move c)
         .Sync | .Repatch => {}
         .Note(lines) => d.files.note = move lines
         .Rendered(audio) => {

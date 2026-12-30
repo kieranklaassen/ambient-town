@@ -1,0 +1,80 @@
+namespace town.takes
+
+// Reference readings from audio/hearing.ts, begins: true as in the listen tool.
+test "Listen measurement reads a mono tone, including its entrance, at two sample rates" {
+    for (rate, hz, note, cents, band, lufs) in [(48000u64, 220.0f64, "A3", 0.0f64, "bass", -12.9f64), (44100, 997.0, "B5", 16.0, "mid", -12.0)] {
+        let audio = town.sound.Frames { rate: rate.to_f64(), left: [], right: [] }
+        for i in 0..rate { audio.left.push((0.25 * std.f64.sin(std.f64.TAU * hz * i.to_f64()/audio.rate)).to_f32()) }
+        let read = measure_details(audio)
+        let level = read.report.get("level")?
+        assert number(level, "peakDb") == .Some(-12.0) && number(level, "averageDb") == .Some(-15.1)
+        assert number(level, "lufs") == .Some(lufs)
+        let spectrum = read.report.get("spectrum")?
+        assert text(spectrum, "mostIn") == band && number(spectrum, band) == .Some(-15.1)
+        assert number(spectrum, "brightnessHz") == .Some(hz)
+        assert number(spectrum, "sub") == .Some(if rate == 48000 { -53.0 } else { -66.9 })
+        let tone = spectrum.get("tones")?.at(0)?
+        assert read.frequencies.len() == 1 && std.f64.abs(read.frequencies[0]-hz) < 0.02
+        assert text(tone, "note") == note && number(tone, "cents") == .Some(cents) && number(tone, "db") == .Some(-15.1)
+        let stereo = read.report.get("stereo")?
+        assert stereo.get("widthDb")? is .Null && number(stereo, "correlation") == .Some(1.0)
+        let step = measure_step(audio)
+        assert step.len() == 3 && number(step, "levelDb") == .Some(-15.1) && number(step, "brightnessHz") == .Some(hz)
+        let channel = measure_channel(audio)
+        assert text(channel, "mostIn") == band && channel.get("widthDb")? is .Null
+    }
+}
+
+test "Listen measurement sees peaks between frames and cancellation without losing the tone" {
+    let audio = town.sound.Frames { rate: 48000.0, left: [], right: [] }
+    for i in 0..24000u64 {
+        // A half-scale 12 kHz wave sampled at 45 degrees past each zero.
+        let x = if i%4 < 2 { 0.35355339f32 } else { -0.35355339f32 }
+        audio.left.push(x); audio.right.push(-x)
+    }
+    let report = measure_listen(audio)
+    let level = report.get("level")?
+    assert number(level, "peakDb") == .Some(-9.0) && number(level, "truePeakDb") == .Some(-5.9)
+    assert number(level, "lufs") == .Some(-2.7)
+    assert text(report.get("spectrum")?, "mostIn") == "air"
+    let stereo = report.get("stereo")?
+    assert number(stereo, "widthDb") == .Some(60.0) && number(stereo, "correlation") == .Some(-1.0)
+}
+
+test "Listen measurement separates silent hops, a missing side and a totally silent stretch" {
+    let audio = town.sound.Frames { rate: 48000.0, left: [], right: [] }
+    assert measure_listen(audio).get("silent")?.as_bool() == .Some(true)
+    audio.left = Vec.filled(67200, 0.0); audio.right = Vec.filled(67200, 0.0)
+    audio.right[0] = std.f32.INFINITY
+    let silent = measure_details(audio)
+    assert silent.broken == 1 && silent.report.len() == 1 && silent.report.get("silent")?.as_bool() == .Some(true)
+    for i in 0..19200u64 { audio.left[i] = if i%2 == 0 { 1.0 } else { -1.0 } }
+    let read = measure_details(audio)
+    assert read.overs == 19200 && read.broken == 1
+    let stereo = read.report.get("stereo")?
+    assert stereo.get("widthDb")? is .Null && stereo.get("correlation")? is .Null && number(stereo, "balanceDb") == .Some(-60.0)
+    let level = read.report.get("level")?
+    assert number(level, "loudestDb") == .Some(-3.0) && level.get("quietestDb")? is .Null
+    let motion = read.report.get("overTime")?
+    assert number(motion, "stepSec") == .Some(0.2)
+    let db = motion.get("db")?
+    assert db.len() == 7 && db.at(1)?.as_f64() == .Some(-3.0) && db.at(2)?.as_f64() == .Some(-120.0)
+}
+
+test "Listen measurement ranks tones by level across sides and drops a tone 40 dB below the strongest" {
+    let audio = town.sound.Frames { rate: 48000.0, left: [], right: [] }
+    for i in 0..48000u64 {
+        let angle = std.f64.TAU*i.to_f64()/audio.rate
+        audio.left.push((0.1 * std.f64.sin(angle*110.0) + 0.003 * std.f64.sin(angle*3000.0)).to_f32())
+        audio.right.push((0.3 * std.f64.sin(angle*329.63) + 0.03 * std.f64.sin(angle*1760.0)).to_f32())
+    }
+    let tones = measure_listen(audio).get("spectrum")?.get("tones")?
+    assert tones.len() == 3 && text(tones.at(0)?, "note") == "E4" && text(tones.at(1)?, "note") == "A2" && text(tones.at(2)?, "note") == "A6"
+}
+
+test "Listen measurement has no LUFS or time step samples before the first hop" {
+    let report = measure_listen(town.sound.Frames { rate: 48000.0, left: [0.5, -0.5], right: [] })
+    let level = report.get("level")?
+    assert level.get("lufs")? is .Null && number(level, "quietestDb") == .Some(-6.0) && number(level, "loudestDb") == .Some(-6.0)
+    assert report.get("overTime")?.get("db")?.len() == 0
+}
