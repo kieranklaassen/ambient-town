@@ -273,6 +273,8 @@ test "the model asks Field about whole strokes last first and reads its standing
         c.answer(town.desk.Answer { id: 22, outcome: .Told(offer.clone()) }, desk, mut out)
         assert out.all.len() == 4 && out.all[3].ask is .Have { part: .Field, tool: "get_loop_offer", with } && with == json("{}")
         c.answer(town.desk.Answer { id: 23, outcome: .Told(offer.clone()) }, desk, mut out)
+        assert out.all[4].ask is .Have { part: .Cloud, tool: "get_cloud_state", .. }
+        c.answer(town.desk.Answer { id: 24, outcome: .Told(json(r#"{"following":false,"session":{"account":null,"canSignIn":true}}"#)) }, desk, mut out)
         let results = json(c.history[1]).get("content")?
         let added = json(text(results.at(0)?, "content"))
         let painted = added.get("painted")?
@@ -280,6 +282,7 @@ test "the model asks Field about whole strokes last first and reads its standing
         assert out.all[1].ask is .Have { with, .. } && text(with, "strokeId") == text(painted.at(1)?, "strokeId")
         assert added.get("loopOffer")? == offer && text(added, "ask").contains("answer_loop_offer")
         let state = json(text(results.at(1)?, "content"))
+        assert flag(state.get("session")?, "canSignIn")
         assert state.get("timeline")?.get("loopOffer")? == offer && state.get("hints")?.at(0)? == added.get("ask")?
         assert h.back.len() == 1
     }
@@ -311,6 +314,7 @@ test "the door keeps the painted result when Field has no offer or refuses the l
             s.receive(desk, message(3, "get_state", "{}"), mut out, 0)
             assert out.all[3].ask is .Have { part: .Field, tool: "get_loop_offer", .. }
             s.answered(desk, town.desk.Answer { id: 13, outcome: move answer }, mut out)
+            s.answered(desk, town.desk.Answer { id: 14, outcome: .Refused { why: "Unavailable" } }, mut out)
             let timeline = read_answer(mut s).get("timeline")?
             assert timeline.get_view("loopOffer") is .None && timeline.get("strokes")?.as_u64() == .Some(total - 1)
         }
@@ -692,9 +696,33 @@ test "only an exact recent path bypasses the picker and closing the picker cance
         assert text(read_answer(mut s), "file") == "/Rain study.ambient"
         s.receive(desk, message(5, "get_state", "{}"), mut out, 0)
         s.answered(desk, town.desk.Answer { id: 4, outcome: .Told(.Null) }, mut out)
+        s.answered(desk, town.desk.Answer { id: 5, outcome: .Told(json(r#"{"following":false}"#)) }, mut out)
         let session = read_answer(mut s).get("session")?
         assert text(session.get("saved")?, "file") == "/Rain study.ambient"
         assert session.get("recentFiles")? == json(r#"["/file.ambient","/Rain study.ambient"]"#)
+    }
+}
+
+test "a linked file and its account share one saved entry, and a follower sees only the station" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        desk.file = .Some("/Rain.ambient")
+        desk.recent = ["/Rain.ambient"]
+        let s = State {}
+        let out = town.desk.Asks.new(.Agent, 1)
+        let cloud = json(r#"{"following":false,"station":{"name":"Studio"},"kept":{"state":"ready","lastExport":[{"file":"rain.wav","state":"kept"}]},"session":{"account":"a@example.org","token":"private","saved":{"sessionId":12,"name":"Rain","changedSinceSaved":true,"accountBehind":true}}}"#)
+        s.receive(desk, message(1, "get_state", "{}"), mut out, 0)
+        s.answered(desk, town.desk.Answer { id: 1, outcome: .Told(.Null) }, mut out)
+        s.answered(desk, town.desk.Answer { id: 2, outcome: .Told(cloud.clone()) }, mut out)
+        let state = read_answer(mut s)
+        assert state.get("station")? == cloud.get("station")? && state.get("kept")? == cloud.get("kept")?
+        let session = state.get("session")?
+        assert text(session, "account") == "a@example.org" && !state.encode().contains("private")
+        assert session.get("saved")? == json(r#"{"sessionId":12,"name":"Rain","changedSinceSaved":true,"accountBehind":true,"file":"/Rain.ambient"}"#)
+        s.receive(desk, message(2, "get_state", "{}"), mut out, 0)
+        s.answered(desk, town.desk.Answer { id: 3, outcome: .Told(.Null) }, mut out)
+        s.answered(desk, town.desk.Answer { id: 4, outcome: .Told(json(r#"{"following":true,"station":{"name":"Remote"}}"#)) }, mut out)
+        assert read_answer(mut s) == json(r#"{"station":{"name":"Remote"}}"#)
     }
 }
 

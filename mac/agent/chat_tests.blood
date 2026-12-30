@@ -132,7 +132,8 @@ test "a replacement key continues the talk, runs calls in order and never appear
         let c = Chat { draft: "Play it." }
         let a = Access {}
         assert a.given("give", "sk-ant-not-the-right-one")
-        c.send(desk)
+        let local = json(r#"{"following":false}"#)
+        c.send(desk, local)
         town.net.TestControl.push(scripted(401, "no"))
         let denied = Turn.new(a, LOCAL, "[]", json(array(c.history)), 0)
         c.hear(1, json(denied.look(0)), desk, mut out)
@@ -140,7 +141,7 @@ test "a replacement key continues the talk, runs calls in order and never appear
         assert a.given("give", FAKE)
         c.key_status = json(a.report())
         c.draft = "Try again."
-        c.send(desk)
+        c.send(desk, local)
         let tools = window_tools(json(TOOLS))
         let first = Turn.new(a, LOCAL, tools, json(array(c.history)), 1)
         town.net.TestControl.push(scripted(200, r#"{"content":[{"type":"thinking","signature":"keep this"},{"type":"tool_use","name":"use_tool","id":"a","input":{"name":"seek","positionSec":12}},{"type":"tool_use","name":"use_tool","id":"b","input":{"name":"seek","arguments":{"positionSec":3}}},{"type":"tool_use","name":"undo","id":"c","input":{}}]}"#))
@@ -178,13 +179,15 @@ test "a replacement key continues the talk, runs calls in order and never appear
         assert visible.h > 220.0 && scene.rect_of(pane.child("settings")) is .None
         assert scene.rect_of(pane.child("draft")) is .Some(draft) && draft.y >= visible.y + visible.h
         c.draft = "Once more."
-        c.send(desk)
+        c.send(desk, local)
         c.hear(4, json(r#"{"content":[{"type":"tool_use","name":"undo","id":"d","input":{}},{"type":"tool_use","name":"undo","id":"e","input":{}}]}"#), desk, mut out)
         c.halt(false)
         c.answer(town.desk.Answer { id: 14, outcome: .Done }, desk, mut out)
         assert !c.busy() && out.all.len() == 3 && array(c.history).contains("Not run")
         c.draft = "Last."
-        c.send(desk)
+        c.send(desk, json(r#"{"following":true,"station":{"name":"Remote"}}"#))
+        let last = c.history[c.history.len() - 1]
+        assert last.contains("Remote") && !last.contains("timeline")
         c.halt(true)
         c.hear(5, json(r#"{"content":[{"type":"tool_use","name":"undo","id":"f","input":{}}]}"#), desk, mut out)
         assert c.history.is_empty() && c.turns.is_empty() && out.all.len() == 3
