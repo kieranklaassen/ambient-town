@@ -1,0 +1,291 @@
+/// One open menu per window. Draw it last in the window's stack.
+namespace town.pro
+
+pub struct Menu {
+    pub key: str = ""
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub offset: f32 = 0.0
+    pub walk: ui.kit.MenuState = ui.kit.MenuState.new()
+    pub window: Option<ui.WindowInfo> = .None
+}
+
+@derive(Eq)
+pub enum MenuEvent {
+    Open { key: str, x: f32, y: f32 }
+    Window(ui.WindowInfo)
+    Close
+    Walk { index: u32, info: town.pro.Info, offset: f32 }
+    Scroll(f32)
+    Pick { id: str, choice: bool }
+    Undo
+    Redo
+    Wait
+}
+
+/// Apply the event before acting on Pick, showing Walk's info or passing on Undo and Redo.
+pub fn Menu.take(mut m: town.pro.Menu, event: town.pro.MenuEvent) {
+    match event {
+        .Open { key, x, y } => {
+            m.key = key.clone()
+            m.x = x
+            m.y = y
+            m.offset = 0.0
+            m.walk = ui.kit.MenuState { open: true }
+        }
+        .Close | .Pick { id: _, choice: false } => { m.key = ""; m.walk.close() }
+        .Window(info) => {
+            if m.window is .Some(old) {
+                if (old.focused && !info.focused) || old.w != info.w || old.h != info.h {
+                    m.key = ""
+                    m.walk.close()
+                }
+            }
+            m.window = .Some(info)
+        }
+        .Walk { index, offset, .. } => { m.walk.highlighted = .Some(index); m.offset = offset }
+        .Scroll(offset) => m.offset = offset
+        _ => {}
+    }
+}
+
+/// The key identifies the menu, not just this trigger. Control-click opens at the pointer.
+pub fn menu_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, m: town.pro.Menu, info: town.pro.Info, l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg, send: |move town.pro.MenuEvent| -> Msg) {
+    let open = m.key == key
+    let over = v.is_hovered(v.scope_id().child(key))
+    let style = v.style(ui.Style {
+        bg: .Some(if open { l.raised } else { l.press }), hover_bg: .Some(l.press_over)
+        pressed_bg: .Some(l.press_over), border: .Some(ui.Color.clear()), pressed_border: .Some(l.accent)
+        border_w: 2.0, radius: l.radius, pad: ui.Insets.xy(11.0, 0.0)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: l.row }, align: .Center, style }) { mut v =>
+        v.text("label", label, v.style(l.words(l.text, l.text_size)))
+    }
+    v.describe(if open { ui.EXPANDED } else { 0u8 }, label)
+    v.on_input { move e =>
+        match e.kind {
+            .Down { button: .Left, .. } => {
+                let x = if e.mods.ctrl { e.x } else { 0.0 }
+                let y = if e.mods.ctrl { e.y } else { e.rect.h }
+                .Send(send(.Open { key: key.clone(), x: e.rect.x + x, y: e.rect.y + y }))
+            }
+            .Key { key: .Enter | .Space, repeat: false } => .Send(send(.Open { key: key.clone(), x: e.rect.x, y: e.rect.y + e.rect.h }))
+            .Move => if !over { .Send(say(info.clone())) } else { .Pass }
+            .Focus => .Send(say(info.clone()))
+            _ => .Pass
+        }
+    }
+}
+
+priv struct MenuDetail {
+    info: town.pro.Info
+    top: f32 = 0.0
+    choice: Option<bool> = .None
+    line: bool = false
+}
+
+/// The kit walks the entries. Their matching details supply the info and the choice marks.
+pub struct MenuRows {
+    priv entries: Vec<ui.kit.MenuEntry> = []
+    priv details: Vec<MenuDetail> = []
+    priv offset: f32 = 0.0
+    priv most: f32 = 0.0
+    priv view: f32 = 0.0
+    priv height: f32 = 0.0
+}
+
+pub fn MenuRows.item(mut rows: town.pro.MenuRows, id: str, label: str, info: town.pro.Info, shortcut: str = "", off: bool = false) {
+    rows.entries.push(.Action { id: id.clone(), label: label.clone(), shortcut: shortcut.clone(), disabled: off })
+    rows.details.push(MenuDetail { info: info.clone() })
+}
+
+pub fn MenuRows.choice(mut rows: town.pro.MenuRows, id: str, label: str, chosen: bool, info: town.pro.Info) {
+    rows.entries.push(.Action { id: id.clone(), label: label.clone() })
+    rows.details.push(MenuDetail { info: info.clone(), choice: .Some(chosen) })
+}
+
+pub fn MenuRows.note(mut rows: town.pro.MenuRows, text: str, info: town.pro.Info) {
+    rows.entries.push(.SectionHeader { label: text.clone() })
+    rows.details.push(MenuDetail { info: info.clone() })
+}
+
+/// Start a group after the previous one. A rule marks the end of a part.
+pub fn MenuRows.group(mut rows: town.pro.MenuRows, ends: bool = false) {
+    if rows.entries.is_empty() { return }
+    rows.entries.push(.Separator)
+    rows.details.push(MenuDetail { info: town.pro.Info { title: "", text: "" }, line: ends })
+}
+
+// Only actions can be marked. They all have the same height, but gaps vary.
+priv fn reveal(rows: town.pro.MenuRows, i: u64) -> f32 {
+    let top = rows.details[i].top
+    std.f32.min(top, std.f32.max(rows.offset, top + rows.height - rows.view))
+}
+
+priv fn menu_walk(rows: town.pro.MenuRows, walk: ui.kit.MenuState, key: ui.KeyIn) -> town.pro.MenuEvent {
+    let next = walk
+    let entries = rows.entries.view_of()
+    let _ = match key {
+        .Home => next.move_first(entries)
+        .End => next.move_last(entries)
+        .Up | .Left => next.move_prev(entries)
+        _ => next.move_next(entries)
+    }
+    let .Some(index) = next.highlighted else { return .Wait }
+    .Walk { index, info: rows.details[index.to_u64()].info.clone(), offset: reveal(rows, index.to_u64()) }
+}
+
+priv fn menu_pick(rows: town.pro.MenuRows, walk: ui.kit.MenuState) -> town.pro.MenuEvent {
+    let .Some(index) = walk.select_highlighted(rows.entries.view_of()) else { return .Wait }
+    let i = index.to_u64()
+    if reveal(rows, i) != rows.offset { return .Wait }
+    let .Action { id, .. } = rows.entries[i] else { return .Wait }
+    .Pick { id: id.clone(), choice: rows.details[i].choice is .Some(_) }
+}
+
+priv fn menu_keys<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, walk: ui.kit.MenuState, send: |move town.pro.MenuEvent| -> Msg) {
+    let keys: [ui.KeyIn; 6] = [.Up, .Down, .Left, .Right, .Home, .End]
+    for k in keys { v.key(k, ui.Mods {}, send(menu_walk(rows, walk, k))) }
+    v.key(.Tab, ui.Mods {}, send(menu_walk(rows, walk, .Down)))
+    v.key(.Tab, ui.Mods { shift: true }, send(menu_walk(rows, walk, .Up)))
+    v.key(.Enter, ui.Mods {}, send(menu_pick(rows, walk)))
+    v.key(.Space, ui.Mods {}, send(menu_pick(rows, walk)))
+    v.key(.Escape, ui.Mods {}, send(.Close))
+    // The full-window barrier also catches the app's history shortcuts. Relay only those.
+    for cmd in [true, false] {
+        let mods = ui.Mods { cmd, ctrl: !cmd }
+        v.key(.Char { ch: 'z' }, mods, send(.Undo))
+        v.key(.Char { ch: 'z' }, ui.Mods { shift: true, ..mods }, send(.Redo))
+        v.key(.Char { ch: 'y' }, mods, send(.Redo))
+    }
+}
+
+priv fn menu_height(rows: town.pro.MenuRows, i: u64, l: town.pro.Look) -> f32 {
+    if rows.entries[i] is .Separator { if rows.details[i].line { 13.0 } else { 8.0 } } else { l.row }
+}
+
+// Wheel goes to the innermost handler only. The panel takes it over gaps and off rows.
+priv fn menu_scroll(rows: town.pro.MenuRows, dy: f32) -> town.pro.MenuEvent {
+    .Scroll(std.f32.max(0.0, std.f32.min(rows.most, rows.offset + dy)))
+}
+
+priv fn menu_row<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, i: u64, hot: bool, l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg, send: |move town.pro.MenuEvent| -> Msg) {
+    let detail = rows.details[i]
+    let h = menu_height(rows, i, l)
+    if rows.entries[i] is .Separator {
+        v.row_at("gap", i, ui.Box { h: .Fixed { pt: h }, align: .Center }) { mut v =>
+            if detail.line { v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(l.line) }) }) }
+        }
+        return
+    }
+    let enabled = rows.entries[i].is_selectable()
+    let over = v.is_hovered(v.id_at("row", i))
+    let clear = ui.Color.clear()
+    let style = v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 0.0), radius: 5.0
+        bg: .Some(if hot { l.quiet_over } else { clear })
+        hover_bg: .Some(if enabled { l.quiet_over } else { clear })
+        pressed_bg: .Some(if enabled { l.accent_soft } else { clear })
+        border_w: if hot { 2.0 } else { 0.0 }, border: .Some(l.accent_fill)
+    })
+    v.row_at("row", i, ui.Box { h: .Fixed { pt: h }, style, align: .Center, gap: 6.0 }) { mut v =>
+        match rows.entries[i] {
+            .SectionHeader { label } => v.text("note", label, v.style(l.words(l.muted, l.label_size)))
+            .Action { label, shortcut, disabled, .. } => {
+                let ink = if disabled { l.off } else { l.text }
+                if detail.choice is .Some(chosen) {
+                    v.canvas("mark", ui.Size { w: 12.0, h: 12.0 }) { mut c, _ =>
+                        if chosen {
+                            let stroke = ui.canvas.StrokeStyle { width: 1.75, caps: ui.CAP_ROUND, ink: l.accent }
+                            c.line(ui.canvas.Pt.new(1.5, 6.0), ui.canvas.Pt.new(4.5, 9.0), stroke)
+                            c.line(ui.canvas.Pt.new(4.5, 9.0), ui.canvas.Pt.new(10.5, 3.0), stroke)
+                        }
+                    }
+                }
+                let weight: town.pro.Weight = if detail.choice == .Some(true) { .Medium } else { .Regular }
+                v.text_box("name", label, .Fill, .Hug, v.style(ui.Style { color: .Some(ink), font: l.font(l.text_size, weight) }))
+                if shortcut != "" {
+                    v.text("key", shortcut, v.style(ui.Style { color: .Some(if disabled { l.off } else { l.muted }), font: ui.Font.aligned(12.0, town.pro.MONO, .Right) }))
+                }
+            }
+            _ => {}
+        }
+    }
+    if rows.entries[i] is .Action { id, disabled, .. } {
+        if disabled { v.describe(ui.DISABLED, detail.info.title); return }
+        v.on_click(send(.Pick { id: id.clone(), choice: detail.choice is .Some(_) }))
+        v.describe(if detail.choice == .Some(true) { ui.CHECKED } else { 0u8 }, detail.info.title)
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Move => if !over { .Send(say(detail.info.clone())) } else { .Pass }
+            .Focus => .Send(say(detail.info.clone()))
+            .Wheel { dy, .. } => if rows.most > 0.0 { .Send(send(menu_scroll(rows, dy))) } else { .Pass }
+            _ => .Pass
+        }
+    }
+}
+
+/// Declare in a full-window stack, after the controls it covers, not inside a clipped pane.
+pub fn menu<Msg>(mut v: ui.View<Msg>, key: str, m: town.pro.Menu, label: str, l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg, send: |move town.pro.MenuEvent| -> Msg, body: |mut town.pro.MenuRows| -> ()) {
+    if m.key != key || !m.walk.open { return }
+    let rows = town.pro.MenuRows {}
+    body(mut rows)
+    let vw = v.width()
+    let vh = v.height()
+    let w = std.f32.min(280.0, vw - 8.0)
+    let total: f32 = 0.0
+    let count = rows.entries.len()
+    for i in 0u64..count {
+        rows.details[i].top = total
+        total += menu_height(rows, i, l)
+    }
+    let h = std.f32.min(total + 12.0, vh - 8.0)
+    rows.view = std.f32.max(0.0, h - 12.0)
+    rows.height = l.row
+    let most = total - rows.view
+    rows.most = most
+    let offset = std.f32.min(m.offset, most)
+    rows.offset = offset
+    let first = 0u64
+    while first + 1 < count && rows.details[first + 1].top <= offset { first += 1 }
+    let end = first
+    while end < count && rows.details[end].top < offset + rows.view { end += 1 }
+    let top = if first < count { rows.details[first].top - offset } else { 0.0 }
+    let at = ui.ListAt { first, end, anchor: first, top, count, sticky: .None }
+    let x = std.f32.max(4.0, std.f32.min(m.x, vw - w - 4.0))
+    let y = std.f32.max(4.0, std.f32.min(m.y, vh - h - 4.0))
+    let raised = l.over(l.raised)
+    let modal = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack(key, ui.Box { h: .Fill, style: modal }) { mut v =>
+        menu_keys(mut v, rows, m.walk, send)
+        v.rect("outside", ui.Box { h: .Fill })
+        v.decorative()
+        v.on_input { move e => if e.kind is .Down { .. } { .Send(send(.Close)) } else { .Pass } }
+        v.col("place", ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let surface = v.style(ui.Style {
+                overlay: true, blocks_input: true, bg: .Some(l.raised), radius: 9.0, pad: ui.Insets.all(6.0)
+                border_w: 1.0, border: .Some(ui.Color.over_srgb(l.raised, l.text, 0.14))
+                shadow_blur: 32.0, shadow_dy: 10.0, shadow_alpha: 0.38
+            })
+            v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: surface }) { mut v =>
+                v.describe(ui.EXPANDED, label)
+                v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
+                    for i in first..end {
+                        menu_row(mut v, rows, i, m.walk.highlighted == .Some(i.to_u32()), raised, say, send)
+                    }
+                }
+            }
+            if most > 0.0 {
+                v.on_input { move e =>
+                    if e.kind is .Wheel { dy, .. } {
+                        .Send(send(menu_scroll(rows, dy)))
+                    } else { .Pass }
+                }
+            }
+        }
+    }
+}
