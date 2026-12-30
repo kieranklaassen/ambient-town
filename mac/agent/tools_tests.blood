@@ -340,7 +340,7 @@ test "the door keeps the painted result when Field has no offer or refuses the l
             s.receive(desk, message(3, "get_state", "{}"), mut out, 0)
             assert out.all[3].ask is .Have { part: .Field, tool: "get_loop_offer", .. }
             s.answered(desk, town.desk.Answer { id: 13, outcome: move answer }, mut out)
-            s.answered(desk, town.desk.Answer { id: 14, outcome: .Refused { why: "Unavailable" } }, mut out)
+            s.answered(desk, town.desk.Answer { id: 14, outcome: .Told(json(r#"{"following":false}"#)) }, mut out)
             let timeline = read_answer(mut s).get("timeline")?
             assert timeline.get_view("loopOffer") is .None && timeline.get("strokes")?.as_u64() == .Some(total - 1)
         }
@@ -787,6 +787,11 @@ test "a linked file and its account share one saved entry, and a follower sees o
         s.answered(desk, town.desk.Answer { id: 3, outcome: .Told(.Null) }, mut out)
         s.answered(desk, town.desk.Answer { id: 4, outcome: .Told(json(r#"{"following":true,"station":{"name":"Remote"}}"#)) }, mut out)
         assert read_answer(mut s) == json(r#"{"station":{"name":"Remote"}}"#)
+        s.receive(desk, message(3, "get_state", "{}"), mut out, 0)
+        s.answered(desk, town.desk.Answer { id: 5, outcome: .Told(.Null) }, mut out)
+        s.answered(desk, town.desk.Answer { id: 6, outcome: .Refused { why: "Waiting for the main station." } }, mut out)
+        let reply = json(s.wire.output.to_str()?).get("result")?
+        assert flag(reply, "isError") && !content_of(reply.encode()).contains("timeline")
     }
 }
 

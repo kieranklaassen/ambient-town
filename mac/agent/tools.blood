@@ -156,8 +156,10 @@ fn Call.complete(mut c: Call, answer: town.desk.Outcome, desk: town.desk.Town, m
             c.ask = out.ask(.Have { part: .Cloud, tool: "get_cloud_state", with: json("{}") })
             return .None
         }
+        if answer is .Refused { why } { return .Some(refused_call(c, why)) }
         let cloud = if answer is .Told(value) { value.clone() } else { std.json.Value.Null }
-        if flag(cloud, "following") {
+        let .Some(following) = field(cloud, "following").as_bool() else { return .Some(outcome("The station is unavailable.", true)) }
+        if following {
             return .Some(outcome("{\"station\":${field(cloud, "station").encode()}}", false))
         }
         return .Some(outcome(snapshot(desk, c.waiting, json(c.body), cloud), false))
