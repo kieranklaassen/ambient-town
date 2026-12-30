@@ -193,7 +193,7 @@ test "a replacement key continues the talk, runs calls in order and never appear
 test "key settings replace the talk and leave the draft and status in place on return" {
     provide { std.Unsafe } { provide { System, std.os.Libc, std.sys.SystemFs, std.sys.Clock.Fixed } {
         let desk = sample()?
-        let s = State { chat: Chat { open: true, draft: "Keep this", status: "Stopped." }, connect: json(r#"{"claudeCode":"claude line","codex":"codex line"}"#) }
+        let s = State { chat: Chat { open: true, draft: "Keep this", status: "Stopped." }, connect: json(r#"{"claudeCode":"claude mcp add --scope user ambient-live -- /Applications/town-stdio","codex":"codex mcp add ambient-live -- /Applications/town-stdio"}"#) }
         let out = town.desk.Asks.new(.Agent, 1)
         let cmds = ui.Cmds.new<Msg>()
         let pane = ui.key("talk")
@@ -205,8 +205,19 @@ test "key settings replace the talk and leave the draft and status in place on r
             let _ = scene.step_with(s, mut shell, ui.OutlineText {}, { state, mut v => draw(state, desk, mut v) })
             let words = scene.slab.v.decl.bytes.to_str()?
             if settings {
-                assert words.contains("claude line") && words.contains("codex line") && words.contains("Paste API key")
+                assert words.contains("Claude Code") && words.contains("Codex") && words.contains("Paste API key")
                 assert scene.rect_of(pane.child("draft")) is .None
+                for key in ["claudeCode", "codex"] {
+                    let id = pane.child("settings").child(key)
+                    let .Some(r) = scene.rect_of(id) else { assert false; return }
+                    let x = r.x + 10.0
+                    let y = r.y + r.h / 2.0
+                    let events: Vec<ui.Input> = [.Down { x, y }, .Up { x, y }, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }, .Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } }]
+                    for event in events {
+                        scene.input_with(mut s, event, { state, mut v => draw(state, desk, mut v) }, { mut _, move _, move sink => sink })
+                    }
+                    assert scene.focused() == id && scene.clipboard == text(s.connect, key)
+                }
             } else {
                 assert words.contains("No API key") && words.contains("Add API key") && words.contains("Keep this")
                 assert scene.rect_of(pane.child("status")) is .Some(status) && scene.rect_of(pane.child("draft")) is .Some(draft) && status.y + status.h <= draft.y

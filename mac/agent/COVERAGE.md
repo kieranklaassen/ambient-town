@@ -9,7 +9,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Dock the agent at the right of the field, or float it as a window | set_layout | part | The pane opens on the right only. Panels still refuses set_layout. |
 | Say in words what no command of Find does and have the agent do it, without its window opening | find_tools, undo | no |  |
 | Ask for a kind of sound by what it is for or by its name: something restful or relaxing, to wind down, for sleep, to study or concentrate, to breathe with, binaural beats, isochronic tones, a noise colour, 40 hertz, alpha or delta waves | get_notes | yes | Both pages and the list of topics. |
-| Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | set_outside_agent | part | Agent settings have a switch and show both commands. No copy button yet. |
+| Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | set_outside_agent | part | In Settings, click either command, then press Command-A and Command-C. Both full lines reached the Mac's clipboard on 30 December 2026. No Copy button. |
 | Have the desktop app look on this computer for the API key its agent window runs on, or stop it looking; have it look again; see where the key came from | set_agent_key | part | Keychain, the app's environment and Claude Code's settings. No login shell. |
 | Pick the model the desktop app's agent window and Make ask | set_agent_model | part | An errand or tool picks the next model. No picker or Make yet. |
 | See whose API key the agent on the site asks its model with: your account's own or the server's | set_agent_key | no |  |
@@ -55,17 +55,22 @@ during a slow answer, and Forget. The key was not in files, logs, arguments
 or request bodies. The model worker sleeps when idle. The window checks for
 answers only while a request or change of settings is outstanding.
 
-Enter to send and text wrapping were checked on a Mac on 30 December 2026.
-The new layout was checked headlessly on Linux at 304 by 390 pt. Settings
-replace the conversation instead of taking space below it. Without a key,
-the empty conversation leads to Settings. The status stays above the draft.
-The newest turn appears first, with its calls in the order they ran. A new
-answer returns the view to the top even while someone is reading older turns.
-Following only when already at the end is still missing.
+On 30 December 2026 the Mac app showed the full Agent label, the new pane
+layout, Settings in place of the conversation and the prompt for a missing
+key. Enter to send, wrapping, three turns, wheel scrolling and a new answer
+returning the view to the top were checked there. The newest turn appears
+first, with its calls in the order they ran. Following only when already at
+the end is still missing.
 
 `agent.json` keeps the model and automatic lookup. A key left there by the
 older app is preserved but never used. Only a person's paste gives the new
 app a key, under `town.ambient.agent.anthropic` in Keychain.
+
+On a Mac, macOS ties the key to the build that saved it when the app is not
+signed by a developer. The same build finds its key after a restart. Another
+unsigned build cannot read it or paste over it until Forget key is pressed.
+This was seen on 30 December 2026 with a test keychain. A signed app and the
+Mac's own prompt for Keychain have not been tried.
 
 ## The tools of every part
 
@@ -77,8 +82,8 @@ beside the app's executable for the two connection commands to work.
 
 On 30 December 2026, list_strokes, add_strokes, update_strokes,
 duplicate_strokes, split_strokes, remove_strokes, clear_strokes, set_tempo,
-set_length, undo, redo, set_sound_mix and set_loop ran through the door in
-the Mac app. One undo restored the piece before an edit. Redo, unchanged
+set_length (including duplicate), undo, redo, set_sound_mix and set_loop ran
+through the door in the Mac app. One undo restored the piece before an edit. Redo, unchanged
 calls and refusals were checked too.
 
 Linux tests use the site's
@@ -97,7 +102,7 @@ The door tests send errands and switch the listener off and on through `Do`.
 | duplicate_strokes | part | Copies after each original or at zero if it would not fit. Explicit shifts keep copies inside the field. Does not select the last copy. |
 | split_strokes | part | Cuts at a second by id, sound or across the field. Reports unchanged named strokes and changes to fades and chance. Tested on a repeating stroke, not by listening. |
 | remove_strokes, clear_strokes | part | Removes named strokes or clears the field, not the mixer strips. Does not change the selection. |
-| set_tempo, set_length | part | Piece changes tempo and length in bars. A length query reads the transport and stroke count. Doubling the loop is wired to Piece but not separately verified here. |
+| set_tempo, set_length | yes | Piece changes tempo and length in bars or doubles the loop with its strokes. A length query reads the transport and stroke count. |
 | get_mix, set_sound_mix, set_channel_mix, set_control | part | The strips already in the piece and master level. No merged routing, tool states, meters, effects, monitor, reverb or device settings. Town does not report whether audio is available. |
 | undo, redo | part | One ask for one step. No history counts or several steps at once. |
 | set_transport, seek | part | Play here, stop and seek. No pause, placed start, brace or pass count. The test answers a seek, not the engine. |

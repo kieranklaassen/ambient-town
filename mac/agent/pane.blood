@@ -63,8 +63,13 @@ pub fn draw(s: State, _desk: town.desk.Town, mut v: ui.View<Msg>) {
             }
             if !s.chat.status.is_empty() { v.text("status", s.chat.status, plain) }
             button(mut v, if s.ready { "Outside agent: on" } else { "Outside agent: off" }, "Open or close the door for agents on this Mac.", .Outside)
-            v.text("claude", text(s.connect, "claudeCode"), dim)
-            v.text("codex", text(s.connect, "codex"), dim)
+            // Blood's read-only fields cannot take a selection. Ignore edits and redraw the original command.
+            let spec = ui.FieldSpec { style: field_style, font: .Some(ui.Font.aligned(12.0, ui.FACE_MONO, .Left)) }
+            for (key, label) in [("claudeCode", "Claude Code"), ("codex", "Codex")] {
+                v.text("$key-label", label, dim)
+                v.field(key, label, text(s.connect, key), spec, { move _ => .RestoreCommand })
+                info(mut v, label, "Click the command, press Command-A to select it all, then Command-C to copy it. Paste it into Terminal.")
+            }
         }
     }
 }

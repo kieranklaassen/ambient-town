@@ -17,6 +17,7 @@ pub enum Msg {
     Give(str)
     Forget
     Outside
+    RestoreCommand
     Info { title: str, words: str }
     /// Comes once for each `out.ask(..)`, with the number that gave.
     Answer(town.desk.Answer)
@@ -153,6 +154,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         .Toggle => { s.chat.open = !s.chat.open; s.showing_settings = false; return }
         .Settings => { s.showing_settings = !s.showing_settings; return }
         .Draft(words) => { s.chat.draft = move words; return }
+        .RestoreCommand => return
         .Info { title, words } => { let _ = out.ask(.Say { title, text: move words }); return }
         .Outside => {
             let _ = out.ask(.Have { part: .Agent, tool: "set_outside_agent", with: json("{\"on\":${!s.ready}}") })
