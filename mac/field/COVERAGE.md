@@ -29,7 +29,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Read the field, and where each row sits in its depth | list_strokes | no |  |
+| Read the field, and where each row sits in its depth | list_strokes | part | The seconds and depth rulers and the strokes draw. The Linux bench supplies the waves and kinds; the app still needs to send them. Not checked on a Mac. |
 | See whether a stroke plays the same every pass or its passes differ, how many different passes it has, and which one sounds now | list_strokes, list_sounds | no |  |
 | Pick the tool: select, paint, erase, automate, sketch | set_paint_tool | no |  |
 | Have a pen paint whatever tool is picked while a finger selects, or have both use the tool | set_paint_tool | no |  |

@@ -1,36 +1,70 @@
 /// The field. Time runs to the right, and a row is how far back in the room a stroke sits.
 namespace town.field
 
+@derive(std.Json, Eq)
+pub struct Look {
+    pub low: Vec<f32>, pub high: Vec<f32>, pub onsets: Vec<f32>
+    pub kind: str, pub tempo: Option<f32>, pub seconds: f32
+}
+
 @derive(Eq)
-pub enum Msg { Begin, Answer(town.desk.Answer), Pick { track: str, clip: str }, Seek { sec: f64 } }
+pub enum Msg {
+    Begin, Answer(town.desk.Answer)
+    Looks(Map<str, Look>)
+    /// Space the parent gives to the library and panels, before the first pointer event.
+    Outside(ui.Size)
+    Over { x: f32, y: f32, w: f32, h: f32, viewport: ui.Size }
+}
 
 /// What is the field's own and in no piece, such as the tool in hand and how far it is zoomed.
-pub struct State { pub width: f32 = 960.0 }
+pub struct State {
+    pub looks: Map<str, Look> = Map.new()
+    pub zoom: f32 = 1.0, pub scroll: f32 = 0.0
+    pub outside: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+}
 
 pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field.Msg>) {
     let l = town.pro.Look.own()
-    let length = (desk.piece.session.score.transport.brace.length_sec ?? 32.0).to_f32()
-    v.stack("field", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(l.sunken), clip_children: true }) }) { mut v =>
-        for track in desk.piece.session.score.tracks {
-            if track is .Audio { id, clips, .. } {
-                for clip in clips {
-                    let row = (paint(clip, "row") ?? 0.0).to_f32()
-                    let rows = (paint(clip, "rows") ?? 1.0).to_f32()
-                    v.stack(clip.id, ui.Box { h: .Fill, pad: ui.Insets { left: clip.start_sec.to_f32() / length * s.width, top: row * 16.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                        v.rect("stroke", ui.Box {
-                            w: .Fixed { pt: clip.duration_sec.to_f32() / length * s.width }
-                            h: .Fixed { pt: rows * 16.0 }
-                            style: v.style(ui.Style { bg: .Some(l.accent.with_alpha(0.55)), radius: 6.0 })
-                        })
-                        v.on_click(.Pick { track: id.clone(), clip: clip.id.clone() })
+    let length = std.num.max(0.01f32, (desk.piece.session.score.transport.brace.length_sec ?? 32.0).to_f32())
+    let viewport = ui.Size { w: v.width(), h: v.height() }
+    let w = viewport.w - s.outside.w
+    let h = viewport.h - s.outside.h
+    v.stack("field", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(l.panel), clip_children: true }) }) { mut v =>
+        tools(mut v, l, w, length)
+        if w > 40.0 && h > l.bar + 40.0 {
+            let p = pane(w - 40.0, h - l.bar - 40.0, length, s.zoom, s.scroll)
+            v.stack("time", placed(0.0, l.bar)) { mut v =>
+                v.stack("lanes", ui.Box { h: .Fill }) { mut v => rulers(mut v, p, l, desk) }
+                v.stack("room", placed(40.0, 40.0)) { mut v =>
+                    v.stack("pane", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(l.field), clip_children: true }) }) { mut v =>
+                        grid(mut v, p, l)
+                        strokes(mut v, p, l, desk, s)
+                        v.stack("air", ui.Box { h: .Fill }) { mut v =>
+                            haze(mut v, p, l, desk.at.to_f32())
+                        }
                     }
                 }
             }
         }
-        v.stack("now", ui.Box { h: .Fill, pad: ui.Insets { left: desk.at.to_f32() / length * s.width, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            v.rect("line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(l.danger) }) })
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Move => .Send(.Over { x: e.x, y: e.y, w: e.rect.w, h: e.rect.h, viewport }),
+            _ => .Pass
         }
     }
+}
+
+fn placed(x: f32, y: f32) -> ui.Box {
+    ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }
+}
+
+fn rect(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, ink: ui.Color, radius: f32) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: ink, radius })
+}
+
+fn words(mut v: ui.View<Msg>, key: str, x: f32, y: f32, text: str, style: ui.Style) {
+    v.stack(key, placed(x, y)) { mut v => v.text("text", text, v.style(style)) }
 }
 
 /// A number of a stroke that only the painting knows, which the file keeps under `meta.paint`.
@@ -41,10 +75,19 @@ pub fn paint(clip: town.score.Clip, name: str) -> Option<f64> {
     value.as_f64()
 }
 
-pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Msg, mut out: town.desk.Asks, mut _cmds: ui.Cmds<town.field.Msg>) needs { std.sys.Fs, std.sys.Env } {
+pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Msg, mut out: town.desk.Asks, mut _cmds: ui.Cmds<town.field.Msg>) {
     match move msg {
-        .Pick { track, clip } => { let _ = out.ask(.Take(.Clips { track, ids: [clip] })) }
-        .Seek { sec } => { let _ = out.ask(.Seek { sec }) }
+        .Looks(looks) => s.looks = move looks
+        .Outside(size) => s.outside = size
+        .Over { x, y, w, h, viewport } => {
+            // The viewport includes the library and panels. Only the input rect is ours.
+            s.outside = ui.Size { w: viewport.w - w, h: viewport.h - h }
+            let (title, text) = info(s, desk, x, y, w, h)
+            if desk.info is .Some((old_title, old_text)) {
+                if old_title == title && old_text == text { return }
+            }
+            let _ = out.ask(.Say { title, text })
+        }
         .Begin | .Answer(_) => {}
     }
 }

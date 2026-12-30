@@ -1,0 +1,56 @@
+namespace town.field
+
+fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str, str) {
+    let length = (desk.piece.session.score.transport.brace.length_sec ?? 32.0).to_f32()
+    let seconds = length.to_u64()
+    let top = town.pro.Look.own().bar
+    if y < top { return tool_info(x, y, w, seconds) }
+    let p = pane(w - 40.0, h - top - 40.0, length, s.zoom, s.scroll)
+    if x < 40.0 {
+        if y < top + 20.0 { return ("Depth", "Heads the ruler down the left of the field: what a stroke's height does to its sound. Depth is at 100 percent, set with Depth in the toolbar.") }
+        if y < top + 40.0 { return ("Set marker", "Sets a marker where the playhead is: a place to send the playhead back to. While it plays the marker lands on the nearest step of the snap, since a press never lands on the moment that was meant.\nKey: Shift+M.") }
+        for i in 0u64..5 {
+            let mark = top + 40.0 + p.y(1.0 + i.to_f32() * 5.5)
+            if x < 5.0 && y >= mark && y < mark + 15.0 { return ("Depth level", "A stroke with its middle at this height plays at ${-3 * i.to_i64()} dB against one at the top of the field.") }
+        }
+        return ("Depth ruler", "What a stroke's height on the field does to its sound: lower down it plays quieter, duller, off to a side and further into the room. The numbers are the dB at that height, the line its place between left and right.")
+    }
+    let at = x - 40.0
+    if (at - p.x(desk.at.to_f32())).abs() < 4.5 && ((y >= top + 10.0 && y < top + 20.0) || y >= top + 40.0) {
+        return ("Playhead", "The place in the loop that is playing now, or that Play starts from.")
+    }
+    if y < top + 20.0 {
+        if y < top + 2.0 || at >= p.x(length) - 10.0 {
+            return ("Loop brace", "The brace on the ruler is the loop: the whole piece, $seconds seconds. It is lit while the loop is on (Ctrl+L). With a stroke or a part selected, Ctrl+L puts a brace around that alone.\nDrag its end to make the piece longer or shorter, in steps of 2 s. Held at the edge of the pane, the drag runs on. A shorter piece loses what lies past its new end, and one undo brings it back.\nWith the end focused the arrow keys step it by 2 s, Shift by 8 s. Length above the ruler types it in seconds, and Double there duplicates the loop.")
+        }
+        return ("Time ruler", "The time along the loop, from 0:00 to its end at ${clock(length, 1.0)}. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.\nThe brace on it is the loop itself, lit while the loop is on: its end drags to make the piece longer or shorter.\nCtrl+L with a stroke or a part selected puts the brace around it: the loop then comes round on that stretch alone, and a click outside it puts the playhead at its start.\nCtrl and the wheel zoom in and out around the pointer. Zoomed in, the wheel alone moves along the loop.\nOn a touch screen two fingers pinch to zoom, and moved together they carry the loop along.")
+    }
+    if y < top + 40.0 { return ("Markers", "Places to send the playhead to. Double-click here to set one; the flag at the left sets one where the playhead is. A key or a pad can be given to each in Key Map and MIDI Map.\nKey: Shift+M.") }
+    for track in desk.piece.session.score.tracks {
+        if track is .Audio { clips, .. } {
+            for clip in clips {
+                if bounds(p, clip).contains(at, y - top - 40.0) {
+                    return ("Stroke", "A click selects the stroke and a drag moves it, along the loop and through the depth. Alt lets go of the snap; Ctrl drags a copy and leaves the stroke where it is.\nIts ends trim or loop it, the knobs on its top edge fade it and the grip on its line sets its level. A double-click opens the effects of its sound; on a knob or the grip it resets that.\nShift and a drag along it selects a part of it; Shift and a click adds it to the selection, or takes it out.\nOne pip: it plays the same every pass.")
+                }
+            }
+        }
+    }
+    ("Select", "Drag a stroke to move it. Ends trim or loop, top corners fade, the line sets its level.\nA click on the open field lets go of the selection and puts the playhead there. A drag from the open field across strokes selects the part of each that lies inside it: whole strokes where it takes all of them. Ctrl+drag sketches a sound to be made instead.\nHeight is depth: a stroke at the top sounds near, and lower down it plays quieter, duller, off to a side and further into the room.")
+}
+
+fn tool_info(x: f32, y: f32, w: f32, seconds: u64) -> (str, str) {
+    if y >= 7.0 && y < 33.0 {
+        if x >= w - 40.0 && x < w - 8.0 { return ("More", "Opens the rest of the tools under this row: what has no room in it as it stands. A wider window shows it in the row.") }
+        if x >= 9.0 && x < 76.0 { return ("Select", "Drag a stroke to move it. Ends trim or loop, top corners fade, the line sets its level.\nKey: 1.") }
+        if x >= 76.0 && x < 136.0 { return ("Paint", "Drag across the field to paint the brush. Bigger brush, louder. Lower, further away.\nPick a sound in the browser to paint with, or drag one onto the field.\nKey: 2, or B.") }
+        if x >= 136.0 && x < 200.0 { return ("Erase", "Drag across a stroke to cut a gap. Click a stroke to remove it.\nKey: 3.") }
+        if x >= 200.0 && x < 286.0 { return ("Automate", "Click a stroke to add a level point. Drag points to shape it. Alt-click removes one.\nKey: 4, or A with the computer keyboard off.") }
+        if x >= 286.0 && x < 355.0 { return ("Sketch", "Drag from where a sound should start to where it ends, up for loud and down for soft. Then say what it is.\nKey: 5.") }
+        if w >= 460.0 && x >= 368.0 && x < 414.0 { return ("Piece", "The piece's settings are in this row: its length, how long before it repeats, its vibe, the depth of the field, how strokes age and its seed. They show whenever the Paint tool is not in hand and no stroke is picked.") }
+        if w >= 566.0 && x >= 426.0 && x < 526.0 { return ("Length", "How long the piece is: $seconds seconds now, 2 to 512. The loop, the ruler and an export all run to that end, and the brace on the ruler shows it.\nLonger adds empty room to paint in. Shorter takes away the strokes and markers that start past the new end and cuts a stroke that runs over it; one undo brings them back.\nType a length in seconds (or as 1:30) and press Return: the piece takes the nearest length it can, in steps of 2 s, and the field shows it. The arrow keys step it by 2 s (Shift for 8 s).\nDrag it up or down and the piece takes the length where you let go: Shift makes the drag finer, and Esc puts the number back.") }
+        if w >= 814.0 && x >= 542.0 && x < 646.0 { return ("Vibe", "The sound of the whole piece: the room behind the strokes, and what the mix is put on after the reverb. Clean: No vibe: the piece as it is, in the stock room.") }
+        if w >= 814.0 && x >= 654.0 && x < 774.0 { return ("Vibe amount", "How much of the vibe there is, in percent. Clean has none to turn up: pick a vibe first.") }
+        if w >= 991.0 && x >= 790.0 && x < w - 49.0 { return ("Depth", "How much a stroke's height on the field does to its sound, in percent. At 100 a stroke low on the field plays up to 12 dB quieter, duller, off to a side and further into the room. At 0 every row sounds the same.\nDrag it, or press the line where it should go. Shift is finer, a double-click puts it back, and a click on the number types one. The arrow keys step by one. One drag is one undo step.") }
+    }
+    ("In hand", "The tools for the field, then the settings of what is in hand: the piece, the brush while the Paint tool is picked, or the picked stroke. Follow and the zoom close the row.\nThe piece is in hand: its length, how long before it repeats, its vibe, the depth of the field, how strokes age and its seed.")
+}
