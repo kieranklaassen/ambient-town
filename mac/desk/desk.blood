@@ -51,6 +51,7 @@ pub struct Town {
     pub browser: bool = true
     pub talk: bool = false
     pub focus: bool = false
+    pub focus_bar: town.desk.FocusBar = .Hand
     /// Monotonic time at the start of this message, in nanoseconds.
     pub now_ns: u64 = 0
     /// The first input and the second.
@@ -104,6 +105,9 @@ pub enum Part { App, Field, Panels, Library, Visuals, Agent, Cloud, Ports, Plugi
 /// What the bottom bar shows. `panels` draws Mix and Sound, `takes` draws Mic, and `play` draws Keys and Perform.
 @derive(Copy, Eq)
 pub enum Tab { Mix, Sound, Keys, Mic, Perform }
+
+@derive(Copy, Eq)
+pub enum FocusBar { Hand, Perform, Play }
 
 /// What stands over the window. There is one at a time.
 @derive(Copy, Eq)
