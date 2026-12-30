@@ -1,0 +1,70 @@
+namespace town.takes
+
+/// Key (before tuning), frames on the engine clock, and thinned bend, press
+/// and slide curves in seconds from note-on. None means the key is held.
+pub struct Played {
+    pub first: u64
+    pub end: Option<u64>
+    pub key: f64
+    pub gain: f64
+    pub fingers: Map<str, Vec<(f64, f64)>>
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+pub struct TakeNote {
+    pub note: f64
+    pub at_sec: f64
+    pub dur_sec: f64
+    pub gain: f64
+    @std.Json(omit_empty) pub fingers: Option<Map<str, Vec<Vec<f64>>>> = .None
+}
+
+fn rounded(x: f64, scale: f64) -> f64 { (x * scale + 0.5).floor() / scale }
+
+priv fn value_at(line: [(f64, f64)], sec: f64) -> f64 {
+    let (at, value) = line[0]
+    for i in 1..line.len() {
+        let (next, v) = line[i]
+        if next > sec { return value + (v - value) * (sec - at) / (next - at) }
+        at = next
+        value = v
+    }
+    value
+}
+
+priv fn cut(line: [(f64, f64)], start: f64, end: f64) -> Vec<Vec<f64>> {
+    let points: Vec<Vec<f64>> = []
+    if line.is_empty() { return points }
+    if line[0].0 <= start { points.push([0.0, rounded(value_at(line, start), 1000.0)]) }
+    for point in line {
+        let (at, value) = point
+        if at > start && at < end { points.push([rounded(at - start, 10000.0), rounded(value, 1000.0)]) }
+    }
+    if !points.is_empty() && line[line.len() - 1].0 >= end {
+        points.push([rounded(end - start, 10000.0), rounded(value_at(line, end), 1000.0)])
+    }
+    points
+}
+
+fn notes_in(notes: [Played], first: u64, end: u64, rate: f64) -> Vec<TakeNote> {
+    let out: Vec<TakeNote> = []
+    for n in notes {
+        let lo = std.num.max(first, n.first)
+        let hi = std.num.min(end, n.end ?? end)
+        if hi <= lo { continue }
+        if out.len() == 256 { return [] }
+        let fingers: Map<str, Vec<Vec<f64>>> = Map.new()
+        for axis in n.fingers.keys_view() {
+            let .Some(line) = n.fingers.get_view(axis) else { continue }
+            let part = cut(line.view_of(), (lo - n.first).to_f64() / rate, (hi - n.first).to_f64() / rate)
+            if !part.is_empty() { fingers.insert(axis.clone(), move part) }
+        }
+        out.push(TakeNote {
+            note: rounded(n.key, 1000.0), gain: rounded(std.num.clamp(n.gain, 0.0, 1.0), 1000.0)
+            at_sec: rounded((lo - first).to_f64() / rate, 10000.0)
+            dur_sec: std.f64.max(0.001, rounded((hi - lo).to_f64() / rate, 10000.0))
+            fingers: if fingers.len() == 0 { .None } else { .Some(move fingers) }
+        })
+    }
+    out
+}
