@@ -262,7 +262,7 @@ priv const ROOT_INFO: str = "The note the tuning is built on: the picture starts
 pub fn menus(s: town.play.State, desk: town.desk.Town, mut v: ui.View<town.play.Msg>) {
     if s.mapping != .Off && desk.sheet == .None { map_sheet(s,desk,mut v); return }
     if s.strokes.sheet != "" && desk.sheet == .None && s.strokes.number == desk.piece.number { stroke_sheet(s.strokes,desk,mut v); return }
-    if s.keyboard && desk.tab == .Keys && desk.sheet == .None && !desk.focus {
+    if s.keyboard && desk.tab == .Keys && desk.sheet == .None {
         // The scrolling strip can be several windows wide, especially with Glass.
         let width = std.f32.min(v.width() - 20.0, 650.0)
         ui.kit.popover(mut v, "inputs", true, .Dark, ui.kit.PopoverConfig { width, pad: 0.0, align: .Center }, .ToggleKeyboard) { mut v =>
@@ -300,14 +300,13 @@ pub fn keys_width(s: town.play.State, desk: town.desk.Town) -> f32 {
 
 pub fn draw_keys_tab(s: town.play.State, desk: town.desk.Town, mut v: ui.View<town.play.Msg>) {
     let l = town.pro.Look.of(desk.scheme)
-    if desk.focus { glass_panel(s, desk, l, mut v); return }
     let width = keys_width(s, desk)
     v.stack("keys-tab", ui.Box { w: .Fixed(width), h: .Fixed(300.0), style: v.style(ui.Style { bg: .Some(l.ground) }) }) { mut v =>
         let entry = maker_of(desk.piece.session.score)
         let spec = s.makers.get_cloned(entry.maker_id.clone())
         v.row("blocks", ui.Box { w: .Fixed(width), h: .Fill, gap: 1.0 }) { mut v =>
             draw_play(s, desk, l, mut v)
-            if s.glass.prefs.shown { glass_panel(s, desk, l, mut v) }
+            if s.glass.prefs.shown { glass_panel(s, desk, l, false, mut v) }
             draw_chords(s, desk, l, mut v)
             draw_notes(s, desk, entry, spec, l, mut v)
         }

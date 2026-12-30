@@ -286,8 +286,8 @@ test "hears passes Space, shortcuts, Shift+F/P, Cmd/Ctrl/Opt chords, and all key
 
         // Space bar always passes.
         assert hears(s, desk, key_event(move ui.InputKind.Key { key: .Space, repeat: false }, bare)) is .Pass
-        // Non-note letters (shortcuts: n, m, b, r, v, q) pass.
-        for t in ["n", "m", "b", "r", "v", "q"] {
+        // Other parts own these shortcuts.
+        for t in ["m", "b", "r", "v", "q"] {
             assert hears(s, desk, text_down(t, bare)) is .Pass
         }
         // Shift+F, Shift+P, Shift+M, Shift+Z, Shift+X pass.
@@ -385,7 +385,12 @@ test "Keys status starts on and reports only changes, including toggles and rele
         assert hears(s, desk, char_up(97, ui.Mods {})) is .Pass
         send_msg(mut s, desk, errand("set_computer_keys", r#"{"on":false}"#)?, mut asks)
         check_done(asks, 6)
-        send_msg(mut s, desk, .ToggleComputerKeys, mut asks)
+        let restored = State {}
+        let status = town.desk.Asks.new(.Play,1)
+        send_msg(mut restored,desk,.Begin,mut status)
+        check_keys(status,0,false,.Off)
+        let _ = feed_event(mut restored,desk,text_down("n",ui.Mods {}),mut asks)
+        assert feed_event(mut restored,desk,text_down("n",ui.Mods {}),mut asks) is .Take
         check_keys(asks, 7, true, .Off)
         assert asks.all.len() == 8
     }

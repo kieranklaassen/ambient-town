@@ -98,17 +98,22 @@ priv fn glass_handle(s: State, height: f32, limit: f32, l: town.pro.Look, mut v:
     }
 }
 
-fn glass_panel(s: State, desk: town.desk.Town, l: town.pro.Look, mut v: ui.View<Msg>) {
+/// The resizable Focus bar is separate from the fixed-height Keys mixer.
+pub fn draw_glass(s: town.play.State, desk: town.desk.Town, mut v: ui.View<town.play.Msg>) {
+    glass_panel(s,desk,town.pro.Look.of(desk.scheme),true,mut v)
+}
+
+fn glass_panel(s: State, desk: town.desk.Town, l: town.pro.Look, bar: bool, mut v: ui.View<Msg>) {
     let p = s.glass.prefs
-    let width = if desk.focus { v.width() } else { GLASS_WIDTH }
+    let width = if bar { v.width() } else { GLASS_WIDTH }
     let limit = std.f32.max(120.0, v.height()-150.0)
     let chosen = s.glass.resizing ?? p.height
     let wanted = if chosen == 0 { std.f32.clamp(v.height()*0.46,190.0,480.0) } else { chosen.to_f32() }
-    let height = if desk.focus { std.f32.min(limit,wanted) } else { 230.0f32 }
+    let height = if bar { std.f32.min(limit,wanted) } else { 230.0f32 }
     let sheet = glass_sheet((width-16.0).to_f64(), height.to_f64(), p, glass_piece(s,desk))
     let id = instrument_id_of(desk.piece.session.score)
-    v.col("glass-block", ui.Box { w: .Fixed(width), h: .Fixed(height + (if desk.focus { 82.0 } else { 70.0 })), gap: 4.0, style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(8.0) }) }) { mut v =>
-        if desk.focus { glass_handle(s,height,limit,l,mut v) }
+    v.col("glass-block", ui.Box { w: .Fixed(width), h: .Fixed(height + (if bar { 82.0 } else { 70.0 })), gap: 4.0, style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(8.0) }) }) { mut v =>
+        if bar { glass_handle(s,height,limit,l,mut v) }
         v.row("heading", ui.Box { h: .Fixed(22.0), align: .Center, gap: 8.0 }) { mut v =>
             v.text("title", "Glass", v.style(l.words(l.text,l.text_size)))
             let quiet = if s.maker.player.id != "" { "Notes writes what sounds, so fingers strike and do not bend" } else if !takes_fingers(id) { "This instrument plays each note as it is struck: no bend, press or slide" } else { "" }

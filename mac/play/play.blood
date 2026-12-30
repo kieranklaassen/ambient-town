@@ -216,7 +216,13 @@ pub fn on(
 ) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     // The 5 ms request wakes the player; a frame can deliver it much later.
     s.chords.clock_ns = std.sys.Clock.now()
-    if msg is .Begin && !s.ready { s.glass.prefs = load_glass(); s.maps.table = load_maps() }
+    if msg is .Begin && !s.ready {
+        s.glass.prefs = load_glass(); s.maps.table = load_maps()
+        if (try std.sys.Fs.read("${glass_folder()}/computer-keys.json")) is .Ok(data) {
+            s.keys.computer_keys = std.json.decode_bytes<bool>(data) catch { _ => true }
+        }
+    }
+    let computer_before = s.keys.computer_keys
     let glass_before = s.glass.prefs
     if s.keys.menu_turn != desk.turns { s.keys.menu.take(.Close) }
     let reset = s.chords.document != .Some(desk.piece.number) || s.router.instrument != .Some(instrument_id_of(desk.piece.session.score))
@@ -252,6 +258,11 @@ pub fn on(
         emit_sounds(mut s, desk, move sounds, mut out)
     }
     push_dispatch(mut s, desk, move msg, mut out, mut cmds)
+    if computer_before != s.keys.computer_keys {
+        let dir = glass_folder()
+        let _ = try std.sys.Fs.make_dir_all(dir)
+        let _ = try std.sys.Fs.write_atomic("$dir/computer-keys.json",std.bytes.of_str(maker_json(s.keys.computer_keys).encode()))
+    }
     if s.maps.changed { keep_maps(s.maps); s.maps.changed = false }
     if glass_before != s.glass.prefs { keep_glass(s.glass.prefs) }
     s.deck.rig.publish(desk, mut out)

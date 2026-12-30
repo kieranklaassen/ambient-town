@@ -89,7 +89,9 @@ test "Glass learns contact size but a pen keeps pressure even with Slide to pres
 }
 
 priv struct GlassWindow { desk: town.desk.Town, s: State = State {}, sent: Option<Msg> = .None }
-priv fn glass_window(w: GlassWindow, mut v: ui.View<Msg>) { draw(w.s,w.desk,mut v) }
+priv fn glass_window(w: GlassWindow, mut v: ui.View<Msg>) {
+    if w.desk.focus { draw_glass(w.s,w.desk,mut v) } else { draw(w.s,w.desk,mut v) }
+}
 priv fn record_glass(mut w: GlassWindow, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     w.sent = .Some(move msg)
     cmds
