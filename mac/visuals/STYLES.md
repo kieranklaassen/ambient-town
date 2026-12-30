@@ -22,8 +22,8 @@ counted in the text of the shaders.
 - **Run more than 256 rounds of its loops for one pixel.** Three do:
   folded-stone (417), star (297) and jelly-palace (261).
 - **Ask how fast a value changes from one pixel to the next.** The text of 36
-  does, and each needs another way to smooth its edges, as `dusk` and
-  `dot-screen` were given: agate, banded-planet, clouds, daylight-smoke,
+  does, and each needs another way to smooth its edges. `dusk` and `dot-screen`
+  do it only in presets, which are not moved yet. The 36: agate, banded-planet, clouds, daylight-smoke,
   dew-web, dot-screen, dusk, empty-square, false-journey, finish-strip,
   fish-sky, floated-ink, floating-signs, hedge-maze, knotted-cords,
   light-doorway, loom-draft, melt, mirror-column, moire, old-courses,
