@@ -98,7 +98,7 @@ pub fn Engine.tape(mut _e: town.engine.Engine, _speed: f64) needs { std.Unsafe }
 pub fn Engine.note_on(mut _e: town.engine.Engine, _track: str, _note: town.desk.Note) needs { std.Unsafe } {
     let _ = _e.graph.keys.modify(_track) { mut keys => keys.post(.Down, _note.id, _note.hz, _note.force) }
 }
-pub fn Engine.bend(mut _e: town.engine.Engine, _track: str, _id: u32, _hz: f32, _press: f32) needs { std.Unsafe } {
+pub fn Engine.bend(mut _e: town.engine.Engine, _track: str, _id: u32, _hz: f32, _press: f32, _slide: f32) needs { std.Unsafe } {
     let _ = _e.graph.keys.modify(_track) { mut keys => keys.post(.Bend, _id, _hz, _press) }
 }
 pub fn Engine.note_off(mut _e: town.engine.Engine, _track: str, _id: u32) needs { std.Unsafe } {

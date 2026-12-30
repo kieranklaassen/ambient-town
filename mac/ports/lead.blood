@@ -1,0 +1,51 @@
+namespace town.ports
+
+// The same draw as live-mix makes for a clip on a counted pass.
+@overflow(wrap)
+priv fn mix(h: u32) -> u32 {
+    let a = (h ^ (h >> 16)) * 0x85ebca6b
+    let b = (a ^ (a >> 13)) * 0xc2b2ae35
+    b ^ (b >> 16)
+}
+
+@overflow(wrap)
+priv fn draw_part(h: u32, text: str) -> u32 {
+    let units = std.utf16.utf8_to_utf16(text)
+    let value = h
+    for unit in units { value = (value ^ unit.to_u32()) * 0x01000193 }
+    mix(value ^ units.len().to_u32())
+}
+
+priv fn sounds(clip: town.score.Clip, pass: u64, seed: f64) -> bool {
+    let chance = clip.chance ?? 1.0
+    if chance >= 1.0 { return true }
+    if chance <= 0.0 { return false }
+    let h = mix(seed.floor().to_i64().to_u32() ^ 0x9e3779b9)
+    let id = draw_part(draw_part(h, "$$clip"), "$$${clip.id}")
+    draw_part(id, "#$pass").to_f64() / 4294967296.0 < chance
+}
+
+// Start early enough to hear strokes still sounding at the start of the last pass.
+fn loop_lead(score: town.score.Score, sec: f64, passes: u64) -> f64 {
+    let total = sec * passes.to_f64()
+    let last = total - sec
+    let from = last
+    for track in score.tracks {
+        let .Audio { loop_length_sec, clips, .. } = track else { continue }
+        let lane = loop_length_sec ?? sec
+        if !(lane > 0.0) { continue }
+        let count = (total / lane - 1e-9).ceil().to_u64()
+        for clip in clips {
+            if clip.muted == .Some(true) { continue }
+            for pass in 0..count {
+                let start = clip.start_sec + pass.to_f64() * lane
+                if start >= from - 1e-6 { break }
+                if start + clip.duration_sec <= last + 1e-6 { continue }
+                if sounds(clip, pass, score.transport.seed ?? 0.0) { from = start; break }
+            }
+        }
+    }
+    let before = std.f64.max(0.0, ((last - from - 1e-6) / sec).ceil())
+    let room = std.num.min(passes, max_export_passes(sec) + 1 - passes)
+    sec * std.f64.min(room.to_f64(), 1.0 + before)
+}

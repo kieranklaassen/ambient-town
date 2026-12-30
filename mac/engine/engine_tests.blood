@@ -5,7 +5,7 @@ priv fn piece(start: u64, muted: bool, wet: bool) -> town.score.Score {
     let strip = town.score.Strip { mute: muted, inserts: [], sends: [] }
     let track = town.score.Track.Audio { id: "one", name: "One", destination: .Master, strip, clips: [clip], lookahead_sec: .None, preload_sec: .None, stretch: .None, loop_length_sec: .None }
     town.score.Score {
-        id: "test", name: "Test", transport: town.score.Transport { brace: town.score.Loop { enabled: true, length_sec: .Some(0.01) }, quantize: "bar" }
+        id: "test", name: "Test", transport: town.score.Transport { brace: town.score.Loop { enabled: true, length_sec: .Some(0.01) }, quantize: .Str { value: "bar" } }
         tempo: [], master: town.score.Master { level: 1.0, inserts: [] }, sources: [town.score.Source { id: "tone" }], tracks: [track]
         element_tracks: [], groups: [], returns: [], lanes: [], modulators: [], routes: [], scenes: [], slots: []
     }
@@ -370,13 +370,13 @@ test "two fingers at the same pitch bend independently and a flood of bends cann
         let other = keys(mut e.graph, mut old, "b", "organ")
         e.note_on("a", town.desk.Note { id: 7, hz: 220.0, force: 0.5 })
         e.note_on("a", town.desk.Note { id: 9, hz: 220.0, force: 0.75 })
-        e.bend("a", 9, 440.0, 0.25)
-        e.bend("a", 9, 110.0, 0.625)
+        e.bend("a", 9, 440.0, 0.25, 0.0)
+        e.bend("a", 9, 110.0, 0.625, 0.0)
         let list = std.ffi.MutPtr.from_raw<Event>(q + 16)
         assert word(q, 0) == 4 && word(other, 0) == 0
         assert list.read_at(2).id == 9 && list.read_at(2).value == 12.0 && list.read_at(2).force == 0.25
         assert list.read_at(3).value == -12.0
-        for _ in 0..EVENTS { e.bend("a", 7, 220.0, 1.0) }
+        for _ in 0..EVENTS { e.bend("a", 7, 220.0, 1.0, 0.0) }
         e.note_off("a", 9); e.note_off("a", 7)
         assert word(q, 0) == EVENTS
         assert list.read_at(EVENTS - 2).touch is .Up && list.read_at(EVENTS - 2).id == 9
@@ -430,7 +430,7 @@ test "live keys play while stopped through a compiled instrument or stay silent 
             let crossings: u64 = 0
             let last: f32 = 0.0
             for k in 0..150 {
-                if k == 75 { e.show(score, catalog); e.bend("keys", 4294967295, 880.0, 0.6) }
+                if k == 75 { e.show(score, catalog); e.bend("keys", 4294967295, 880.0, 0.6, 0.0) }
                 live(e.clock, p, r, BLOCK)
                 for i in 0..BLOCK {
                     let x = read(p, i)

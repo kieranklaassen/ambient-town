@@ -2,13 +2,19 @@ namespace town.takes
 
 /// The caller supplies a fresh uid, the clock in milliseconds and the brush
 /// colour. No clock, random generator, file or live document is needed here.
-pub struct Ready { pub phrase: Phrase, pub uid: str, pub created_at: u64, pub colour: u64 }
+pub struct Ready {
+    pub phrase: Phrase, pub uid: str, pub created_at: u64, pub colour: u64
+    // The bench has already compared the channels and encoded the audio.
+    encoded: Option<(u64, Vec<u8>)> = .None
+    under: Vec<Ghost> = []
+}
 
 /// Store these takes and assets, apply prepare without history, then edit once.
 /// A fold of Sounds or Mix only becomes a brush: it has no edit.
 pub struct Landing {
     pub takes: Vec<SavedTake>
     pub assets: Map<str, Vec<u8>>
+    audio: Vec<town.sound.Frames>
     pub prepare: Vec<town.score.Operation>
     pub edit: Option<town.score.Edit>
 }
@@ -188,7 +194,7 @@ pub fn keep(score: town.score.Score, reserved: [u64], move items: Vec<Ready>) ->
 }
 
 priv fn land(score: town.score.Score, reserved: [u64], move items: Vec<Ready>, keeping: bool) -> Landing fails { Refused } {
-    let result = Landing { takes: [], assets: Map.new(), prepare: [], edit: .None }
+    let result = Landing { takes: [], assets: Map.new(), audio: [], prepare: [], edit: .None }
     let top: u64 = 0
     let depth = member(score.meta ?? std.json.Value.Null, "depth")
     let amount = std.num.clamp(member(depth, "amount").as_f64() ?? 1.0, 0.0, 1.0)
@@ -203,19 +209,28 @@ priv fn land(score: town.score.Score, reserved: [u64], move items: Vec<Ready>, k
         if item.uid.is_empty() || item.uid.contains("/") || item.uid.contains("\\") || result.assets.contains(file) { fail .BadUid }
         let phrase = item.phrase
         let audio = phrase.audio
-        let channels: u64 = if audio.right.is_empty() || audio.left == audio.right { 1 } else { 2 }
+        let (channels, bytes) = match move item.encoded {
+            .Some(pair) => move pair
+            .None => encode(audio)
+        }
         let take = SavedTake {
             sample_id: sample, name: "${phrase.label} ${sample - BASE}", uid: item.uid, file: file.clone()
             duration_sec: audio.left.len().to_f64() / audio.rate, sample_rate: audio.rate, channel_count: channels
             created_at: item.created_at, notes: if phrase.notes.is_empty() { .None } else { .Some(phrase.notes) }
         }
-        result.assets.insert(move file, wav(audio, channels))
+        result.assets.insert(move file, move bytes)
+        if channels == 1 { audio.right.clear() }
+        result.audio.push(move audio)
         if !phrase.spans.is_empty() {
             prepare(mut result.prepare, take, item.colour)?
+            let laid = strokes.len()
+            stack(mut strokes, item.under)
             let row = match phrase.reserve {
                 .Some(span) => line(strokes, [span], 0.0)
                 .None => line(strokes, phrase.spans, if keeping { 0.25 } else { 0.0 })
             }
+            // Ghosts reserve rows, but never crossfade with actual clips.
+            while strokes.len() > laid { let _ = strokes.try_remove(strokes.len() - 1) }
             for span in phrase.spans {
                 top += 1
                 let id = "take-${take.uid}-$top"
@@ -242,4 +257,9 @@ priv fn land(score: town.score.Score, reserved: [u64], move items: Vec<Ready>, k
     ops.push(.SetMeta { patch: json(Beats { beats })? })
     result.edit = .Some(town.score.Edit { operations: ops, label: if keeping { "Keep what was played" } else { "Record take" } })
     result
+}
+
+fn encode(audio: town.sound.Frames) -> (u64, Vec<u8>) {
+    let channels: u64 = if audio.right.is_empty() || audio.left == audio.right { 1 } else { 2 }
+    (channels, wav(audio, channels))
 }

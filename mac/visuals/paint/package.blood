@@ -1,0 +1,6 @@
+// The picture without the window, so its tests can run without a desktop.
+Package {
+    name: "town.paint"
+    caps: []
+    deps: [Dep { name: "shader", source: .Blood }, Dep { name: "town.score" }, Dep { name: "town.desk" }, Dep { name: "town.sound", allow_ffi: true }]
+}

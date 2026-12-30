@@ -1,0 +1,112 @@
+namespace town.piece
+
+priv fn target_key(target: town.score.Target) -> str {
+    match target {
+        .Strip { owner, param, .. } => "strip:$owner:$param"
+        .Device { device, param, .. } => "device:$device:$param"
+    }
+}
+
+priv fn target_exists(s: town.score.Score, target: town.score.Target) fails { Refused } {
+    match target {
+        .Device { device, param, .. } => {
+            if param == "" || locate(s, device).is_none() { fail refused("Choose a device and one of its parameters.") }
+        }
+        .Strip { owner, param, .. } => {
+            if owner == "master" {
+                if param != "level" { fail refused("Only the master level can be automated.") }
+            } else {
+                if param != "level" && param != "pan" && param != "inputGain" { fail refused("Unknown strip parameter.") }
+                let _ = strip(s, owner)?
+            }
+        }
+    }
+}
+
+/// A stable sort leaves the last point at a time last in its run.
+priv fn points(move list: Vec<town.score.Breakpoint>, strict: bool) -> Vec<town.score.Breakpoint> fails { Refused } {
+    for p in list { finite(p.time_sec)?; finite(p.value)? }
+    list.sort_by { a, b => compare(a.time_sec, b.time_sec) }
+    let out: Vec<town.score.Breakpoint> = []
+    for p in move list {
+        if p.curve == .Some("linear") { p.curve = .None }
+        if strict && p.curve is .Some(c) && c != "step" && c != "smooth" && c != "exponential" { fail refused("Unknown breakpoint curve.") }
+        if !out.is_empty() && out[out.len()-1].time_sec == p.time_sec { let _ = out.pop() catch { _ => fail refused("No breakpoint here.") } }
+        out.push(move p)
+    }
+    out
+}
+
+priv fn lane(s: town.score.Score, id: str, op: town.score.Operation) -> Change fails { Refused } {
+    let at = index(s.lanes.find_index({ x => x.id == id }), id)?
+    if op is .RemoveLane { .. } { return .Lane(.Drop { at }) }
+    let item = s.lanes[at].clone()
+    match op {
+        .SetBreakpoints { breakpoints, .. } => item.breakpoints = points(breakpoints.clone(), false)?
+        .AddBreakpoint { breakpoint, .. } => {
+            item.breakpoints.push(breakpoint.clone())
+            item.breakpoints = points(std.mem.replace(mut item.breakpoints, []), false)?
+        }
+        .RemoveBreakpoint { time_sec, .. } => {
+            let count = item.breakpoints.len()
+            item.breakpoints.retain { p => p.time_sec != time_sec }
+            if item.breakpoints.len() == count { fail refused("There is no breakpoint at that time.") }
+        }
+        _ => fail refused("Expected a lane edit.")
+    }
+    .Lane(.Put { at, item })
+}
+
+priv fn modulator_patch(s: town.score.Score, id: str, patch: std.json.Value) -> Change fails { Refused } {
+    let at = dynamic(s.modulators, id)?
+    let allowed: Vec<str> = match text(s.modulators[at], "kind") {
+        "macro" => ["value"]
+        "lfo" => ["shape", "phase", "depth", "rateHz"]
+        "random" => ["smooth", "rateHz", "seed"]
+        "external-phase" => ["phaseOffset", "depth", "shape"]
+        _ => fail refused("Unknown modulator kind.")
+    }
+    let m = object(s.modulators[at])?
+    let p = object(patch)?
+    for entry in move p.into_entries() {
+        let (k, v) = move entry
+        if !allowed.contains(k) { fail refused("This modulator has no $k.") }
+        m.insert(move k, move v)
+    }
+    .Modulator(.Put { at, item: value(move m) })
+}
+
+priv fn automation(s: town.score.Score, op: town.score.Operation) -> Change fails { Refused } {
+    match op {
+        .AddLane { lane: x, index } => {
+            if s.lanes.find_index({ l => l.id == x.id || target_key(l.target) == target_key(x.target) }).is_some() { fail refused("That lane id or parameter is taken.") }
+            target_exists(s, x.target)?
+            finite(x.default_value ?? 0.0)?
+            let item = x.clone()
+            item.breakpoints = points(x.breakpoints.clone(), false)?
+            .Lane(.Add { at: index ?? s.lanes.len(), item })
+        }
+        .RemoveLane { id } | .SetBreakpoints { id, .. } | .AddBreakpoint { id, .. } | .RemoveBreakpoint { id, .. } => lane(s, id, op)?
+        .AddModulator { modulator, index } => {
+            if s.modulators.find_index({ x => text(x, "id") == text(modulator, "id") }).is_some() { fail refused("That modulator is here already.") }
+            .Modulator(.Add { at: index ?? s.modulators.len(), item: modulator.clone() })
+        }
+        .UpdateModulator { id, patch } => modulator_patch(s, id, patch)?
+        .AddRoute { route, index } => {
+            if s.routes.find_index({ x => x.id == route.id }).is_some() { fail refused("That route is here already.") }
+            let _ = dynamic(s.modulators, route.source)?
+            target_exists(s, route.target)?
+            finite(route.depth)?
+            .Route(.Add { at: index ?? s.routes.len(), item: route.clone() })
+        }
+        .RemoveRoute { id } => .Route(.Drop { at: index(s.routes.find_index({ x => x.id == id }), id)? })
+        .UpdateRoute { id, depth, polarity } => {
+            let at = index(s.routes.find_index({ x => x.id == id }), id)?
+            let item = s.routes[at].clone()
+            if depth is .Some(d) { finite(d)?; item.depth = std.num.clamp(d, -1.0, 1.0) }
+            if polarity is .Some(p) { item.polarity = p.clone() }
+            .Route(.Put { at, item })
+        }
+        _ => fail refused("Unknown automation edit.")
+    }
+}

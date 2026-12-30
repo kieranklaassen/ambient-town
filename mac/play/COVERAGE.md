@@ -29,17 +29,17 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Play notes | note_on, note_off, play_notes | no |  |
-| Bend, press and slide a note with the finger that holds it | bend_note, play_notes | no |  |
+| Play notes | note_on, note_off, play_notes | part | Computer keys, on-screen keyboard and `NoteRouter` emit `NoteOn`/`NoteOff` on `synth`, but `Engine.note_on`/`note_off` are stubs, `panels.tabs` is a stub, and MIDI, Push and the `Do` errands are later slices. |
+| Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | `FingerVoices`, `tuned_bend` and `NoteRouter.finger` work and emit `Ask.Bend` for bend and press, but `Ask.Bend` has no `slide` field, `Engine.bend` is a stub, and the glass, MPE MIDI and `Do` errands are later slices. |
 | Show the glass in the Keys chain, or the small keyboard; choose how its keys lie, its octave and its rows; have fingers settle, and press by moving up a key | set_glass | no |  |
 | Make the glass taller or lower in focus mode | set_glass | no |  |
-| Latch; scale lock, key and scale | set_play_tools | no |  |
-| Set the key of the piece | set_play_tools | no |  |
-| Set the tuning of the piece, and the note it is built on | set_play_tools, set_tuning | no |  |
-| Give the instrument on Keys, or one painted sound, a tuning of its own; have it follow the piece again | set_tuning, list_tunings | no |  |
-| Look through the tunings: search them, narrow them to one kind, and see how far each key lies from Equal | list_tunings | no |  |
+| Latch; scale lock, key and scale | set_play_tools | part | Latch, scale lock, key and scale controls and routing are in the Keys tab, but `app/main.blood` refuses `Ask.Edit`, `panels.tabs` is a stub, and `set_play_tools` (`Do`) is a later slice. |
+| Set the key of the piece | set_play_tools | part | Key and scale pickers emit `set_key_edit` (`Ask.Edit`), but `app/main.blood` refuses `Ask.Edit` and `set_play_tools` (`Do`) is a later slice. |
+| Set the tuning of the piece, and the note it is built on | set_play_tools, set_tuning | part | All 24 tunings, `tune_key`, `hz`, `meta.tuning` read/write and Keys tab Tuning/Root pickers emit `set_tuning_edit` (`Ask.Edit`), but `app/main.blood` refuses `Ask.Edit` and `Do` errands are later slices. |
+| Give the instrument on Keys, or one painted sound, a tuning of its own; have it follow the piece again | set_tuning, list_tunings | part | `own_tunings_from`, `tunings_of`, `tuned_as`, `with_own_tuning` and `set_own_tuning_edit` work and Keys routes in its own tuning, but there is no UI yet to set/clear an instrument's or painted sound's own tuning, `app/main.blood` refuses `Ask.Edit`, and `Do` errands are later slices. |
+| Look through the tunings: search them, narrow them to one kind, and see how far each key lies from Equal | list_tunings | part | The Keys tab lists all 24 tunings under their 6 kinds with descriptions, but search, kind filter rail, tuning picture/cents readout and `list_tunings` (`Do`) are not built yet. |
 | Hear a chord or a scale in a tuning before it is taken, on the instrument or on a plain tone | audition_tuning, stop_audition | no |  |
-| Turn the computer keyboard on and off: its letters play notes, or are shortcuts | set_play_tools | no |  |
+| Turn the computer keyboard on and off: its letters play notes, or are shortcuts | set_play_tools | part | `hears` and the Keys tab toggle switch between note keys and shortcuts (passing Space, Cmd/Ctrl/Opt and Shift+F/P/M), but the `N` shortcut is not bound yet, `panels.tabs` is a stub, persistence is not wired, and `set_play_tools` (`Do`) is a later slice. |
 | Read the chord loop and what each place could take | get_chords | no |  |
 | Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all | set_chords | no |  |
 | Swap one chord for another of the key; step it round the ring | swap_chord | no |  |

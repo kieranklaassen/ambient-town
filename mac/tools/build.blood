@@ -1,0 +1,281 @@
+/// Compiles KKF sounds into native libraries + `catalog.json` + `sources.json`,
+/// and builds C++ originals for comparison.
+namespace town.tools
+
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct RepoStatus {
+    pub path: str
+    pub commit: str
+    pub dirty: bool
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct Sources {
+    pub kkfonie_plugins: RepoStatus
+    pub kkfonie_lang: RepoStatus
+    pub live_mix: RepoStatus
+}
+
+priv fn read_utf8(path: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    std.sys.Fs.read_text(path) catch {
+        std.Malformed { .. } => fail Problem { message: "$path: invalid UTF-8" }
+        _ => ?
+    }
+}
+
+pub fn run_cmd(cwd: str, program: str, args: [str]) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    cmd.cwd = cwd.clone()
+    for arg in args { cmd.args.push(arg.clone()) }
+    cmd.stdout = .Capture
+    cmd.stderr = .Capture
+    let res = std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { output } => fail Problem { message: "$program failed: ${output.stderr}${output.stdout}" }
+        _ => ?
+    }
+    res.stdout
+}
+
+/// Resolves `path` to a normalized absolute path, even if the leaf folders do not exist yet.
+pub fn resolve_maybe_new(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let base = if std.path.is_abs(path) {
+        std.path.normalize(path)
+    } else {
+        std.path.normalize(std.path.join(std.path.resolve(".")?, path))
+    }
+    if std.sys.Fs.exists(base)? {
+        return std.path.resolve(base)?
+    }
+    let tail: Vec<str> = []
+    let cur = base.clone()
+    while !std.sys.Fs.exists(cur)? {
+        let name = std.path.file_name(cur) catch { _ => break }
+        let parent = std.path.parent(cur) catch { _ => break }
+        if parent == cur { break }
+        tail.push(name)
+        cur = parent
+    }
+    let resolved = if std.sys.Fs.exists(cur)? { std.path.resolve(cur)? } else { cur }
+    let i = tail.len()
+    while i > 0 {
+        i -= 1
+        resolved = std.path.join(resolved, tail[i])
+    }
+    std.path.normalize(resolved)
+}
+
+/// Walks up from `start` to find the repository root (containing `.git`).
+pub fn find_repo_root(start: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cur = std.path.resolve(start)?
+    loop {
+        if std.sys.Fs.exists(std.path.join(cur, ".git"))? {
+            return .Some(cur)
+        }
+        let parent = std.path.parent(cur) catch { _ => return .None }
+        if parent == cur { return .None }
+        cur = parent
+    }
+}
+
+/// Refuses any output or scratch path inside `repo_root` so private KKF sources,
+/// generated C, and compiled libraries cannot land inside the public repository.
+pub fn reject_inside_repo(path: str, repo_root: str) fails { Problem } {
+    let p = std.path.normalize(path)
+    let r = std.path.normalize(repo_root)
+    if p == r || std.path.is_under_in(std.path.host_flavor(), p, r) {
+        fail Problem { message: "refusing path inside the public repository: $p (repo root: $r)" }
+    }
+}
+
+/// Shared-library extension for the host OS (`.dylib` on macOS, `.so` on Linux).
+pub fn lib_suffix() -> str { std.os.DLL_SUFFIX }
+
+/// Target-specific compiler flags shared between KKF libraries and C++ originals.
+pub fn target_compile_flags() -> Vec<str> {
+    let flags: Vec<str> = []
+    if std.os.host_cpu() is .X86_64 {
+        flags.push("-march=x86-64-v2")
+    }
+    if std.os.macos() {
+        flags.push("-dynamiclib")
+    } else {
+        flags.push("-shared")
+        flags.push("-fPIC")
+    }
+    flags
+}
+
+/// Reads git HEAD commit and whether the checkout has any uncommitted or untracked changes.
+pub fn git_status(repo_dir: str) -> RepoStatus needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let abs = std.path.resolve(repo_dir)?
+    let commit = run_cmd(abs, "git", ["rev-parse", "HEAD"])?.trim()
+    let porcelain = run_cmd(abs, "git", ["status", "--porcelain"])?.trim()
+    RepoStatus { path: abs, commit, dirty: !porcelain.is_empty() }
+}
+
+/// Finds `kkfonie-lang` next to `kkfonie-plugins` unless explicitly passed via `--lang`.
+pub fn resolve_lang_dir(plugins_abs: str, lang_opt: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if !lang_opt.is_empty() { return std.path.resolve(lang_opt)? }
+    let parent = std.path.parent(plugins_abs) catch {
+        _ => fail Problem { message: "cannot find kkfonie-lang next to $plugins_abs; pass --lang PATH" }
+    }
+    let guess = std.path.join(parent, "kkfonie-lang")
+    if !std.sys.Fs.exists(guess)? {
+        fail Problem { message: "kkfonie-lang not found at $guess; pass --lang PATH" }
+    }
+    std.path.resolve(guess)?
+}
+
+pub struct CompiledKkf {
+    pub info: KkfInfo
+    pub header: KkfHeader
+    pub plugin_dir: str
+}
+
+/// Runs `kkf c` in a fresh, unique folder (never reusing a stale one) and reads `kk.h` beside `kkout.c`.
+pub fn run_kkf_compile(
+    plugins_dir: str,
+    kkf_rel: str,
+    scratch_dir: str,
+    id: str,
+) -> CompiledKkf needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Problem, std.sys.IoError } {
+    let kkf_abs = std.path.resolve(std.path.join(plugins_dir, kkf_rel))?
+    let work = std.path.join(scratch_dir, "kkf-$id-${std.sys.Process.pid()}-${std.sys.Clock.now()}")
+    std.sys.Fs.make_dir_all(work)?
+    let out = run_cmd(work, "kkf", ["c", kkf_abs])?
+    let info = parse_kkf_info(out)?
+    let plugin_dir = std.path.join(work, "build/${info.name}/plugin")
+    let header_text = read_utf8(std.path.join(plugin_dir, "kk.h"))?
+    let header = parse_kk_header(header_text, SAMPLE_RATE)?
+    CompiledKkf { info, header, plugin_dir }
+}
+
+/// Compiles `kkout.c` into a native shared library (`clang -std=c11 -O3 -fno-math-errno`).
+pub fn compile_kkf_library(plugin_dir: str, out_lib: str) needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let args: Vec<str> = ["-std=c11", "-O3", "-fno-math-errno", "-Wno-psabi"]
+    for f in target_compile_flags() { args.push(f.clone()) }
+    args.push(std.path.join(plugin_dir, "kkout.c"))
+    args.push("-o")
+    args.push(out_lib.clone())
+    if !std.os.macos() { args.push("-lm") }
+    let _ = run_cmd(plugin_dir, "clang", args)?
+}
+
+/// Compiles a live-mix C++ original (or `engine/src/` for `sine`) into a native shared library in scratch.
+pub fn compile_cpp_original(
+    spec: DeviceSpec,
+    entry: SoundEntry,
+    live_mix_dir: str,
+    repo_root: str,
+    out_lib: str,
+) needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let args: Vec<str> = [
+        "-std=c++17", "-O3", "-fno-math-errno", "-ffp-contract=off",
+        "-fno-exceptions", "-fno-rtti",
+    ]
+    for f in target_compile_flags() { args.push(f.clone()) }
+    args.push("-I")
+    args.push(std.path.join(live_mix_dir, "cpp/common"))
+    if !entry.cpp_sources.is_empty() {
+        let base = if entry.cpp_from_repo { repo_root } else { live_mix_dir }
+        if entry.cpp_from_repo {
+            args.push("-I")
+            args.push(std.path.join(repo_root, "engine/src"))
+        }
+        for rel in entry.cpp_sources {
+            args.push(std.path.join(base, rel))
+        }
+    } else {
+        args.push(std.path.join(live_mix_dir, "cpp/devices/${spec.id}/device_api.gen.cpp"))
+        for rel in spec.sources {
+            args.push(std.path.join(live_mix_dir, rel))
+        }
+    }
+    args.push("-o")
+    args.push(out_lib.clone())
+    if !std.os.macos() { args.push("-lm") }
+    let _ = run_cmd(live_mix_dir, "clang++", args)?
+}
+
+/// Selects the requested ids (or all mapped entries if `ids` is empty).
+pub fn select_entries(ids: [str]) -> Vec<SoundEntry> fails { Problem } {
+    let all = sound_entries()
+    if ids.is_empty() { return all }
+    let picked: Vec<SoundEntry> = []
+    for id in ids {
+        let .Some(e) = find_entry(all, id) else {
+            fail Problem { message: "unknown sound id: $id" }
+        }
+        picked.push(move e)
+    }
+    picked
+}
+
+/// Builds libraries, `catalog.json`, and `sources.json` into `out_dir` (refusing paths inside `repo_root`).
+pub fn build_sounds(
+    plugins_dir: str,
+    live_mix_dir: str,
+    out_dir: str,
+    scratch_dir: str,
+    lang_dir_opt: str,
+    ids: [str],
+    repo_root: str,
+) -> town.sound.Catalog needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { Problem, std.sys.IoError } {
+    let out_abs = resolve_maybe_new(out_dir)?
+    let scratch_abs = resolve_maybe_new(scratch_dir)?
+    if !repo_root.is_empty() {
+        reject_inside_repo(out_abs, repo_root)?
+        reject_inside_repo(scratch_abs, repo_root)?
+    }
+    let plugins_abs = std.path.resolve(plugins_dir)?
+    let live_abs = std.path.resolve(live_mix_dir)?
+    let lang_abs = resolve_lang_dir(plugins_abs, lang_dir_opt)?
+
+    std.sys.Fs.make_dir_all(out_abs)?
+    std.sys.Fs.make_dir_all(scratch_abs)?
+
+    let entries = select_entries(ids)?
+    let sounds: Vec<town.sound.About> = []
+    for entry in entries {
+        let spec = load_device_spec(live_abs, entry.id)?
+        if entry.kkf_path.is_empty() {
+            sounds.push(build_missing_about(spec, entry))
+            std.sys.Stdio.eprintln("skip  ${entry.id} (${entry.missing})")
+            continue
+        }
+        let compiled = run_kkf_compile(plugins_abs, entry.kkf_path, scratch_abs, entry.id)?
+        let lib_name = "${entry.id}${lib_suffix()}"
+        let lib_path = std.path.join(out_abs, lib_name)
+        compile_kkf_library(compiled.plugin_dir, lib_path)?
+
+        let sample_names: Vec<str> = []
+        for s in compiled.info.samples {
+            let dest_name = "${entry.id}-${s.name}"
+            let _ = std.sys.Fs.copy_file(
+                std.path.join(compiled.plugin_dir, s.name),
+                std.path.join(out_abs, dest_name),
+            )?
+            sample_names.push(dest_name)
+        }
+
+        let (about, dropped) = build_about(spec, entry, compiled.info, compiled.header, lib_name.clone(), sample_names)?
+        std.sys.Stdio.eprintln("built ${about.id} -> $lib_name (${about.floats} floats, ${about.knobs.len()} knobs, ${about.presets.len()} presets, latency ${about.latency}, keyed=${about.keyed})")
+        for u in dropped {
+            std.sys.Stdio.eprintln("  unmapped ${about.id}.${u.key}: ${u.reason}")
+        }
+        sounds.push(move about)
+    }
+
+    let catalog = town.sound.Catalog { rate: SAMPLE_RATE, sounds }
+    let json = std.json.encode_pretty(catalog)
+    std.sys.Fs.write_atomic(std.path.join(out_abs, "catalog.json"), std.bytes.of_str("$json\n"))?
+
+    let sources = Sources {
+        kkfonie_plugins: git_status(plugins_abs)?
+        kkfonie_lang: git_status(lang_abs)?
+        live_mix: git_status(live_abs)?
+    }
+    let sources_json = std.json.encode_pretty(sources)
+    std.sys.Fs.write_atomic(std.path.join(out_abs, "sources.json"), std.bytes.of_str("$sources_json\n"))?
+    catalog
+}

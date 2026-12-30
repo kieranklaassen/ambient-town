@@ -1,0 +1,152 @@
+namespace town.piece
+
+/// Length is stored in bars of four, but rounded in the piece's own bars.
+priv fn field_beats(score: town.score.Score) -> f64 {
+    let time = entry(score.meta, "time")
+    let count = figure(time, "beats", 4.0)
+    let unit = figure(time, "unit", 4.0)
+    let bar = 4.0
+    if count == count.floor() && count >= 1.0 && count <= 32.0 && (unit == 2.0 || unit == 4.0 || unit == 8.0 || unit == 16.0) {
+        let b = count * 4.0 / unit
+        if b >= 1.0 && b <= 16.0 { bar = b }
+    }
+    let n = figure(entry(score.meta, "length"), "bars", 16.0)
+    std.num.clamp(nearest(n * 4.0 / bar), 1.0, (1024.0 / bar + 1e-9).floor()) * bar
+}
+
+priv fn coprime(n: u64, other: Vec<u64>) -> bool {
+    for m in other {
+        let a = n
+        let b = m
+        while b > 0 { let r = a % b; a = b; b = r }
+        if a != 1 { return false }
+    }
+    true
+}
+
+priv fn nearest_count(start: u64, end: u64, horizon: f64, target: f64, counts: Vec<u64>) -> u64 {
+    let best = 0u64
+    let apart = std.f64.MAX
+    let prime = false
+    for n in start..end {
+        if counts.find_index({ x => x == n }).is_some() { continue }
+        let fits = coprime(n, counts)
+        let distance = (horizon / n.to_f64() - target).abs()
+        if (fits && !prime) || (fits == prime && distance < apart) { best = n; prime = fits; apart = distance }
+    }
+    best
+}
+
+/// Prefer lengths with no common factor, keeping earlier lanes still as sounds arrive.
+priv fn next_length(mut counts: Vec<u64>, every: str, sec: f64) -> f64 {
+    let turns = counts.len().to_f64() * ((std.f64.sqrt(5.0) - 1.0) / 2.0)
+    let target = sec * (1.0 + 0.25 * (turns - turns.floor()))
+    if every == "never" {
+        let ms = nearest(sec * 1000.0).to_u64()
+        if counts.is_empty() { counts.push(ms); return sec }
+        let want = nearest(target * 1000.0).to_u64()
+        let away = 0u64
+        loop {
+            if want + away > ms && coprime(want + away, counts) { counts.push(want + away); return (want + away).to_f64() / 1000.0 }
+            if want > ms + away && coprime(want - away, counts) { counts.push(want - away); return (want - away).to_f64() / 1000.0 }
+            away += 1
+        }
+    }
+    let horizon = match every { "10m" => 600.0, "1h" => 3600.0, "8h" => 28800.0, _ => return sec }
+    let passes = std.f64.max(2.0, nearest(horizon / sec))
+    let low = (passes / 1.25).ceil().to_u64()
+    let n = passes.to_u64()
+    if !counts.is_empty() {
+        n = nearest_count(low, n, passes * sec, target, counts)
+        if n == 0 { n = nearest_count((passes / 2.0).ceil().to_u64(), low, passes * sec, sec * 1.25, counts) }
+        if n == 0 { n = counts[counts.len() % (passes.to_u64() / 2 + 1)] }
+    }
+    counts.push(n)
+    if n == passes.to_u64() { sec } else { passes * sec / n.to_f64() }
+}
+
+priv fn lane_lengths(mut ops: Vec<town.score.Operation>, score: town.score.Score, order: Vec<str>) {
+    let every = if score.transport.brace.enabled { text(entry(score.meta, "realign"), "every") } else { "off" }
+    let sec = field_beats(score) * 60.0 / bpm_of(score)
+    let counts: Vec<u64> = []
+    for key in order {
+        let id = "brush-$key"
+        let sample = sample_number(key)
+        let n = if sample >= 3000000000 && sample < 4000000000 { sec } else { next_length(mut counts, every, sec) }
+        let old: Option<f64> = .None
+        if score.tracks.find_index({ t => track_id(t) == id }) is .Some(i) && score.tracks[i] is .Audio { loop_length_sec, .. } { old = loop_length_sec }
+        let length_sec: Option<f64> = if n == sec { .None } else { .Some(n) }
+        if old != length_sec { ops.push(.LoopTrack { id, length_sec }) }
+    }
+}
+
+priv fn derived(score: town.score.Score, next: Vec<Stroke>) -> Vec<town.score.Operation> fails { Refused } {
+    let ops = write_strokes(score, next, [], false)?
+    let bpm = bpm_of(score)
+    let markers = entry(score.meta, "markers")
+    let from = nearest(std.num.clamp(figure(markers, "bpm", 120.0), 40.0, 240.0) * 100.0) / 100.0
+    if from != bpm && markers.get_view("list") is .Some(.List { items }) {
+        let m = object(markers)?
+        let list = std.buf.new<std.json.Value>()
+        for i in 0..items.len() {
+            if items.get(i).get_view("sec") is .Some(v) && v.as_f64() is .Some(sec) {
+                let mark = object(items.get(i))?
+                mark.insert("sec", json(round_beat(sec / (60.0 / from)) * (60.0 / bpm))?)
+                list.push(value(move mark))
+            } else { list.push(items.get(i).clone()) }
+        }
+        m.insert("list", .List { items: move list })
+        m.insert("bpm", json(bpm)?)
+        ops.push(.SetMeta { patch: member("markers", value(move m)) })
+    }
+    let beats = field_beats(score)
+    let length = beats * 60.0 / bpm
+    let time = entry(score.meta, "time")
+    if figure(time, "beats", 4.0) != figure(time, "unit", 4.0) && figure(entry(score.meta, "length"), "bars", -1.0) != beats / 4.0 {
+        ops.push(.SetMeta { patch: member("length", member("bars", json(beats / 4.0)?)) })
+    }
+    if score.transport.brace.length_sec != .Some(length) { ops.push(.SetLoop { enabled: .None, length_sec: .Set { value: length } }) }
+    let order: Vec<str> = []
+    for t in score.tracks { if t is .Audio { id, .. } && brush(id) is .Some(key) { order.push(move key) } }
+    lane_lengths(mut ops, score, order)
+    ops
+}
+
+/// A cut leaves the link on the first surviving part, or the greatest overlap.
+priv fn carry(mut ops: Vec<town.score.Operation>, score: town.score.Score, next: Vec<Stroke>, wanted: Map<str, str>) fails { Refused } {
+    let visuals = entry(score.meta, "visuals")
+    let .Some(.List { items }) = visuals.get_view("list") else { return }
+    let before = strokes(score)
+    let was: Map<str, u64> = Map.new()
+    for i in 0..before.len() { was.insert(before[i].id.clone(), i) }
+    let list = std.buf.new<std.json.Value>()
+    let changed = false
+    for i in 0..items.len() {
+        let key = text(items.get(i), "stroke")
+        if wanted.contains(key) || !was.contains(key) { list.push(items.get(i).clone()); continue }
+        changed = true
+        let old = before[was.get(key) catch { _ => continue }]
+        let within = false
+        let best = 0.0
+        let first = std.f64.MAX
+        let heir = ""
+        for x in next {
+            if x.source != old.source || was.contains(x.id) { continue }
+            let shared = std.f64.min(end_sec(x), end_sec(old)) - std.f64.max(x.start_sec, old.start_sec)
+            let inside = x.start_sec >= old.start_sec - 1e-6 && end_sec(x) <= end_sec(old) + 1e-6
+            if shared <= 0.0 || (within && !inside) || (within && x.start_sec >= first) || (!inside && shared <= best) { continue }
+            within = inside; best = shared; first = x.start_sec; heir = x.id.clone()
+        }
+        if heir == "" { continue }
+        let item = object(items.get(i))?
+        item.insert("stroke", json(heir)?)
+        list.push(value(move item))
+    }
+    if !changed { return }
+    let m = object(visuals)?
+    if !m.contains("palette") { m.insert("palette", json("soft")?) }
+    if !m.contains("grain") { m.insert("grain", json(0.5f64)?) }
+    let empty = list.len() == 0 && m.len() == 3 && (text(visuals, "palette") == "soft" || !visuals.get_view("palette").is_some()) && figure(visuals, "grain", 0.5) == 0.5
+    m.insert("list", .List { items: move list })
+    ops.push(.SetMeta { patch: member("visuals", if empty { .Null } else { value(move m) }) })
+}
