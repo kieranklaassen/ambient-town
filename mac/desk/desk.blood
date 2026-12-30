@@ -44,6 +44,7 @@ pub struct Town {
     pub inputs: [town.desk.Input; 2] = [.Off, .Off]
     /// The names of the devices an input can open. None until the Mac has been asked.
     pub input_devices: Option<Vec<str>> = .None
+    pub input_choice: town.desk.InputChoice = town.desk.InputChoice {}
     pub output: town.desk.Output = town.desk.Output {}
     pub takes: town.desk.Takes = town.desk.Takes {}
     pub perform: town.desk.Perform
@@ -172,7 +173,14 @@ pub struct Ghost { pub from: town.desk.Kept, pub at: f64, pub sec: f64, pub row:
 
 /// What `takes` shows the other parts.
 @derive(Eq)
-pub struct Takes { pub recording: town.desk.Taking = .Off, pub keep_from: town.desk.Kept = .Played, pub ghosts: Vec<town.desk.Ghost> = [] }
+pub struct Takes {
+    pub recording: town.desk.Taking = .Off, pub keep_from: town.desk.Kept = .Played, pub ghosts: Vec<town.desk.Ghost> = []
+    pub with_effects: bool = true, pub layer_fade_db: f64 = 0.0, pub moved_earlier_ms: Option<f64> = .None
+}
+
+/// The first input chosen in Ports, even while the microphone is off.
+@derive(Eq)
+pub struct InputChoice { pub device: str = "default", pub name: str = "Default input", pub channels: str = "stereo" }
 
 /// A live input. `level` is its peak from 0 to 1, and `dropped` counts the frames that came too late. macOS may refuse the microphone, and `why` says so in words for the person.
 @derive(Eq)
@@ -233,6 +241,8 @@ pub enum Ask {
     Listen { from: Vec<town.desk.From> }
     /// The names of the available inputs, even when the Mac found none.
     InputDevices(Vec<str>)
+    /// Ports tells the Mic tab which input and channels are chosen.
+    InputChoice(town.desk.InputChoice)
     /// Opens the input `slot`, 0 or 1, on a device by CoreAudio's name for it, or closes it when none is named.
     Input { slot: u32, device: Option<str>, channels: town.desk.Channels }
     /// How loud an input is, from 0 to 2, and whether the piece makes room for it.

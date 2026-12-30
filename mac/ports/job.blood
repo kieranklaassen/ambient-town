@@ -64,6 +64,7 @@ pub fn State.call_off(mut s: State, mut out: town.desk.Asks) {
 }
 
 pub fn State.answer(mut s: State, move answer: town.desk.Answer, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>, bench: Bench) needs { std.sys.Fs } {
+    s.audio.after_ask(answer.id, mut cmds)
     if s.asked != answer.id { return }
     let .Some(job) = s.waiting.take() else { return }
     if s.cancelling {
