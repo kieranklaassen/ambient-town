@@ -63,7 +63,7 @@ test "a chance look can be saved, used by value, and deleted without changing th
         let dir = "${std.sys.temp_dir()}/town-looks-$nonce"
         let b = Browser { book: std.json.decode<Book>(STYLES)?, shelf: read_shelf(dir) }
         let x = chance(mut b,"",0)
-        assert draws(x.kind) && paints(b.book,x.kind)
+        assert draws(b.book,x.kind) && paints(b.book,x.kind)
         let saved = run(mut b,desk,.Null,"save_visual_look",std.json.Value.parse(r#"{"look":"made-1","name":" Cold   light ","star":true}"#)?)
         assert saved.why == "" && saved.edit.is_null() && town.paint.text(saved.tell,"name") == "Cold light"
         let id = town.paint.text(saved.tell,"look")

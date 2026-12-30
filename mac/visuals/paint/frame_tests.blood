@@ -1,33 +1,31 @@
 namespace town.paint
 
-test "both ways of drawing Dusk can read its shader" {
-    let sh = shader.load_source("dusk", DUSK)?
-    let msl = sh.msl()?
-    let patched = with_map(msl)?
-    assert patched.split(READ).len() == 2 && patched.replace(READ,STUB) == msl
-    assert (with_map(patched) catch { _ => "" }) == ""
-    assert (with_map("$msl$msl") catch { _ => "" }) == ""
-    let pixels: Vec<u8> = []
-    for i in 0..2 {
-        let layer = values(Signals {}, i.to_f64(), 0.5, 0.7, 0.0, shader.vf(4, 0.35, 0.0, 0.0, 0.0), 1.0, false)
-        assert packed(layer).len() == 144
-        sh.render_cpu(layer, 4, 4, 0.0, mut pixels)?
-        assert pixels.len() == 64 && pixels[3] == 255
-    }
+test "Amethyst on black turns the clock and colours, but keeps the loudness" {
+    // Agate at 6.2 seconds from live-mix's stand-in, cell 293.
+    let s = Signals { time: 6.2, map: [3,5,3,9], map_kinds: [0,31,0,223,0] }
+    let w = std.json.Value.parse(r##"{"own":[0.3,0.75,0.85,0,1,0.35,0,0],"kinds":["#4a3a5f","#8a6fa8","#b7a0c9","#7a4fa0","#f0dcc0"],"keep":0.08,"pace":0.5,"contrast":0.15}"##)?
+    let l = layer("agate",s,0.0,0.5,0.672,0.0,"soft",1.0,w)
+    assert std.bytes.load_u32_le(l.uniforms,2*4) == std.f32.to_bits(3.1)
+    assert std.bytes.load_u32_le(l.uniforms,48*4) == std.f32.to_bits(0.5378823)
+    assert std.bytes.load_u32_le(l.uniforms,69*4) == std.f32.to_bits(0.35)
+    assert std.bytes.load_u32_le(l.uniforms,101*4) == std.f32.to_bits(0.15)
+    assert l.map[0] == 4 && l.map[1] == 3 && l.map[2] == 5 && l.map[3] == 9
+    assert s.map[0] == 3
 }
 
-test "held starts just after Frame, with four bands or one colour or cell to a row" {
+test "bands are consecutive but each colour takes four floats in U" {
     let s = Signals { map: Vec.filled(8192,0u8) }
     s.bands[15] = 0.375
     s.map[8191] = 193
     let set = std.json.Value.parse(r#"{"grain":0,"list":[{"kind":"dot-screen","variation":1}]}"#)?
-    let f = frame(set,s,0.0,Map.new())
-    assert !f.finish() && f.layers[0][19].f0 == 1.0f32
-    let bytes = f.uniforms(640,360)
-    assert bytes.len() == 32+16*(4+5+2048)
-    assert std.bytes.load_u32_le(bytes,32+15*4) == std.f32.to_bits(0.375)
-    assert std.bytes.load_u32_le(bytes,32+8*16) == std.f32.to_bits(s.kind_colours[12])
-    assert std.bytes.load_u32_le(bytes,bytes.len()-4) == std.f32.to_bits(193.0/255.0)
+    let styles: Map<str,bool> = Map.new()
+    styles.insert("dot-screen",true)
+    let f = frame(set,s,0.0,Map.new(),Follower { styles: move styles })
+    assert !f.finish() && f.layers[0].map[8191] == 193
+    let bytes = f.layers[0].uniforms.clone()
+    assert bytes.len() == 432
+    assert std.bytes.load_u32_le(bytes,42*4) == std.f32.to_bits(0.375)
+    assert std.bytes.load_u32_le(bytes,60*4) == std.f32.to_bits(s.kind_colours[12])
     f.strength = 0.7
     assert f.finish()
 }
@@ -44,7 +42,7 @@ test "a pad halfway through its attack after a long frame" {
     let s = Signals {}
     let hit: f64 = -1000.0
     let flares: Vec<Flare> = []
-    let levels = follow(mut s, mut hit, score, 1.0, town.desk.Perform { levels: Map.new() }, 0.2, flares, true)
+    let levels = follow(mut s, mut hit, score, 1.0, town.desk.Perform { levels: Map.new() }, 0.2, flares)
     // VisualFollower.step in live-mix, with heard: null.
     assert levels.get("one")? == 0.4 && s.time == 0.1 && s.place == 0.03125
     assert s.energy == 1.0 && s.space == 0.5 && s.tone == 0.5
@@ -60,7 +58,7 @@ test "a pad halfway through its attack after a long frame" {
     assert s.map[(30*64+8)*4+3] == 65
     let f = Follower { signals: move s }
     f.cue(0.5)
-    let _ = follow(mut f.signals, mut hit, score, 1.0, town.desk.Perform { levels: Map.new() }, 0.2, f.flares, true)
+    let _ = follow(mut f.signals, mut hit, score, 1.0, town.desk.Perform { levels: Map.new() }, 0.2, f.flares)
     let j = (16*64+2)*4
     assert f.signals.map[j] == 148 && f.signals.map[j+1] == 68 && f.signals.map[j+2] == 60 && f.signals.map[j+3] == 190
     assert f.signals.map[(17*64+3)*4+3] == 93
@@ -80,10 +78,13 @@ test "the sky comes in in an eighth of a beat, the fold in a beat" {
 test "an unknown kind stays in the file and off the screen" {
     let raw = r#"{"list":[{"kind":"later","extra":1.20},{"kind":"mirror"},{"kind":"dusk","lane":2,"variation":1},{"kind":"dusk","knobs":{"size":{"value":0.8,"follows":"place"}}}]}"#
     let set = std.json.Value.parse(raw)?
-    let f = frame(set, Signals { place: 0.25 }, 0.0, Map.new())
+    let follower = Follower {}
+    follower.styles.insert("dusk",true)
+    let f = frame(set, Signals { place: 0.25 }, 0.0, Map.new(),follower)
     assert f.layers.len() == 2 && f.folds == 1
-    assert f.layers[0][10].f0 == 0.2f32 && f.layers[1][9].f0 == 1.0f32
+    assert std.bytes.load_u32_le(f.layers[0].uniforms,80) == std.f32.to_bits(0.2)
+    assert std.bytes.load_u32_le(f.layers[1].uniforms,104) == std.f32.to_bits(1.0)
     assert set.encode() == raw
-    assert !has_picture(.None)
-    assert !has_picture(.Some(std.json.Value.parse(r#"{"visuals":{"list":[{"kind":"later"}]}}"#)?))
+    assert !follower.has_picture(.None)
+    assert !follower.has_picture(.Some(std.json.Value.parse(r#"{"visuals":{"list":[{"kind":"later"}]}}"#)?))
 }

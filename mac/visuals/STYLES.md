@@ -41,6 +41,24 @@ the layout of bytes sent from Blood. Tables stay at program scope and arrays
 copy by value. A loop runs its `continuing` block both on `continue` and at
 the bottom of the body. There is no loop counter added by the translator.
 
+Run the app from `mac/`. `shader_folder()` in `metal.blood` points at
+`visuals/shaders`. For a packaged app put that directory, including both
+notices, in the bundle's resources and point that function there instead.
+Neither building nor running the app calls the conversion tools.
+
+The first request for a style reads, translates and compiles it off the
+window thread. The last picture stays while it works. The cache holds 32
+pipelines, enough for all 24 visuals of a piece with room for recent ones.
+A failed style reports why and is skipped. Compilation uses fast maths with
+precise functions. Unlike the page, presets of one style share a pipeline:
+the eight numbers of its world are uniforms rather than constants in the
+shader text. Each layer has a fresh, immutable 64 by 32 RGBA8 map. A world
+can change its colours without changing what another layer reads.
+
+Only Mirror has been moved among the bends. Grain uses generated noise
+rather than the page's tiles. The follower works from strokes, without the
+audio spectrum. The browser's preview and the other windows are not here.
+
 ## What has been checked
 
 On Linux the converter wrote 241 files, 19,822,976 bytes. Each matched the
@@ -51,6 +69,8 @@ Metal's headers. That does not check the real Metal compiler or the pictures.
 In a release build on Linux, translating Crystal hall alone took 3–6 ms,
 not counting reading the file or compiling the Metal.
 
-The running app still uses the two hand-written styles and Mirror. It does
-not yet read these files or draw preset worlds. Building and running it
-does not invoke the conversion tools.
+On Linux, for 60 preset captures at 320 by 180, the floats for every
+uniform WebGL used and all 53 maps it sampled matched byte for byte. WebGL
+leaves inactive uniforms out of the capture and does not recolour an unused
+map. Blood supplies both even when unused. The new renderer and these
+pictures have not been checked on a Mac here.
