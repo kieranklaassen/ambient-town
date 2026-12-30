@@ -366,7 +366,9 @@ priv fn keys() -> ui.Id { ui.key("window").child("town") }
 
 // Whether a click left the focus on something that takes no text. The window needs the keys back then. A person who walks the controls with Tab keeps the focus where it is.
 priv fn astray(s: ui.Scene<Msg>) -> bool {
-    s.focused() != ui.Id.none() && s.focused() != keys() && s.pressed() == ui.Id.none() && !s.focus_visible()
+    if s.pressed() != ui.Id.none() || s.focused() == keys() { return false }
+    // A click beside a text field leaves the focus nowhere, and the next key would be lost.
+    s.focused() == ui.Id.none() || !s.focus_visible()
 }
 
 // Whether something other than the window itself hears the keys.
@@ -579,7 +581,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                             town.visuals.show(mut s.visuals, s.town, slot.session.scene, mut slot.sh)
                             slot.sh.set_cursor(s.field.cursor)
                             if s.away { s.away = false; slot.sh.set_visible(true) }
-                            lost = astray(slot.session.scene)
+                            lost = s.began && astray(slot.session.scene)
                             typing = types(slot.session.scene)
                             placed = slot.session.scene.rect_of(field())
                             windows.restore_slot(at, move slot)

@@ -164,6 +164,11 @@ fn setting(mut v: ui.View<Msg>, l: town.pro.Look, c: Cell, s: State, desk: town.
         "Mute" | "Reverse" | "Duplicate" | "Delete" | "Chords" | "Clean" => {
             let item = held[held.len() - 1]
             let active = (c.title == "Mute" && item.muted) || (c.title == "Reverse" && item.reversed)
+            if c.title == "Mute" && active {
+                rect(mut v, 0.0, 8.0, c.w, l.row, l.mute_fill, l.radius)
+                words(mut v, "title", 6.0, 12.0, c.title, l.words(l.on_mute, l.text_size))
+                return
+            }
             let ink = if active { l.accent } else if c.title == "Chords" || c.title == "Clean" { l.off } else { l.text }
             words(mut v, "title", 4.0, 12.0, c.title, l.words(ink, l.text_size))
         }
@@ -175,13 +180,13 @@ fn setting(mut v: ui.View<Msg>, l: town.pro.Look, c: Cell, s: State, desk: town.
         "Bars" => {
             let bars = std.f64.round((score.transport.brace.length_sec ?? 32.0) / beat(score) / meter(score).bar).to_u64()
             rect(mut v, 30.0, 8.0, 49.0, l.row, l.sunken, l.radius)
-            words(mut v, "title", 0.0, 13.0, "Bars", label)
-            words(mut v, "value", 52.0, 12.0, "$bars", text)
+            words(mut v, "title", 0.0, 13.0, "Bars", l.words(l.muted, l.label_size))
+            words(mut v, "value", 52.0, 12.0, "$bars", l.words(l.text, l.text_size))
         }
         "Length" => {
             rect(mut v, 42.0, 8.0, 58.0, l.row, l.sunken, l.radius)
-            words(mut v, "title", 0.0, 13.0, "Length", label)
-            words(mut v, "value", 61.0, 12.0, "${(score.transport.brace.length_sec ?? 32.0).to_u64()} s", text)
+            words(mut v, "title", 0.0, 13.0, "Length", l.words(l.muted, l.label_size))
+            words(mut v, "value", 61.0, 12.0, "${(score.transport.brace.length_sec ?? 32.0).to_u64()} s", l.words(l.text, l.text_size))
         }
         "Vibe" => {
             rect(mut v, 32.0, 8.0, 84.0, l.row, l.raised, l.radius)
@@ -230,7 +235,7 @@ fn setting(mut v: ui.View<Msg>, l: town.pro.Look, c: Cell, s: State, desk: town.
         }
         "Double" => {
             rect(mut v, 0.0, 8.0, c.w, l.row, l.raised, l.radius)
-            words(mut v, "title", 8.0, 12.0, if c.w > 56.0 { "Double the length" } else { "Double" }, label)
+            words(mut v, "title", 8.0, 12.0, if c.w > 56.0 { "Double the length" } else { "Double" }, l.words(l.text, l.label_size))
         }
         "Repeats" => {
             rect(mut v, 47.0, 8.0, 104.0, l.row, l.raised, l.radius)

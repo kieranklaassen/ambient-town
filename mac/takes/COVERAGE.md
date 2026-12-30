@@ -13,7 +13,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Merge the selected strokes into one stroke of one new sound | merge_strokes | no | Checks the selection and the span of the sounding strokes, then refuses without rendering or editing. `Render` cannot return the audio for the take yet. |
+| Merge the selected strokes into one stroke of one new sound | merge_strokes | no | Blood tests answer Render with samples, check Store and one replacement edit, and check cleanup on refusal. The app does not render yet. No listening test. |
 
 ## Instrument and effects
 
@@ -24,8 +24,8 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Play a made instrument under the keys | load_instrument | no | The errand checks the instrument and refuses in tests. A comparison with the Zone Sampler picked the same zones for 33,600 random notes. No sound is loaded under the keys. |
 | Rename a made instrument | rename_instrument | no | In a Blood test the new name survives reopening a piece with the old name. No control yet. |
 | Open an instrument file as an instrument of your own: an .sfz or a .dspreset with its samples |  | no | Both readers matched the page on 2,000 generated files, and 120,000 damaged ones crashed neither them nor the WAV reader. A Blood test opens an SFZ with WAVs in memory, checks which files were read and the points at 48 kHz, and finds the result in the library. WAV only. No picker, keys or loop playback yet. |
-| Load less of an instrument file that did not fit the sample memory, or put its note away | import_instrument | no | The plans matched the page on the generated files, including all four thinning steps. Blood tests check the stopping point, the note, dismissal and refusal when nothing waits. Not tried with a large recording or a control. |
-| Export a made instrument as an SFZ or a .dspreset file with its samples | export_instrument | no | The page read the maps in 1,000 generated exports. A Blood test unpacks both kinds of zip and checks the edited WAV and the zone level. The errand refuses: the app cannot save the zip to Downloads yet. |
+| Load less of an instrument file that did not fit the sample memory, or put its note away | import_instrument | no | The plans matched the page on the generated files, including all four thinning steps. Blood tests check the stopping point, dismissal and retry after the library could not be saved. No control yet. |
+| Export a made instrument as an SFZ or a .dspreset file with its samples | export_instrument | no | The page read the maps in 1,000 generated exports. Blood tests unpack both kinds of zip and check SaveFile. No control yet; the Mac save panel was not tried. |
 | Delete a made instrument | delete_instrument | no | Blood tests check refusal while the piece plays it and deletion afterwards. No control yet. |
 | Open the sounds of a made instrument: see where each starts and stops, its fades and its level | edit_instrument_sounds | no | The errand reports seconds and dB in Blood tests. There is no editor on screen. |
 | Trim a sound of a made instrument: set where the sample starts and where it stops | edit_instrument_sounds | no | The cuts and adjusted zones matched the page on 1,400 random recipes. No editor or playback yet. |
@@ -43,13 +43,13 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Record takes with or without the input's effects; let earlier layers fade each pass | set_input_source | no | Tests switch taps mid-pass and remember the device, channels, effects and layer fade. The engine has no input or device list yet. |
-| Record the live input onto the field, in time with the loop; on and off while the loop plays | set_recording | no | `set_recording` opens the input, records and lays each pass, in tests with made-up sound. The app now takes `Store` and `Edit`, but the engine has no input yet, so no real take was made. |
-| Read why Record did not start, and go to the Mic tab from there | set_recording, get_live_input, show_channel | no | `set_recording` says why. The Mic tab is not drawn yet. |
-| Keep everything that was just played as strokes, with nothing armed | keep_played | no | `keep_played` keeps each section, in tests with made-up sound. The app now takes `Store` and `Edit`, but the engine hands over no sound yet, so nothing real was kept. The notes that were played are not kept yet. |
-| See what is being played on the field, notes and sound, and press a section to keep it | set_keep_source, keep_played | no | The ghosts are published for the field to draw, without notes. No sound comes to make them from yet. |
-| Keep what was just played into the live input, with nothing recording | keep_played, set_keep_source | no | Tests keep the dry input in place of the wet one. The engine hands over no sound yet. |
-| Choose what Keep listens to: everything played, the keys, the mic, all painted sound, or the mix | set_keep_source | no | `set_keep_source` changes it and answers in the app on a Mac. Tests restore the choice from `takes.json` in memory on Linux. The engine hands over no sound yet. |
+| Record takes with or without the input's effects; let earlier layers fade each pass | set_input_source | part | The Mic tab offers channels, effects, layer fade and a device when names are known. Tests press the controls and switch taps mid-pass. The engine provides neither input nor names yet. |
+| Record the live input onto the field, in time with the loop; on and off while the loop plays | set_recording | part | Record asks to open the input. Tests lay each pass with made-up sound; no real input yet. |
+| Read why Record did not start, and go to the Mic tab from there | set_recording, get_live_input, show_channel | part | Mic shows the input refusal and reports a failed press. No shortcut from the refusal to Mic. |
+| Keep everything that was just played as strokes, with nothing armed | keep_played | part | Mic has Keep. Blood tests keep samples and notes, including a key still down and a lost release after a gap. No sound or notes arrive from the engine yet. |
+| See what is being played on the field, notes and sound, and press a section to keep it | set_keep_source, keep_played | no | Tests check the notes in the ghosts sent to the field. No real sound or field press tried. |
+| Keep what was just played into the live input, with nothing recording | keep_played, set_keep_source | part | Mic offers the input and Keep. Tests keep dry instead of wet samples. No real input yet. |
+| Choose what Keep listens to: everything played, the keys, the mic, all painted sound, or the mix | set_keep_source | part | All five choices are drawn and remembered. The 18 Mic controls were hovered and pressed in FakeShell on Linux, not seen on a Mac. The engine sends no sound yet. |
 | Go into a way of recording in the Record panel, see which ways are at work, and go back to the list of them | set_record_mode | no |  |
 | Sing, hum or whistle a line in and have it play the instrument as notes | set_sing | no |  |
 | Play the Keys with the voice, from where the Keys are played | set_sing, set_record_mode | no |  |
@@ -132,5 +132,5 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Name the instrument and make it from what is kept | pull_instrument | no |  |
 | Close Pull instrument without making anything, zoom its wave, and read what was found | pull_instrument | no |  |
 | Browse the takes and paint with one | list_sounds, set_brush, set_layout | no |  |
-| Save a take as a WAV file | save_take | no | Checks the take and its audio. There is no ask for the app to open the save panel. |
-| Delete a take | delete_take | no | Refuses a take with strokes. There is no ask yet to remove an unused take. |
+| Save a take as a WAV file | save_take | no | Blood tests check the 16-bit WAV, name and cancellation through SaveFile. No control yet; not tried on a Mac. |
+| Delete a take | delete_take | no | Tests check Forget and refuse takes in use by strokes or the piece's instrument. No control yet. |

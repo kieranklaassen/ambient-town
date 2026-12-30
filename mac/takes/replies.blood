@@ -36,19 +36,19 @@ priv fn tell<T: std.Json>(mut out: town.desk.Asks, id: u64, report: T) {
     let _ = out.ask(.Reply { to: id, outcome: .Told(move answer) })
 }
 
-fn recording_reply(s: State, desk: town.desk.Town, id: u64, mut out: town.desk.Asks) {
+fn take_list(desk: town.desk.Town) -> Vec<OnField> {
     let takes: Vec<OnField> = []
     for i in 0..desk.piece.session.takes.len() {
         let entry = desk.piece.session.takes.at(i) catch { _ => { continue } }
         let .Some(sample) = member(entry, "sampleId").as_u64() else { continue }
-        let on_field = false
-        for track in desk.piece.session.score.tracks {
-            if track is .Audio { clips, .. } {
-                for c in clips { if c.source_id == "$sample" { on_field = true; break } }
-            }
-        }
+        let on_field = used(desk.piece, sample)
         takes.push(OnField { sound_id: sample, name: member(entry, "name").as_str() ?? "Take", duration_sec: rounded(member(entry, "durationSec").as_f64() ?? 0.0, 100.0), on_field })
     }
+    takes
+}
+
+fn recording_reply(s: State, desk: town.desk.Town, id: u64, mut out: town.desk.Asks) {
+    let takes = take_list(desk)
     tell(mut out, id, RecordingReport {
         recording: s.recording, records: "the live input", transport: if desk.playing is .Stopped { "stopped" } else { "playing" }
         playhead_sec: rounded(desk.at, 100.0), takes
@@ -80,7 +80,7 @@ fn keep_reply(s: State, id: u64, move kept: Option<Vec<Kept>>, mut out: town.des
     for g in s.ghosts {
         if g.reserve.is_some() { continue }
         held += g.duration_sec
-        sections.push(Held { from: g.from.clone(), start_sec: rounded(g.start_sec, 100.0), duration_sec: rounded(g.duration_sec, 100.0), newest: if g.newest { .Some(true) } else { .None } })
+        sections.push(Held { from: g.from.clone(), notes: g.notes.len(), start_sec: rounded(g.start_sec, 100.0), duration_sec: rounded(g.duration_sec, 100.0), newest: if g.newest { .Some(true) } else { .None } })
     }
     let brush = s.source == "strokes" || s.source == "mix"
     tell(mut out, id, KeepReport {
