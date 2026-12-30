@@ -1,23 +1,24 @@
 Package {
     name: "town"
     entry: "town.main"
-    caps: [.Env, .Fs, .Clock, .Stdio, .Random]
+    caps: [.Env, .Fs, .Clock, .Stdio, .Random, .Scheduler]
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
         Dep { name: "town.desk" }
         Dep { name: "town.engine", allow_ffi: true }
         Dep { name: "town.field", allow_ffi: true, caps: [.Env, .Fs] }
         Dep { name: "town.panels", allow_ffi: true, caps: [.Env, .Fs] }
         Dep { name: "town.piece" }
         Dep { name: "town.library", allow_ffi: true, caps: [.Env, .Fs] }
-        Dep { name: "town.visuals", allow_ffi: true, caps: [.Env, .Fs] }
+        Dep { name: "town.visuals", allow_ffi: true, caps: [.Env, .Fs, .Clock, .Stdio] }
         Dep { name: "town.agent", allow_ffi: true, caps: [.Env, .Fs, .Clock, .Stdio, .Random] }
         Dep { name: "town.cloud", allow_ffi: true, caps: [.Env, .Fs, .Clock] }
         Dep { name: "town.net", allow_ffi: true, caps: [.Clock] }
-        Dep { name: "town.ports", allow_ffi: true, caps: [.Env, .Fs] }
+        Dep { name: "town.ports", allow_ffi: true, caps: [.Env, .Fs, .Clock] }
         Dep { name: "town.plugins", allow_ffi: true, caps: [.Env, .Fs] }
-        Dep { name: "town.takes", allow_ffi: true, caps: [.Env, .Fs] }
+        Dep { name: "town.takes", allow_ffi: true, caps: [.Env, .Fs, .Clock, .Random] }
         Dep { name: "town.play", allow_ffi: true, caps: [.Env, .Fs] }
         Dep { name: "town.pro" }
         Dep { name: "town.score" }

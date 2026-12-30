@@ -1,5 +1,9 @@
 /// The programs that build and measure the app: its sounds, its bundle, and the checks against live-mix.
 Package {
     name: "town.tools"
-    deps: [Dep { name: "town.sound" }]
+    entry: "town.tools.main"
+    caps: [.Env, .Fs, .Process, .Clock, .Stdio]
+    test_caps: [.Env, .Fs]
+    deps: [Dep { name: "town.sound", allow_ffi: true }]
+    ffi: Ffi { symbols: ["@indirect"] }
 }

@@ -1,12 +1,18 @@
 /// One compiled KKF sound. Each is a library of its own that keeps nothing between calls, so a piece can hold any number of copies, each with its own state.
 namespace town.sound
 
-pub extern service Library {
+/// The system loader and allocator are thread-safe. Each load owns a handle and a separate state.
+pub shareable extern service Library {
     fn open(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
     fn find(library: u64, name: std.ffi.CStr) -> u64 = "dlsym"
     fn zeroed(count: u64, size: u64) -> u64 = "calloc"
     fn free(at: u64) = "free"
     fn close(handle: u64) -> i32 = "dlclose"
+    fn file(path: std.ffi.CStr, mode: std.ffi.CStr) -> u64 = "fopen"
+    fn seek(file: u64, offset: i64, origin: i32) -> i32 = "fseek"
+    fn position(file: u64) -> i64 = "ftell"
+    fn read(data: u64, size: u64, count: u64, file: u64) -> u64 = "fread"
+    fn shut(file: u64) -> i32 = "fclose"
 }
 
 pub shareable extern service Dsp {

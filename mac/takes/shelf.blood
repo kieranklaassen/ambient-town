@@ -1,0 +1,72 @@
+namespace town.takes
+
+fn merge(s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) {
+    let .Some(ids) = e.with.get_view("strokeIds") else { refuse(mut out, e.id, "strokeIds is required."); return }
+    if !ids.is_array() || ids.len() < 2 || ids.len() > 256 {
+        refuse(mut out, e.id, "Give between 2 and 256 strokeIds."); return
+    }
+    let top: u64 = 0
+    let beats: Map<str, f64> = Map.new()
+    let strokes = field(desk.piece.session.score, mut top, 1.0, mut beats)
+    let selected: Vec<str> = []
+    let sounding: u64 = 0
+    let start = std.f64.MAX
+    let end: f64 = 0.0
+    for i in 0..ids.len() {
+        let value = ids.at(i) catch { _ => .Null }
+        let .Some(id) = value.as_str() else { refuse(mut out, e.id, "Give strokeIds as a list of stroke names."); return }
+        if selected.contains(id) { continue }
+        let found = false
+        for stroke in strokes {
+            if stroke.clip.id != id { continue }
+            found = true
+            selected.push(id.clone())
+            if stroke.clip.muted ?? false { break }
+            sounding += 1
+            start = std.f64.min(start, stroke.clip.start_sec)
+            end = std.f64.max(end, stroke.clip.start_sec + stroke.clip.duration_sec)
+            break
+        }
+        if !found { refuse(mut out, e.id, "There is no stroke \"$id\"."); return }
+    }
+    if selected.len() < 2 { refuse(mut out, e.id, "Merge takes two strokes or more: hold Shift and click each one, then Merge."); return }
+    if sounding < 2 { refuse(mut out, e.id, "Fewer than two of these strokes sound: a muted stroke is not merged."); return }
+    let sample = next_id(desk.piece.session.score, reserved(s, desk.piece.session))
+    if sample >= 4000000000 { refuse(mut out, e.id, "There are no take numbers left."); return }
+    // Render would leave an unused source until it can return the frames.
+    refuse(mut out, e.id, "The app cannot yet make a take from the merged audio between $start s and $end s. The strokes are unchanged.")
+}
+
+fn take_file(desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) {
+    let .Some(sample) = member(e.with, "soundId").as_u64() else { refuse(mut out, e.id, "soundId is required."); return }
+    for i in 0..desk.piece.session.takes.len() {
+        let entry = desk.piece.session.takes.at(i) catch { _ => { continue } }
+        if member(entry, "sampleId").as_u64() != .Some(sample) { continue }
+        let name = member(entry, "name").as_str() ?? "Take"
+        if e.tool == "save_take" {
+            let file = member(entry, "file").as_str() ?? ""
+            if !desk.piece.assets.contains(file) { refuse(mut out, e.id, "The audio of \"$name\" is no longer in this piece."); return }
+            refuse(mut out, e.id, "The app cannot yet ask where to save $name.wav.")
+            return
+        }
+        for track in desk.piece.session.score.tracks {
+            let .Audio { clips, .. } = track else { continue }
+            for c in clips {
+                if c.source_id == "$sample" && !(member(member(c.meta ?? std.json.Value.Null, "paint"), "gone").as_bool() ?? false) {
+                    refuse(mut out, e.id, "\"$name\" is in use: it has strokes on the timeline, or a made sound is made from it. Remove those first (remove_strokes, delete_sound), then delete it.")
+                    return
+                }
+            }
+        }
+        refuse(mut out, e.id, "The app cannot yet delete \"$name\" from the piece.")
+        return
+    }
+    for src in desk.piece.session.score.sources {
+        if src.id != "$sample" { continue }
+        let name = member(src.meta ?? std.json.Value.Null, "name").as_str() ?? src.id
+        let kind = if sample >= 2000000000 && sample < BASE { "made" } else { "factory" }
+        refuse(mut out, e.id, "\"$name\" is a $kind sound, not a take.")
+        return
+    }
+    refuse(mut out, e.id, "There is no sound $sample. Call list_sounds for the ids there are.")
+}

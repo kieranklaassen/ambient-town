@@ -16,7 +16,10 @@ blood build town.main --release -o build/town
 TOWN_PIECE=../standalone/public/town.ambient TOWN_SOUNDS=/path/to/sounds build/town
 ```
 
-`TOWN_SOUNDS` is a folder with one library for each sound. They are compiled
+Start it in `mac`, or name the folder of `pro/fonts` in `TOWN_FONTS`.
+The recipes of the factory sounds are in `library/bank.zip`, or in the file
+`TOWN_BANK` names.
+`TOWN_SOUNDS` is a folder with `catalog.json` and one library for each sound. They are compiled
 from KKF files and are not in this repository, which is public while the KKF
 instruments and effects are not.
 
@@ -87,6 +90,8 @@ anything but a text field gives the focus back to that column (`astray` in
   `app/package.blood`.
 - `ui.desktop` has file dialogs, notifications and the keychain. On a Mac `ui`
   hands on no right clicks, though `on_input` has a name for them, and a `v.canvas` draws 256 strokes at most (`v.tris` draws more).
+- A font file is drawn in its first weight, whatever weight is asked for. So each
+  weight is a file and a slot of its own (`pro/look.blood`).
 - The space bar comes as `ui.KeyIn.Space`, never as a `Char` or as `Text`.
 - `blood test` fails on Linux for a part that draws when libharfbuzz-dev is
   installed, as `.agents/setup` does: `ui` then uses inline assembly that Blood

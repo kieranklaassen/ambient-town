@@ -126,7 +126,7 @@ priv fn leave(mut h: History, v: Voice, data: u64, size: u64, speed: f64, buffer
     h.next = 0
 }
 
-fn stroke(v: Voice, at: u64, cycle: u64, p: u64, wet: u64, n: u64, playing: bool, jump: bool) needs { std.Unsafe } {
+fn stroke(v: Voice, at: u64, cycle: u64, p: u64, wet: u64, n: u64, motion: Motion, jump: bool) needs { std.Unsafe } {
     let data = heard(v.source, 0)
     if data == 0 { return }
     let size = word(data, 0)
@@ -139,17 +139,20 @@ fn stroke(v: Voice, at: u64, cycle: u64, p: u64, wet: u64, n: u64, playing: bool
     if jump {
         leave(mut h, v, data, size, speed, buffer)
         h.last = at; h.passed = 0
-        h.ease = if playing && at > v.start && at < v.start + v.length { JOIN } else { 0 }
+        h.ease = if motion is .Play && at > v.start && at < v.start + v.length { JOIN } else { 0 }
     }
     for i in 0..n {
         let t = if cycle > 0 { (at + i) % cycle } else { at + i }
-        if t < h.last { h.passed = 1 }
+        if cycle > 0 && t == 0 && h.last == cycle - 1 { h.passed = 1 }
         h.last = t
         let clock = if t < v.start && h.passed != 0 { t + cycle } else { t }
+        // A tail follows only a stroke which was already sounding, even across the loop edge.
+        let sounding = motion is .Play
+        if motion is .Tail && h.next != 0 { clock = v.start + h.next; sounding = true }
         let x: f32 = 0.0
         let y: f32 = 0.0
         h.next = 0
-        if playing && clock >= v.start && clock < v.start + v.length + h.tail {
+        if sounding && clock >= v.start && clock < v.start + v.length + h.tail {
             let k = clock - v.start
             let gain = h.gain
             h.gain += (v.gain - h.gain) * 0.000694203

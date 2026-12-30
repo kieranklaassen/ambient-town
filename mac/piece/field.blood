@@ -1,0 +1,207 @@
+namespace town.piece
+
+priv fn round_beat(n: f64) -> f64 { nearest(n * 1e9) / 1e9 }
+
+priv fn prepare_brush(mut ops: Vec<town.score.Operation>, score: town.score.Score, sound: town.score.Source, fresh: bool, duration: Option<f64>) fails { Refused } {
+    let id = "brush-${sound.id}"
+    let trim = "$id-trim"
+    let new_sound = score.sources.find_index({ x => x.id == sound.id }).is_none()
+    if new_sound {
+        let added = sound.clone()
+        if added.duration_sec.is_none() { added.duration_sec = duration }
+        if added.url is .Some(url) && (url == "" || url.starts_with("blob:") || url.starts_with("/watched-folder/")) { added.url = .None }
+        let details = if added.meta is .Some(m) { object(m)? } else { Map.new() }
+        if !details.contains("name") { details.insert("name", json(sound_name(sound))?) }
+        if added.id.starts_with("-") { details.insert("local", .Bool { value: true }) }
+        added.meta = .Some(value(move details))
+        ops.push(.AddSource { source: move added, index: .None })
+    }
+    if fresh {
+        let device = town.score.Device { id: trim.clone(), device_id: "utility", params: Map.new() }
+        ops.push(.AddTrack { index: .None, track: .Audio { id: id.clone(), name: sound_name(sound), destination: .Group { id: "clips" },
+            strip: town.score.Strip { inserts: [device], sends: [] }, lookahead_sec: .Some(0.2), preload_sec: .None, stretch: .None, loop_length_sec: .None, clips: [] } })
+    }
+    if score.lanes.find_index({ l => l.id == "$id-level" }).is_none() {
+        ops.push(.AddLane { index: .None, lane: town.score.Lane { id: "$id-level", target: .Device { device: trim, param: "gainDb" }, default_value: .Some(0.0), breakpoints: [] } })
+    }
+    if !new_sound && sound.duration_sec.is_none() && duration is .Some(n) {
+        ops.push(.UpdateSource { id: sound.id.clone(), patch: member("durationSec", json(n)?) })
+    }
+}
+
+/// All strokes of a sound share one level lane. Only a return to unity holds flat.
+priv fn levels(next: Vec<Stroke>, indices: Vec<u64>) -> Vec<town.score.Breakpoint> {
+    let lines: Vec<u64> = []
+    let times: Vec<f64> = []
+    for i in indices {
+        if next[i].muted || next[i].automation.is_empty() { continue }
+        lines.push(i)
+        times.push(next[i].start_sec)
+        for p in next[i].automation { times.push(next[i].start_sec + p.t * next[i].duration_sec) }
+        times.push(end_sec(next[i]))
+        times.push(end_sec(next[i]) + 0.02)
+    }
+    if lines.is_empty() { return [] }
+    times.push(0.0)
+    times.sort_by { a, b => compare(a, b) }
+    lines.sort_by { a, b => compare(next[a].start_sec, next[b].start_sec) }
+    let out: Vec<town.score.Breakpoint> = []
+    let first = 0u64
+    let last = -1.0
+    for t in times {
+        if t < 0.0 || t == last { continue }
+        last = t
+        while first < lines.len() && end_sec(next[lines[first]]) < t { first += 1 }
+        let peak = -61.0
+        for k in first..lines.len() {
+            let i = lines[k]
+            if next[i].start_sec > t { break }
+            if end_sec(next[i]) < t { continue }
+            let v = next[i].automation_at((t - next[i].start_sec) / next[i].duration_sec)
+            peak = std.f64.max(peak, if v <= 0.0 { -60.0 } else { (std.f64.min(1.0, v) - 1.0) * 40.0 })
+        }
+        out.push(town.score.Breakpoint { time_sec: t, value: if peak < -60.0 { 0.0 } else { peak }, curve: .Some(if peak < -60.0 { "step" } else { "linear" }) })
+    }
+    out
+}
+
+priv fn same_levels(a: Vec<town.score.Breakpoint>, b: Vec<town.score.Breakpoint>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].time_sec != b[i].time_sec || a[i].value != b[i].value || (a[i].curve ?? "linear") != (b[i].curve ?? "linear") { return false }
+    }
+    true
+}
+
+priv fn add_audio(mut ops: Vec<town.score.Operation>, mut known: Map<str, bool>, s: Stroke, audio: AudioIds) fails { Refused } {
+    for id in audio.ids {
+        if known.contains(id) { continue }
+        let url = if audio.urls.get_view(id) is .Some(u) { u.to_owned() } else { audio_url(s, id) }
+        if url == "" { fail refused("There is no address for sound $id.") }
+        known.insert(id.clone(), true)
+        ops.push(.AddSource { index: .None, source: town.score.Source { id: id.clone(), url: .Some(move url), duration_sec: s.source_duration_sec,
+            meta: .Some(member("of", json(sample_number(s.source))?)) } })
+    }
+}
+
+priv fn write_strokes(score: town.score.Score, next: Vec<Stroke>, sources: [town.score.Source], commit: bool) -> Vec<town.score.Operation> fails { Refused } {
+    let ops: Vec<town.score.Operation> = []
+    let groups: Map<str, Vec<u64>> = Map.new()
+    let wanted: Map<str, str> = Map.new()
+    let durations: Map<str, f64> = Map.new()
+    let beats: Map<str, f64> = Map.new()
+    let bpm = bpm_of(score)
+    let beat = 60.0 / bpm
+    for i in 0..next.len() {
+        if wanted.contains(next[i].id) { fail refused("Two strokes have the same id.") }
+        wanted.insert(next[i].id.clone(), next[i].source.clone())
+        groups.push_entry(next[i].source.clone(), i)
+        if next[i].source_duration_sec is .Some(n) && !durations.contains(next[i].source) { durations.insert(next[i].source.clone(), n) }
+        beats.insert(next[i].id.clone(), round_beat(next[i].start_sec / beat))
+    }
+    let current = beats_of(score)
+    let order: Vec<str> = []
+    let tracks: Map<str, u64> = Map.new()
+    let stack: Map<str, f64> = Map.new()
+    let top = 0.0
+    let sweep: Vec<town.score.Operation> = []
+    for i in 0..score.tracks.len() {
+        let .Audio { id, clips, .. } = score.tracks[i] else { continue }
+        let .Some(key) = brush(id) else { continue }
+        order.push(key.clone())
+        tracks.insert(move key, i)
+        for c in clips {
+            let p = entry(c.meta, "paint")
+            let z = figure(p, "z", 0.0)
+            stack.insert(c.id.clone(), z)
+            top = std.f64.max(top, z)
+            if !marked(p, "gone") || wanted.contains(c.id) { continue }
+            let n: Option<f64> = if current.get_view(c.id) is .Some(v) { v.as_f64() } else { .None }
+            beats.insert(c.id.clone(), if n is .Some(old) { std.f64.max(0.0, old) } else { round_beat(c.start_sec / beat) })
+            sweep.push(.RemoveClip { track: id.clone(), id: c.id.clone() })
+        }
+    }
+    let known: Map<str, bool> = Map.new()
+    for x in score.sources { known.insert(x.id.clone(), true) }
+    if commit {
+        for key in groups.keys() {
+            let fresh = !tracks.contains(key)
+            let n = durations.get(key) catch { _ => 0.0 }
+            let duration: Option<f64> = if n > 0.0 { .Some(n) } else { .None }
+            if score.sources.find_index({ x => x.id == key }) is .Some(i) { prepare_brush(mut ops, score, score.sources[i], fresh, duration)? }
+            else {
+                let found = false
+                for x in sources {
+                    if x.id != key { continue }
+                    prepare_brush(mut ops, score, x, fresh, duration)?
+                    known.insert(key.clone(), true)
+                    found = true
+                    break
+                }
+                if !found { fail refused("There is no sound $key in this piece or among the sounds supplied.") }
+            }
+            if fresh { order.push(key.clone()) }
+        }
+        if !ops.is_empty() { lane_lengths(mut ops, score, order) }
+    }
+    let sounds: Vec<AudioIds> = []
+    for s in next {
+        let a = audio_for(s)?
+        if commit { add_audio(mut ops, mut known, s, a)? }
+        sounds.push(move a)
+    }
+    let prepared = ops.len()
+    let fades = effective_fades(next.view_of())
+    let amount = std.num.clamp(figure(entry(score.meta, "depth"), "amount", 1.0), 0.0, 1.0)
+    for key in order {
+        let track = "brush-$key"
+        let indices = groups.shift_remove(key) ?? []
+        let at = tracks.get(key) catch { _ => score.tracks.len() }
+        let existing: Map<str, u64> = Map.new()
+        if at < score.tracks.len() && score.tracks[at] is .Audio { clips, .. } {
+            for i in 0..clips.len() {
+                existing.insert(clips[i].id.clone(), i)
+                if wanted.get_view(clips[i].id) is .Some(sound) && sound == key { continue }
+                if !marked(entry(clips[i].meta, "paint"), "gone") { ops.push(.RemoveClip { track: track.clone(), id: clips[i].id.clone() }) }
+            }
+        }
+        for i in indices {
+            let id = next[i].id.clone()
+            let z = stack.get(id) catch { _ => { top += 1.0; top } }
+            let .Some(f) = fades.get_view(id) else { fail refused("There are no fades for $id.") }
+            let clip = sounding(next[i], sounds[i], f, amount)?
+            if existing.get_view(id) is .Some(j) && score.tracks[at] is .Audio { clips, .. } {
+                let timed = keeps_time(key)
+                if !simple_paint(clips[j].meta, next[i], z, bpm, timed) { clip.meta = .Some(paint_data(next[i], z, bpm, clips[j].meta)?) }
+                if differences(clips[j], clip, timed)? is .Some(patch) { ops.push(.UpdateClip { track: track.clone(), id, patch }) }
+            } else {
+                clip.meta = .Some(paint_data(next[i], z, bpm, .None)?)
+                ops.push(.AddClip { track: track.clone(), clip: move clip })
+            }
+        }
+        let lane = "$track-level"
+        let points = levels(next, indices)
+        if score.lanes.find_index({ x => x.id == lane }) is .Some(i) {
+            if same_levels(score.lanes[i].breakpoints, points) { continue }
+        } else if !commit || points.is_empty() { continue }
+        ops.push(.SetBreakpoints { id: lane, breakpoints: move points })
+    }
+    let same = current.len() == beats.len()
+    if same {
+        for id in beats.keys() {
+            if current.get_view(id) is .Some(v) && beats.get_view(id) is .Some(n) && v.as_f64() == .Some(n.to_owned()) { continue }
+            same = false
+            break
+        }
+    }
+    if !same { ops.push(.SetMeta { patch: member("beats", json(beats)?) }) }
+    if commit && ops.len() > prepared {
+        carry(mut ops, score, next, wanted)?
+        if !sweep.is_empty() {
+            for op in sweep { if op is .RemoveClip { id, .. } { let _ = beats.shift_remove(id) } }
+            ops.append_move(move sweep)
+            ops.push(.SetMeta { patch: member("beats", json(beats)?) })
+        }
+    }
+    ops
+}

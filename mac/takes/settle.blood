@@ -1,0 +1,103 @@
+namespace town.takes
+
+/// Each press has one edit, even when Keep made several separate sounds.
+struct Pending {
+    press: u64, keeping: bool, stores: Vec<town.desk.Ask> = []
+    edit: Option<town.score.Edit>, brush: Option<town.score.Source> = .None
+    kept: Vec<Kept> = [], request: u64 = 0, stored: u64 = 0, editing: bool = false
+}
+
+fn fault(mut s: State, to: Option<u64>, why: str, mut out: town.desk.Asks) {
+    if to is .Some(id) {
+        s.keeping = .None
+        refuse(mut out, id, why)
+    } else { let _ = out.ask(.Say { title: "Record take", text: why.clone() }) }
+}
+
+fn reserved(s: State, session: town.score.Session) -> Vec<u64> {
+    let ids: Vec<u64> = [s.high]
+    if s.pending is .Some(p) { for take in p.kept { ids.push(take.sound_id) } }
+    for i in 0..session.takes.len() {
+        let entry = session.takes.at(i) catch { _ => { continue } }
+        if member(entry, "sampleId").as_u64() is .Some(id) { ids.push(id) }
+    }
+    ids
+}
+
+priv fn plan(mut s: State, session: town.score.Session, move batch: Batch) -> Pending fails { Refused } {
+    let ids = reserved(s, session)
+    let colours: u64 = 0
+    for source in session.score.sources {
+        if source.meta is .Some(meta) && member(meta, "colour").as_u64().is_some() { colours += 1 }
+    }
+    let brush_colour = colours % 6 + 1
+    for item in mut batch.items { item.colour = colours % 6 + 1; colours += 1 }
+    let landing = if batch.keeping { keep(session.score, ids, move batch.items)? } else {
+        if s.previous != .Some(batch.press) { s.previous = .Some(batch.press); s.earlier.clear() }
+        let .Some(one) = batch.items.try_remove(0) else { fail .InvalidMeta }
+        record(session.score, ids, move one, s.earlier, s.layer_fade_db)?
+    }
+    let p = Pending { press: batch.press, keeping: batch.keeping, edit: landing.edit }
+    for take in move landing.takes {
+        let source = "${take.sample_id}"
+        let .Some(wav) = landing.assets.remove(take.file) else { fail .InvalidMeta }
+        let .Some(audio) = landing.audio.try_remove(0) else { fail .InvalidMeta }
+        let ops: Vec<town.score.Operation> = []
+        if p.edit.is_none() {
+            p.brush = .Some(town.score.Source {
+                id: source.clone(), url: .Some("take:${take.sample_id - BASE}"), duration_sec: .Some(take.duration_sec)
+                meta: .Some(json(SoundMeta { name: take.name.clone(), colour: brush_colour })?)
+            })
+        } else {
+            // prepare() emits source, track and lane together for each sound.
+            for _ in 0..3 {
+                let .Some(op) = landing.prepare.try_remove(0) else { fail .InvalidMeta }
+                ops.push(move op)
+            }
+        }
+        p.kept.push(describe_take(take, p.edit))
+        p.stores.push(.Store { take: json(take)?, file: take.file, wav, source, frames: audio, prepare: ops })
+    }
+    p
+}
+
+/// Only plan the next batch against the desk after the previous Edit was
+/// answered. The app has applied its clips and fader changes by then.
+fn advance(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) {
+    if s.pending.is_some() { return }
+    while s.queue.try_remove(0) is .Some(batch) {
+        let to: Option<u64> = if batch.keeping { .Some(batch.press) } else { .None }
+        let p = plan(mut s, desk.piece.session, move batch) catch { _ => {
+            fault(mut s, to, "The take could not be prepared for the piece.", mut out)
+            continue
+        } }
+        let .Some(store) = p.stores.try_remove(0) else { continue }
+        p.request = out.ask(move store)
+        s.pending = .Some(move p)
+        break
+    }
+}
+
+fn answered(mut s: State, a: town.desk.Answer, mut out: town.desk.Asks) {
+    let .Some(p) = std.mem.replace(mut s.pending, .None) else { return }
+    if p.request != a.id { s.pending = .Some(move p); return }
+    if a.outcome is .Refused { why } {
+        let message = if p.editing { "The take was stored, but could not be placed. $why" } else { "The take could not be stored. $why" }
+        fault(mut s, if p.keeping { .Some(p.press) } else { .None }, message, mut out)
+        return
+    }
+    if !p.editing {
+        s.high = std.num.max(s.high, p.kept[p.stored].sound_id)
+        p.stored += 1
+        if p.stores.try_remove(0) is .Some(store) { p.request = out.ask(move store) }
+        else {
+            p.editing = true
+            if std.mem.replace(mut p.edit, .None) is .Some(edit) { p.request = out.ask(.Edit(move edit)) }
+            else { p.request = out.ask(.Brush(std.mem.replace(mut p.brush, .None))) }
+        }
+        s.pending = .Some(move p)
+    } else if p.keeping {
+        s.keeping = .None
+        keep_reply(s, p.press, .Some(move p.kept), mut out)
+    } else { s.earlier.push(p.kept[0].sound_id) }
+}

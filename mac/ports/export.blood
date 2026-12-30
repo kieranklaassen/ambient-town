@@ -1,0 +1,56 @@
+namespace town.ports
+
+priv fn pad(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// The month is 1 to 12, on the clock the person sees.
+pub fn export_file_name(year: u64, month: u64, day: u64, hour: u64, minute: u64) -> str {
+    "ambient-town-$year-${pad(month)}-${pad(day)}-${pad(hour)}${pad(minute)}.wav"
+}
+
+pub fn format_duration(sec: f64) -> str {
+    let n = sec.round().to_u64()
+    "${n / 60}:${pad(n % 60)}"
+}
+
+priv fn tenth(value: f64) -> str { std.text.fmt_f64_fixed(value, 1) }
+
+pub fn format_file_size(bytes: u64) -> str {
+    if bytes < 1000 { return "$bytes B" }
+    if bytes < 999500 { return "${(bytes + 500) / 1000} KB" }
+    let mb = bytes.to_f64() / 1000000.0
+    if mb < 99.95 { "${tenth(mb)} MB" } else { "${mb.round().to_u64()} MB" }
+}
+
+pub fn format_took(ms: u64) -> str {
+    let sec = ms.to_f64() / 1000.0
+    if sec < 9.95 { return "${tenth(sec)} s" }
+    if sec < 59.5 { return "${sec.round().to_u64()} s" }
+    format_duration(sec)
+}
+
+pub fn level_db(level: f64) -> f64 { if level > 0.0 { 20.0 * std.f64.log10(level) } else { std.f64.NEG_INFINITY } }
+
+pub fn format_db(db: f64) -> str {
+    if !db.is_finite() { return "-∞ dB" }
+    let rounded = (db * 10.0 + 0.5).floor() / 10.0
+    let sign = if rounded > 0.0 { "+" } else { "" }
+    "$sign${tenth(rounded)} dB"
+}
+
+pub fn format_lufs(lufs: f64) -> str {
+    if lufs.is_finite() { "${tenth(lufs)} LUFS" } else { "too quiet to measure" }
+}
+
+/// For a WAV only the samples themselves can clip.
+pub fn level_warning(peak: f64) -> Option<str> {
+    if peak > 1.0 { return .Some("Clips by ${tenth(level_db(peak))} dB: lower the master and export again.") }
+    .None
+}
+
+pub fn export_warning(peak: f64, silent: Option<str>, listen: Option<str>) -> Option<str> {
+    let lines: Vec<str> = []
+    if level_warning(peak) is .Some(line) { lines.push(line.clone()) }
+    if silent is .Some(line) { lines.push(line.clone()) }
+    if listen is .Some(line) { lines.push(line.clone()) }
+    if lines.is_empty() { .None } else { .Some(std.text.join(lines, " ")) }
+}

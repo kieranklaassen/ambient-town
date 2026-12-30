@@ -1,4 +1,144 @@
+/// Command-line entry point for building KKF sounds into `catalog.json` + libraries
+/// and comparing them against their live-mix originals.
 namespace town.tools
 
 /// Whether this part does its work yet.
-pub const READY: bool = false
+pub const READY: bool = true
+
+priv fn usage() -> str {
+    """
+Usage:
+  cd mac && blood run --release town.tools.main -- build <kkf-plugins> <live-mix> <out-dir> [--lang <kkf-lang>] [--scratch <dir>] [id ...]
+  cd mac && blood run --release town.tools.main -- compare <kkf-plugins> <live-mix> <out-dir> [--tsv <path>] [--lang <kkf-lang>] [--scratch <dir>] [id ...]
+"""
+}
+
+priv struct CliArgs {
+    cmd: str
+    plugins_dir: str
+    live_mix_dir: str
+    out_dir: str
+    lang_dir: str = ""
+    scratch_dir: str = ""
+    tsv_path: str = ""
+    ids: Vec<str> = []
+}
+
+priv fn parse_cli(args: [str]) -> CliArgs fails { Problem } {
+    if args.len() < 4 {
+        fail Problem { message: usage() }
+    }
+    let cmd = args[0].clone()
+    if cmd != "build" && cmd != "compare" {
+        fail Problem { message: "unknown command '$cmd'\n${usage()}" }
+    }
+    let plugins_dir = args[1].clone()
+    let live_mix_dir = args[2].clone()
+    let out_dir = args[3].clone()
+    let lang_dir = ""
+    let scratch_dir = ""
+    let tsv_path = ""
+    let ids: Vec<str> = []
+
+    let i: u64 = 4
+    while i < args.len() {
+        let a = args[i]
+        if a == "--lang" {
+            if i + 1 >= args.len() { fail Problem { message: "--lang requires a path" } }
+            lang_dir = args[i + 1].clone()
+            i += 2
+        } else if a == "--scratch" {
+            if i + 1 >= args.len() { fail Problem { message: "--scratch requires a path" } }
+            scratch_dir = args[i + 1].clone()
+            i += 2
+        } else if a == "--tsv" {
+            if i + 1 >= args.len() { fail Problem { message: "--tsv requires a path" } }
+            tsv_path = args[i + 1].clone()
+            i += 2
+        } else if a.starts_with("-") {
+            fail Problem { message: "unknown option '$a'\n${usage()}" }
+        } else {
+            ids.push(a.clone())
+            i += 1
+        }
+    }
+    CliArgs { cmd, plugins_dir, live_mix_dir, out_dir, lang_dir, scratch_dir, tsv_path, ids }
+}
+
+priv fn default_scratch(out_dir: str) -> str needs { std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    let clean = if base.is_empty() { "/tmp" } else { base }
+    let _ = out_dir
+    std.path.join(clean, "town-tools-scratch-${std.sys.Process.pid()}-${std.sys.Clock.now()}")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.is_empty() || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+            std.sys.Stdio.eprintln(usage())
+            return 0
+        }
+        let parsed = parse_cli(args) catch {
+            Problem { message } => {
+                std.sys.Stdio.eprintln(message)
+                return 2
+            }
+        }
+        let repo_root = try {
+            find_repo_root(".")? ?? ""
+        } catch {
+            _ => ""
+        }
+        let scratch = if parsed.scratch_dir.is_empty() {
+            default_scratch(parsed.out_dir)
+        } else {
+            parsed.scratch_dir.clone()
+        }
+
+        provide { std.Unsafe } {
+            provide { town.sound.Library, town.sound.Dsp, OrigAbi } {
+                let res: u8 = try {
+                    if parsed.cmd == "build" {
+                        let _ = build_sounds(
+                            parsed.plugins_dir,
+                            parsed.live_mix_dir,
+                            parsed.out_dir,
+                            scratch,
+                            parsed.lang_dir,
+                            parsed.ids,
+                            repo_root,
+                        )?
+                    } else {
+                        let tsv = if parsed.tsv_path.is_empty() {
+                            std.path.join(parsed.out_dir, "compare.tsv")
+                        } else {
+                            parsed.tsv_path.clone()
+                        }
+                        let _ = compare_sounds(
+                            parsed.plugins_dir,
+                            parsed.live_mix_dir,
+                            parsed.out_dir,
+                            scratch,
+                            parsed.lang_dir,
+                            tsv,
+                            parsed.ids,
+                            repo_root,
+                        )?
+                    }
+                    0
+                } catch {
+                    Problem { message } => {
+                        std.sys.Stdio.eprintln("error: $message")
+                        1
+                    }
+                    e => {
+                        std.sys.Stdio.eprintln("io error: $e")
+                        1
+                    }
+                }
+                res
+            }
+        }
+    }
+}

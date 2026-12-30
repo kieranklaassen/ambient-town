@@ -1,0 +1,89 @@
+namespace town.piece
+
+/// Keep an amendment once, not in every earlier step. Its inverse belongs to the side we are on.
+priv struct Amendment { epoch: u64, operations: Vec<town.score.Operation>, before: Vec<Change> }
+
+/// The way back if the step or any amendment no longer fits.
+priv enum Trail { Step(Change), Lift(Vec<Change>), Restore { at: u64, changes: Vec<Change> } }
+
+/// Removing something the step changed would silently swallow the undo. Positions alone may differ.
+priv fn compatible(old: Change, next: Change) -> bool {
+    match old {
+        .Source(.Add { item, .. }) => next is .Source(.Add { item: x, .. }) && x == item
+        .Track(.Add { item, .. }) => next is .Track(.Add { item: x, .. }) && x == item
+        .Group(.Add { item, .. }) => next is .Group(.Add { item: x, .. }) && x == item
+        .Return(.Add { item, .. }) => next is .Return(.Add { item: x, .. }) && x == item
+        .Element(.Add { item, .. }) => next is .Element(.Add { item: x, .. }) && x == item
+        .Lane(.Add { item, .. }) => next is .Lane(.Add { item: x, .. }) && x == item
+        .Modulator(.Add { item, .. }) => next is .Modulator(.Add { item: x, .. }) && x == item
+        .Route(.Add { item, .. }) => next is .Route(.Add { item: x, .. }) && x == item
+        .Scene(.Add { item, .. }) => next is .Scene(.Add { item: x, .. }) && x == item
+        .Slot(.Add { item, .. }) => next is .Slot(.Add { item: x, .. }) && x == item
+        .Chain(.Add { item, .. }) => next is .Chain(.Add { item: x, .. }) && x == item
+        .Host { setting: .Clip(.Add { item, .. }), .. } => next is .Host { setting: .Clip(.Add { item: x, .. }), .. } && x == item
+        .Host { setting: .Insert(.Add { item, .. }), .. } => next is .Host { setting: .Insert(.Add { item: x, .. }), .. } && x == item
+        .Host { setting: .Send(.Add { item, .. }), .. } => next is .Host { setting: .Send(.Add { item: x, .. }), .. } && x == item
+        .Whole(_) => false
+        _ => true
+    }
+}
+
+/// Work at the list positions the step actually saw. Put later amendments back by operation,
+/// so an append still goes last and an explicit position still counts from the front.
+priv fn align(mut s: town.score.Score, layers: Vec<Amendment>, mut count: u64, epoch: u64, mut trail: Vec<Trail>) fails { Refused } {
+    while count > 0 && layers[count - 1].epoch > epoch {
+        count -= 1
+        let changes = layers[count].before.clone()
+        turn(mut s, mut changes)?
+        trail.push(.Lift(move changes))
+    }
+    while count < layers.len() && layers[count].epoch <= epoch {
+        let changes = frame(mut s, layers[count].operations)?
+        // A new cascade would take a row the step just restored.
+        let fits = changes.len() == layers[count].before.len()
+        for i in 0..changes.len() {
+            if !fits || !compatible(layers[count].before[i], changes[i]) { fits = false; break }
+        }
+        trail.push(.Restore { at: count, changes: move changes })
+        if !fits { fail refused("An amendment removed something this step needs.") }
+        count += 1
+    }
+}
+
+priv fn across(mut s: town.score.Score, mut step: Step, mut layers: Vec<Amendment>) fails { Refused } {
+    if step.changes.is_empty() { return }
+    if layers.is_empty() || layers[layers.len()-1].epoch <= std.num.min(step.epochs[0], step.epochs[step.epochs.len()-1]) {
+        turn(mut s, mut step.changes)?
+        step.epochs.reverse()
+        return
+    }
+    let count = layers.len()
+    let trail: Vec<Trail> = []
+    try {
+        let i = step.changes.len()
+        while i > 0 {
+            i -= 1
+            align(mut s, layers, mut count, step.epochs[i], mut trail)?
+            trail.push(.Step(exchange(mut s, step.changes[i])?))
+        }
+        align(mut s, layers, mut count, layers[layers.len()-1].epoch, mut trail)?
+    } catch { e => {
+        while !trail.is_empty() {
+            let event = trail.pop() catch { _ => break }
+            match move event {
+                .Step(c) => { let _ = exchange(mut s, c)? }
+                .Lift(changes) | .Restore { changes, .. } => turn(mut s, mut changes)?
+            }
+        }
+        fail e
+    } }
+    step.changes.clear()
+    step.epochs.reverse()
+    for event in move trail {
+        match move event {
+            .Step(c) => step.changes.push(move c)
+            .Restore { at, changes } => layers[at].before = move changes
+            .Lift(_) => {}
+        }
+    }
+}

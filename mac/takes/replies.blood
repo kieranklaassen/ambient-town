@@ -1,0 +1,90 @@
+namespace town.takes
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+struct OnField { sound_id: u64, name: str, duration_sec: f64, on_field: bool }
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+struct RecordingReport {
+    recording: bool, records: str, transport: str, playhead_sec: f64, takes: Vec<OnField>
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+struct KeptStroke {
+    stroke_id: str, sound_id: u64, name: str, start_sec: f64, duration_sec: f64, end_sec: f64, row: u64, rows: u64
+    @std.Json(omit_empty) offset_sec: Option<f64> = .None
+    @std.Json(omit_empty) fade_in_sec: Option<f64> = .None
+    @std.Json(omit_empty) fade_out_sec: Option<f64> = .None
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+struct Kept { sound_id: u64, name: str, duration_sec: f64, notes: u64 = 0, strokes: Vec<KeptStroke> = [] }
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+struct Held {
+    from: str, start_sec: f64, duration_sec: f64, notes: u64 = 0
+    @std.Json(omit_empty) newest: Option<bool> = .None
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+struct KeepReport {
+    from: str, keeping: bool, held_sec: f64, sections: Vec<Held>, becomes: str
+    @std.Json(omit_empty) kept: Option<Vec<Kept>>
+}
+
+priv fn tell<T: std.Json>(mut out: town.desk.Asks, id: u64, report: T) {
+    let answer = json(report) catch { _ => { refuse(mut out, id, "The result could not be read."); return } }
+    let _ = out.ask(.Reply { to: id, outcome: .Told(move answer) })
+}
+
+fn recording_reply(s: State, desk: town.desk.Town, id: u64, mut out: town.desk.Asks) {
+    let takes: Vec<OnField> = []
+    for i in 0..desk.piece.session.takes.len() {
+        let entry = desk.piece.session.takes.at(i) catch { _ => { continue } }
+        let .Some(sample) = member(entry, "sampleId").as_u64() else { continue }
+        let on_field = false
+        for track in desk.piece.session.score.tracks {
+            if track is .Audio { clips, .. } {
+                for c in clips { if c.source_id == "$sample" { on_field = true; break } }
+            }
+        }
+        takes.push(OnField { sound_id: sample, name: member(entry, "name").as_str() ?? "Take", duration_sec: rounded(member(entry, "durationSec").as_f64() ?? 0.0, 100.0), on_field })
+    }
+    tell(mut out, id, RecordingReport {
+        recording: s.recording, records: "the live input", transport: if desk.playing is .Stopped { "stopped" } else { "playing" }
+        playhead_sec: rounded(desk.at, 100.0), takes
+    })
+}
+
+fn describe_take(take: SavedTake, edit: Option<town.score.Edit>) -> Kept {
+    let result = Kept { sound_id: take.sample_id, name: take.name.clone(), duration_sec: rounded(take.duration_sec, 100.0) }
+    let .Some(change) = edit else { return result }
+    for op in change.operations {
+        let .AddClip { clip, .. } = op else { continue }
+        if clip.source_id != "${take.sample_id}" { continue }
+        let paint = member(clip.meta ?? std.json.Value.Null, "paint")
+        let stroke = KeptStroke {
+            stroke_id: clip.id.clone(), sound_id: take.sample_id, name: take.name.clone(), row: member(paint, "row").as_u64() ?? 0, rows: 2
+            start_sec: rounded(clip.start_sec, 1000.0), duration_sec: rounded(clip.duration_sec, 1000.0), end_sec: rounded(clip.start_sec + clip.duration_sec, 1000.0)
+        }
+        if clip.offset_sec > 0.0 { stroke.offset_sec = .Some(rounded(clip.offset_sec, 1000.0)) }
+        if clip.fade_in_sec > 0.0 { stroke.fade_in_sec = .Some(rounded(clip.fade_in_sec, 1000.0)) }
+        if clip.fade_out_sec > 0.0 { stroke.fade_out_sec = .Some(rounded(clip.fade_out_sec, 1000.0)) }
+        result.strokes.push(move stroke)
+    }
+    result
+}
+
+fn keep_reply(s: State, id: u64, move kept: Option<Vec<Kept>>, mut out: town.desk.Asks) {
+    let held: f64 = 0.0
+    let sections: Vec<Held> = []
+    for g in s.ghosts {
+        if g.reserve.is_some() { continue }
+        held += g.duration_sec
+        sections.push(Held { from: g.from.clone(), start_sec: rounded(g.start_sec, 100.0), duration_sec: rounded(g.duration_sec, 100.0), newest: if g.newest { .Some(true) } else { .None } })
+    }
+    let brush = s.source == "strokes" || s.source == "mix"
+    tell(mut out, id, KeepReport {
+        from: s.source.clone(), keeping: s.keeping.is_some(), held_sec: rounded(held, 100.0), sections, kept
+        becomes: if brush { "a take that is made the brush" } else { "a take with its strokes on the timeline, where it was played" }
+    })
+}

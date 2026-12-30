@@ -1,0 +1,199 @@
+namespace town.plughost
+
+priv const HALF: u64 = 192 * 512
+priv const BYTES: u64 = HALF * 2 * 8
+
+priv fn wav(p: u64, path: std.ffi.CStr) -> bool needs { Files, std.Unsafe } {
+    let file = Files.open(path, c"wb")
+    if file == 0 { return false }
+    int(p, 0x46464952)
+    int(p + 4, BYTES.to_u32() + 36)
+    int(p + 8, 0x45564157)
+    int(p + 12, 0x20746D66)
+    int(p + 16, 16)
+    int(p + 20, 0x00020003)
+    int(p + 24, 48000)
+    int(p + 28, 384000)
+    int(p + 32, 0x00200008)
+    int(p + 36, 0x61746164)
+    int(p + 40, BYTES.to_u32())
+    let written = Files.write(p, 1, BYTES + 44, file)
+    Files.close(file) == 0 && written == BYTES + 44
+}
+
+priv fn in_gap(frame: u64) -> bool { frame % 6000 >= 480 }
+
+priv fn dry(frame: u64) -> f32 {
+    if in_gap(frame) { return 0.0 }
+    ((frame % 97).to_f32() - 48.0) / 192.0
+}
+
+struct Tail { sum: f64 = 0.0, samples: u64 = 0 }
+
+fn Tail.record(mut tail: Tail, source_frame: u64, x: f64) {
+    if in_gap(source_frame) {
+        tail.sum += x * x
+        tail.samples += 1
+    }
+}
+
+fn Tail.rms(tail: Tail) -> f64 { (tail.sum / std.num.max(tail.samples, 1).to_f64()).sqrt() }
+
+struct Replies { answered: u64 = 0, early: u64 = 0, late: u64 = 0, run: u64 = 0, longest: u64 = 0 }
+
+fn Replies.record(mut s: Replies, ready: bool, at: u64, n: u64, delay: u64) {
+    if at + n <= delay { return }
+    if ready {
+        s.answered += 1
+        s.run = 0
+    } else {
+        if at < 4800 { s.early += 1 } else { s.late += 1 }
+        s.run += 1
+        s.longest = std.num.max(s.longest, s.run)
+    }
+}
+
+priv fn play(link: u64, pid: i32, delay: u64, effect: bool, p: u64, mut line: str) -> bool needs { std.Unsafe, Files, Thread, town.sound.Wake, std.sys.Clock } {
+    let a = p + BYTES + 48
+    let l = a + 512
+    let r = l + 512
+    let replies = Replies {}
+    let after = 0u64
+    let drained = 0u64
+    let longest = 0u64
+    let later = 0u64
+    let peak = 0.0f64
+    let last = 0.0f64
+    let silent = 0.0f64
+    let sum = 0.0f64
+    let diff = 0.0f64
+    let gap = Tail {}
+    let ok = true
+    // kill requests SIGKILL, but doesn't wait for delivery. The helper can
+    // finish the very request we send immediately afterwards. Allow exactly
+    // that one 512-frame request, then require no answers and exact silence.
+    let drained_at = HALF + delay + 512
+    let base = Timebase {}
+    let status = realtime(mut base)
+    if status == -1 { line.push(" mach_timebase_info failed"); let _ = Files.kill(pid, 9); return false }
+    let ticks = Thread.ticks()
+    let epoch = std.sys.Clock.now()
+    for request in 0..384 {
+        let due = ticks + base.ticks(request * 512000000000 / 48000)
+        if Thread.wait(due) != 0 { ok = false }
+        if request == 192 { if Files.kill(pid, 9) != 0 { ok = false } }
+        let offset = 0u64
+        while offset < 512 {
+            let at = request * 512 + offset
+            let n = if request % 3 == 0 && offset == 0 { 37u64 } else { std.num.min(128, 512 - offset) }
+            if effect {
+                if at == 0 { town.sound.link_knob(link, 0, 1.0, 0) }
+                for i in 0..n { sample(a + i * 4, dry(at + i)) }
+            } else if offset == 0 && request < 192 {
+                if request % 48 == 8 { town.sound.link_note(link, 1, 440.0, 0.8, 19) }
+                if request % 48 == 16 { town.sound.link_bend(link, 1, 466.164, 0.5, 17) }
+                if request % 48 == 32 { town.sound.link_bend(link, 1, 440.0, 0.0, 5) }
+                if request % 48 == 42 && request < 144 { town.sound.link_note(link, 1, 440.0, 0.0, 7) }
+            }
+            let t = std.sys.Clock.now()
+            let ready = town.sound.link_play(link, a, a, l, r, n)
+            let elapsed = std.sys.Clock.now() - t
+            if at < HALF {
+                longest = std.num.max(longest, elapsed)
+                replies.record(ready, at, n, delay)
+            } else {
+                later = std.num.max(later, elapsed)
+                after += 1
+                if ready { drained += 1; if at >= drained_at { ok = false } }
+            }
+            for i in 0..n {
+                let frame = at + i
+                for channel in 0..2 {
+                    let x = value(l + channel * 512 + i * 4).to_f64()
+                    sample(p + 44 + frame * 8 + channel * 4, x.to_f32())
+                    if !(x >= -16.0 && x <= 16.0) { ok = false }
+                    if frame < HALF {
+                        peak = std.num.max(peak, x.abs())
+                        sum += x * x
+                        if frame >= HALF - 12000 { last = std.num.max(last, x.abs()) }
+                        if effect && ready && frame >= delay {
+                            let delta = x - dry(frame - delay).to_f64()
+                            diff += delta * delta
+                            gap.record(frame - delay, x)
+                        }
+                        if !effect && frame < delay + 4115 && x.abs() > 0.0001 { ok = false }
+                    } else if frame >= drained_at { silent = std.num.max(silent, x.abs()) }
+                }
+            }
+            offset += n
+        }
+        town.sound.link_wake(link)
+    }
+    let duration = std.sys.Clock.now() - epoch
+    // Return to THREAD_STANDARD_POLICY before formatting, writing or spawning again.
+    if status == 0 {
+        let empty = Policy { period: 0, computation: 0, constraint: 0 }
+        if Thread.policy(Thread.port(Thread.current()), 1, empty, 0) != 0 { ok = false }
+    }
+    let rms = (sum / (HALF * 2).to_f64()).sqrt()
+    let missed = replies.early + replies.late
+    line.push(" driver_rt=${status == 0}($status) total=${town.sound.link_late(link)} answered=${replies.answered} missed=$missed first_100ms=${replies.early} later=${replies.late} longest_run=${replies.longest}")
+    line.push(" peak=$peak rms=$rms last_250ms_peak=$last")
+    if effect {
+        let difference = (diff / (HALF * 2).to_f64()).sqrt()
+        let tail = gap.rms()
+        line.push(" dry_difference_rms=$difference gap_rms=$tail")
+        if difference <= 0.00001 || tail <= 0.00001 { ok = false }
+    }
+    line.push(" post_blocks=$after buffered=$drained post_drain_peak=$silent longest_before_ns=$longest longest_after_ns=$later duration_ns=$duration")
+    ok && replies.answered > missed && rms > 0.00001 && last > 0.00001 && after > 0 && silent == 0.0 && longest < 10666667 && later < 10666667 && duration >= 4000000000 && duration < 4300000000
+}
+
+fn proof(plugin: str, kind: str, delay: u64, mut line: str) -> bool needs { std.Unsafe, Files, Thread, town.sound.Library, town.sound.Wake, std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+    let effect = kind == "au"
+    let p = town.sound.Library.zeroed(1, BYTES + 48 + 1536)
+    if p == 0 { return false }
+    defer Files.free(p)
+    let name = "build/plug-${Files.pid()}-${std.sys.Clock.now()}"
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(name) catch { std.Malformed { .. } => { return false } }
+        let link = mapping(path, true)
+        if !town.sound.link_init(link, delay) { return false }
+        let cmd = std.sys.command("./build/plughost")
+        std.sys.arg(mut cmd, "helper")
+        std.sys.arg(mut cmd, name)
+        std.sys.arg(mut cmd, plugin)
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        let pid = child.pid().to_i32()
+        if pid <= 1 {
+            std.sys.IoChild.abort(move child)
+            let _ = Files.remove(path)
+            return false
+        }
+        let until = std.sys.Clock.now() + 15000000000
+        let ready = false
+        let exited = false
+        while std.sys.Clock.now() < until {
+            if word(link + town.sound.LINK_BYTES) == 1 { ready = true; break }
+            let done = child.try_wait() catch { std.sys.IoError { .. } => .None }
+            if done is .Some(_) { exited = true; break }
+            let _ = Files.pause(10000)
+        }
+        std.sync.fence(std.sync.Ordering.Acquire)
+        let _ = Files.remove(path)
+        let ok = false
+        if ready { ok = play(link, pid, delay, effect, p, mut line) } else {
+            line.push(" helper did not start")
+            if !exited { let _ = Files.kill(pid, 9) }
+        }
+        let result = std.sys.IoChild.close(move child)?
+        if result.stderr.len > 0 {
+            line.push(" ")
+            line.push(std.text.replace(std.text.replace(result.stderr, "\n", " "), "\r", " "))
+        }
+        let killed = result.status == std.sys.Exit.Signal { number: 9 }
+        let saved = ready && wav(p, if effect { c"build/reverb.wav" } else if kind == "dls" { c"build/dls.wav" } else { c"build/dexed.wav" })
+        line.push(" SIGKILL=$killed WAV=$saved")
+        ok && killed && saved
+    }
+}
