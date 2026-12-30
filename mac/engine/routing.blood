@@ -1,0 +1,81 @@
+namespace town.engine
+
+/// The main output and each send leave the gate together but can need different delays.
+@derive(Copy)
+struct Way { bus: u64, level: f32, state: u64, next: u64, delay: u64 = 0, line: u64 = 0 }
+
+fn way(mut h: Heap, mut old: Heap, id: str, bus: u64, level: f32, next: u64) -> u64 needs { town.sound.Library, std.Unsafe } {
+    let p = h.space(1, std.mem.size_of<Way>())
+    let state = h.keep(mut old, id, 8)
+    std.ffi.MutPtr.from_raw<Way>(p).write(Way { bus, level, state, next })
+    p
+}
+
+priv fn feeds(row: Strip, bus: u64) -> bool needs { std.Unsafe } {
+    let at = row.ways
+    while at != 0 {
+        let edge = std.ffi.MutPtr.from_raw<Way>(at).read()
+        if edge.bus == bus { return true }
+        at = edge.next
+    }
+    false
+}
+
+/// Visit a sum after its feeders, then hold back each earlier arrival to meet the latest one.
+fn arrange(mut h: Heap, mut old: Heap, mut rows: Vec<Strip>) needs { town.sound.Library, std.Unsafe } {
+    for i in 0..rows.len() {
+        for j in i..rows.len() {
+            let ready = true
+            for k in i..rows.len() {
+                if feeds(rows[k], rows[j].audio) { ready = false; break }
+            }
+            if ready { rows.swap(i, j); break }
+        }
+        let bus = rows[i].audio
+        let longest: u64 = 0
+        for k in 0..i {
+            if feeds(rows[k], bus) { longest = std.num.max(longest, rows[k].delay) }
+        }
+        for k in 0..i {
+            let at = rows[k].ways
+            while at != 0 {
+                let ptr = std.ffi.MutPtr.from_raw<Way>(at)
+                let edge = ptr.read()
+                if edge.bus == bus && rows[k].delay < longest {
+                    edge.delay = longest - rows[k].delay
+                    edge.line = h.keep(mut old, "delay:${edge.state}:${edge.delay}", (edge.delay + 1) * 8)
+                    ptr.write(edge)
+                }
+                at = edge.next
+            }
+        }
+        rows[i].delay += longest
+        if rows[i].destination == 0 { h.delay = rows[i].delay }
+    }
+}
+
+fn send(row: Strip, n: u64) needs { std.Unsafe } {
+    let at = row.ways
+    while at != 0 {
+        let edge = std.ffi.MutPtr.from_raw<Way>(at).read()
+        let gain = if read(edge.state, 1) == 0.0 { edge.level } else { read(edge.state, 0) }
+        for k in 0..n {
+            let a = read(row.audio, k) * gain
+            let b = read(row.audio, BLOCK + k) * gain
+            gain += (edge.level - gain) * 0.004157998
+            if edge.delay > 0 {
+                let j = word(edge.line, 0)
+                let slot = edge.line + 8 + j * 8
+                let l = read(slot, 0)
+                let r = read(slot, 1)
+                write(slot, 0, a); write(slot, 1, b)
+                a = l; b = r
+                put(edge.line, 0, (j + 1) % edge.delay)
+            }
+            write(edge.bus, k, read(edge.bus, k) + a)
+            write(edge.bus, BLOCK + k, read(edge.bus, BLOCK + k) + b)
+        }
+        write(edge.state, 0, gain); write(edge.state, 1, 1.0)
+        at = edge.next
+    }
+}

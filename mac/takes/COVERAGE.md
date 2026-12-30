@@ -44,9 +44,9 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
 | Record takes with or without the input's effects; let earlier layers fade each pass | set_input_source | no |  |
-| Record the live input onto the field, in time with the loop; on and off while the loop plays | set_recording | no |  |
+| Record the live input onto the field, in time with the loop; on and off while the loop plays | set_recording | no | Cutting, naming and laying a take are written and tested. No button or tool starts them, and the engine does not hand over sound yet. |
 | Read why Record did not start, and go to the Mic tab from there | set_recording, get_live_input, show_channel | no |  |
-| Keep everything that was just played as strokes, with nothing armed | keep_played | no |  |
+| Keep everything that was just played as strokes, with nothing armed | keep_played | no | The buffer, the sections and their strokes are written and tested. No key or tool starts them, and the engine does not hand over sound yet. |
 | See what is being played on the field, notes and sound, and press a section to keep it | set_keep_source, keep_played | no |  |
 | Keep what was just played into the live input, with nothing recording | keep_played, set_keep_source | no |  |
 | Choose what Keep listens to: everything played, the keys, the mic, all painted sound, or the mix | set_keep_source | no |  |

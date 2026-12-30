@@ -1,4 +1,4 @@
-/// The way out to the speakers. The Mac asks `render` for sound on a thread of its own, which takes no lock and asks for no memory.
+/// The Mac asks `render` for sound on a thread of its own.
 namespace town.engine
 
 @repr(C) @derive(Copy)
@@ -28,121 +28,50 @@ pub extern service Symbols {
 
 pub enum Failed { NoOutput { code: i32 }, NoSound }
 
-// The engine lives in plain memory that both threads see. These are the places in it, in words of 8 bytes.
-priv const HEAD: u64 = 0
-priv const TAIL: u64 = 1
-priv const LEVEL: u64 = 2
-priv const COUNT: u64 = 3
-priv const CHAIN: u64 = 4
-priv const LINKS: u64 = 16
-priv const LINK: u64 = 6
-priv const ORDERS: u64 = CHAIN + LINKS * LINK
-priv const ORDER_SLOTS: u64 = 1024
-priv const DRY: u64 = ORDERS + ORDER_SLOTS * 2
-priv const BLOCK: u64 = 128
-/// How many frames have gone out since the start.
-priv const GONE: u64 = DRY + BLOCK
-priv const WORDS: u64 = GONE + 1
+const BLOCK: u64 = 128
+const NEXT: u64 = 0
+const SEEN: u64 = 1
+const ORDER: u64 = 2
+const TAKEN: u64 = 3
+const FRAME: u64 = 4
 
-@derive(Copy)
-struct Chain { at: u64 }
-
-@derive(Copy)
-enum Order { Knob { link: u32, knob: u32, value: f32 }, On { link: u32, id: u32, hz: f32 }, Off { link: u32, id: u32 } }
-
-priv fn word(e: u64, i: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(e + i * 8).read() }
-// Each place has one thread that writes it. A fence keeps what was written before it ahead of the number that says it is there.
-priv fn heard(e: u64, i: u64) -> u64 needs { std.Unsafe } {
+@inline @overflow(wrap)
+fn word(e: u64, i: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(e + i * 8).read() }
+@inline @overflow(wrap)
+fn put(e: u64, i: u64, v: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(e + i * 8).write(v) }
+fn heard(e: u64, i: u64) -> u64 needs { std.Unsafe } {
     let v = word(e, i)
     std.sync.fence(std.sync.Ordering.Acquire)
     v
 }
-priv fn tell(e: u64, i: u64, v: u64) needs { std.Unsafe } {
+fn tell(e: u64, i: u64, v: u64) needs { std.Unsafe } {
     std.sync.fence(std.sync.Ordering.Release)
     put(e, i, v)
 }
-priv fn put(e: u64, i: u64, v: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(e + i * 8).write(v) }
 
-/// A chain that plays the first sound through each of the others in turn.
-fn Chain.new(chain: [town.sound.Sound]) -> Chain needs { town.sound.Library, std.Unsafe } {
-    let at = town.sound.Library.zeroed(WORDS, 8)
-    for i in 0..chain.len() {
-        let from = CHAIN + i * LINK
-        put(at, from, chain[i].state)
-        put(at, from + 1, chain[i].set)
-        put(at, from + 2, chain[i].run)
-        put(at, from + 3, chain[i].on)
-        put(at, from + 4, chain[i].off)
-    }
-    put(at, COUNT, chain.len())
-    Chain { at }
+/// The low bit says play, the next 47 hold the seek position. Even a repeat seek has a new serial.
+fn order(e: u64, at: u64, play: bool) needs { std.Unsafe } {
+    let serial = ((word(e, ORDER) >> 48) + 1) & 65535
+    tell(e, ORDER, (serial << 48) | (at << 1) | (if play { 1 } else { 0 }))
 }
 
-/// Asks the audio thread to do something at its next block. False if it is too far behind to take it.
-fn Chain.ask(e: Chain, order: Order) -> bool needs { std.Unsafe } {
-    let tail = word(e.at, TAIL)
-    let head = heard(e.at, HEAD)
-    if tail - head >= ORDER_SLOTS { return false }
-    let (kind, link, id, value): (u64, u32, u32, f32) = match order {
-        .Knob { link, knob, value } => (0, link, knob, value),
-        .On { link, id, hz } => (1, link, id, hz),
-        .Off { link, id } => (2, link, id, 0.0),
+fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
+    let request = heard(e, ORDER)
+    let at = word(e, FRAME)
+    let jump = request != word(e, TAKEN)
+    if jump { at = (request >> 1) & 0x7FFFFFFFFFFF }
+    let graph = heard(e, NEXT)
+    if graph != 0 {
+        at = mix(graph, at, l, r, n, (request & 1) != 0, jump)
+    } else {
+        for i in 0..n { write(l, i, 0.0); write(r, i, 0.0) }
     }
-    let slot = ORDERS + (tail % ORDER_SLOTS) * 2
-    put(e.at, slot, kind | (link.to_u64() << 8) | (id.to_u64() << 32))
-    put(e.at, slot + 1, std.f32.to_bits(value).to_u64())
-    tell(e.at, TAIL, tail + 1)
-    true
+    tell(e, FRAME, at)
+    tell(e, TAKEN, request)
+    tell(e, SEEN, graph)
 }
 
-/// The level of what plays: the highest sample, which falls away by itself.
-fn Chain.level(e: Chain) -> f32 needs { std.Unsafe } { std.f32.from_bits(word(e.at, LEVEL).to_u32()) }
-
-fn Chain.gone(e: Chain) -> u64 needs { std.Unsafe } { heard(e.at, GONE) }
-
-priv fn take_orders(e: u64) needs { town.sound.Dsp, std.Unsafe } {
-    let head = word(e, HEAD)
-    let tail = heard(e, TAIL)
-    while head < tail {
-        let slot = ORDERS + (head % ORDER_SLOTS) * 2
-        let what = word(e, slot)
-        let value = std.f32.from_bits(word(e, slot + 1).to_u32())
-        let link = CHAIN + ((what >> 8) & 0xFFFF) * LINK
-        let id = (what >> 32).to_u32()
-        let state = word(e, link)
-        match what & 0xFF {
-            0 => town.sound.Dsp.set(word(e, link + 1), state, id, value),
-            1 => town.sound.Dsp.on(word(e, link + 3), state, id.to_i32(), value, 0.7),
-            _ => town.sound.Dsp.off(word(e, link + 4), state, id.to_i32())
-        }
-        head += 1
-    }
-    tell(e, HEAD, head)
-}
-
-/// Fills `n` frames, of which there are at most BLOCK.
-priv fn block(e: u64, l: u64, r: u64, n: u64) needs { town.sound.Dsp, std.Unsafe } {
-    take_orders(e)
-    let dry_l = e + DRY * 8
-    let dry_r = dry_l + BLOCK * 4
-    town.sound.Dsp.play(word(e, CHAIN + 2), word(e, CHAIN), l, n, r, n)
-    for i in 1..word(e, COUNT) {
-        for k in 0..n {
-            std.ffi.MutPtr.from_raw<f32>(dry_l + k * 4).write(std.ffi.Ptr.from_raw<f32>(l + k * 4).read())
-            std.ffi.MutPtr.from_raw<f32>(dry_r + k * 4).write(std.ffi.Ptr.from_raw<f32>(r + k * 4).read())
-        }
-        let link = CHAIN + i * LINK
-        town.sound.Dsp.through(word(e, link + 2), word(e, link), dry_l, n, dry_r, n, l, n, r, n)
-    }
-    let peak = std.f32.from_bits(word(e, LEVEL).to_u32()) * 0.99
-    for k in 0..n {
-        peak = std.f32.max(peak, std.f32.max(std.f32.abs(std.ffi.Ptr.from_raw<f32>(l + k * 4).read()), std.f32.abs(std.ffi.Ptr.from_raw<f32>(r + k * 4).read())))
-    }
-    tell(e, GONE, word(e, GONE) + n)
-    put(e, LEVEL, std.f32.to_bits(peak).to_u64())
-}
-
-/// What the Mac calls. `io` is an AudioBufferList with one buffer for each side.
+/// `io` is an AudioBufferList with one buffer for each side.
 @c_fn("town_render")
 pub fn render(context: u64, _flags: u64, _time: u64, _bus: u32, frames: u32, io: u64) -> i32 {
     provide { std.Unsafe } { provide { town.sound.Dsp } {
@@ -151,7 +80,7 @@ pub fn render(context: u64, _flags: u64, _time: u64, _bus: u32, frames: u32, io:
         let done: u64 = 0
         while done < frames.to_u64() {
             let n = std.num.min(BLOCK, frames.to_u64() - done)
-            block(context, l + done * 4, r + done * 4, n)
+            live(context, l + done * 4, r + done * 4, n)
             done += n
         }
     } }
@@ -161,15 +90,13 @@ pub fn render(context: u64, _flags: u64, _time: u64, _bus: u32, frames: u32, io:
 priv fn good(code: i32) fails { Failed } { if code != 0 { fail .NoOutput { code } } }
 
 /// Starts the sound. It goes on until the app ends.
-fn start(e: Chain, rate: f64) needs { Core, CoreCallback, Symbols } fails { Failed } {
-    // 'auou' 'def ' 'appl': whatever the person has chosen to listen on.
+fn start(e: u64, rate: f64) needs { Core, CoreCallback, Symbols } fails { Failed } {
     let component = Core.find(0, Description { kind: 0x61756F75, subtype: 0x64656620, maker: 0x6170706C })
     if component == 0 { fail .NoOutput { code: 0 } }
     let unit: u64 = 0
     good(Core.make(component, mut unit))?
-    // Plain 32-bit numbers, each side in a buffer of its own: 1 is float, 8 packed, 32 separate.
     good(Core.format(unit, 8, 1, 0, Format { rate, id: 0x6C70636D, flags: 41, packet: 4, frames: 1, frame: 4, channels: 2, bits: 32 }, 40))?
-    good(CoreCallback.callback(unit, 23, 1, 0, Callback { proc: Symbols.render().raw(), context: e.at }, 16))?
+    good(CoreCallback.callback(unit, 23, 1, 0, Callback { proc: Symbols.render().raw(), context: e }, 16))?
     good(Core.initialize(unit))?
     good(Core.start(unit))?
 }
