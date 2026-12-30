@@ -13,7 +13,7 @@ pub enum Msg {
     Takes(town.takes.Msg)
     Play(town.play.Msg)
     Begin
-    Look
+    Look(u64)
     // Gives the keys back to the window.
     Keys
     // Something other than the window has the focus now, or no longer has it.
@@ -37,10 +37,11 @@ pub struct State {
     takes: town.takes.State
     play: town.play.State
     asked: u64 = 1
-    looking: bool = false
+    // Which run of looks counts. A slow look that still waits when a new run begins is passed over.
+    round: u64 = 0
     listening: bool = false
-    // How many more looks wait for a device to open, and what the engine last said of the output.
-    opening: u32 = 0
+    // How many more looks come in quick turn after something was asked that sounds or opens a device, and what the engine last said of the output.
+    awake: u32 = 0
     fault: Option<str> = .None
     /// Who waits for the end of an errand, by its number.
     waiting: Map<u64, town.desk.Part>
@@ -129,16 +130,17 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
         .Play => {
             s.engine.play(s.town.at)
             s.town.playing = .Playing
-            look(mut s, mut cmds)
+            wake(mut s, mut cmds)
         }
         .Stop => {
             s.engine.stop()
             s.town.playing = .Stopped
             s.town.pass = 0
+            wake(mut s, mut cmds)
         }
         .Seek { sec } => { s.engine.seek(sec); s.town.at = sec }
         .Tape { speed } => s.engine.tape(speed)
-        .NoteOn { track, note } => s.engine.note_on(track, note)
+        .NoteOn { track, note } => { s.engine.note_on(track, note); wake(mut s, mut cmds) }
         .Bend { track, id, hz, press, slide } => s.engine.bend(track, id, hz, press, slide)
         .NoteOff { track, id } => s.engine.note_off(track, id)
         .Lay(perform) => { s.engine.lay(perform); s.town.perform = move perform }
@@ -170,19 +172,18 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
         .Listen { from } => {
             s.engine.listen(from)
             s.listening = !from.is_empty()
-            look(mut s, mut cmds)
+            wake(mut s, mut cmds)
         }
         .InputDevices(names) => s.town.input_devices = .Some(move names)
         .Input { slot, device, channels } => {
             if slot > 1 { return .Refused { why: "There are two inputs, 0 and 1." } }
             s.engine.input(slot, device, channels)
-            look(mut s, mut cmds)
+            wake(mut s, mut cmds)
         }
         .Blend { slot, gain, over } => s.engine.input_set(slot, gain, over)
         .Output { device, frames } => {
             s.town.output = s.engine.output(device, frames)
-            s.opening = 90
-            look(mut s, mut cmds)
+            wake(mut s, mut cmds)
         }
         .Round { pass } => { s.engine.go(pass); s.town.pass = pass }
         .MidiIn { port, bytes } => cmds.send(Msg.Play(.Midi { port: move port, bytes: move bytes }))
@@ -348,9 +349,11 @@ priv fn save(mut s: State, move path: Option<str>) -> town.desk.Outcome needs { 
     .Done
 }
 
-// Keeps `Look` coming while the piece plays or something is listened to.
-priv fn look(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if !s.looking { s.looking = true; cmds.send(.Look) }
+// Has the looks come in quick turn for three seconds, and on from there while anything sounds.
+priv fn wake(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.awake = 90
+    s.round += 1
+    cmds.send(.Look(s.round))
 }
 
 // Hands an errand to its part. False where there is no such part to hand it to.
@@ -448,7 +451,8 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
         .Keys => cmds.focus(keys())
         .Typing(typing) => s.town.typing = typing
         .Turned(info) => if !info.focused || info.w != s.width || info.h != s.height { s.width = info.w; s.height = info.h; s.town.turns += 1 }
-        .Look => {
+        .Look(round) => {
+            if round != s.round { return }
             for slot in 0..2u64 { s.town.inputs[slot] = s.engine.input_state(slot.to_u32()) }
             let quiet = s.town.inputs[0] is .Off && s.town.inputs[1] is .Off
             s.town.bounce = mixer.progress()
@@ -463,16 +467,18 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
                 if fault is .Some(text) { s.town.info = .Some(("Sound output", text.clone())) }
                 s.fault = move fault
             }
-            if s.opening > 0 { s.opening -= 1 }
-            if s.town.playing is .Stopped && !s.listening && quiet && s.town.bounce is .None && s.opening == 0 { s.looking = false; return }
+            if s.awake > 0 { s.awake -= 1 }
+            s.engine.levels(mut s.town.levels)
+            cmds.send(Msg.Panels(.WatchPeaks))
+            let sounds = s.town.playing is .Playing || !quiet || s.town.bounce is .Some(_) || s.awake > 0
+            s.town.levels.for_each { _, level => if level.left > 0.001 || level.right > 0.001 { sounds = true } }
+            if !sounds && !s.listening { return }
             let blocks = s.engine.heard()
             for heard in move blocks { cmds.send(Msg.Takes(.Heard(move heard))) }
             s.town.at = s.engine.at()
             if s.town.playing is .Playing { s.town.pass = s.engine.pass() }
-            s.engine.levels(mut s.town.levels)
-            // Each look draws the window. While only the ears of Keep are open, four a second will do.
-            let still = s.town.playing is .Stopped && quiet && s.town.bounce is .None && s.opening == 0
-            cmds.after(std.time.millis(if still { 250 } else { 33 }), .Look)
+            // Each look draws the window. While only the ears of Keep are open, one a second will do: the engine keeps ten seconds for them.
+            cmds.after(std.time.millis(if sounds { 33 } else { 1000 }), .Look(round))
         }
     }
     s.asked = asks.next
@@ -510,14 +516,14 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
                 if mixer.busy() { tell(mut cmds, by, town.desk.Answer { id, outcome: .Refused { why: "Another file is still being made." } }) } else {
                     mixer.start(s.engine.job(s.town.piece.session.score, [], from, to, pass, Map.new()), .Some(move path), id, by)
                     s.town.bounce = .Some(0.0)
-                    look(mut s, mut cmds)
+                    wake(mut s, mut cmds)
                 }
             }
             .Render { clips, from, to } => {
                 if mixer.busy() { tell(mut cmds, by, town.desk.Answer { id, outcome: .Refused { why: "Another file is still being made." } }) } else {
                     mixer.start(s.engine.job(s.town.piece.session.score, clips, from, to, town.desk.Pass {}, Map.new()), .None, id, by)
                     s.town.bounce = .Some(0.0)
-                    look(mut s, mut cmds)
+                    wake(mut s, mut cmds)
                 }
             }
             .CallOff => { mixer.cancel(); tell(mut cmds, by, town.desk.Answer { id, outcome: .Done }) }
