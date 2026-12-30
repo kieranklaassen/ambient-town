@@ -594,7 +594,7 @@ priv fn apply_list_answer(
     let missing_own_piece = false
     let share_just_ended: Option<ShareEndedInfo> = .None
     if s.link is .Some(lk) && lk.id is .Some(cur_id) {
-        if lk.shared_by is .Some(by) {
+        if lk.shared_by is .Some(_) {
             let found: Option<SharedSummary> = .None
             for row in s.shared {
                 if row.id == cur_id { found = .Some(row.clone()); break }
@@ -618,12 +618,8 @@ priv fn apply_list_answer(
                 }
                 .None => {
                     if shared_present {
-                        let ended = ShareEndedInfo { by: by.clone(), name: lk.name.clone() }
-                        share_just_ended = .Some(ended.clone())
-                        s.ended = .Some(ended)
-                        s.link = .None
-                        s.newer = .None
-                        let _ = bench.jobs.send(.SaveLink { dir: s.kept_dir.clone(), link: .None })
+                        lost_share(mut s, cur_id, true, bench)
+                        share_just_ended = s.ended.clone()
                     }
                 }
             }

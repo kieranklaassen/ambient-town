@@ -10,7 +10,7 @@ priv fn date_label(s: State, iso: str) -> str {
 
 /// Computes the `ui.Id` of a named field inside the Account sheet (for Tab focus moves).
 pub fn sheet_field_id(field_name: str) -> ui.Id {
-    let card = ui.key("window").child("cloud").child("sheet_backdrop").child("account_card")
+    let card = ui.key("window").child("cloud").child("sheet_backdrop").child("account_card").child("body").child("contents")
     if field_name == "account_name" {
         card.child("your_name_row").child("account_name")
     } else if field_name == "piece_name" {
@@ -53,13 +53,14 @@ pub fn draw_account_sheet(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
             }
             let host = server_name(srv)
 
-            if s.keychain_note is .Some(note) {
-                sheet_error(mut v, "keychain_note", note)
-            }
-
-            match s.account {
-                .None => draw_signed_out(s, host, mut v)
-                .Some(acc) => draw_signed_in(s, desk, acc, host, mut v)
+            v.scroll("body", ui.Box { w: .Fill, h: .Hug, max_h: 540.0 }) { mut v =>
+                v.col("contents", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                    if s.keychain_note is .Some(note) { sheet_error(mut v, "keychain_note", note) }
+                    match s.account {
+                        .None => draw_signed_out(s, host, mut v)
+                        .Some(acc) => draw_signed_in(s, desk, acc, host, mut v)
+                    }
+                }
             }
         }
         // A click inside the card must not close the sheet.
@@ -124,6 +125,8 @@ priv fn draw_signed_out(s: State, host: str, mut v: ui.View<Msg>) {
 priv fn draw_signed_in(s: State, desk: town.desk.Town, acc: Account, host: str, mut v: ui.View<Msg>) {
     let l = town.pro.Look.own()
     let working = !(s.busy is .Idle)
+    notes(s, false, mut v)
+    if s.people.show_shared && !s.shared.is_empty() { draw_shared_list(s, desk, s.shared.view_of(), working, mut v) }
 
     // Account identity + Sign out
     v.row("who_row", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
@@ -208,14 +211,16 @@ priv fn draw_signed_in(s: State, desk: town.desk.Town, acc: Account, host: str, 
 
     sheet_divider(mut v, "div_lists")
 
-    // Scrollable saved & shared lists
-    v.scroll("lists_scroll", ui.Box { w: .Fill, h: .Hug, max_h: 260.0, gap: 10.0 }) { mut v =>
+    if s.people.panel is .Some(id) {
+        draw_shares(s, id, working, mut v)
+    } else {
         draw_saved_list(s, desk, working, mut v)
-        if !s.shared.is_empty() {
+        if !s.people.show_shared && !s.shared.is_empty() {
             sheet_divider(mut v, "div_shared")
             draw_shared_list(s, desk, s.shared.view_of(), working, mut v)
         }
     }
+    if acc.invites { draw_invitations(s, working, mut v) }
 }
 
 priv fn draw_open_piece_section(s: State, desk: town.desk.Town, working: bool, mut v: ui.View<Msg>) {
@@ -411,6 +416,8 @@ priv fn draw_saved_list(s: State, desk: town.desk.Town, working: bool, mut v: ui
                         } else {
                             "A session saved to your account. A press opens it in place of what is on the field. It asks first when the field has changes that were not saved."
                         } }, l, say, .AskOpenOwn(row.id))
+                    let share = if row.shared_with > 0 { "Share · ${row.shared_with}" } else { "Share" }
+                    town.pro.button(mut v, "share", share, town.pro.Press { off: working }, town.pro.Info { title: "Share", text: "Shows who can open and save this piece. Share it with someone or end a share there." }, l, say, .SharePanel(.Some(row.id)))
                     town.pro.word(mut v, "del", "Delete", town.pro.Press { off: working }, town.pro.Info { title: "Delete saved session", text: "Deletes this session from your account, after asking. It cannot be undone. What is on the field stays." }, l, say, .AskDelete(row.id))
                 }
             }
@@ -429,7 +436,13 @@ priv fn draw_shared_list(s: State, _desk: town.desk.Town, rows: [SharedSummary],
         let on_field = current_id is .Some(cid) && cid == row.id
         let is_asking_open = s.confirm is .Some(.OpenShared { id }) && id == row.id
         v.row("shared_${row.id}", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
-            if is_asking_open {
+            if s.people.removing == .Some(row.id) {
+                sheet_status(mut v, "question", "Remove it? It stays with ${row.by}.")
+                v.row("ask_btns", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                    town.pro.button(mut v, "yes", "Remove", town.pro.Press { off: working }, town.pro.Info { title: "Remove", text: "Ends this share. What is on the field stays, saved nowhere in your account." }, l, say, .People(.Leave(row.id)))
+                    town.pro.word(mut v, "no", "Cancel", town.pro.Press {}, town.pro.Info { title: "Cancel", text: "Leaves the piece on your list." }, l, say, .AskRemove(.None))
+                }
+            } else if is_asking_open {
                 v.text("ask_q", "Drop the unsaved changes?", v.style(l.words(l.text, l.text_size)))
                 v.row("ask_btns", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
                     town.pro.main_button(mut v, "yes", "Open", town.pro.Press { off: working }, town.pro.Info { title: "Open", text: "Opens “${row.name}” in place of what is on the field. The changes on the field that were not saved are lost." }, l, say, .ConfirmYes)
@@ -449,6 +462,121 @@ priv fn draw_shared_list(s: State, _desk: town.desk.Town, rows: [SharedSummary],
                     v.text("about", "From ${row.by} · saved$when_s$saver$unopen", v.style(l.words(l.muted, l.hint_size)))
                 }
                 town.pro.button(mut v, "open", "Open", town.pro.Press { off: working }, town.pro.Info { title: "Shared session", text: "A piece ${row.by} shares with you. A press opens it in place of what is on the field, with its sounds; a save from here then replaces the one copy for everyone. It asks first when the field has changes that were not saved." }, l, say, .AskOpenShared(row.id))
+                town.pro.button(mut v, "copy", "Copy", town.pro.Press { off: working }, town.pro.Info { title: "Copy", text: "Makes a session of your own from the last save, not from the field. It stays yours if the share ends." }, l, say, .People(.Copy(row.id)))
+                town.pro.word(mut v, "remove", "Remove", town.pro.Press { off: working }, town.pro.Info { title: "Remove", text: "Asks before ending this share. Only the owner can share it again." }, l, say, .AskRemove(.Some(row.id)))
+            }
+        }
+        if s.people.copied is .Some((id, note)) && id == row.id { sheet_status(mut v, "copied_$id", note) }
+    }
+}
+
+/// The same notes fit under the top bar when the Account sheet is shut.
+pub fn draw_notes(s: State, mut v: ui.View<Msg>) {
+    notes(s, true, mut v)
+}
+
+priv fn notes(s: State, outside: bool, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    let style = if outside { v.style(ui.Style { pad: ui.Insets.xy(12.0, 4.0) }) } else { ui.StyleId.none() }
+    if invites(s) && s.people.note is .Some(note) {
+        v.row("invitation_note", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0, style }) { mut v =>
+            v.col("address", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                sheet_status(mut v, "for", "Invitation for ${note.email} · Send it yourself. No mail goes out.")
+                sheet_status(mut v, "link", note.address)
+            }
+            town.pro.button(mut v, "copy", if note.copied { "Copied" } else { "Copy" }, town.pro.Press {}, town.pro.Info { title: "Copy invitation", text: "Copies the address. Whoever opens it first makes the account. Send it to the person alone." }, l, say, .CopyInvitation)
+            town.pro.word(mut v, "dismiss", "×", town.pro.Press {}, town.pro.Info { title: "Close", text: "Puts the address away for good. The invitation still waits." }, l, say, .DismissInvitation)
+        }
+    }
+    if outside && !s.people.ended_hidden && s.ended is .Some(ended) {
+        v.row("ended_note", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0, style }) { mut v =>
+            sheet_status(mut v, "note", "${ended.by} no longer shares “${ended.name}” with you. Save keeps it in your own account.")
+            town.pro.button(mut v, "account", "Account", town.pro.Press {}, town.pro.Info { title: "Account", text: "Opens Account with a name ready to save the piece as your own." }, l, say, .EndedNote(true))
+            town.pro.word(mut v, "dismiss", "×", town.pro.Press {}, town.pro.Info { title: "Close", text: "Puts this note away. Account still shows how to keep the piece." }, l, say, .EndedNote(false))
+        }
+    }
+    if s.error is .Some(_) || s.ended is .Some(_) { return }
+    let count = 0u64
+    let text = ""
+    for row in s.shared {
+        if !row.opened && !s.people.seen.contains(row.id) {
+            count += 1u64
+            text = "${row.by} shared “${row.name}” with you"
+        }
+    }
+    if count == 0u64 { return }
+    if count > 1u64 { text = "$count pieces were shared with you" }
+    v.row("shared_note", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0, style }) { mut v =>
+        sheet_status(mut v, "note", text)
+        town.pro.button(mut v, "show", "Show", town.pro.Press {}, town.pro.Info { title: "Show", text: "Shows Shared with you, where you can open a piece, copy it or remove it." }, l, say, .SharedNote(true))
+        town.pro.word(mut v, "dismiss", "×", town.pro.Press {}, town.pro.Info { title: "Not now", text: "Puts this note away. The pieces stay under Shared with you." }, l, say, .SharedNote(false))
+    }
+}
+
+priv fn draw_shares(s: State, id: i64, working: bool, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    v.row("sharing", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+        for row in s.sessions { if row.id == id { sheet_heading(mut v, "name", "Share “${row.name}”") } }
+        town.pro.word(mut v, "back", "Back", town.pro.Press {}, town.pro.Info { title: "Back", text: "Returns to the list of saved sessions." }, l, say, .SharePanel(.None))
+    }
+    sheet_status(mut v, "terms", "Whoever you share it with can open it, can save over it and can take recordings out of it. There is one copy for everyone, and no earlier version is kept. Their save stores its Library and Local sounds again as recordings in your account; a sound too long to store that way stops their save.")
+    if s.account is .Some(a) && a.name is .Some(_) {
+        let email = trim_ascii(s.people.share_email)
+        let off = working || email.is_empty()
+        sheet_heading(mut v, "share_label", "Their email address")
+        v.row("share_form", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            sheet_text_field(mut v, "email", s.people.share_email, |move value| .ShareEmail(move value), if off { .None } else { .Some(.People(.Share { id, email: email.clone() })) }, .None, "Email address to share with", "No mail is sent. Tell them yourself. Only a hint of the address shows after you share.")
+            town.pro.main_button(mut v, "share", "Share", town.pro.Press { off }, town.pro.Info { title: "Share", text: "Lets this account open the piece, save over it and take a copy." }, l, say, .People(.Share { id, email: email.clone() }))
+        }
+    } else { sheet_status(mut v, "name_needed", "Sharing shows other people your name. Give your account one under Your name.") }
+    if s.people.panel_notice is .Some(note) { sheet_status(mut v, "share_notice", note) }
+    if s.people.panel_error is .Some(err) { sheet_error(mut v, "share_error", err) }
+    sheet_heading(mut v, "with", "Shared with")
+    let .Some(rows) = s.people.shares else { return }
+    if rows.is_empty() { sheet_status(mut v, "nobody", "Nobody yet.") }
+    for row in rows {
+        let .Some(share) = json_i64_field(row, "shareId") else { continue }
+        let who = json_str_field(row, "name") ?? (json_str_field(row, "hint") ?? "")
+        v.row("share_$share", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            if s.people.asking_end == .Some(share) {
+                sheet_status(mut v, "ask", "Stop sharing with $who?")
+                v.row("ask_btns", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                    town.pro.button(mut v, "end", "End", town.pro.Press { off: working }, town.pro.Info { title: "End share", text: "They can no longer open or save it. What their browser holds stays theirs." }, l, say, .People(.End { id, share }))
+                    town.pro.word(mut v, "cancel", "Cancel", town.pro.Press {}, town.pro.Info { title: "Cancel", text: "Leaves the share as it is." }, l, say, .AskEnd(.None))
+                }
+            } else {
+                let since = date_label(s, json_str_field(row, "since") ?? "")
+                let state = if json_bool_field(row, "opened") ?? false { "since $since" } else { "not opened yet" }
+                sheet_status(mut v, "who", "$who · $state")
+                town.pro.word(mut v, "end", "End", town.pro.Press { off: working }, town.pro.Info { title: "End", text: "Asks before ending this share. They will no longer be able to open or save this piece." }, l, say, .AskEnd(.Some(share)))
+            }
+        }
+    }
+}
+
+priv fn draw_invitations(s: State, working: bool, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    sheet_divider(mut v, "div_invites")
+    sheet_heading(mut v, "invitations", "Invitations")
+    sheet_status(mut v, "cost", "Each account keeps its pieces and audio on this server, and nothing limits how much.")
+    let email = trim_ascii(s.people.invite_email)
+    let off = working || email.is_empty()
+    v.row("invite_form", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+        sheet_text_field(mut v, "email", s.people.invite_email, |move value| .InviteEmail(move value), if off { .None } else { .Some(.People(.Invite(email.clone()))) }, .None, "Email address to invite", "An address with an account gets no invitation. The site sends no mail.")
+        town.pro.main_button(mut v, "invite", "Invite", town.pro.Press { off }, town.pro.Info { title: "Invite", text: "Makes an invitation for this address, good once and for a week, in place of one that waited for it. Copy the address and send it yourself." }, l, say, .People(.Invite(email.clone())))
+    }
+    let .Some(rows) = s.people.invitations else { return }
+    if rows.is_empty() { sheet_status(mut v, "none", "No invitation has been made yet.") }
+    for row in rows {
+        let .Some(id) = json_i64_field(row, "invitationId") else { continue }
+        let address = json_str_field(row, "email") ?? ""
+        let state = json_str_field(row, "state") ?? ""
+        let until = date_label(s, json_str_field(row, "expiresAt") ?? "")
+        let line = if state == "waiting" { "Waiting until $until" } else if state == "expired" { "Expired" } else if json_str_field(row, "name") is .Some(name) { "Accepted · $name" } else { "Accepted" }
+        v.row("invitation_$id", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+            sheet_status(mut v, "row", "$address · $line")
+            if state == "waiting" {
+                town.pro.word(mut v, "cancel", "Cancel", town.pro.Press { off: working }, town.pro.Info { title: "Cancel invitation", text: "Cancels the invitation. Its address opens nothing from then on. No mail is sent." }, l, say, .People(.Cancel(id)))
             }
         }
     }

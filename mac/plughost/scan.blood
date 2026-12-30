@@ -1,0 +1,279 @@
+namespace town.plughost
+
+extern service Scan {
+    fn description(component: u64, desc: u64) -> i32 = "AudioComponentGetDescription"
+    fn version(component: u64, out: u64) -> i32 = "AudioComponentGetVersion"
+    fn dispose(unit: u64) -> i32 = "AudioComponentInstanceDispose"
+    fn executable(bundle: u64) -> u64 = "CFBundleCopyExecutableURL"
+    fn architectures(bundle: u64) -> u64 = "CFBundleCopyExecutableArchitectures"
+    fn architectures_at(url: u64) -> u64 = "CFBundleCopyExecutableArchitecturesForURL"
+    fn length(array: u64) -> i64 = "CFArrayGetCount"
+    fn item(array: u64, index: i64) -> u64 = "CFArrayGetValueAtIndex"
+    fn number(value: u64, kind: i64, mut out: i32) -> u8 = "CFNumberGetValue"
+    fn path(url: u64, style: i64) -> u64 = "CFURLCopyFileSystemPath"
+    fn load(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    fn error() -> u64 = "dlerror"
+    fn info(thread: u32, flavor: u32, data: u64, count: u64) -> i32 = "thread_info"
+    fn quit(code: i32) = "_exit"
+    @c_symbol("town_plug_idle") fn idle() -> std.ffi.CFn<fn(u64) -> u64>
+    @objc("windows") fn windows(app: Object) -> Object
+    @objc("count") fn count(list: Object) -> u64
+    @objc("objectAtIndex:") fn at(list: Object, index: u64) -> Object
+    @objc("orderOut:") fn hide(window: Object, sender: u64)
+    @c_symbol("town_plug_hide") fn hide_timer() -> std.ffi.CFn<fn(u64, u64)>
+    fn now() -> f64 = "CFAbsoluteTimeGetCurrent"
+    fn loop_ref() -> u64 = "CFRunLoopGetMain"
+    fn timer(alloc: u64, start: f64, interval: f64, flags: u64, order: i64, callback: u64, context: u64) -> u64 = "CFRunLoopTimerCreate"
+    fn add(loop_ref: u64, timer: u64, mode: u64) = "CFRunLoopAddTimer"
+}
+
+/// Also runs inside a plug-in's modal loop, where the scanner cannot make progress.
+@c_fn("town_plug_hide")
+pub fn hide_scan_windows(_timer: u64, _context: u64) {
+    provide { std.Unsafe } { provide { Mac, Scan, Cocoa } {
+        let list = Scan.windows(Mac.shared(Mac.application()))
+        for i in 0..Scan.count(list) {
+            let window = Scan.at(list, i)
+            if Cocoa.visible(window) != 0 { Scan.hide(window, 0) }
+        }
+    } }
+}
+
+/// Watches just the main thread. Background activity is not progress loading a class.
+@c_fn("town_plug_idle")
+pub fn idle(p: u64) -> u64 {
+    provide { std.Unsafe } { provide { Scan, Files } {
+        let generation = 0u64
+        let previous = 0u64
+        let quiet = 0u64
+        loop {
+            let _ = Files.pause(250000)
+            std.sync.fence(std.sync.Ordering.Acquire)
+            let current = word(p)
+            int(p + 16, 10)
+            if Scan.info(uint(p + 8), 3, p + 32, p + 16) != 0 { continue }
+            let us = (uint(p + 32).to_u64() + uint(p + 40).to_u64()) * 1000000 + uint(p + 36).to_u64() + uint(p + 44).to_u64()
+            if generation != current || us > previous + 1250 { quiet = 0 } else { quiet += 1 }
+            generation = current
+            previous = us
+            if quiet >= 40 { Scan.quit(71); break }
+        }
+    } }
+    0
+}
+
+priv fn stamp(path: str) -> str needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => { return "" } }
+    "${st.inode}:${st.modified.ns}:${st.len}"
+}
+
+priv fn bundles(dir: str, mut files: Vec<town.plugins.Candidate>) needs { std.sys.Fs } {
+    if dir.is_empty() { return }
+    let entries = std.sys.Fs.list(dir) catch { _ => { return } }
+    for e in entries {
+        let path = "$dir/${e.name}"
+        if std.text.lower(e.name).ends_with(".vst3") {
+            let name = std.text.strip_suffix(e.name, ".vst3") catch { _ => e.name.clone() }
+            let key = stamp(path)
+            for bin in (std.sys.Fs.list("$path/Contents/MacOS") catch { _ => [] }) { key.push(stamp("$path/Contents/MacOS/${bin.name}")) }
+            files.push(town.plugins.Candidate { file: path.clone(), name, stamp: key, selector: path.clone() })
+        } else if e.kind == .Dir { bundles(path, mut files) }
+    }
+}
+
+priv fn codes(desc: u64) -> str needs { std.Unsafe } {
+    let text = std.bytes.Bytes.new()
+    for i in 0..3 {
+        if i != 0 { text.push_byte(58) }
+        for j in 0..4 { text.push_byte(byte(desc + i * 4 + 3 - j)) }
+    }
+    std.bytes.Bytes.into_str_lossy(move text)
+}
+
+priv fn list(p: u64, demo: bool) -> Vec<town.plugins.Candidate> needs { std.sys.Env, std.sys.Fs, Audio, CF, Scan, std.Unsafe } {
+    let files: Vec<town.plugins.Candidate> = []
+    if demo {
+        for name in ["first", "abort", "hang", "spin", "last"] { files.push(town.plugins.Candidate { file: name.clone(), name: name.clone(), selector: name.clone(), stamp: "" }) }
+    } else if std.sys.Env.var("AMBIENT_LIVE_PLUGIN_FOLDERS") is .Some(paths) {
+        for path in paths.split(":") { bundles(path, mut files) }
+    } else {
+        bundles("/Library/Audio/Plug-Ins/VST3", mut files)
+        if std.sys.Env.var("HOME") is .Some(home) { bundles("$home/Library/Audio/Plug-Ins/VST3", mut files) }
+        let component = Audio.find(0, p)
+        while component != 0 {
+            let desc = p + CLASS
+            if Scan.description(component, desc) == 0 {
+                let kind = uint(desc)
+                if kind == 0x61756678 || kind == 0x61756D75 || kind == 0x61756D66 || kind == 0x6175676E || kind == 0x61756D78 || kind == 0x6175706E {
+                    put(p + COMPONENT, component)
+                    let selector = codes(desc)
+                    let version = if Scan.version(component, p + 32) == 0 { uint(p + 32) } else { 0u32 }
+                    files.push(town.plugins.Candidate { file: au_file(kind, selector), name: plugin_name(p, true), stamp: "$version", selector })
+                }
+            }
+            component = Audio.find(component, p)
+        }
+    }
+    move files
+}
+
+priv fn unit(p: u64, mut r: town.plugins.Record) -> str needs { Audio, CF, Scan, std.Unsafe } {
+    let desc = p + CLASS
+    let bytes: [u8] = r.source.selector
+    if bytes.len != 14 { return "Invalid Audio Unit codes." }
+    for i in 0..3 {
+        let code = 0u32
+        for j in 0..4 { code = (code << 8) | bytes[i * 5 + j].to_u32() }
+        int(desc + i * 4, code)
+    }
+    put(desc + 16, 0)
+    int(desc + 12, 0)
+    let component = Audio.find(0, desc)
+    if component == 0 { return "This Audio Unit is gone." }
+    put(p + COMPONENT, component)
+    let status = Audio.make(component, p + 32)
+    if status != 0 { return "AudioComponentInstanceNew returned $status." }
+    let _ = Scan.dispose(word(p + 32))
+    let v = if Scan.version(component, p + 32) == 0 { uint(p + 32) } else { 0u32 }
+    let vendor = ""
+    if Audio.name(component, p + 32) == 0 && word(p + 32) != 0 {
+        let full = cf_string(word(p + 32), p + CONTROL)
+        CF.release(word(p + 32))
+        vendor = try { std.text.split_once(full, ":")?.before.trim() } catch { _ => "" }
+    }
+    r.found.push(town.plugins.Found { identifier: identifier(p, r.source.selector, true), name: plugin_name(p, true), vendor, format: "AudioUnit", version: "${v >> 16}.${(v >> 8) & 255}.${v & 255}", instrument: uint(desc) == 0x61756D75, file: r.source.file.clone(), selector: r.source.selector.clone(), cid: "" })
+    ""
+}
+
+fn short_reason(text: str) -> str {
+    let line = ""
+    let count = 0u64
+    let space = false
+    for c: u32 in text.chars() {
+        if c <= 32 || c == 0x85 || c == 0x2028 || c == 0x2029 { space = count > 0; continue }
+        if count >= 400 || (space && count == 399) { break }
+        if space { line.push(" "); count += 1; space = false }
+        std.text.push_scalar(mut line, c)
+        count += 1
+    }
+    line
+}
+
+priv fn processor(bundle: u64, exe: std.ffi.CStr) -> str needs { Mac, Scan, CF } {
+    let types = if bundle == 0 { 0u64 } else { Scan.architectures(bundle) }
+    if types == 0 {
+        let url = Mac.url(0, Mac.string(0, exe, 0x08000100), 0, 0)
+        if url == 0 { return "" }
+        types = Scan.architectures_at(url)
+    }
+    if types == 0 { return "" }
+    defer CF.release(types)
+    let intel = false
+    let count = Scan.length(types)
+    for i in 0..count {
+        let cpu = 0i32
+        if Scan.number(Scan.item(types, i), 3, mut cpu) == 0 { return "" }
+        if cpu == 0x0100000C { return "" }
+        if cpu == 7 || cpu == 0x01000007 { intel = true }
+    }
+    if intel { return "This plug-in is built for Intel. This app runs on Apple silicon and needs the Apple silicon version." }
+    if count > 0 { "This plug-in is built for another processor. This app needs a version for Apple silicon." } else { "" }
+}
+
+priv fn why_not(p: u64, src: town.plugins.Candidate, path: std.ffi.CStr) -> str needs { std.sys.Fs, std.mem.Arena, Mac, Scan, CF, std.Unsafe } {
+    if stamp(src.file).is_empty() { return "This file is gone." }
+    let bin = "${src.file}/Contents/MacOS/${src.name}"
+    let bundle = Mac.bundle(0, Mac.url(0, Mac.string(0, path, 0x08000100), 0, 1))
+    if bundle != 0 {
+        let url = Scan.executable(bundle)
+        if url != 0 { bin = cf_string(Scan.path(url, 0), p + CONTROL) }
+    }
+    if stamp(bin).is_empty() { return "The bundle holds no program for this system." }
+    let exe = std.ffi.CStr.from_str(bin) catch { _ => { return "Invalid executable path." } }
+    let reason = processor(bundle, exe)
+    if !reason.is_empty() { return reason }
+    if Scan.load(exe, 5) == 0 {
+        let err = Scan.error()
+        if err != 0 { return short_reason(narrow(err, 2048)) }
+    }
+    "The bundle could not be loaded."
+}
+
+priv fn classes(p: u64, mut r: town.plugins.Record) -> str needs { std.sys.Fs, std.mem.Arena, Mac, Scan, CF, Vst, Audio, std.Unsafe } {
+    let path = std.ffi.CStr.from_str(r.source.file) catch { _ => { return "Invalid bundle path." } }
+    let f = factory(path) catch { Setup { code, step } => {
+        if code >= -3 { return why_not(p, r.source, path) }
+        return "Could not $step."
+    } }
+    if f == 0 { return "No VST3 factory." }
+    let info = p + 128
+    let iid = p + 32
+    let out = p + 48
+    let extended = ask(f, uid(iid, 0x0007B650F24B4C0B, 0xA464EDB9F00B2ABB), out)
+    let maker = if Vst.call(method(f, 3), f, info) == 0 { narrow(info, 64) } else { "" }
+    let count = Vst.number(method(f, 4), f)
+    if count <= 0 { return "No classes in the VST3 factory." }
+    for i in 0..count.to_u64() {
+        let more = extended != 0 && Vst.info(method(extended, 7), extended, i.to_i32(), info) == 0
+        if !more && Vst.info(method(f, 5), f, i.to_i32(), info) != 0 { continue }
+        if !audio_class(info) { continue }
+        // Some factories advertise classes they cannot actually construct.
+        let _ = uid(iid, 0xE831FF31F2D54301, 0x928EBBEE25697802)
+        put(out, 0)
+        if Vst.make(method(f, 6), f, info, iid, out) != 0 || word(out) == 0 { continue }
+        let _ = Vst.number(method(word(out), 2), word(out))
+        copy_bytes(p + CLASS, info, 116)
+        let cid = ""
+        for j in 0..16 { cid.push(std.text.fmt_hex_u64(byte(info + j).to_u64(), 2)) }
+        let vendor = if more { narrow(info + 248, 64) } else { "" }
+        r.found.push(town.plugins.Found { identifier: identifier(p, r.source.file, false), name: plugin_name(p, false), vendor: if vendor.is_empty() { maker.clone() } else { vendor.clone() }, format: "VST3", version: if more { narrow(info + 312, 64) } else { "" }, instrument: more && narrow(info + 120, 128).contains("Instrument"), file: r.source.file.clone(), selector: r.source.file.clone(), cid })
+    }
+    if r.found.is_empty() { "No audio class could be created." } else { "" }
+}
+
+priv fn trouble(name: str) -> str needs { Files, Thread } {
+    if name == "abort" { let _ = Files.kill(Files.pid(), 9) }
+    while name == "hang" { let _ = Files.pause(1000000) }
+    while name == "spin" { let _ = Thread.ticks() }
+    "Test file with no plug-in."
+}
+
+fn scanner() -> u8 needs { std.sys.Fs, std.sys.Env, std.mem.Arena, std.Unsafe, Mac, Cocoa, Scan, Audio, CF, Vst, Files, Thread, Pipe, town.sound.Library } {
+    let parent = Files.parent()
+    let fd = Pipe.duplicate(1)
+    if parent <= 1 || fd < 0 || Pipe.redirect(2, 1) < 0 { return 1 }
+    let thread = 0u64
+    if Thread.start(mut thread, 0, Thread.watch().raw(), parent.to_u64()) != 0 { return 1 }
+    let p = town.sound.Library.zeroed(1, STORAGE)
+    let clock = town.sound.Library.zeroed(1, 128)
+    if p == 0 || clock == 0 { return 1 }
+    int(clock + 8, Thread.port(Thread.current()))
+    if Thread.start(mut thread, 0, Scan.idle().raw(), clock) != 0 { return 1 }
+    let pool = Mac.pool()
+    let app = Mac.shared(Mac.application())
+    let _ = Cocoa.policy(app, 2)
+    Cocoa.launch(app)
+    let timer = Scan.timer(0, Scan.now(), 0.2, 0, 0, Scan.hide_timer().raw(), 0)
+    // The common-modes sentinel is compared by address. Register actual modes by name.
+    Scan.add(Scan.loop_ref(), timer, Mac.string(0, c"NSModalPanelRunLoopMode", 0x08000100))
+    Scan.add(Scan.loop_ref(), timer, Mac.string(0, c"NSEventTrackingRunLoopMode", 0x08000100))
+    Scan.add(Scan.loop_ref(), timer, Mac.string(0, c"kCFRunLoopDefaultMode", 0x08000100))
+    let demo = (std.sys.Env.arg(1) ?? "") == "demo"
+    if std.sys.Env.arg(2) is .None {
+        let reply = town.plugins.ScanLine.List(list(p, demo))
+        return if send_line(fd, std.json.encode(reply)) { 0 } else { 1 }
+    }
+    for i in 2..42 {
+        let .Some(arg) = std.sys.Env.arg(i) else { break }
+        let source = std.json.decode<town.plugins.Candidate>(arg) catch { _ => { return 1 } }
+        if !send_line(fd, std.json.encode(town.plugins.ScanLine.Begin(source.file.clone()))) { return 1 }
+        std.sync.fence(std.sync.Ordering.Release)
+        put(clock, i)
+        let row = town.plugins.Record { source: move source }
+        let why = if demo { trouble(row.source.name) } else if row.source.file.starts_with("AudioUnit:") { unit(p, mut row) } else { classes(p, mut row) }
+        row.why = move why
+        if !send_line(fd, std.json.encode(town.plugins.ScanLine.End(move row))) { return 1 }
+    }
+    Mac.drain(pool)
+    0
+}

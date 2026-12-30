@@ -10,6 +10,7 @@ pub enum Busy {
     Saving
     Opening
     Deleting
+    Sharing
 }
 
 /// An inline confirmation shown in the Account sheet before a destructive action.
@@ -120,6 +121,7 @@ pub struct State {
     pub account_era: u64 = 0u64
     pub sessions: Vec<SavedSummary> = []
     pub shared: Vec<SharedSummary> = []
+    people: People = People {}
     pub list_loaded: bool = false
     pub link: Option<SessionLink> = .None
     pub link_doc_number: u64 = 0u64
@@ -162,6 +164,16 @@ pub struct State {
 pub enum Msg {
     Begin
     Shown
+    People(Sharing)
+    SharePanel(Option<i64>)
+    ShareEmail(str)
+    InviteEmail(str)
+    AskEnd(Option<i64>)
+    AskRemove(Option<i64>)
+    SharedNote(bool)
+    EndedNote(bool)
+    CopyInvitation
+    DismissInvitation
     Answer(town.desk.Answer)
     Do(town.desk.Errand)
     Look
@@ -236,6 +248,7 @@ pub fn has_inflight(s: State) -> bool {
         || s.sign_out_req is .Some(_)
         || s.rename_req is .Some(_)
         || s.list_req is .Some(_)
+        || s.people.request is .Some(_)
         || s.delete_req is .Some(_)
         || s.save_pipe is .Some(_)
         || s.open_pipe is .Some(_)
@@ -243,6 +256,10 @@ pub fn has_inflight(s: State) -> bool {
 
 /// Cancels all in-flight network requests (e.g. on sign-out or shutdown).
 pub fn cancel_all_requests(mut s: State) needs { town.net.Net } {
+    if s.people.request is .Some(r) {
+        town.net.Net.cancel(r.req)
+        town.net.Net.forget(r.req)
+    }
     if s.sign_in_req is .Some(id) {
         town.net.Net.cancel(id)
         town.net.Net.forget(id)
@@ -290,6 +307,9 @@ pub fn cancel_all_requests(mut s: State) needs { town.net.Net } {
 
 /// Refuses any queued errands whose work cannot proceed after signing out.
 pub fn fail_pending_errands(mut s: State, mut out: town.desk.Asks, why: str) {
+    if s.people.request is .Some(r) && r.errand is .Some(eid) { refuse_errand(mut out, eid, why) }
+    if s.people.lookup is .Some(e) { refuse_errand(mut out, e.id, why) }
+    s.people = People {}
     if s.save_pipe is .Some(p) { let id = p.errand_id; end_save(mut s, id, .Err(why.clone()), mut out) }
     if s.open_pipe is .Some(p) { let id = p.errand_id; end_open(mut s, id, .Err(why.clone()), mut out) }
     if s.awaiting_replace is .Some(r) { let id = r.errand_id; end_open(mut s, id, .Err(why.clone()), mut out) }
@@ -416,8 +436,49 @@ pub fn on(
             })
             ensure_poll(mut s, mut cmds)
         }
-        .Shown => if s.account is .Some(_) { start_refresh_list(mut s, mut cmds) }
+        .Shown => if s.account is .Some(_) {
+            start_refresh_list(mut s, mut cmds)
+            s.people.refresh_invitations = invites(s)
+        }
+        .People(action) => {
+            s.people.asking_end = .None
+            s.people.removing = .None
+            start_sharing(mut s, move action, .None, mut out, mut cmds)
+        }
+        .SharePanel(id) => {
+            s.people.panel = id
+            s.people.shares = .None
+            s.people.share_email = ""
+            s.people.asking_end = .None
+            s.notice = .None
+            if id is .Some(n) { start_sharing(mut s, .Shares(n), .None, mut out, mut cmds) }
+        }
+        .ShareEmail(email) => s.people.share_email = move email
+        .InviteEmail(email) => s.people.invite_email = move email
+        .AskEnd(id) => s.people.asking_end = id
+        .AskRemove(id) => s.people.removing = id
+        .SharedNote(show) => {
+            for row in s.shared { if !row.opened && !s.people.seen.contains(row.id) { s.people.seen.push(row.id) } }
+            s.people.show_shared = show
+            if show && !(desk.sheet is .Account) { let _ = out.ask(.Show(.Account)) }
+        }
+        .EndedNote(show) => {
+            if show { let _ = out.ask(.Show(.Account)) }
+            else { s.people.ended_hidden = true }
+        }
+        .CopyInvitation => {
+            if invites(s) && std.mem.replace(mut s.people.note, .None) is .Some(note) {
+                note.copying = true
+                s.people.note = .Some(move note)
+                ensure_poll(mut s, mut cmds)
+            }
+        }
+        .DismissInvitation => s.people.note = .None
         .Close => {
+            s.people.panel = .None
+            s.people.show_shared = false
+            s.people.asking_end = .None
+            s.people.removing = .None
             s.confirm = .None
             let _ = out.ask(.Show(.None))
             cmds.focus(ui.Id.none())
@@ -518,14 +579,36 @@ pub fn on(
         }
         .Look => {
             s.polling = false
+            let was_owner = invites(s)
             poll_bench(mut s, desk, bench, mut out, mut cmds)
             poll_network(mut s, desk, bench, mut out, mut cmds)
+            poll_sharing(mut s, bench, mut out, mut cmds)
+            if was_owner && !invites(s) {
+                s.people.note = .None
+                s.people.invitations = .None
+                s.people.invite_email = ""
+                s.people.refresh_invitations = false
+            }
+            if s.list_req is .None && std.mem.replace(mut s.people.lookup, .None) is .Some(e) {
+                sharing_errand(mut s, e.id, e.tool, e.with, false, mut out, mut cmds)
+            }
             flush_next(mut s, bench, mut out, mut cmds)
+            if !was_owner && invites(s) && desk.sheet is .Account { s.people.refresh_invitations = true }
+            if s.people.refresh_invitations && s.busy is .Idle && s.list_req is .None {
+                s.people.refresh_invitations = false
+                start_sharing(mut s, .Invitations, .None, mut out, mut cmds)
+            }
             if !has_inflight(s) {
                 let now = std.sys.Clock.wall()
                 s.dates = Map.new()
                 for row in s.sessions { let _ = s.dates.insert(row.updated_at.clone(), saved_when(row.updated_at, now)) }
                 for row in s.shared { let _ = s.dates.insert(row.updated_at.clone(), saved_when(row.updated_at, now)) }
+                if s.people.shares is .Some(rows) {
+                    for row in rows { if json_str_field(row, "since") is .Some(d) { let _ = s.dates.insert(d.clone(), saved_when(d, now)) } }
+                }
+                if s.people.invitations is .Some(rows) {
+                    for row in rows { if json_str_field(row, "expiresAt") is .Some(d) { let _ = s.dates.insert(d.clone(), saved_when(d, now)) } }
+                }
                 if s.newer is .Some(nw) { let _ = s.dates.insert(nw.theirs.updated_at.clone(), saved_when(nw.theirs.updated_at, now)) }
             }
             if has_inflight(s) {
@@ -965,6 +1048,11 @@ priv fn handle_errand(
     let eid = errand.id
     let tool = errand.tool
     let with = errand.with
+
+    if tool == "share_session" || tool == "invite_person" || tool == "copy_shared_session" {
+        sharing_errand(mut s, eid, tool, with, true, mut out, mut cmds)
+        return
+    }
 
     if tool == "list_saved_sessions" {
         if s.server is .None { refuse_errand(mut out, eid, ERRAND_NO_SERVER); return }

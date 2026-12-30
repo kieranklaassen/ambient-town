@@ -5,7 +5,9 @@ namespace town.panels
 pub enum DragKind { Level, Pan }
 
 @derive(Copy, Eq)
-pub enum TopMenu { None, File, KeepSource, KeyRoot, KeyScale, More }
+pub enum TopMenu { None, File, KeepSource, KeyRoot, KeyScale, Tuning, More }
+
+pub enum KeyChoice { Root(u8), Scale(str), Tuning(str) }
 
 @derive(Copy, Eq)
 pub enum StripChannel { Sound, Keys, Mic, Master }
@@ -52,11 +54,12 @@ pub enum Msg {
     PickKeepSource(str)
     ToggleMenu(TopMenu)
     CloseMenu
-    SetKeyRoot(u8)
-    SetKeyScale(str)
+    ChangeKey(KeyChoice)
+    GoPass(u64)
     NewPiece
     OpenPiece
     SavePiece
+    SaveAs
     TurnTab(town.desk.Tab)
     ToggleFold
     ToggleInfo
@@ -107,6 +110,8 @@ pub struct State {
     pub peaks: Vec<PeakEntry> = []
     pub peak_doc: u64 = 0
     pub menu: TopMenu = .None
+    // `desk.turns` when the menu was opened.
+    pub menu_turn: u64 = 0
     pub editing: Option<EditTarget> = .None
     pub edit_text: str = ""
     pub pending: Vec<PendingAsk> = []
@@ -119,7 +124,7 @@ pub fn kept_label(from: town.desk.Kept) -> str {
         .Keys => "the keys"
         .Input => "the mic"
         .Strokes => "the sounds"
-        .Mix => "the whole mix"
+        .Mix => "the mix"
     }
 }
 
@@ -768,22 +773,6 @@ priv fn handle_errand(mut s: State, desk: town.desk.Town, errand: town.desk.Erra
     let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } })
 }
 
-/// Top bar (placeholder until the next pass; keeps the tree compiling).
-pub fn top(_s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.panels.Msg>) {
-    let l = town.pro.Look.of(desk.scheme)
-    v.row("top", ui.Box { h: .Fixed { pt: l.bar }, gap: 16.0, align: .Center, style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets { left: 84.0, top: 0.0, right: l.space, bottom: 0.0 } }) }) { mut v =>
-        v.text("name", desk.piece.session.score.name, v.style(l.words(l.text, 1.0)))
-        let on = !(desk.playing is .Stopped)
-        let action = if on { "Stop" } else { "Play" }
-        let info = town.pro.Info { title: action.clone(), text: if on { "Stops playing." } else { "Starts playing from where the playhead is." } }
-        town.pro.chosen(mut v, "play", action, town.pro.Press { on }, info, l, { move i => Msg.HoverInfo { key: i.title.clone(), title: i.title, text: i.text } }, if on { .Stop } else { .Play })
-        v.key(ui.KeyIn.Char { ch: 'k' }, ui.Mods { cmd: true }, .OpenSheet { sheet: .Find, title: "Find" })
-        v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .OpenPiece)
-        v.key(ui.KeyIn.Char { ch: 's' }, ui.Mods { cmd: true }, .SavePiece)
-        v.text("time", "${(desk.at * 10.0).round() / 10.0}", v.style(l.words(l.muted, 1.0)))
-    }
-}
-
 pub fn bottom(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.panels.Msg>) {
     if !s.bottom { return }
     let l = town.pro.Look.of(desk.scheme)
@@ -797,9 +786,6 @@ pub fn bottom(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pa
         }
     }
 }
-
-/// Draws the menu that is open, over all of the window. The app calls it last.
-pub fn menus(_s: town.panels.State, _desk: town.desk.Town, mut _v: ui.View<town.panels.Msg>) {}
 
 /// Draws the sheets `Settings`, `Shortcuts` and `Find`.
 pub fn sheet(_s: town.panels.State, _desk: town.desk.Town, mut _v: ui.View<town.panels.Msg>) {}
@@ -834,7 +820,11 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
             }
         }
         .Do(errand) => handle_errand(mut s, desk, errand, mut out)
-        .Play => ask_named(mut s, mut out, "Play", .Play)
+        .Play => if desk.playing is .Stopped { ask_named(mut s, mut out, "Play", .Play) } else { ask_named(mut s, mut out, "Pause", .Stop) }
+        .GoPass(pass) => {
+            s.menu = .None
+            ask_named(mut s, mut out, "Pass", .Round { pass })
+        }
         .Stop => {
             if desk.playing is .Stopped {
                 ask_named(mut s, mut out, "Stop", .Seek { sec: 0.0 })
@@ -845,10 +835,9 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
         .ToggleLoop => {
             let brace = desk.piece.session.score.transport.brace
             let next = !brace.enabled
-            let length_sec = std.FieldPatch.from_option(brace.length_sec)
             let label = if next { "Loop on" } else { "Loop off" }
             ask_named(mut s, mut out, "Loop", .Edit(town.score.Edit {
-                operations: [.SetLoop { enabled: .Some(next), length_sec }]
+                operations: [.SetLoop { enabled: .Some(next), length_sec: .Unchanged }]
                 label
             }))
         }
@@ -868,26 +857,16 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
             ask_named(mut s, mut out, "Keep", .Have { part: .Takes, tool: "set_keep_source", with: move with })
         }
         .ToggleMenu(m) => {
-            s.menu = if s.menu == m { .None } else { m }
+            s.menu = if menu_open(s, desk) && s.menu == m { .None } else { m }
+            s.menu_turn = desk.turns
         }
         .CloseMenu => { s.menu = .None }
-        .SetKeyRoot(root) => {
+        .ChangeKey(choice) => {
             s.menu = .None
-            let (_, scale) = score_key(desk.piece.session.score)
-            let patch = std.json.Value.parse("{\"key\":{\"root\":$root,\"scale\":\"$scale\"}}") catch { std.json.Bad { .. } => return }
-            ask_named(mut s, mut out, "Key", .Edit(town.score.Edit {
-                operations: [.SetMeta { patch }]
-                label: "Set key"
-            }))
-        }
-        .SetKeyScale(scale) => {
-            s.menu = .None
-            let (root, _) = score_key(desk.piece.session.score)
-            let patch = std.json.Value.parse("{\"key\":{\"root\":$root,\"scale\":\"$scale\"}}") catch { std.json.Bad { .. } => return }
-            ask_named(mut s, mut out, "Scale", .Edit(town.score.Edit {
-                operations: [.SetMeta { patch }]
-                label: "Set scale"
-            }))
+            if key_edit(desk.piece.session.score, choice) is .Some(edit) {
+                let title = match choice { .Tuning(_) => "Tuning", .Scale(_) => "Scale", .Root(_) => "Key" }
+                ask_named(mut s, mut out, title, .Edit(move edit))
+            }
         }
         .NewPiece => {
             s.menu = .None
@@ -900,6 +879,10 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
         .SavePiece => {
             s.menu = .None
             ask_named(mut s, mut out, "Save", .Save)
+        }
+        .SaveAs => {
+            s.menu = .None
+            ask_named(mut s, mut out, "Save As", .SaveAs { path: .None })
         }
         .TurnTab(tab) => {
             if !(tab is .Mix) { s.before_mix = .None }

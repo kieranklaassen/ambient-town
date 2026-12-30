@@ -14,7 +14,6 @@ pub enum Permission { Unknown, Granted, Denied, Unavailable }
 @std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
 pub struct AudioChoices {
     pub first: str = "default", pub channels: str = "stereo"
-    pub record_with_effects: bool = true, pub layer_fade_db: f64 = 0.0
     pub second_on: bool = false, pub second: str = "any", pub second_channels: str = "stereo"
     pub level: f64 = 1.0, pub voice_over: bool = false
     pub output: str = "system", pub buffer: str = "min"
@@ -29,9 +28,13 @@ pub struct Audio {
     sent_inputs: bool = false
     serial: u64 = 0, reading: bool = false, again: bool = false
     pending: Option<u64> = .None
+    published: Option<town.desk.InputChoice> = .None
+    changing: Option<SourceChange> = .None
     first: Option<str> = .None, second: Option<str> = .None
     held: str = ""
-    output: Option<str> = .None, buffer: str = ""
+    output: Option<str> = .None, wanted: Option<u32> = .None
+    before_output: Option<(u64, town.desk.Output)> = .None
+    before_input: [Option<(u64, town.desk.Input)>; 2] = [.None, .None]
     modes: [town.desk.Channels; 2] = [.Stereo { first: 0 }, .Stereo { first: 0 }]
     gain: f64 = 1.0, over: bool = false
 }
@@ -63,6 +66,16 @@ fn Audio.primary(a: Audio, choice: str) -> Option<AudioDevice> {
     listed(a.inputs, choice)
 }
 
+fn Audio.publish_input(mut a: Audio, mut out: town.desk.Asks) {
+    let c = a.choices
+    let name = if a.primary(c.first) is .Some(d) { d.name.clone() }
+        else if c.first == "default" { "Default input" } else { c.first_name.clone() ?? c.first.clone() }
+    let choice = town.desk.InputChoice { device: c.first.clone(), name, channels: c.channels.clone() }
+    if a.published is .Some(last) && last == choice { return }
+    a.published = .Some(choice.clone())
+    let _ = out.ask(.InputChoice(move choice))
+}
+
 fn Audio.other(a: Audio, first: str) -> Option<AudioDevice> {
     if a.choices.second == "any" && a.held != first && listed(a.inputs, a.held) is .Some(d) { return .Some(d.clone()) }
     for d in a.inputs {
@@ -87,15 +100,54 @@ priv fn channels(mode: str, count: u32) -> town.desk.Channels {
     .Stereo { first: 0 }
 }
 
+// The desk may still be reporting the device we just closed.
+fn Audio.current(a: Audio, desk: town.desk.Town, slot: u64) -> town.desk.Input {
+    if (slot == 0 && a.first is .None) || (slot == 1 && a.second is .None) { return .Off }
+    let actual = desk.inputs[slot]
+    if a.before_input[slot] is .Some((_, old)) && old == actual { return .Opening }
+    actual.clone()
+}
+
+fn Audio.observe(mut a: Audio, desk: town.desk.Town) {
+    if a.before_output is .Some((_, old)) && old != desk.output { a.before_output = .None }
+    for i in 0..2u64 {
+        if a.before_input[i] is .Some((_, old)) && old != desk.inputs[i] { a.before_input[i] = .None }
+    }
+}
+
+// A new device can read exactly like the old one. Allow one 33 ms Look for
+// inputs, which report Opening themselves, and a 250 ms measurement plus a Look for output.
+fn Audio.after_ask(a: Audio, id: u64, mut cmds: ui.Cmds<Msg>) {
+    if a.before_output is .Some((ask, _)) && ask == id { cmds.after(std.time.millis(300), .Settled(id)) }
+    for i in 0..2u64 {
+        if a.before_input[i] is .Some((ask, _)) && ask == id { cmds.after(std.time.millis(50), .Settled(id)) }
+    }
+}
+
+pub fn Audio.settled(mut a: Audio, id: u64) {
+    if a.before_output is .Some((ask, _)) && ask == id { a.before_output = .None }
+    for i in 0..2u64 {
+        if a.before_input[i] is .Some((ask, _)) && ask == id { a.before_input[i] = .None }
+    }
+}
+
 // Compare with the asks already sent, not the engine's answers: opening is asynchronous.
-fn Audio.route(mut a: Audio, mut out: town.desk.Asks) {
+fn Audio.route(mut a: Audio, desk: town.desk.Town, mut out: town.desk.Asks) {
+    a.observe(desk)
     let c = a.choices
     let output: Option<str> = .None
-    if a.speakers() is .Some(d) { output = .Some(d.device_id.clone()) }
-    if output != a.output || a.buffer != c.buffer {
-        let _ = out.ask(.Output { device: output.clone(), frames: frames(c.buffer) })
+    let wanted = frames(c.buffer)
+    if a.speakers() is .Some(d) {
+        output = .Some(d.device_id.clone())
+        if c.buffer == "min" && d.min_frames > 0 && d.max_frames >= d.min_frames {
+            wanted = .Some(std.num.max(d.min_frames, std.num.min(128u32, d.max_frames)))
+        }
+    }
+    if !a.sent_inputs || output != a.output || wanted != a.wanted {
+        let id = out.ask(.Output { device: output.clone(), frames: wanted })
         a.output = move output
-        a.buffer = c.buffer.clone()
+        a.wanted = wanted
+        a.before_output = .Some((id, desk.output))
     }
     let first: Option<str> = .None
     let second: Option<str> = .None
@@ -115,12 +167,18 @@ fn Audio.route(mut a: Audio, mut out: town.desk.Asks) {
     // During a swap the old second may be the new first. Release it first.
     if a.second is .Some(_) && a.second != second {
         let _ = out.ask(.Input { slot: 1, device: .None, channels: a.modes[1] })
+        a.before_input[1] = .None
     }
     if a.first != first || a.modes[0] != modes[0] {
-        let _ = out.ask(.Input { slot: 0, device: first.clone(), channels: modes[0] })
+        let id = out.ask(.Input { slot: 0, device: first.clone(), channels: modes[0] })
+        if first is .None { a.before_input[0] = .None }
+        else if a.first != first { a.before_input[0] = .Some((id, desk.inputs[0].clone())) }
     }
     let opening = second is .Some(_) && (second != a.second || modes[1] != a.modes[1])
-    if opening { let _ = out.ask(.Input { slot: 1, device: second.clone(), channels: modes[1] }) }
+    if opening {
+        let id = out.ask(.Input { slot: 1, device: second.clone(), channels: modes[1] })
+        if second != a.second { a.before_input[1] = .Some((id, desk.inputs[1].clone())) }
+    }
     if opening || a.gain != c.level || a.over != c.voice_over {
         let _ = out.ask(.Blend { slot: 1, gain: c.level, over: c.voice_over })
     }
@@ -129,6 +187,7 @@ fn Audio.route(mut a: Audio, mut out: town.desk.Asks) {
     a.modes = modes
     a.gain = c.level
     a.over = c.voice_over
+    a.publish_input(mut out)
 }
 
 fn permission_error(p: Permission) -> Option<str> {
@@ -172,7 +231,7 @@ pub fn Audio.refresh(mut a: Audio, move inputs: Vec<AudioDevice>, move outputs: 
     a.permission = permission
     if permission != .Unknown { a.asking = false }
     if permission_error(permission) is .Some(_) { a.requested = false }
-    a.route(mut out)
+    a.route(desk, mut out)
     if changed {
         let names: Vec<str> = []
         for d in a.inputs { names.push(d.name.clone()) }

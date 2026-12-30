@@ -139,10 +139,6 @@ pub fn Engine.note_off(mut _e: town.engine.Engine, _track: str, _id: u32) needs 
 /// Lays a performance over the piece.
 pub fn Engine.lay(mut _e: town.engine.Engine, _perform: town.desk.Perform) needs { std.Unsafe } {}
 
-/// Plays a sound beside the piece, such as a row of the browser.
-pub fn Engine.hear(mut _e: town.engine.Engine, move _frames: town.sound.Frames) needs { std.Unsafe } {}
-pub fn Engine.hush(mut _e: town.engine.Engine) needs { std.Unsafe } {}
-
 /// Peaks of the last rendered block. Both sides are published in one word.
 pub fn Engine.levels(e: town.engine.Engine, mut into: Map<str, town.desk.Level>) needs { std.Unsafe } {
     into.clear()
@@ -170,6 +166,7 @@ fn nothing() -> town.sound.Frames { town.sound.Frames { rate: RATE, left: [], ri
 /// The live desk lives until process exit. Ask its worker to close the unit without waiting.
 pub fn Engine.finish(move e: Engine) needs { town.sound.Library, std.Unsafe } {
     if e.speakers || e.last_input != 0 { tell(e.clock, QUIT, 1); return }
+    clear_previews(e.clock, 0)
     for p in e.waiting { town.sound.Library.free(p) }
     if e.listen_at != 0 { town.sound.Library.free(e.listen_at) }
     for slot in e.sources.values_view() { unpin(word(slot, 0)); town.sound.Library.free(slot) }

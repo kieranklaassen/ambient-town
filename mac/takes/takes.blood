@@ -31,6 +31,7 @@ pub struct State {
     deleting: Option<(u64, u64, str)> = .None
     merging: Option<Merge> = .None
     transfer: Option<Transfer> = .None
+    picking: Option<u64> = .None
     instrument: Option<Request> = .None
     dispatched: bool = false
     writing: Option<(u64, std.json.Value)> = .None
@@ -100,6 +101,11 @@ priv fn errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out:
     let id = e.id
     let from = member(e.with, "from").as_str() ?? ""
     match e.tool {
+        "open_instrument" => {
+            if s.instrument.is_some() || s.transfer.is_some() { refuse(mut out, id, "The last instrument change is still finishing. Ask again in a moment."); return .Sync }
+            s.instrument = .Some(Request { e: e.clone(), ref: playing(desk.piece) })
+            s.picking = .Some(out.ask(.Pick { extensions: [], folders: true }))
+        }
         "import_instrument" | "export_instrument" | "list_instruments" | "rename_instrument" | "delete_instrument" | "load_instrument" | "audition_instrument" | "edit_instrument_sounds" => {
             if s.instrument.is_some() { refuse(mut out, id, "The last instrument change is still finishing. Ask again in a moment.") }
             else { s.instrument = .Some(Request { e: e.clone(), ref: playing(desk.piece) }) }
@@ -209,6 +215,16 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         .Answer(a) => {
             if s.buttons.remove(a.id).is_some() {
                 if a.outcome is .Refused { why } { let _ = out.ask(.Say { title: "Mic", text: why }) }
+            } else if s.picking == .Some(a.id) && s.instrument is .Some(q) {
+                s.picking = .None
+                match move a.outcome {
+                    .Picked(paths) => files = .Some(move paths)
+                    other => {
+                        let reason = match other { .Refused { why } if why != "" => why.clone(), _ => "Opening was cancelled. No instrument was added." }
+                        refuse(mut out, q.e.id, reason)
+                        s.instrument = .None
+                    }
+                }
             } else if s.merging is .Some(m) && m.request == a.id {
                 action = merge_answer(mut s, desk, move a.outcome, mut out)
             } else if s.deleting is .Some((request, to, name)) && request == a.id {
@@ -220,9 +236,12 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
                 }
                 s.deleting = .None
             } else if s.writing is .Some((request, answer)) && request == a.id && s.instrument is .Some(q) {
+                let retry: Option<Request> = .None
                 if a.outcome is .Refused { why } {
                     let reason = if why == "" { "Saving was cancelled. Nothing was written." } else { why.clone() }
-                    refuse(mut out, q.e.id, reason)
+                    if answer.get_view("savedAs").is_some() {
+                        retry = .Some(Request { e: q.e.clone(), ref: q.ref.clone(), rollback: .Some((text(member(answer, "instrument"), "id"), reason.clone())) })
+                    } else { refuse(mut out, q.e.id, reason) }
                     if q.e.tool == "export_instrument" { action = .Note([reason]) }
                 } else {
                     if q.e.tool == "export_instrument" {
@@ -232,7 +251,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
                     let _ = out.ask(.Reply { to: q.e.id, outcome: .Told(answer.clone()) })
                 }
                 s.writing = .None
-                s.instrument = .None
+                s.instrument = move retry
                 s.dispatched = false
             } else if s.changing is .Some((request, id)) && request == a.id {
                 s.changing = .None
@@ -266,7 +285,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         let _ = out.ask(.Listen { from: move taps })
     }
     let chunk = part(mut s, desk.piece)
-    let send = s.instrument.is_some() && !s.dispatched && s.transfer.is_none()
+    let send = s.instrument.is_some() && s.picking.is_none() && !s.dispatched && s.transfer.is_none()
     if changed || listen || before != s.recording || !(action is .Sync) || chunk.is_some() || send || files.is_some() {
         let bpm = if desk.piece.session.score.tempo.is_empty() { 120.0 } else { desk.piece.session.score.tempo[0].bpm }
         // Env is not shareable. Only library jobs need the window to resolve HOME.
@@ -294,6 +313,20 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             else if update.response is .Some(r) {
                 if r.save is .Some(file) {
                     s.writing = .Some((out.ask(.SaveFile { name: file.name, bytes: move file.bytes }), move r.answer))
+                } else if r.made is .Some(instrument) {
+                    let take = local_take(desk.piece, q.ref)
+                    if r.edit.is_some() && (playing(desk.piece) != q.ref || take.is_none()) {
+                        let reason = if take.is_none() { "The piece has no recording for this instrument." } else { "The piece's instrument changed, so the edit was not made." }
+                        s.instrument = .Some(Request { e: q.e.clone(), ref: q.ref.clone(), rollback: .Some((text(instrument, "id"), reason)) })
+                        s.dispatched = false
+                        cmds.send(.Poll)
+                        continue
+                    }
+                    if take is .Some(id) && playing(desk.piece) is .Some(now) && q.ref is .Some(before) && now.id == before.id {
+                        let local = fields(instrument)
+                        local.insert("take", value(id))
+                        s.writing = .Some((out.ask(.Made { instrument: value(local), edit: move r.edit }), move r.answer))
+                    } else { let _ = out.ask(.Reply { to: id, outcome: .Told(move r.answer) }) }
                 } else if r.edit is .Some(edit) {
                     if playing(desk.piece) != q.ref { refuse(mut out, id, "The piece's instrument changed, so the edit was not made.") }
                     else { s.writing = .Some((out.ask(.Edit(move edit)), move r.answer)) }

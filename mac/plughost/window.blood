@@ -1,0 +1,206 @@
+namespace town.plughost
+
+@repr(C) @derive(Copy) struct Size { width: f64, height: f64 }
+@repr(C) @derive(Copy) struct Rect { x: f64 = 0.0, y: f64 = 0.0, width: f64, height: f64 }
+
+extern service Cocoa {
+    @objc("setActivationPolicy:") fn policy(app: Object, policy: i64) -> u8
+    @objc("finishLaunching") fn launch(app: Object)
+    @objc("activateIgnoringOtherApps:") fn activate(app: Object, yes: u8)
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next(app: Object, mask: u64, date: u64, mode: u64, dequeue: u8) -> u64
+    @objc("sendEvent:") fn dispatch(app: Object, event: u64)
+    @objc("updateWindows") fn update(app: Object)
+    @objc_class("NSWindow") fn window() -> Object
+    @objc_class("NSBundle") fn bundle() -> Object
+    @objc_class("AUGenericView") fn generic() -> Object
+    @objc("alloc") fn alloc(cls: Object) -> Object
+    @objc("init") fn initialize(obj: Object) -> Object
+    @objc("release") fn release(obj: Object)
+    @objc("retain") fn retain(obj: Object) -> Object
+    @objc("initWithContentRect:styleMask:backing:defer:") fn create(obj: Object, move rect: Rect, style: u64, backing: u64, later: u8) -> Object
+    @objc("setReleasedWhenClosed:") fn auto_release(win: Object, yes: u8)
+    @objc("setLevel:") fn level(win: Object, level: i64)
+    @objc("setHidesOnDeactivate:") fn hides(win: Object, yes: u8)
+    @objc("setTitle:") fn title(win: Object, text: u64)
+    @objc("center") fn center(win: Object)
+    @objc("contentView") fn content(win: Object) -> Object
+    @objc("setContentView:") fn install(win: Object, view: Object)
+    @objc("setContentSize:") fn size(win: Object, move size: Size)
+    @objc("frame") fn frame(view: Object) -> Rect
+    @objc("makeKeyAndOrderFront:") fn key(win: Object, sender: u64)
+    @objc("orderFrontRegardless") fn front(win: Object)
+    @objc("isVisible") fn visible(win: Object) -> u8
+    @objc("windowNumber") fn number(win: Object) -> i64
+    @objc("close") fn close(win: Object)
+    @objc("bundleWithURL:") fn at(cls: Object, url: u64) -> Object
+    @objc("classNamed:") fn named(bundle: Object, name: u64) -> Object
+    @objc("respondsToSelector:") fn responds(obj: Object, selector: u64) -> u8
+    fn selector(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    @objc("uiViewForAudioUnit:withSize:") fn custom(obj: Object, unit: u64, move size: Size) -> Object
+    @objc("initWithAudioUnit:") fn controls(obj: Object, unit: u64) -> Object
+    fn string(allocator: u64, bytes: [u8], encoding: u32, external: u8) -> u64 = "CFStringCreateWithBytes"
+    @indirect fn editor(fp: u64, obj: u64, name: std.ffi.CStr) -> u64
+    @indirect fn supports(fp: u64, obj: u64, platform: std.ffi.CStr) -> i32
+    @indirect fn attach(fp: u64, obj: u64, parent: u64, platform: std.ffi.CStr) -> i32
+    @c_symbol("town_plug_resize") fn resize() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>
+}
+
+// A stable IPlugFrame and its window, IPlugView, resizing guard and ViewRect.
+priv const FRAME: u64 = 3328
+const WINDOW: u64 = FRAME + 96
+priv const VIEW: u64 = WINDOW + 8
+priv const SIZING: u64 = WINDOW + 16
+priv const GENERIC: u64 = WINDOW + 24
+priv const BOUNDS: u64 = WINDOW + 32
+
+fn view_size(rect: u64) -> Option<Size> needs { std.Unsafe } {
+    let w = uint(rect + 8).to_i32().to_i64() - uint(rect).to_i32().to_i64()
+    let h = uint(rect + 12).to_i32().to_i64() - uint(rect + 4).to_i32().to_i64()
+    if w < 1 || h < 1 || w > 16384 || h > 16384 { return .None }
+    .Some(Size { width: w.to_f64(), height: h.to_f64() })
+}
+
+/// A VST3 editor requests a new content size on the main thread. Confirm it synchronously.
+@c_fn("town_plug_resize")
+pub fn resize(frame: u64, view: u64, rect: u64) -> i32 {
+    provide { std.Unsafe } { provide { Cocoa, Vst } { fit(frame, view, rect) } }
+}
+
+priv fn fit(frame: u64, view: u64, rect: u64) -> i32 needs { std.Unsafe, Cocoa, Vst } {
+    if frame < FRAME || view == 0 || rect == 0 { return 2 }
+    let p = frame - FRAME
+    let win = word(p + WINDOW)
+    if win == 0 || view != word(p + VIEW) || word(p + SIZING) != 0 { return 1 }
+    let .Some(size) = view_size(rect) else { return 2 }
+    put(p + SIZING, 1)
+    Cocoa.size(Object { raw: win }, move size)
+    let result = Vst.call(method(view, 10), view, rect)
+    put(p + SIZING, 0)
+    result
+}
+
+priv fn custom_view(p: u64, unit: u64) -> Object needs { Audio, CF, Cocoa, std.Unsafe } {
+    let tmp = p + CONTROL
+    let nil = Object { raw: 0 }
+    if Audio.info(unit, 31, 0, 0, tmp, tmp + 4) != 0 || uint(tmp) < 16 || uint(tmp) > 8184 { return nil }
+    if Audio.get(unit, 31, 0, 0, tmp + 8, tmp) != 0 || uint(tmp) < 16 || uint(tmp) > 8184 { return nil }
+    let count = uint(tmp).to_u64() / 8
+    defer { for i in 1..count + 1 { let ref = word(tmp + i * 8); if ref != 0 { CF.release(ref) } } }
+    if word(tmp + 8) == 0 { return nil }
+    let bundle = Cocoa.at(Cocoa.bundle(), word(tmp + 8))
+    for i in 2..count + 1 {
+        let name = word(tmp + i * 8)
+        if name == 0 { continue }
+        let factory = Cocoa.initialize(Cocoa.alloc(Cocoa.named(bundle, name)))
+        if factory.raw == 0 { continue }
+        defer Cocoa.release(factory)
+        if Cocoa.responds(factory, Cocoa.selector(c"uiViewForAudioUnit:withSize:")) == 0 { continue }
+        let view = Cocoa.custom(factory, unit, Size { width: 480.0, height: 320.0 })
+        if view.raw != 0 { return Cocoa.retain(view) }
+    }
+    nil
+}
+
+priv fn unit_view(p: u64) -> Object needs { Audio, CF, Cocoa, std.Unsafe } {
+    let unit = word(p + 2048)
+    let view = custom_view(p, unit)
+    if view.raw != 0 { return view }
+    // As in JUCE, look up Apple's generic output first so CoreAudio.component
+    // has loaded before AUGenericView asks for its resources.
+    let desc = p + CONTROL
+    int(desc, 0x61756F75)
+    int(desc + 4, 0x67656E72)
+    int(desc + 8, 0x6170706C)
+    int(desc + 12, 0)
+    int(desc + 16, 0)
+    let _ = Audio.find(0, desc)
+    put(p + GENERIC, 1)
+    Cocoa.controls(Cocoa.alloc(Cocoa.generic()), unit)
+}
+
+priv fn attach(p: u64, win: Object) -> bool needs { Cocoa, Tables, Vst, std.Unsafe } {
+    let c = word(p + CONTROLLER)
+    let view = Cocoa.editor(method(c, 17), c, c"editor")
+    if view == 0 { return false }
+    let frame = p + FRAME
+    interface(frame)
+    let _ = uid(frame + 8, 0x367FAF01AFA94693, 0x8D4DA2A0ED0882A3)
+    put(frame + 56, Cocoa.resize().raw())
+    put(p + VIEW, view)
+    if Cocoa.supports(method(view, 3), view, c"NSView") == 0 {
+        let _ = Vst.call(method(view, 12), view, frame)
+        let rect = p + BOUNDS
+        if Vst.call(method(view, 9), view, rect) == 0 && view_size(rect) is .Some(size) { Cocoa.size(win, move size) }
+        if Cocoa.attach(method(view, 4), view, Cocoa.content(win).raw, c"NSView") == 0 {
+            if Vst.call(method(view, 9), view, rect) == 0 { let _ = fit(frame, view, rect) }
+            return true
+        }
+        let _ = Vst.call(method(view, 12), view, 0)
+    }
+    put(p + VIEW, 0)
+    let _ = Vst.number(method(view, 2), view)
+    false
+}
+
+fn dismiss(p: u64) -> bool needs { Cocoa, Vst, std.Unsafe } {
+    let win = Object { raw: word(p + WINDOW) }
+    if win.raw == 0 { return true }
+    put(p + WINDOW, 0)
+    let view = word(p + VIEW)
+    if view != 0 {
+        put(p + VIEW, 0)
+        let _ = Vst.number(method(view, 5), view)
+        let _ = Vst.call(method(view, 12), view, 0)
+        let _ = Vst.number(method(view, 2), view)
+    }
+    if Cocoa.visible(win) != 0 { Cocoa.close(win) }
+    let hidden = Cocoa.visible(win) == 0
+    Cocoa.release(win)
+    hidden
+}
+
+fn show(p: u64, au: bool) -> town.plugins.Reply needs { Mac, Cocoa, Tables, Audio, CF, Vst, std.Unsafe } {
+    if word(p + OFFLINE) != 0 { return .NoWindow }
+    let title = plugin_name(p, au)
+    let win = Object { raw: word(p + WINDOW) }
+    if win.raw == 0 {
+        win = Cocoa.create(Cocoa.alloc(Cocoa.window()), Rect { width: 480.0, height: 320.0 }, 3, 2, 0)
+        if win.raw == 0 { return .Error { why: "cannot create NSWindow" } }
+        Cocoa.auto_release(win, 0)
+        Cocoa.hides(win, 0)
+        Cocoa.level(win, 3)
+        let text = Cocoa.string(0, title, 0x08000100, 0)
+        if text != 0 { Cocoa.title(win, text); CF.release(text) }
+        put(p + WINDOW, win.raw)
+        put(p + GENERIC, 0)
+        if au {
+            let view = unit_view(p)
+            if view.raw == 0 { let _ = dismiss(p); return .NoWindow }
+            let rect = Cocoa.frame(view)
+            if rect.width > 0.0 && rect.height > 0.0 { Cocoa.size(win, Size { width: rect.width, height: rect.height }) }
+            Cocoa.install(win, view)
+            Cocoa.release(view)
+        } else if !attach(p, win) { let _ = dismiss(p); return .NoWindow }
+        Cocoa.center(win)
+    }
+    Cocoa.activate(Mac.shared(Mac.application()), 1)
+    Cocoa.key(win, 0)
+    Cocoa.front(win)
+    if Cocoa.visible(win) == 0 { let _ = dismiss(p); return .Error { why: "editor did not appear" } }
+    let rect = Cocoa.frame(Cocoa.content(win))
+    .Shown { title, generic: word(p + GENERIC) != 0, width: rect.width.to_u32(), height: rect.height.to_u32(), number: Cocoa.number(win) }
+}
+
+// CFRunLoop alone doesn't dispatch AppKit mouse and key events. Limit each
+// turn so repeated pointer motion cannot starve control requests.
+fn window_events(p: u64, mode: u64) -> bool needs { Mac, Cocoa, std.Unsafe } {
+    let app = Mac.shared(Mac.application())
+    for _ in 0..64 {
+        let event = Cocoa.next(app, 0xFFFFFFFFFFFFFFFF, 0, mode, 1)
+        if event == 0 { break }
+        Cocoa.dispatch(app, event)
+    }
+    Cocoa.update(app)
+    let win = Object { raw: word(p + WINDOW) }
+    win.raw != 0 && Cocoa.visible(win) == 0
+}

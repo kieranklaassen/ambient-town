@@ -81,6 +81,19 @@ fn erase_tool(desk: town.desk.Town, args: std.json.Value, mut after: After) -> t
     erase_edit(desk, a, b, selected_ids, mut after)?
 }
 
+fn describe_piece(c: town.piece.Stroke) -> std.json.Value {
+    let item = std.json.object()
+    item.push("strokeId", .Str { value: c.id.clone() }); item.push("name", .Str { value: c.name.clone() })
+    item.push("soundId", .from_i64(std.num.parse_i64(c.source) catch { _ => 0 }))
+    item.push("row", .from_u64(c.row)); item.push("rows", .from_u64(c.rows))
+    item.push("startSec", number(c.start_sec)); item.push("durationSec", number(c.duration_sec)); item.push("endSec", number(c.start_sec + c.duration_sec))
+    if c.offset_sec != 0.0 { item.push("offsetSec", number(c.offset_sec)) }
+    if c.phase_sec is .Some(phase) { item.push("phaseSec", number(phase)) }
+    if c.muted { item.push("muted", .Bool { value: true }) }
+    if c.reversed { item.push("reversed", .Bool { value: true }) }
+    item.finish()
+}
+
 fn erase_reply(score: town.score.Score, args: std.json.Value, after: After) -> town.desk.Outcome {
     let all = town.piece.strokes(score)
     let answer = std.json.object()
@@ -90,13 +103,7 @@ fn erase_reply(score: town.score.Score, args: std.json.Value, after: After) -> t
     for c in all {
         let new = !after.before.contains(c.id)
         if !new && !after.ids.contains(c.id) { continue }
-        let item = std.json.object()
-        item.push("strokeId", .Str { value: c.id.clone() }); item.push("name", .Str { value: c.name.clone() })
-        item.push("soundId", std.json.Value.from_i64(std.num.parse_i64(c.source) catch { _ => 0 }))
-        item.push("row", std.json.Value.from_u64(c.row)); item.push("rows", std.json.Value.from_u64(c.rows))
-        item.push("startSec", number(c.start_sec)); item.push("durationSec", number(c.duration_sec)); item.push("endSec", number(c.start_sec + c.duration_sec))
-        if c.offset_sec != 0.0 { item.push("offsetSec", number(c.offset_sec)) }
-        if new { split.push(item.finish()); created += 1 } else { changed.push(item.finish()) }
+        if new { split.push(describe_piece(c)); created += 1 } else { changed.push(describe_piece(c)) }
     }
     let a = argument(args, "fromSec").encode()
     let b = argument(args, "toSec").encode()

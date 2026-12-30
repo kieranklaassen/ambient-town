@@ -1,6 +1,6 @@
 namespace town.plughost
 
-priv fn serve(path: std.ffi.CStr, plugin: str, bundle: std.ffi.CStr, cid: str, channel: str) -> u8 needs { std.Unsafe, Files, town.sound.Library, Thread, Mac, Audio, Tables, Vst, Changes, std.sys.Stdio, Pipe, Streams, CF } {
+priv fn serve(path: std.ffi.CStr, plugin: str, bundle: std.ffi.CStr, cid: str, channel: str) -> u8 needs { std.Unsafe, Files, town.sound.Library, Thread, Mac, Cocoa, Audio, Tables, Vst, Changes, std.sys.Stdio, Pipe, Streams, CF } {
     let control = channel == "control" || channel == "offline"
     let parent = Files.parent()
     if parent <= 1 { return 1 }
@@ -17,7 +17,10 @@ priv fn serve(path: std.ffi.CStr, plugin: str, bundle: std.ffi.CStr, cid: str, c
     let pool = Mac.pool()
     let bytes: [u8] = plugin
     let au = bytes.len == 14 && bytes[4] == 58 && bytes[9] == 58
-    if !au { let _ = Mac.shared(Mac.application()) }
+    let app = Mac.shared(Mac.application())
+    // Accessory applications can own key windows without a Dock tile or menu bar.
+    let _ = Cocoa.policy(app, 1)
+    Cocoa.launch(app)
     let mode = Mac.string(0, c"kCFRunLoopDefaultMode", 0x08000100)
     if au {
         let code = audio_unit(p, link, plugin)
@@ -58,9 +61,11 @@ priv fn serve(path: std.ffi.CStr, plugin: str, bundle: std.ffi.CStr, cid: str, c
             if au { unit_latency(p, link) } else { processor_latency(p, link) }
             if control && reported && latency_change(link, old) is .Some(change) && !send(fd, move change) { return 1 }
         }
+        let closed = window_events(p, mode)
         if control && reported && !edits(fd, p, au) { return 1 }
+        if closed && !send(fd, hide(p, au, true)) { return 1 }
         if control && reported && !service_pipe(fd, p, au, mut line) { return 1 }
-        let result = Mac.pump(mode, 0.016, 0)
+        let result = Mac.pump(mode, if word(p + WINDOW) == 0 { 0.016 } else { 0.004 }, 0)
         Mac.drain(turn)
         if result == 1 { let _ = Files.pause(16000) }
     }
@@ -70,9 +75,21 @@ priv fn serve(path: std.ffi.CStr, plugin: str, bundle: std.ffi.CStr, cid: str, c
 /// Run the proofs, or host one plug-in on the helper's first thread.
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Fs } {
     let arg = std.sys.Env.arg(0) ?? "512"
-    provide { std.Unsafe } { provide { Files, town.sound.Library, Thread, town.sound.Wake, Mac, Audio, Tables, Vst, Changes, Pipe, Streams, CF } {
-        if arg == "compare" {
+    provide { std.Unsafe } { provide { Files, town.sound.Library, Thread, town.sound.Wake, Mac, Cocoa, Audio, Tables, Vst, Changes, Pipe, Streams, CF } {
+        if arg == "scan" { provide { std.mem.Arena, Scan } { return scanner() } }
+        if arg == "survey" {
+            provide { std.os.Libc, std.tasks.PoolTasks, town.plugins.Files } {
+                let exe = std.os.self_path() catch { _ => { return 1 } }
+                return survey(exe, std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "")
+            }
+        }
+        if arg == "compare" || arg == "window" {
             provide { std.tasks.PoolTasks, town.plugins.Files, Trouble, town.sound.Sleep } {
+                if arg == "window" {
+                    let name = std.sys.Env.arg(1) ?? "dexed"
+                    let home = std.sys.Env.var("HOME") ?? ""
+                    return if window_proof(name, home, std.sys.Env.arg(2) ?? "", true) { 0 } else { 1 }
+                }
                 return compare(std.sys.Env.arg(1) ?? "", std.sys.Env.var("HOME") ?? "")
             }
         }

@@ -48,7 +48,12 @@ const SAFE: u64 = 7
 const ROUND: u64 = 8
 const PLAYING: u64 = 9
 const LOAD: u64 = 20
-const CLOCK_WORDS: u64 = 32 + 2 * PORT_WORDS + 2 * BLOCK
+const TICK: u64 = 28
+const PLAY_TIME: u64 = 29
+const BURST: u64 = 30
+const WITHIN: u64 = 31
+const OUT_SAFETY: u64 = 32
+const CLOCK_WORDS: u64 = 48 + 2 * PORT_WORDS + 2 * BLOCK + FADE_AWAY
 
 @inline @overflow(wrap)
 fn word(e: u64, i: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(e + i * 8).read() }
@@ -137,11 +142,20 @@ fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
     tell(e, SEEN, graph)
 }
 
+/// AudioTimeStamp on 64-bit Darwin: mHostTime at byte 8, mFlags at 56.
+/// Both callbacks use the same origin and count in engine frames.
+fn host_frame(time: u64, tick: u64) -> f64 needs { std.Unsafe } {
+    if time == 0 || (word(time, 7) & 2) == 0 { return 0.0 }
+    word(time, 1).to_f64() * std.f64.from_bits(tick)
+}
+
 /// `io` is an AudioBufferList with one buffer for each side.
 @c_fn("town_render")
-pub fn render(context: u64, _flags: u64, _time: u64, _bus: u32, frames: u32, io: u64) -> i32 {
+pub fn render(context: u64, _flags: u64, time: u64, _bus: u32, frames: u32, io: u64) -> i32 {
     provide { std.Unsafe } { provide { town.sound.Dsp, Timer } {
         let start = now()
+        put(context, PLAY_TIME, std.f64.to_bits(host_frame(time, word(context, TICK))))
+        put(context, BURST, frames.to_u64()); put(context, WITHIN, 0)
         let l = word(io, 2)
         let r = word(io, 4)
         let done: u64 = 0

@@ -1,0 +1,335 @@
+namespace town.panels
+
+priv const NOTES: [str; 12] = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
+priv const SCALES: [str; 10] = ["Major", "Minor", "Dorian", "Lydian", "Mixolydian", "Major pentatonic", "Minor pentatonic", "Hirajoshi", "In sen", "Whole tone"]
+priv const TUNINGS: [str; 24] = [
+    "Equal", "By ear", "Just", "Pythagorean", "Meantone", "Slendro", "Pelog", "Rast", "Bayati", "Long piano",
+    "Blue", "Sevens", "Neutral", "Overtones", "Undertones", "Old organ", "Sixth comma", "Third comma",
+    "Five equal", "Seven equal", "Hijaz", "Saba", "Sikah", "Shur"
+]
+
+priv fn choice_id(name: str) -> str {
+    if name == "Old organ" { "well" } else { std.text.ascii_lower_str(name).replace(" ", "-") }
+}
+
+priv fn tuning_of(score: town.score.Score) -> (str, Option<u64>) {
+    if score.meta is .Some(meta) && meta.get_view("tuning") is .Some(t) && t.get_view("name") is .Some(name) {
+        let root: Option<u64> = match t.get_view("root") { .Some(n) => n.as_u64(), .None => .None }
+        return (name.as_str() ?? "equal", root)
+    }
+    ("equal", .None)
+}
+
+// A tuning laid on a particular scale changes both entries in the same undo step.
+fn key_edit(score: town.score.Score, choice: KeyChoice) -> Option<town.score.Edit> {
+    let (root, scale) = score_key(score)
+    let patch = std.json.object()
+    let changed = false
+    match choice {
+        .Root(n) => root = n
+        .Scale(id) => scale = id.clone()
+        .Tuning(id) => {
+            let (was, pinned) = tuning_of(score)
+            if id != was {
+                let entry = std.json.object()
+                entry.push("name", .Str { value: id.clone() })
+                if pinned is .Some(n) && n < 12 { entry.push("root", std.json.Value.from_u64(n)) }
+                patch.push("tuning", if id == "equal" { std.json.Value.Null } else { entry.finish() })
+                changed = true
+            }
+            if id == "slendro" || id == "five-equal" { scale = "major-pentatonic" }
+            if id == "pelog" || id == "bayati" || id == "sikah" || id == "shur" { scale = "minor" }
+            if id == "rast" || id == "seven-equal" { scale = "major" }
+        }
+    }
+    if (root, scale.clone()) != score_key(score) {
+        let key = std.json.object()
+        key.push("root", std.json.Value.from_u64(root.to_u64()))
+        key.push("scale", .Str { value: scale })
+        patch.push("key", key.finish())
+    } else if !changed { return .None }
+    .Some(town.score.Edit { operations: [.SetMeta { patch: patch.finish() }], label: if choice is .Tuning(_) { "Change tuning" } else { "Change key" } })
+}
+
+fn clock(score: town.score.Score, at: f64) -> (str, str, str, bool) {
+    let bpm = if score.tempo.len() > 0 { std.f64.round(std.f64.clamp(score.tempo[0].bpm, 40.0, 240.0) * 100.0) / 100.0 } else { 120.0 }
+    let (beats, unit, by_bpm) = (4u64, 4u64, false)
+    let written = 16.0f64
+    if score.meta is .Some(meta) {
+        if meta.get_view("length") is .Some(length) && length.get_view("bars") is .Some(n) { written = n.as_f64() ?? 16.0 }
+        if meta.get_view("time") is .Some(time) {
+            if time.get_view("by") is .Some(by) { by_bpm = by.as_str() == .Some("bpm") }
+            if time.get_view("beats") is .Some(n) { beats = n.as_u64() ?? 4 }
+            if time.get_view("unit") is .Some(n) { unit = n.as_u64() ?? 4 }
+            if beats > 32 || !(unit == 2 || unit == 4 || unit == 8 || unit == 16) || beats * 4 < unit || beats * 4 > 16 * unit {
+                beats = 4
+                unit = 4
+            }
+        }
+    }
+    // Length is written in bars of four, even when the piece is not in four.
+    let bar = beats.to_f64() * 4.0 / unit.to_f64()
+    let bars = std.f64.clamp(std.f64.round(written * 4.0 / bar), 1.0, std.f64.floor(1024.0 / bar)).to_u64()
+    if by_bpm {
+        // A playhead rounded to hundredths can fall just before its beat.
+        let tick = (std.num.max(0.0f64, at + 0.005) * bpm * unit.to_f64() / 60.0).to_u64()
+        tick = std.num.min(tick, bars * beats * 4 - 1)
+        let total = if bars == 1 { "1 bar" } else { "$bars bars" }
+        return ("${tick / 4 / beats + 1}.${tick / 4 % beats + 1}", ".${tick % 4 + 1}", total, true)
+    }
+    let (whole, rest) = clock_parts(at)
+    (whole, rest, clock_length(bars.to_f64() * bar * 60.0 / bpm), false)
+}
+
+priv fn about(mut v: ui.View<Msg>, s: State, title: str, text: str) {
+    attach_info(mut v, s.hovered_info, Info { key: "top:$title", title: title.clone(), text: text.clone() })
+}
+
+priv fn transport(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, words: bool, l: town.pro.Look) {
+    let playing = desk.playing is .Playing
+    let brace = desk.piece.session.score.transport.brace
+    let taking = desk.takes.recording
+    let recording = taking is .On || taking is .Finishing
+    let waiting = taking is .Opening || taking is .Finishing
+    v.row("transport", ui.Box { w: .Hug, h: .Fixed(l.main_row), align: .Center, style: v.style(ui.Style { bg: .Some(l.press), radius: l.radius }) }) { mut v =>
+        for i in 0u64..4 {
+            let (title, text, action): (str, str, Msg) = match i {
+                0 => if playing { ("Pause", "Stops the sound and leaves the playhead where it is, so Play carries on from there.", .Play) }
+                    else { ("Play", "Plays the field from the playhead. To start somewhere else, click the ruler or the open field first.\nKey: Space.", .Play) }
+                1 => ("Stop", if playing { "Stops playing. A second Stop sends it to the start.\nKey: Space." } else { "Stopped already: a press now sends the playhead back to the start of the loop." }, .Stop)
+                2 => ("Loop", "Starts the piece over each time playing reaches its end: the brace on the ruler is lit while it is on. Off, the piece plays once and stops there.", .ToggleLoop)
+                _ => ("Record", match taking {
+                    .Off => "Records the live input onto the field: it opens the input if needed and starts the loop if it is not playing. Press it on and off as often as you like while the loop plays: the music never stops for it. Each time the loop comes round, what was played lands as a stroke and the next layer starts on the rows below. Played something with it off? Keep has it."
+                    .Opening => "Opening the live input. Recording starts as soon as it is open."
+                    .On => "Stops recording here and lays the take in progress on the field as a stroke. The loop plays on with it, and the button is ready to record again. Moving the playhead or changing the tempo does not end the recording: the next layer starts where the playhead is."
+                    .Finishing => "The last of the take is arriving. It lands on the field as a stroke in a moment."
+                }, .ToggleRecord)
+            }
+            let on = (i == 0 && playing) || (i == 2 && brace.enabled)
+            let red = i == 3 && recording
+            let ink = if red { l.on_record } else if on { l.on_soft } else { l.text }
+            let bg = if red { l.record } else if on { l.accent_soft } else { ui.Color.clear() }
+            let w = if !words || i < 2 { 32.0f32 } else if i == 2 { 65.0f32 } else { 76.0f32 }
+            v.row("cell$i", ui.Box { w: .Fixed(w), h: .Fixed(26.0), gap: 6.0, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if on || red { bg } else { l.press_over }), radius: l.radius }) }) { mut v =>
+                v.canvas("icon", ui.Size { w: 12.0, h: 12.0 }) { mut c, _ => match i {
+                    0 => if playing {
+                        for x in [3.25f32, 8.75f32] { c.line(ui.canvas.Pt.new(x, 1.2), ui.canvas.Pt.new(x, 10.8), ui.canvas.StrokeStyle { width: 3.0, ink }) }
+                    } else { paint_play_icon(mut c, ink) }
+                    1 => paint_stop_icon(mut c, ink)
+                    2 => paint_loop_icon(mut c, ink)
+                    _ => paint_record_icon(mut c, if red { ink } else { l.record_ring }, taking)
+                } }
+                if words && i >= 2 { v.text("word", title, v.style(l.words(ink, l.text_size))) }
+            }
+            if !(i == 3 && waiting) { v.on_click(move action) }
+            about(mut v, s, title, text)
+        }
+    }
+    let (whole, rest, total, bars) = clock(desk.piece.session.score, desk.at)
+    v.row("time", ui.Box { w: .Fixed(143.0), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.text("whole", whole, v.style(ui.Style { font: l.font(l.time_size, .Light), color: .Some(l.text) }))
+        v.text("rest", rest, v.style(ui.Style { font: l.font(l.time_size, .Light), color: .Some(l.muted) }))
+        v.text("total", "  / $total", v.style(l.words(l.muted, l.text_size)))
+    }
+    about(mut v, s, "Playhead", if bars { "Where the playhead is, as bar, beat and sixteenth from the start of the piece, and after it how many bars the piece is. A click on the ruler or the open field puts the playhead there." } else { "Where the playhead is, in minutes and seconds from the start of the piece, and after it how long the piece is. A click on the ruler or the open field puts the playhead there." })
+}
+
+priv fn keep_hint(from: town.desk.Kept) -> str {
+    match from {
+        .Played => "Everything you play by hand: the keys, a MIDI keyboard and the chords, and the live input while it is on. Each shows on the field as it is played and lands where it shows, as a sound of its own."
+        .Keys => "What the keys, a MIDI keyboard and the chords play, after the instrument's effects. It shows on the field as it is played, notes and sound, and lands where it shows."
+        .Input => "The live input, as takes are recorded. It shows on the field as it is played, and lands where it shows."
+        .Strokes => "All painted sound, with every stroke's effects and room: the last pass becomes one new brush under Takes."
+        .Mix => "Everything, as it leaves the master, before the limiter's Auto gain turns it up: the last pass becomes one new brush under Takes, which the limiter does not turn up a second time when it is played."
+    }
+}
+
+priv fn picker(mut v: ui.View<Msg>, s: State, shown: TopMenu, menu: TopMenu, title: str, label: str, width: f32, text: str, l: town.pro.Look) {
+    let ink = if menu is .KeepSource || menu is .Tuning { l.press_muted } else { l.text }
+    v.row(title, ui.Box { w: .Fixed(width), h: .Fixed(l.row), gap: 3.0, justify: .Center, align: .Center, style: v.style(ui.Style { bg: .Some(if shown == menu { l.raised } else { ui.Color.clear() }), hover_bg: .Some(l.quiet_over), radius: l.radius }) }) { mut v =>
+        v.text("label", label, v.style(l.words(ink, l.text_size)))
+        v.canvas("arrow", ui.Size { w: 12.0, h: 10.0 }) { mut c, _ => paint_chevron_down(mut c, l.muted) }
+    }
+    v.on_click(.ToggleMenu(menu))
+    about(mut v, s, title, text)
+}
+
+priv const REACH: str = "The chords and the scale lock are in it, generated sounds are made in it, and the factory sounds move to it. Uploads and recordings stay as they are. Changing it is an undo step."
+priv const TUNE_INFO: str = "The tuning the keys sound in. Changing it is an undo step."
+
+priv fn item(mut v: ui.View<Msg>, s: State, l: town.pro.Look, name: str, text: str, move action: Msg, chosen: bool = false) {
+    v.button_box(name, name, .Fill, .Fixed(26.0), v.style(ui.Style {
+        font: l.font(l.text_size), color: .Some(if chosen { l.accent } else { l.text }),
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(l.quiet_over), radius: l.radius, pad: ui.Insets.all(4.0)
+    }), move action)
+    about(mut v, s, name, text)
+}
+
+priv fn menu_box(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, left: f32, height: f32, from_on: bool, tune_on: bool, key_on: bool, l: town.pro.Look) {
+    let rows = match s.menu {
+        .File => 5u64
+        .KeepSource => 5u64
+        .KeyRoot => 12u64
+        .KeyScale => 10u64
+        .Tuning => 24u64
+        _ => 3u64 + (if from_on { 0u64 } else { 1u64 }) + (if tune_on { 0u64 } else { 1u64 }) + (if key_on { 0u64 } else { 2u64 })
+    }
+    let high = std.num.min(height - l.bar, rows.to_f32() * 26.0 + 8.0)
+    v.row("outside", ui.Box { h: .Fixed(height), style: v.style(ui.Style { overlay: true, blocks_input: true }), pad: ui.Insets { left, top: l.bar, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .CloseMenu)
+        v.scroll("list", ui.Box { w: .Fixed(188.0), h: .Fixed(high), pad: ui.Insets.all(4.0), style: v.style(ui.Style { bg: .Some(l.raised), radius: l.radius }) }) { mut v =>
+            let (root, scale) = score_key(desk.piece.session.score)
+            let (tuning, _) = tuning_of(desk.piece.session.score)
+            match s.menu {
+                .None => {}
+                .File => {
+                    item(mut v, s, l, "New", "Starts a new piece.\nKey: ⌘+N.", .NewPiece)
+                    item(mut v, s, l, "Open…", "Opens a piece from a file.\nKey: ⌘+O.", .OpenPiece)
+                    item(mut v, s, l, "Save", "Saves the piece to its file.\nKey: ⌘+S.", .SavePiece)
+                    item(mut v, s, l, "Save As…", "Saves the piece to a file you pick.\nKey: ⇧+⌘+S.", .SaveAs)
+                    item(mut v, s, l, "Account…", "Opens your account: sign in, save this piece there, and open the pieces you saved there on any machine.", .OpenSheet { sheet: .Account, title: "Account" })
+                }
+                .KeepSource => {
+                    for from in [town.desk.Kept.Played, .Keys, .Input, .Strokes, .Mix] {
+                        let id = match from { .Played => "played", .Keys => "keys", .Input => "input", .Strokes => "strokes", .Mix => "mix" }
+                        item(mut v, s, l, kept_label(from), keep_hint(from), .PickKeepSource(id), desk.takes.keep_from == from)
+                    }
+                }
+                .KeyRoot => for i in 0u64..12 { item(mut v, s, l, NOTES[i], REACH, .ChangeKey(.Root(i.to_u8())), i == root.to_u64()) }
+                .KeyScale => for name in SCALES { item(mut v, s, l, name, REACH, .ChangeKey(.Scale(choice_id(name))), scale == choice_id(name)) }
+                .Tuning => for name in TUNINGS { item(mut v, s, l, name, TUNE_INFO, .ChangeKey(.Tuning(choice_id(name))), tuning == choice_id(name)) }
+                .More => {
+                    if !from_on { item(mut v, s, l, "Keep from: ${kept_label(desk.takes.keep_from)}", keep_hint(desk.takes.keep_from), .ToggleMenu(.KeepSource)) }
+                    if !key_on {
+                        item(mut v, s, l, "Key", "The note the piece is in. $REACH", .ToggleMenu(.KeyRoot))
+                        item(mut v, s, l, "Scale", "The scale of the key. $REACH", .ToggleMenu(.KeyScale))
+                    }
+                    if !tune_on { item(mut v, s, l, "Tuning", TUNE_INFO, .ToggleMenu(.Tuning)) }
+                    let pass = desk.pass
+                    if pass > 0 { item(mut v, s, l, "Previous pass", "Goes back a pass of the loop, to hear what it had: the strokes left to chance that sounded on it, and where the chords had drifted to.", .GoPass(pass - 1)) }
+                    else {
+                        v.text_box("first", "Previous pass", .Fill, .Fixed(26.0), v.style(l.words(l.off, l.text_size)))
+                        about(mut v, s, "Previous pass", "This is the first pass of the loop: there is none before it.")
+                    }
+                    item(mut v, s, l, "Pass ${pass + 1}", "Which pass of the loop is playing, counted from Stop. Strokes left to chance and drifting chords are the same on a pass every time, for one seed. A press goes back to pass 1.", .GoPass(0))
+                    item(mut v, s, l, "Next pass", "Goes on a pass of the loop, to hear what it will have: the strokes left to chance that sound on it, and where the chords will have drifted to.", .GoPass(pass + 1))
+                }
+            }
+        }
+    }
+    v.on_click(.CloseMenu)
+}
+
+// Where the cells of the bar stand, for the bar and for the menus under them.
+struct Places {
+    mode: str, tune: str, scale_w: f32, tune_w: f32, room: f32
+    key_on: bool, name_on: bool, from_on: bool, tune_on: bool, words: bool
+    file_x: f32, keep_x: f32, key_x: f32
+}
+
+priv fn places(desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.Look) -> Places {
+    let (_, scale) = score_key(desk.piece.session.score)
+    let (tuning, _) = tuning_of(desk.piece.session.score)
+    let mode = for name in SCALES { if choice_id(name) == scale { break name.clone() } } else { "Major" }
+    let tune = for name in TUNINGS { if choice_id(name) == tuning { break name.clone() } } else { "Equal" }
+    let scale_w = std.num.max(64.0f32, v.measure_text(mode, l.font(l.text_size)) + 24.0)
+    let tune_w = std.num.max(54.0f32, v.measure_text(tune, l.font(l.text_size)) + 24.0)
+    // The order of the cells that move to More follows top-bar-ranks.ts.
+    let room = v.width() - (scale_w - 64.0)
+    let name_on = room >= 1040.0
+    let from_on = room >= 1150.0
+    let words = room >= 1230.0
+    let file_x = if name_on { 242.0f32 } else { 150.0f32 }
+    let keep_x = file_x + 99.0 + (if words { 205.0 } else { 128.0 }) + 143.0
+    let key_x = keep_x + 64.0 + (if from_on { 100.0 } else { 0.0 }) + 23.0
+    Places { mode, tune, scale_w, tune_w, room, key_on: room >= 882.0, name_on, from_on, tune_on: room >= 1210.0 + tune_w, words, file_x, keep_x, key_x }
+}
+
+/// Draws the menu that is open, over all of the window. The app calls it last.
+pub fn menus(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    if !menu_open(s, desk) { return }
+    let l = town.pro.Look.of(desk.scheme)
+    let p = places(desk, mut v, l)
+    let end = v.width() - 196.0
+    let left = match s.menu {
+        .File => p.file_x
+        .KeepSource => p.keep_x + 64.0
+        .KeyRoot => p.key_x
+        .KeyScale => p.key_x + 40.0
+        .Tuning => p.key_x + 40.0 + p.scale_w
+        _ => end
+    }
+    let height = v.height()
+    menu_box(mut v, s, desk, std.num.min(left, end), height, p.from_on, p.tune_on, p.key_on, l)
+}
+
+// A menu is shut once the window has changed size or is no longer the one in front.
+fn menu_open(s: State, desk: town.desk.Town) -> bool { !(s.menu is .None) && s.menu_turn == desk.turns }
+
+pub fn top(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.of(desk.scheme)
+    let p = places(desk, mut v, l)
+    let (root, _) = score_key(desk.piece.session.score)
+    let shown: TopMenu = if menu_open(s, desk) { s.menu } else { .None }
+    let from = desk.takes.keep_from
+    let source = kept_label(from)
+    let hint = "What Keep listens to, $source now. ${keep_hint(from)}"
+    v.stack("top", ui.Box { h: .Fixed(l.bar) }) { mut v =>
+        v.row("bar", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 84.0, right: 8.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
+            v.row("browser", ui.Box { w: .Fixed(30.0), h: .Fill, justify: .Center, align: .Center }) { mut v =>
+                v.canvas("icon", ui.Size { w: 12.0, h: 10.0 }) { mut c, _ => paint_browser_icon(mut c, l.off) }
+            }
+            about(mut v, s, "Browser", "The new app cannot hide the browser yet.")
+            v.row("brand", ui.Box { w: .Fixed(p.file_x - 114.0), h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+                v.canvas("sign", ui.Size { w: 20.0, h: 10.0 }) { mut c, _ => paint_town_mark(mut c, l.accent, l.panel) }
+                if p.name_on { v.text("name", "Ambient Town", v.style(ui.Style { font: l.font(l.text_size, .Medium), color: .Some(l.text) })) }
+            }
+            v.row("file", ui.Box { w: .Fixed(40.0), h: .Fixed(l.row), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if shown is .File { l.raised } else { ui.Color.clear() }), hover_bg: .Some(l.quiet_over), radius: l.radius }) }) { mut v =>
+                v.text("label", "File", v.style(l.words(l.text, l.text_size)))
+            }
+            v.on_click(.ToggleMenu(.File))
+            about(mut v, s, "File", "New, Open and Save, and your account.")
+            let label = if desk.unsaved { "Not saved" } else if desk.file is .None { "Untitled" } else { "Saved" }
+            v.button_box("saved", label, .Fixed(59.0), .Fixed(l.row), v.style(ui.Style { font: l.font(l.label_size, .Regular, .Center), color: .Some(if desk.unsaved { l.accent } else { l.muted }), bg: .Some(ui.Color.clear()), hover_bg: .Some(l.quiet_over), pad: ui.Insets.zero() }), .SavePiece)
+            let saved = match desk.file { .Some(path) => if desk.unsaved { "The piece has changed since it was saved to $path." } else { "Saved to $path." }, .None => "It is in no file yet: Save writes it to one you pick." }
+            about(mut v, s, "Session", "$saved A press is Save.\nKey: ⌘+S.")
+            transport(mut v, s, desk, p.words, l)
+            v.row("keep", ui.Box { w: .Fixed(64.0), h: .Fixed(l.row), gap: 6.0, align: .Center, justify: .Center, style: v.style(ui.Style { hover_bg: .Some(l.quiet_over) }) }) { mut v =>
+                v.canvas("icon", ui.Size { w: 12.0, h: 10.0 }) { mut c, _ => paint_keep_icon(mut c, l.text) }
+                v.text("name", "Keep", v.style(l.words(l.text, l.text_size)))
+            }
+            v.on_click(.KeepNow)
+            about(mut v, s, "Keep", "Keeps what was just played, with nothing armed beforehand. It listens once the sound is on: press Play or a key first.")
+            if p.from_on { picker(mut v, s, shown, .KeepSource, "Keep from", source, 100.0, hint, l) }
+            if p.key_on {
+                v.text_box("key", "Key", .Fixed(23.0), .Hug, v.style(l.words(l.muted, l.label_size)))
+                picker(mut v, s, shown, .KeyRoot, "Key", NOTES[root.to_u64()], 40.0, "The note the piece is in. $REACH", l)
+                picker(mut v, s, shown, .KeyScale, "Scale", p.mode, p.scale_w, "The scale of the key. $REACH", l)
+            }
+            if p.tune_on { picker(mut v, s, shown, .Tuning, "Tuning", p.tune, p.tune_w, TUNE_INFO, l) }
+            v.spacer("space", .Fill, .Fill)
+            if p.room >= 970.0 {
+                let (left, right) = live_peak_db(desk, "master")
+                v.row("output", ui.Box { w: .Fixed(63.0), h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                    v.canvas("speaker", ui.Size { w: 11.0, h: 11.0 }) { mut c, _ => paint_speaker_icon(mut c, 11.0, l.muted) }
+                    horiz_meter(mut v, "peak", std.num.max(left, right), l)
+                }
+                about(mut v, s, "Output", "What goes to the speakers, after the master reverb and the effects on the Master.")
+            }
+            v.text_box("agent", "Agent", .Fixed(54.0), .Hug, v.style(l.words(l.off, l.text_size)))
+            about(mut v, s, "Agent", "The new app cannot show or hide the agent from here yet.")
+            town.pro.main_button(mut v, "export", "Export", town.pro.Press {}, town.pro.Info { title: "Export", text: "Opens the Export panel." }, l, { move i => Msg.HoverInfo { key: "top:export", title: i.title, text: i.text } }, .OpenSheet { title: "Export", sheet: .Export })
+            v.row("more", ui.Box { w: .Fixed(40.0), h: .Fixed(l.main_row), align: .Center, justify: .Center, style: v.style(ui.Style { hover_bg: .Some(l.quiet_over) }) }) { mut v =>
+                v.canvas("dots", ui.Size { w: 14.0, h: 10.0 }) { mut c, _ => paint_more_dots(mut c, l.text) }
+            }
+            v.on_click(.ToggleMenu(.More))
+            about(mut v, s, "More", "The controls of the top bar that do not fit in the window.")
+        }
+        let cmd = ui.Mods { cmd: true }
+        v.key(.Char { ch: 'k' }, cmd, .OpenSheet { sheet: .Find, title: "Find" })
+        v.key(.Char { ch: 'o' }, cmd, .OpenPiece)
+        v.key(.Char { ch: 's' }, cmd, .SavePiece)
+        v.key(.Char { ch: 's' }, ui.Mods { cmd: true, shift: true }, .SaveAs)
+        v.key(.Char { ch: 'n' }, cmd, .NewPiece)
+    }
+}
