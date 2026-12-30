@@ -1,0 +1,156 @@
+namespace town.cloud
+
+pub struct Publication {
+    doc: town.score.Document, cover: Cover, text: std.json.Value, uid: str, kind: str
+    boundary: str, dir: str, sharing: str, wave: Vec<u8>, audio: Option<Upload>
+}
+
+pub struct PreparedPublication {
+    body: Vec<u8> = [], piece: Vec<u8> = [], encoded: Vec<u8> = [], audio: Option<Upload> = .None
+    error: str = "", saved: str = ""
+}
+
+// Strip local locations and device state, even inside a scene. Only the
+// declared recordings and sound files go into the new archive, never sidecars.
+priv fn public_value(v: std.json.Value) -> std.json.Value {
+    match v {
+        .Object { keys, values } => {
+            let b = std.json.object()
+            for i in 0..keys.len() {
+                let k = keys.get(i)
+                let key = std.text.ascii_lower_str(k)
+                if key == "file" || key == "folder" || key == "local" || k.contains("/") || k.contains("\\") { continue }
+                // These are instrument ids, not addresses. The player uses them to render voices.
+                if key == "url" && values[i] is .Str { value } && !value.contains("/") && !value.contains("\\") && (value.starts_with("factory:") || value.starts_with("made:") || value.starts_with("take:")) {
+                    b.push(k, word(value)); continue
+                }
+                if std.text.ends_with(key, "state") || std.text.ends_with(key, "path") || std.text.ends_with(key, "token") || std.text.ends_with(key, "url") { continue }
+                if key == "name" && values[i] is .Str { value } && (value.contains("/") || value.contains("\\")) {
+                    let parts = std.text.split(std.text.replace(value, "\\", "/"), "/")
+                    b.push(k, word(parts[parts.len()-1])); continue
+                }
+                b.push(k, public_value(values[i]))
+            }
+            b.finish()
+        }
+        .List { items } => {
+            let b = std.buf.new<std.json.Value>()
+            for i in 0..items.len() { b.push(public_value(items[i])) }
+            .List { items: move b }
+        }
+        .Str { value } => if value.starts_with("/") || value.contains("~/") || value.contains("../") || value.contains("://") || value.contains("/Users/") || value.contains("/home/") || value.contains("\\") { word("") } else { v.clone() }
+        _ => v.clone()
+    }
+}
+
+fn playable(move doc: town.score.Document, title: str) -> Option<Vec<u8>> {
+    let takes: Map<str, Vec<u8>> = Map.new()
+    let files: Map<str, Vec<u8>> = Map.new()
+    for take in [true, false] {
+        let list = if take { doc.session.takes.clone() } else { doc.session.files ?? .Null }
+        if list is .List { items } {
+            for i in 0..items.len() {
+                let row = items.get(i)
+                let uid = text_at(row, "uid")
+                let path = json_str_field(row, "file") ?? (if take { "audio/$uid.wav" } else { "" })
+                if !allowed(.Account, "GET", "/takes/$uid") { return .None }
+                if take && path != "audio/$uid.wav" { return .None }
+                if !take && (!path.starts_with("audio/files/$uid.") || path.contains("..") || std.text.split(path, "/").len() != 3) { return .None }
+                let .Some(bytes) = doc.assets.get_view(path) else { return .None }
+                if take { takes.insert(uid, bytes.to_owned()) } else { files.insert(uid, bytes.to_owned()) }
+            }
+        }
+    }
+    doc.session.extra = town.score.Extra {}
+    let raw = std.json.Value.parse(std.json.encode(doc.session)) catch { _ => return .None }
+    let safe = std.json.decode<town.score.Session>(public_value(raw).encode()) catch { _ => return .None }
+    safe.name = title.clone()
+    safe.score.name = title.clone()
+    let bytes = safe.pack(takes, files) catch { _ => return .None }
+    .Some(move bytes)
+}
+
+// Encode a private snapshot of verified blocks. A change to the exported WAV
+// between inspection and conversion must not change what goes up.
+priv fn convert_audio(dir: str, uid: str, audio: Upload) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    if dir.is_empty() { return .None }
+    std.sys.Fs.make_dir_all(dir) catch { _ => return .None }
+    let wav = "$dir/$uid.wav"
+    let mp3 = "$dir/$uid.mp3"
+    let fd = std.sys.Fs.open(wav, .CreateNew) catch { _ => return .None }
+    defer { std.sys.Fs.remove(wav) catch { _ => {} } }
+    for i in 0..audio.hashes.len() {
+        let .Some(block) = checked_slice(audio.file, i * EXPORT_SLICE, EXPORT_SLICE, audio.hashes[i]) else { std.sys.Fs.close_quiet(move fd); return .None }
+        std.sys.Fs.write_all(fd, block.view_of()) catch { _ => { std.sys.Fs.close_quiet(move fd); return .None } }
+    }
+    std.sys.Fs.close(move fd) catch { _ => return .None }
+    let .Some(size) = town.ports.wav_to_mp3(wav, mp3) else { return .None }
+    defer { std.sys.Fs.remove(mp3) catch { _ => {} } }
+    let bytes = std.sys.Fs.read(mp3) catch { _ => return .None }
+    if bytes.len() != size { return .None }
+    .Some(move bytes)
+}
+
+priv fn part(mut body: Vec<u8>, boundary: str, key: str, value: str) {
+    body.push_bytes("--$boundary\r\nContent-Disposition: form-data; name=\"$key\"\r\n\r\n$value\r\n")
+}
+
+priv fn picture(mut body: Vec<u8>, boundary: str, key: str, name: str, bytes: [u8]) {
+    body.push_bytes("--$boundary\r\nContent-Disposition: form-data; name=\"$key\"; filename=\"$name\"\r\nContent-Type: image/jpeg\r\n\r\n")
+    body.push_bytes(bytes)
+    body.push_bytes("\r\n")
+}
+
+fn prepare_publication(move p: Publication) -> PreparedPublication needs { std.sys.Fs } {
+    let cover = cover_jpeg(p.doc.session.score, p.cover, false, text_at(p.text, "title"))
+    if p.kind == "cover" {
+        for i in 1..1001u64 {
+            let name = if i == 1 { "Cover.jpg" } else { "Cover-$i.jpg" }
+            let path = "${p.dir}/$name"
+            let fd = std.sys.Fs.open(path, .CreateNew) catch { std.sys.IoError { kind, .. } => { if kind is .Exists { continue }; break } }
+            let wrote = try std.sys.Fs.write_all(fd, cover.view_of())
+            let closed = try std.sys.Fs.close(move fd)
+            if wrote is .Ok(_) && closed is .Ok(_) { return PreparedPublication { saved: name } }
+            std.sys.Fs.remove(path) catch { _ => {} }
+            break
+        }
+        return PreparedPublication { error: "Could not save the cover to Downloads." }
+    }
+    let sc = p.kind == "soundcloud"
+    let pack = p.kind == "playable" || p.kind == "both"
+    let r = PreparedPublication {}
+    let b = p.boundary
+    part(mut r.body, b, "uid", p.uid)
+    for key in ["title", "description"] { part(mut r.body, b, key, text_at(p.text, key)) }
+    for tag in json_str_list_field(p.text, "tags") { part(mut r.body, b, "tags[]", tag) }
+    picture(mut r.body, b, "cover", "cover.jpg", cover.view_of())
+    if !sc {
+        let small = cover_jpeg(p.doc.session.score, p.cover, true, text_at(p.text, "title"))
+        picture(mut r.body, b, "cover_small", "cover-small.jpg", small.view_of())
+        part(mut r.body, b, "kind", if pack { "playable" } else { "audio" })
+        for level in p.wave { part(mut r.body, b, "wave[]", "$level") }
+    }
+    let duration = p.doc.session.score.transport.brace.length_sec ?? 60.0
+    if p.audio is .Some(f) {
+        duration = field(f.announcement, "duration").as_f64() ?? 0.0
+        let size = f.file.bytes
+        if sc {
+            part(mut r.body, b, "sharing", p.sharing)
+            part(mut r.body, b, "content_type", text_at(f.announcement, "content_type"))
+        } else if export_format(f.file.name) == "wav" {
+            let .Some(bytes) = convert_audio(p.dir, p.uid, f) else { return PreparedPublication { error: "Could not write the MP3. Export again." } }
+            size = bytes.len()
+            r.encoded = move bytes
+        }
+        part(mut r.body, b, if pack { "audio_byte_size" } else { "byte_size" }, "$size")
+    }
+    if pack {
+        let .Some(piece) = playable(move p.doc, text_at(p.text, "title")) else { return PreparedPublication { error: "Could not pack the piece with its sounds." } }
+        part(mut r.body, b, "byte_size", "${piece.len()}")
+        r.piece = move piece
+    }
+    part(mut r.body, b, "duration", "$duration")
+    r.body.push_bytes("--$b--\r\n")
+    r.audio = move p.audio
+    move r
+}

@@ -1,0 +1,134 @@
+namespace town.play
+
+const PUSH_PORT: str = "Ableton Push 3 Live Port"
+
+priv fn push_town() -> town.desk.Town fails { std.json.Bad } {
+    let d = make_town(BUILT_IN_INSTRUMENT,.Some(r#"{"perform":{"scenes":[{"id":"a","name":"Quiet","rides":{"synth":0}}],"cues":[{"id":"b","name":"Bell","sample":"1000000129"}],"morphBars":0}}"#))?
+    d.midi_inputs = ["Ableton Push 3 External Port","Ableton Push 2 Live Port","Ableton Push 3 User Port",PUSH_PORT]
+    d.midi_outputs = d.midi_inputs.clone()
+    d
+}
+
+priv fn packet(move bytes: Vec<u8>) -> Msg { .Midi { port: PUSH_PORT, bytes: move bytes } }
+
+test "Push reserves just one matching pair, remembers preferences and describes every page without USB" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        std.sys.Env.Test.set("TOWN_KEPT","/prefs")
+        let d = push_town()?
+        let s = State {}
+        let out = town.desk.Asks.new(.Play,1)
+        send_msg(mut s,d,errand("set_push",r#"{"connected":true,"accent":true,"ledBrightness":0.5}"#)?,mut out)
+        assert out.all[0].ask is .ReserveMidi(.Some(name)) && name == PUSH_PORT
+        assert s.push.model == 3 && s.push.settings == load_push()
+        let count = 0i32
+        for request in out.all {
+            if request.ask is .MidiOut { port, bytes } {
+                assert port == PUSH_PORT
+                if bytes[0] == 144 { count += 1 }
+            }
+        }
+        assert count == 64
+        let quiet = town.desk.Asks.new(.Play,1)
+        send_msg(mut s,d,.Answer(town.desk.Answer { id: 1, outcome: .Done }),mut quiet)
+        send_msg(mut s,d,.PushTick,mut quiet)
+        assert quiet.all.is_empty() && s.push.waiting
+        for page in PUSH_PAGES {
+            let report = town.desk.Asks.new(.Play,1)
+            send_msg(mut s,d,.Do(town.desk.Errand { id: 71, tool: "set_push", with: one_arg("page",maker_json(page)) }),mut out)
+            send_msg(mut s,d,errand("get_push","{}")?,mut report)
+            assert report.all.len() == 1
+            let v = told(report)
+            assert field_of(v,"page").as_str() == .Some(page.clone()) && field_of(v,"model").as_str() == .Some("Push 3")
+            assert field_of(v,"screen").as_bool() == .Some(false)
+            let display = field_of(v,"display")
+            for key in ["encoders","upperButtons","lowerButtons"] { assert field_of(display,key) is .List { items } && items.len() == 8 }
+        }
+        let old = s.push.settings.clone()
+        for raw in ["{}",r#"{"page":"x"}"#,r#"{"screen":true}"#,r#"{"octave":8}"#,r#"{"pads":"wrong"}"#,r#"{"accent":0}"#,r#"{"displayBrightness":0}"#] {
+            let no = town.desk.Asks.new(.Play,1)
+            send_msg(mut s,d,errand("set_push",raw)?,mut no)
+            assert no.all.len() == 1 && no.all[0].ask is .Reply { outcome: .Refused { .. }, .. } && old == s.push.settings
+        }
+    }
+}
+
+test "Push ignores external ports, reconnects on the clock and leaves the keyboard alone" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let d = push_town()?
+        d.midi_inputs = ["Ableton Push 3 External Port"]
+        let s = State {}
+        let no = town.desk.Asks.new(.Play,1)
+        send_msg(mut s,d,errand("set_push",r#"{"connected":true}"#)?,mut no)
+        assert no.all.len() == 1 && no.all[0].ask is .Reply { outcome: .Refused { .. }, .. }
+        let port = "Ableton Push 2 Live Port"
+        d.midi_inputs = [port.clone()]
+        let out = town.desk.Asks.new(.Play,1)
+        send_msg(mut s,d,errand("set_push",r#"{"connected":true}"#)?,mut out)
+        assert s.push.model == 2
+        send_msg(mut s,d,.Midi { port: "Piano", bytes: [144,60,100] },mut out)
+        send_msg(mut s,d,.Midi { port: port.clone(), bytes: [176,64,127] },mut out)
+        assert s.router.sustain()
+        d.midi_inputs = []
+        send_msg(mut s,d,.PushTick,mut out)
+        assert !s.router.sustain() && note_events(out).len() == 1 && s.push.input == ""
+        d.midi_inputs = [port.clone()]
+        send_msg(mut s,d,.PushTick,mut out)
+        assert s.push.input == port
+        send_msg(mut s,d,errand("set_push",r#"{"connected":false}"#)?,mut out)
+        send_msg(mut s,d,.PushTick,mut out)
+        assert s.push.input == "" && !s.push.waiting
+        send_msg(mut s,d,.Midi { port: "Piano", bytes: [128,60,0] },mut out)
+        assert note_events(out).len() == 2
+    }
+}
+
+test "Push fingers share pitches, not voices, and release after a layout change or unplug" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let d = push_town()?
+        let s = State {}
+        let out = town.desk.Asks.new(.Play,1)
+        send_msg(mut s,d,errand("set_push",r#"{"connected":true}"#)?,mut out)
+        send_msg(mut s,d,packet([145,39,100]),mut out)
+        send_msg(mut s,d,packet([146,44,100]),mut out)
+        assert s.push.fingers.len() == 2 && s.push.fingers[0].note == s.push.fingers[1].note
+        let .Some(a) = s.push.fingers[0].voice else { assert false; return }
+        let .Some(b) = s.push.fingers[1].voice else { assert false; return }
+        assert a != b && note_events(out) == ["on synth $a","on synth $b"]
+        send_msg(mut s,d,packet([177,74,127]),mut out)
+        send_msg(mut s,d,packet([209,127]),mut out)
+        send_msg(mut s,d,packet([225,0,68]),mut out)
+        assert note_events(out).len() == 5
+        send_msg(mut s,d,packet([176,31,127]),mut out)
+        send_msg(mut s,d,packet([129,39,0]),mut out)
+        let end = town.desk.Asks.new(.Play,1)
+        d.midi_inputs = []
+        send_msg(mut s,d,.MidiGone { port: PUSH_PORT },mut end)
+        assert note_events(end) == ["off synth $b"] && s.push.input == ""
+        assert end.all.find_index({ req => req.ask is .ReserveMidi(.None) }).is_some()
+    }
+}
+
+test "Push upper pads edit the chord loop, then Session paints and plays the deck" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let d = push_town()?
+        let s = State {}
+        let out = town.desk.Asks.new(.Play,1)
+        send_msg(mut s,d,errand("set_push",r#"{"connected":true}"#)?,mut out)
+        send_msg(mut s,d,packet([176,50,127]),mut out)
+        send_msg(mut s,d,packet([144,93,100]),mut out)
+        assert s.push.settings.pads == "chords" && out.all.find_index({ r => r.ask is .Edit(_) }).is_some()
+        send_msg(mut s,d,packet([176,51,127]),mut out)
+        d.brush = .Some(town.score.Source { id: "1234", url: .Some("sample.wav"), duration_sec: .Some(5.0) })
+        let paint = town.desk.Asks.new(.Play,1)
+        send_msg(mut s,d,packet([144,92,100]),mut paint)
+        assert paint.all.find_index({ r => r.ask is .Edit(_) }).is_some()
+        send_msg(mut s,d,packet([176,51,127]),mut out)
+        assert s.push.settings.page == "perform" && s.push.settings.pads == "perform"
+        send_msg(mut s,d,packet([144,92,100]),mut out)
+        assert s.deck.rig.heading(SYNTH_TRACK) == 0.0
+        send_msg(mut s,d,packet([144,36,100]),mut out)
+        assert out.all.find_index({ r => r.ask is .Cue { source: "1000000129" } }).is_some()
+        send_msg(mut s,d,packet([176,71,127]),mut out)
+        assert s.deck.rig.dials.get_cloned("energy") == .Some(0.99)
+    }
+}

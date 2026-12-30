@@ -29,14 +29,17 @@ priv const SENT: u64 = 9
 priv const TAKEN_NOTES: u64 = 10
 priv const FULL: u64 = 11
 priv const LIFT: u64 = 12
-priv const HEADER: u64 = 104
+priv const SESSION: u64 = 13
+priv const HEADER: u64 = 112
+priv const EVERY: u64 = 4000
+priv const TRACK: u64 = 24
 
 @derive(Copy)
 struct Packet { first: u64, at: f64, speed: f64, turn: u64, end: u64, count: u32, playing: bool, seek: bool }
 
 priv fn packets(p: u64) -> std.ffi.MutPtr<Packet> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Packet>(p + HEADER) }
 priv fn stream(p: u64, index: u64) -> u64 {
-    p + HEADER + ROOM * std.mem.size_of<Packet>() + index * (16 + ROOM * 16)
+    p + HEADER + ROOM * std.mem.size_of<Packet>() + index * (TRACK + ROOM * 16)
 }
 
 fn name_size(name: str) -> u64 {
@@ -59,29 +62,55 @@ priv fn same(a: u64, b: u64) -> bool needs { std.Unsafe } {
     true
 }
 
-priv fn collect(mut e: Engine) needs { std.Unsafe, town.sound.Library } {
-    if e.waiting.is_empty() || heard(e.clock, ACK) != e.listen_at { return }
-    for p in e.waiting { town.sound.Library.free(p) }
-    e.waiting.clear()
+struct PastTaps { p: u64, sources: Vec<town.desk.From>, dropped: Vec<bool> }
+
+/// Only the writer knows which handovers actually ran, and the last frame
+/// written before a switch. The old ring lives until ACK changes.
+fn inherit_clock(p: u64, old: u64) needs { std.Unsafe } {
+    if p == old || old == 0 || p == 0 || word(p, SESSION) != word(old, SESSION) { return }
+    for i in FIRST..(BPM + 1) { put(p, i, word(old, i)) }
 }
 
-/// Replacing a subscription starts a new frame count. Keep even the empty
-/// subscription distinct until the callback has acknowledged the handover.
+/// Keep unread frames only for sources held across every intervening edit.
 pub fn Engine.listen(mut e: Engine, from: [town.desk.From]) needs { std.Unsafe, town.sound.Library } {
-    collect(mut e)
-    e.listening.clear()
+    let wanted: Vec<town.desk.From> = []
+    for f in from { if !wanted.contains(f) { wanted.push(f.clone()) } }
+    if wanted == e.listening { return }
+    let session: u64 = 0
+    if e.listen_at != 0 {
+        session = word(e.listen_at, SESSION) + 1
+        let dropped: Vec<bool> = []
+        for f in e.listening {
+            let keep = wanted.contains(f)
+            if keep { session = word(e.listen_at, SESSION) }
+            dropped.push(!keep)
+        }
+        for i in 0..e.waiting.len() {
+            for j in 0..e.waiting[i].sources.len() {
+                if !wanted.contains(e.waiting[i].sources[j]) { e.waiting[i].dropped[j] = true }
+            }
+        }
+        if e.listening.is_empty() && heard(e.clock, ACK) == e.listen_at {
+            for old in e.waiting { town.sound.Library.free(old.p) }
+            e.waiting.clear()
+        }
+        e.waiting.push(PastTaps { p: e.listen_at, sources: std.mem.replace(mut e.listening, []), dropped: move dropped })
+    }
+    e.listening = move wanted
+    let width: u64 = 0
+    for sound in e.catalog.sounds { width = std.num.max(width, sound.shown.len()) }
+    let displays = 8 + (ROOM / EVERY) * (width + 1) * 8
     let extra: u64 = 0
-    for f in from {
-        if e.listening.contains(f) { continue }
+    for f in e.listening {
         if f is .Strip { owner } { extra += name_size(owner) }
         if f is .Before { owner } { extra += name_size(owner) }
-        if f is .After { device } { extra += name_size(device) }
+        if f is .After { device } { extra += name_size(device) + displays }
         if f is .Keys { extra += PRESSES * std.mem.size_of<town.desk.Pressed>() }
-        e.listening.push(f.clone())
     }
     let n = e.listening.len()
     let size = if n == 0 { HEADER } else { stream(0, n) + extra }
     let p = town.sound.Library.zeroed(1, size)
+    put(p, SESSION, session)
     put(p, COUNT, n)
     let cursor = stream(p, n)
     if e.listening.contains(.Keys) { put(p, NOTES, cursor); cursor += PRESSES * std.mem.size_of<town.desk.Pressed>() }
@@ -96,6 +125,7 @@ pub fn Engine.listen(mut e: Engine, from: [town.desk.From]) needs { std.Unsafe, 
             }
             .After { device } => {
                 put(t, 1, cursor); name_bytes(cursor, device); cursor += name_size(device)
+                put(t, 2, cursor); put(cursor, 0, width); cursor += displays
                 AFTER
             }
             .Strip { owner } => {
@@ -105,9 +135,31 @@ pub fn Engine.listen(mut e: Engine, from: [town.desk.From]) needs { std.Unsafe, 
         }
         put(t, 0, kind)
     }
-    if e.listen_at != 0 { e.waiting.push(e.listen_at) }
     e.listen_at = p
     tell(e.clock, LISTEN, p)
+}
+
+/// The display slot is owned by the same packet as the audio frame on
+/// the 12 Hz boundary. It cannot wrap until that frame has been read.
+priv fn display(t: u64, pos: u64, n: u64) -> u64 needs { std.Unsafe } {
+    let at = (pos + EVERY - 1) / EVERY
+    if at * EVERY >= pos + n { return 0 }
+    let base = word(t, 2)
+    if base == 0 { return 0 }
+    base + 8 + (at % (ROOM / EVERY)) * (word(base, 0) + 1) * 8
+}
+
+fn readings(p: u64, node: Insert, n: u64) needs { std.Unsafe, town.sound.Dsp } {
+    if p == 0 || node.shown == 0 || node.bypass { return }
+    let .Some(s) = node.sound else { return }
+    if s.shown == 0 { return }
+    for j in 0..word(p, COUNT) {
+        let t = stream(p, j)
+        let data = display(t, word(p, WRITE), n)
+        if data == 0 || !same(word(t, 1), node.name) || node.shown > word(word(t, 2), 0) { continue }
+        put(data, 0, node.shown)
+        for i in 0..node.shown { write(data + 8, i, town.sound.Dsp.shown(s.shown, s.state, i.to_u32())) }
+    }
 }
 
 fn begin_block(p: u64, here: Place, n: u64, length: u64, tempo: Tempo, playing: bool) -> u64 needs { std.Unsafe } {
@@ -123,7 +175,9 @@ fn begin_block(p: u64, here: Place, n: u64, length: u64, tempo: Tempo, playing: 
     put(p, FULL, 0); put(p, LIFT, 0)
     packets(p).write_at(pos % ROOM, Packet { first, at: here.at.to_f64() + here.fraction, speed: here.speed, turn: word(p, TURN), end: word(p, SENT), count: n.to_u32(), playing, seek: here.seek })
     for j in 0..word(p, COUNT) {
-        let t = stream(p, j) + 16
+        let data = display(stream(p, j), pos, n)
+        if data != 0 { put(data, 0, 0) }
+        let t = stream(p, j) + TRACK
         put(t, pos % ROOM, 0)
         for i in 0..n { put(t + ROOM * 8, (pos + i) % ROOM, 0) }
     }
@@ -144,8 +198,8 @@ fn capture(p: u64, kind: u64, owner: u64, audio: u64, n: u64, delay: u64, latenc
             if kind > MASTER || !same(word(t, 1), owner) { continue }
         } else if want != kind { continue }
         else if (want == BEFORE || want == AFTER) && !same(word(t, 1), owner) { continue }
-        put(t + 16, pos % ROOM, if want == MIC || want == DRY || want == SECOND { delay + latency } else { delay })
-        let samples = t + 16 + ROOM * 8
+        put(t + TRACK, pos % ROOM, if want == MIC || want == DRY || want == SECOND { delay + latency } else { delay })
+        let samples = t + TRACK + ROOM * 8
         for i in 0..n {
             let k = ((pos + i) % ROOM) * 2
             write(samples, k, read(samples, k) + read(audio, i))
@@ -173,19 +227,28 @@ fn end_block(p: u64) needs { std.Unsafe } {
     tell(p, WRITE, pos + packet.count.to_u64())
 }
 
-/// Copy only complete blocks. Returning space to the producer comes last.
 pub fn Engine.heard(mut e: Engine) -> Vec<town.desk.Heard> needs { std.Unsafe, town.sound.Library } {
-    collect(mut e)
-    let p = e.listen_at
     let blocks: Vec<town.desk.Heard> = []
-    if p == 0 { return move blocks }
+    if e.listen_at == 0 || heard(e.clock, ACK) != e.listen_at { return move blocks }
+    for old in e.waiting {
+        drain_taps(old.p, old.sources, old.dropped, mut blocks)
+        town.sound.Library.free(old.p)
+    }
+    e.waiting.clear()
+    drain_taps(e.listen_at, e.listening, [], mut blocks)
+    move blocks
+}
+
+/// Copy only complete blocks. Returning space to the producer comes last.
+priv fn drain_taps(p: u64, sources: [town.desk.From], dropped: [bool], mut blocks: Vec<town.desk.Heard>) needs { std.Unsafe } {
     let end = heard(p, WRITE)
     let pos = word(p, READ)
     let start = word(p, TAKEN_NOTES)
     while pos < end {
         let packet = packets(p).read_at(pos % ROOM)
-        for j in 0..e.listening.len() {
-            let t = stream(p, j) + 16
+        for j in 0..sources.len {
+            if dropped.len > 0 && dropped[j] { continue }
+            let t = stream(p, j) + TRACK
             let samples = t + ROOM * 8
             let frames = nothing()
             for i in 0..packet.count.to_u64() {
@@ -194,7 +257,9 @@ pub fn Engine.heard(mut e: Engine) -> Vec<town.desk.Heard> needs { std.Unsafe, t
             }
             let lag_frames = word(t, pos % ROOM)
             let at: Option<f64> = if packet.playing { .Some((packet.at - packet.speed * lag_frames.to_f64()) / RATE) } else { .None }
-            let b = town.desk.Heard { from: e.listening[j].clone(), first: packet.first, at, lag_frames, speed: packet.speed, turn: packet.turn, frames: move frames, seek: packet.seek }
+            let b = town.desk.Heard { from: sources[j].clone(), first: packet.first, at, lag_frames, speed: packet.speed, turn: packet.turn, frames: move frames, seek: packet.seek }
+            let data = display(stream(p, j), pos, packet.count.to_u64())
+            if data != 0 { for i in 0..word(data, 0) { b.shown.push(read(data + 8, i)) } }
             if b.from is .Keys {
                 for i in start..packet.end { b.notes.push(std.ffi.MutPtr.from_raw<town.desk.Pressed>(word(p, NOTES)).read_at(i % PRESSES)) }
             }
@@ -203,5 +268,4 @@ pub fn Engine.heard(mut e: Engine) -> Vec<town.desk.Heard> needs { std.Unsafe, t
         start = packet.end; pos += packet.count.to_u64()
     }
     tell(p, TAKEN_NOTES, start); tell(p, READ, pos)
-    move blocks
 }

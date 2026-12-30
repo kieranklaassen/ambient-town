@@ -1,0 +1,187 @@
+namespace town.library
+
+fn audio_extensions() -> Vec<str> {
+    ["wav", "wave", "mp3", "m4a", "aac", "flac", "ogg", "oga", "opus", "aif", "aiff", "aifc", "caf", "weba"]
+}
+
+priv fn audio_name(name: str) -> bool {
+    let lower = name.lower()
+    for ext in audio_extensions() { if lower.ends_with(".$ext") { return true } }
+    false
+}
+
+// Only the worker knows the paths. A name in a score is a lookup key, never
+// an argument to openat. Even a file replaced since the pick needs a new pick.
+struct LocalFile {
+    root: str, name: str, folder: str, dev: u64, ino: u64, key: u64
+}
+
+struct LocalFiles {
+    files: Map<str, LocalFile> = Map.new()
+    next: u64 = 0
+    visited: u64 = 0
+    notice: str = ""
+}
+
+struct Listing { rows: Vec<SoundEntry>, notice: str }
+
+priv fn remember(mut store: LocalFiles, root: str, folder: str, name: str, stat: std.sys.CStat) {
+    if (std.sys.stat_mode(stat) & 0xf000) != 0x8000 || !audio_name(name) { return }
+    store.next += 1
+    let _ = store.files.insert("$folder/$name", LocalFile { root: root.clone(), folder: folder.clone(), name: name.clone(),
+        dev: std.sys.stat_dev(stat), ino: std.sys.stat_ino(stat), key: store.next })
+}
+
+priv fn walk_local(mut store: LocalFiles, dir: std.os.DirFd, root: str, folder: str, prefix: str, depth: u64) needs { std.os.Libc } {
+    let cursor = std.os.DirCursor.new()
+    let bytes = std.bytes.Bytes.new()
+    loop {
+        if store.visited >= 30000 || store.files.len() >= 10000 { store.notice = "The Local list is full. Choose a smaller folder."; return }
+        let .Some(entry) = cursor.next(dir, mut bytes, 32768) catch { _ => { store.notice = "A folder could not be read."; return } } else { break }
+        store.visited += 1
+        let name = std.text.from_utf8_slice(bytes.view_range(entry.name_off, entry.name_off + entry.name_len)) catch { _ => continue }
+        if name.starts_with(".") || name.contains("/") { continue }
+        let stat = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) catch { _ => continue }
+        if (std.sys.stat_mode(stat) & 0xf000) == 0x4000 {
+            if depth >= 12 { store.notice = "Local lists up to twelve levels of folders."; continue }
+            let child = dir.open_dir_at_nofollow(name) catch { _ => continue }
+            walk_local(mut store, child, root, folder, "$prefix$name/", depth + 1)
+            std.os.DirFd.close_quiet(move child)
+        } else { remember(mut store, root, folder, "$prefix$name", stat) }
+    }
+}
+
+fn scan_local(mut store: LocalFiles, paths: [str]) -> Listing needs { std.os.Libc } {
+    store.visited = 0
+    store.notice = ""
+    let before = store.next
+    for i in 0..paths.len() {
+        if i >= 32 || store.files.len() >= 10000 { store.notice = "Choose up to 32 files or folders at once and 10,000 sounds in all."; break }
+        let path = paths[i]
+        let name = std.path.file_name(path) catch { _ => continue }
+        if name.starts_with(".") { continue }
+        let root = std.path.parent(path) catch { _ => "." }
+        let parent = std.os.DirFd.open_dir_nofollow(root) catch { _ => continue }
+        defer { std.os.DirFd.close_quiet(move parent) }
+        let stat = parent.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) catch { _ => continue }
+        if (std.sys.stat_mode(stat) & 0xf000) == 0x4000 {
+            let dir = parent.open_dir_at_nofollow(name) catch { _ => continue }
+            walk_local(mut store, dir, path, name, "", 0)
+            std.os.DirFd.close_quiet(move dir)
+        } else { remember(mut store, root, "", name, stat) }
+    }
+    if before == store.next && store.notice.is_empty() { store.notice = "No audio files found. Choose an audio file or a folder you can read." }
+    let rows: Vec<SoundEntry> = []
+    for k in store.files.keys_view() {
+        let .Some(f) = store.files.get_view_str(k) else { continue }
+        let name = f.name
+        let url = "local:${f.key}"
+        rows.push(SoundEntry { id: url.clone(), number: f.key, sample_id: "", url, name: name.clone(), kind: "local", family: .None,
+            group: if f.folder.is_empty() { "Files" } else { f.folder.clone() }, description: "", pack: .None, pack_name: f.folder.clone(),
+            duration_sec: 0.0, bpm: .None, loops: false, why_silent: .None, name_lower: name.lower(), name_words: join_words(query_words(name)), more_lower: f.folder.lower() })
+    }
+    rows.sort_by({ a, b => if a.pack_name == b.pack_name { std.text.cmp(a.name, b.name) } else { std.text.cmp(a.pack_name, b.pack_name) } })
+    Listing { rows: move rows, notice: store.notice.clone() }
+}
+
+priv fn open_relative(dir: std.os.DirFd, name: str) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } {
+    let at = name.find("/") ?? name.len()
+    if at < name.len() {
+        let child = dir.open_dir_at_nofollow(name[0..at])?
+        defer { std.os.DirFd.close_quiet(move child) }
+        return open_relative(child, name[at+1..name.len()])?
+    }
+    dir.open_at_bytes(std.bytes.of_str(name), std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0)?
+}
+
+fn read_local(store: LocalFiles, key: u64) -> town.sound.Frames needs { std.os.Libc, town.sound.Library, std.Unsafe } fails { RenderError } {
+    let missing = RenderError.Unreadable { what: "this local sound. Choose the file or folder again under Local" }
+    for k in store.files.keys_view() {
+        let .Some(f) = store.files.get_view_str(k) else { continue }
+        if f.key != key { continue }
+        let dir = std.os.DirFd.open_dir_nofollow(f.root) catch { _ => fail missing }
+        defer { std.os.DirFd.close_quiet(move dir) }
+        let fd = open_relative(dir, f.name) catch { _ => fail missing }
+        defer { std.os.close_quiet(move fd) }
+        let stat = fd.fstat() catch { _ => fail missing }
+        if std.sys.stat_dev(stat) != f.dev || std.sys.stat_ino(stat) != f.ino || (std.sys.stat_mode(stat) & 0xf000) != 0x8000 { fail missing }
+        return decode_local(fd)?
+    }
+    fail missing
+}
+
+fn asks_local(a: std.json.Value) -> bool {
+    a.get_view("soundId") is .Some(v) && v.as_i64() is .Some(n) && n < 0
+}
+
+fn is_local(src: town.score.Source) -> bool {
+    if src.url.is_some() || !src.id.starts_with("-") { return false }
+    let n = std.num.parse_i64(src.id) catch { _ => return false }
+    n < 0 && src.id == "$n" && src.meta is .Some(meta) && meta.get_view("local") is .Some(flag) && flag.as_bool() == .Some(true)
+}
+
+fn local_match(src: town.score.Source, e: SoundEntry) -> bool {
+    if !is_local(src) { return false }
+    let .Some(meta) = src.meta else { return false }
+    arg(meta, "name") == e.name && arg(meta, "folder") == e.pack_name
+}
+
+fn local_key(b: BrowserState, src: town.score.Source) -> Option<u64> {
+    if is_local(src) && src.meta is .Some(meta) && b.index is .Some(idx) {
+        let folder = arg(meta, "folder")
+        let name = arg(meta, "name")
+        let .Some(i) = b.local_by_name.lookup_str("$folder/$name") else { return .None }
+        if local_match(src, idx.sounds[i]) { return .Some(idx.sounds[i].number) }
+    }
+    .None
+}
+
+fn note_local(mut b: BrowserState, key: u64, result: Result<Ready, RenderError>) {
+    let .Some(idx) = b.index.take() else { return }
+    if idx.sounds.find_index({ e => e.number == key }) is .Some(i) {
+        match result {
+            .Ok(r) => {
+                idx.sounds[i].duration_sec = r.frames.left.len().to_f64() / r.frames.rate
+                idx.sounds[i].why_silent = .None
+            }
+            .Err(err) => idx.sounds[i].why_silent = .Some(err.message())
+        }
+    }
+    b.index = .Some(move idx)
+}
+
+// A newly opened piece may already use -1 for another file. Reserve all
+// saved ids before assigning any new ones, and keep existing picks stable.
+fn link_local(mut b: BrowserState, desk: town.desk.Town, move rows: Vec<SoundEntry>) {
+    let used: Set<str> = Set.new()
+    let previous: Map<str, str> = Map.new()
+    if b.index is .Some(idx) {
+        for e in idx.sounds { previous.insert("${e.pack_name}/${e.name}", e.sample_id.clone()) }
+    }
+    b.local_by_name = Map.new()
+    for i in 0..rows.len() { b.local_by_name.insert("${rows[i].pack_name}/${rows[i].name}", i) }
+    for src in desk.piece.session.score.sources {
+        let _ = used.insert(src.id.clone())
+        if !is_local(src) { continue }
+        let .Some(meta) = src.meta else { continue }
+        let folder = arg(meta, "folder")
+        let name = arg(meta, "name")
+        let .Some(i) = b.local_by_name.lookup_str("$folder/$name") else { continue }
+        if local_match(src, rows[i]) { rows[i].sample_id = src.id.clone() }
+    }
+    for i in 0..rows.len() {
+        if !rows[i].sample_id.is_empty() { continue }
+        if previous.get_view_str("${rows[i].pack_name}/${rows[i].name}") is .Some(id) && !used.contains(id) {
+            rows[i].sample_id = id.to_owned()
+            let _ = used.insert(id.to_owned())
+        }
+    }
+    let next = 1u64
+    for i in 0..rows.len() {
+        if !rows[i].sample_id.is_empty() { continue }
+        while used.contains("-$next") { next += 1 }
+        rows[i].sample_id = "-$next"
+        next += 1
+    }
+    session_rows(mut b, desk, move rows)
+}

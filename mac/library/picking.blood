@@ -27,7 +27,7 @@ fn prepare_brush(mut b: BrowserState, desk: town.desk.Town, args: std.json.Value
         }
     }
     let .Some(value) = args.get_view("soundId") else { return .None }
-    let .Some(n) = value.as_u64() else { return .Some("Give a whole number for soundId.") }
+    let .Some(n) = value.as_i64() else { return .Some("Give a whole number for soundId.") }
     let .Some(index) = b.index else { return .Some(b.load_error.clone() ?? "The Mac is still reading the sounds.") }
     let id = "$n"
     for ix in 0..index.sounds.len() {
@@ -66,7 +66,7 @@ priv fn brush_row(b: BrowserState, desk: town.desk.Town) -> Option<u64> {
     let .Some(brush) = desk.brush else { return .None }
     let .Some(index) = b.index else { return .None }
     for i in 0..b.flat.len() {
-        if b.flat[i] is .Sample { entry_ix } && brush.url is .Some(url) && url == index.sounds[entry_ix].url { return .Some(i) }
+        if b.flat[i] is .Sample { entry_ix } && (local_match(brush, index.sounds[entry_ix]) || (brush.url is .Some(url) && url == index.sounds[entry_ix].url)) { return .Some(i) }
     }
     .None
 }
@@ -167,7 +167,9 @@ fn silent_line(s: State, desk: town.desk.Town) -> str {
         let name = "Sound".clone()
         let why = "This sound is not available on the Mac yet.".clone()
         if src.meta is .Some(meta) && meta.get_view("name") is .Some(v) && v.as_str() is .Some(title) { name = move title }
-        if src.url is .Some(url) {
+        if is_local(src) {
+            why = s.failed.get(src.id) ?? "Choose its file or folder again under Local."
+        } else if src.url is .Some(url) {
             if url.starts_with("take:") {
                 if name == "Sound" {
                     let number = url[5..url.len()]

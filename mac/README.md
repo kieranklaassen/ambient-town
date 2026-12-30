@@ -1,7 +1,8 @@
 # Ambient Town for the Mac
 
-The Mac app, written in Blood, with every sound made by KKF. There is no web
-page in it and no React. [The plan](../docs/plans/2026-12-30-1130-refactor-blood-mac-app-plan.md)
+The Mac preview uses Blood for its Pro UI and audio graph. It loads instruments
+and effects compiled from KKF. There is no web page in it and no React.
+[The plan](../docs/plans/2026-12-30-1130-refactor-blood-mac-app-plan.md)
 says who builds which part and what is left.
 
 ## Build and run
@@ -58,9 +59,13 @@ parent directory. A restored piece opens without a save target. Saving it
 asks for a file instead of replacing the original. Running the loose binary
 with an explicit `TOWN_PIECE` bypasses automatic recovery for fixture runs.
 
-On a macOS 27 satellite, Launch Services opened the preview with a 28-library
-catalog. The ten strokes of Town played and exported at 48 kHz. This was
-not a notarized build. On Linux the UI dependency's `wgpu_linux.c` used
+On a macOS 27 satellite, the ten strokes of Town played and exported at
+48 kHz with 28 libraries. A later preview with 36 libraries played Town
+with Tape at 70%. Shift+Space held the position and pass, Space restarted
+from the placed mark, and Stop returned to the mark, then to zero. With
+BlackHole as output, macOS asked for microphone access at launch. Declining
+still allowed playback. These checks did not use physical speakers or a
+notarized build. On Linux the UI dependency's `wgpu_linux.c` used
 inline assembly that the local compiler refused. Check the `refused` count
 as well as the test command's exit status.
 

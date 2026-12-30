@@ -1,0 +1,127 @@
+namespace town.play
+
+@derive(std.Json)
+struct PushButton { name: str, does: str, lit: bool }
+
+fn push_buttons(s: State, desk: town.desk.Town, d: PushDisplay) -> Vec<(u8,PushButton)> {
+    let p = s.push.settings
+    let third = s.push.model == 3
+    let list: Vec<(u8,PushButton)> = []
+    for (cc,name,job,on) in [
+        (3u8,"Tap Tempo","Blink on the beat",p.beat && desk.playing is .Playing && (desk.at*bpm_of(desk.piece.session.score)/60.0)%1.0 < 0.2),
+        (9,"Metronome","Toggle the beat light",p.beat), (28,"Master","Select the master strip",false),
+        (29,"Stop Clip","Cancel the queued scene or stop chords, latch and preview",s.player.playing || s.deck.rig.queued.is_some() || !s.router.latched().is_empty()),(30,"Setup","Open Setup; Shift for Help",p.page == "setup"),
+        (31,"Layout","Switch between In key and Chromatic",p.layout == "in-key"),(35,"Convert","Open Export",p.page == "export"),
+        (44,"Left","Seek back a bar",false),(45,"Right","Seek forward a bar",false),(46,"Up","Previous stroke",false),(47,"Down","Next stroke",false),
+        (49,"Shift","Turn finely or use a second action",s.push.held[49]),(50,"Note","Notes, then Chords",p.pads == "notes" || p.pads == "chords"),
+        (51,"Session","Field, then Perform",p.pads == "field" || p.pads == "perform"),
+        (48,"Select","Pick a stroke at the playhead",false),(52,"Add Device","Choose a brush",false),(53,"Add Track","Choose a brush",false),
+        (56,"Repeat","Toggle latch",s.router.latch),(59,"User","Show mapping",s.mapping == .Midi),
+        (60,"Mute","Mute the picked sound",false),(61,"Solo","Solo the picked sound",false),
+        (54,"Octave Down","Lower the pads an octave",false),(55,"Octave Up","Raise the pads an octave",false),
+        (57,"Accent","Play at full velocity",p.accent),(58,"Scale","Open Scale",p.page == "scale"),
+        (62,"Page Left","Previous eight",false),(63,"Page Right","Next eight",false),
+        (85,"Play","Play or stop",desk.playing is .Playing),(88,"Duplicate","Hold and press a stroke or scene",s.push.held[88]),
+        (86,"Record","Start or end a recording",!(desk.takes.recording is .Off)),(if third { 92u8 } else { 87u8 },"New","Press twice to start a new piece",false),
+        (89,"Automate","Choose Automate; Shift clears the curve",false),(90,"Fixed Length","Toggle loop or hold and set bars above the display",desk.piece.session.score.transport.brace.enabled),
+        (116,"Quantize","Quantize the selected stroke",false),(117,"Double Loop","Double the loop and its strokes",false),
+        (110,"Device","Open the Keys instrument",p.page == "device"),(112,"Mix","Open Mix",p.page == "mix"),
+        (113,"Clip","Open Stroke",p.page == "stroke"),(118,"Delete","Hold and press a stroke, scene or cue",s.push.held[118]),
+        (119,"Undo","Undo; Shift to redo",false), (if third { 32u8 } else { 111u8 },"Browse","Choose a brush",p.page == "browse")
+    ] { list.push((cc,PushButton { name: name.clone(), does: job.clone(), lit: on })) }
+    if third {
+        for (cc,name) in [(34u8,"Session Display"),(80,"Sets"),(81,"Learn"),(82,"Save"),(33,"Swap"),(65,"Capture"),(83,"Lock"),(91,"D-pad centre")] {
+            list.push((cc,PushButton { name: name.clone(), does: if cc == 81 { "Toggle Help" } else { name.clone() }, lit: cc == 81 && s.push.help }))
+        }
+    }
+    let markers = if p.pads == "notes" || p.pads == "field" { town.piece.length_base(desk.piece.session.score).markers.len() } else { 0u64 }
+    for i in 0u64..8u64 {
+        let upper = d.upper_buttons[i]; let lower = d.lower_buttons[i]
+        list.push((102u8+i.to_u8(),PushButton { name: "Upper ${i+1}", does: upper.clone(), lit: upper != "" }))
+        list.push((20u8+i.to_u8(),PushButton { name: "Lower ${i+1}", does: lower.clone(), lit: lower != "" }))
+        let scene = if p.pads == "perform" {
+            let n = s.push.top+i
+            if i == 7 { "Reset" } else if n < s.deck.rig.set.scenes.len() { s.deck.rig.set.scenes[n].name.clone() } else if n == s.deck.rig.set.scenes.len() { "Capture" } else { "" }
+        } else if p.pads == "chords" {
+            match i { 4 => "Play chords", 5 => "Hold", 6 => "Drift", 7 => "New four", _ => "Pick chord ${i+1}" }
+        } else if i < markers { "Go to marker ${i+1}" } else if i == markers { "Set a marker" } else { "" }
+        list.push((43u8-i.to_u8(),PushButton { name: "Scene ${i+1}", does: scene.clone(), lit: scene != "" }))
+    }
+    list
+}
+
+fn describe_push(s: State, desk: town.desk.Town) -> std.json.Value {
+    let p = s.push.settings
+    let connected = s.push.input != ""
+    let o = std.json.object()
+    let supported = std.json.object(); supported.push("midi",maker_json(true)); supported.push("screen",maker_json(false))
+    o.push("supported",supported.finish()); o.push("connected",maker_json(connected))
+    o.push("model",if connected { maker_json("Push ${s.push.model}") } else { .Null })
+    o.push("screen",maker_json(false)); o.push("ownPadColours",if connected { maker_json(false) } else { .Null })
+    o.push("error",if !connected && p.connected { maker_json("Waiting for the Push MIDI ports.") } else { .Null }); o.push("screenError",.Null)
+    o.push("pads",maker_json(p.pads)); o.push("page",maker_json(p.page)); o.push("layout",maker_json(p.layout)); o.push("octave",maker_json(p.octave))
+    o.push("accent",maker_json(p.accent)); o.push("beatLight",maker_json(p.beat))
+    let buttons: Vec<PushButton> = []
+    if connected {
+        let d = push_display(s,desk)
+        o.push("display",maker_json(d))
+        for (_,button) in push_buttons(s,desk,d) { buttons.push(button.clone()) }
+    } else { o.push("display",.Null) }
+    o.push("buttons",maker_json(buttons)); o.finish()
+}
+
+priv fn Push.light(mut p: Push, i: u64, value: u8, mut out: town.desk.Asks) {
+    if p.lights[i] == value { return }
+    p.lights[i] = value
+    p.send([if i < 128 { 144u8 } else { 176u8 },(i%128).to_u8(),value],mut out)
+}
+
+fn push_frame(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) {
+    if s.push.input == "" { return }
+    s.push.top = std.num.min(s.push.top,std.num.max(6u64,s.deck.rig.set.scenes.len())-6)
+    let buttons = push_buttons(s,desk,push_display(s,desk))
+    for (cc,button) in buttons { s.push.light(128+cc.to_u64(),if button.lit { 127 } else { 0 },mut out) }
+    let score = desk.piece.session.score
+    let key = key_of(score)
+    let grid = push_grid(s.push.settings,key)
+    let mode = s.push.settings.pads.clone()
+    let tracks = with_keys(s.deck.rig)
+    let strokes: Vec<town.piece.Stroke> = if mode == "field" { town.piece.strokes(score) } else { [] }
+    let span = (score.transport.brace.length_sec ?? 32.0)/8.0
+    let chord = sounding_chords(s,score)
+    let slot = target(s)
+    let latched = s.router.latched()
+    for i in 0u64..64u64 {
+        let row = i/8; let col = i%8
+        let value = 0u8
+        if mode == "field" {
+            let hits = push_under(strokes,col.to_f64()*span,span,(7-row)*3)
+            if !hits.is_empty() {
+                let x = strokes[hits[0]]
+                value = if x.id == push_selected(desk) { 3 } else if x.muted { 1 } else { 37 }
+            } else {
+                if desk.at >= col.to_f64()*span && desk.at < (col+1).to_f64()*span { value = 1 }
+                let band = ((7-row)*3).to_f64()
+                for ghost in desk.takes.ghosts {
+                    if ghost.row >= band && ghost.row < band+3.0 && ghost.at < (col+1).to_f64()*span && ghost.at+ghost.sec > col.to_f64()*span { value = 13 }
+                }
+            }
+        } else if mode == "perform" {
+            let set = s.deck.rig.set
+            if row == 0 { if col < set.cues.len() { value = 13 } else if col == set.cues.len() { value = 1 } }
+            else if s.push.top+7-row < set.scenes.len() && s.push.bank+col < tracks.len() {
+                if set.scenes[s.push.top+7-row].rides.get_cloned(tracks[s.push.bank+col].clone()) is .Some(n) { value = if n > 0.0 { 21 } else { 1 } }
+            }
+        } else if mode == "chords" && row >= 4 {
+            if col == 7 { value = if slot == 7-row { 3 } else { 1 } }
+            else { value = if chord_ring(chord.feel)[col] == chord.degrees[7-row] { 21 } else { 1 } }
+        } else {
+            let n = grid.at(row.to_i32(),col.to_i32())
+            if n <= 127 {
+                value = if mod12(n.to_i64()) == key.root { 37 } else if in_scale(n,key) { 1 } else { 0 }
+                if latched.contains(n.to_u32()) || s.push.fingers.find_index({ f => f.note == n.to_u32() }).is_some() { value = 3 }
+            }
+        }
+        s.push.light(36+i,value,mut out)
+    }
+}

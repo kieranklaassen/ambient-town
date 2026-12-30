@@ -68,6 +68,15 @@ it at the current tape speed. On macOS 27, `Master` and
 `Painted` came without a gap for half a minute, through a seek and changes of
 device. The Takes team also checked recording with BlackHole in the app.
 
+`Before` hears the input trim, `After` a named insert, `reverb` or
+`vibe-stage`, and `DrySecond` the second input before gain and routing.
+Active inserts with `kk_shown` send their catalog readings every 4,000
+stored frames. Adding or removing taps keeps the frame count and unread
+blocks for taps that stay subscribed. The callback tests on Linux and
+macOS 27 covered a skipped handover, two delayed inserts, both inputs,
+and a compiled limiter beside a bypassed limiter. This has not been
+checked while recording through the window.
+
 ## Automation
 
 Strip level, pan, input gain and Utility gain follow the timeline sample by
@@ -148,8 +157,9 @@ midpoint. These performance changes stay out of the export.
 | Pick the vibe of the piece and how much of it there is | set_vibe | part | The nine choices affect playback and export. Clean and zero give the stock bytes. A missing Patina appears in `silent` and leaves the changed room audible. No listening check from the window. |
 | Set how fast strokes left alone sink through the room and fade | set_age | part | The app counts passes and gives the engine the changed strokes. Piece tests cover touched strokes and loop selection. No comparison by ear over successive passes. |
 
-Blood builds a shared impulse and keeps separate tails for each track. It
-saturates the send before convolution and drifts the wet return after it.
+Blood builds a shared impulse and keeps separate tails for each track.
+KKF Room Drive saturates the send before convolution and Room Drift moves
+the wet return after it. A missing library skips just that stage.
 The old room keeps its input until the setting holds for 150 ms, then rings
 out. On the master, six choices use compiled KKF Patina after the plate.
 The mix crosses to or from the direct path in 40 ms. Fog and Glass change
@@ -162,9 +172,14 @@ gave identical bytes for each.
 
 | Vibe | Mac level minus browser | Residual after alignment | Mac start |
 |---|---:|---:|---:|
-| Tape | +0.0066 dB | −47.05 dB | 271 frames earlier |
-| Fog | +0.0029 dB | −58.40 dB | same |
-| Glass | +0.0019 dB | −62.08 dB | same |
+| Tape | +0.0066 dB | −47.06 dB | 271 frames earlier |
+| Fog | +0.0029 dB | −58.41 dB | same |
+| Glass | +0.0019 dB | −62.10 dB | same |
+
+Across three live Mac runs, median CPU during Tape fell from 18.33% of one
+core to 10.57% with the KKF stages. Fog went from 12.48% to 12.29%.
+Room Drive can give a DC offset on noise. On the 39.6 s Tape, Fog and Glass
+renders the largest absolute channel mean at the output was 0.000299.
 
 ## Plug-in links
 

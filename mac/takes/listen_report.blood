@@ -1,0 +1,148 @@
+namespace town.takes
+
+/// Main first. Before is the chain input, then one After per effect in order.
+/// A second Before immediately ahead of an effect is what the vibe handed it.
+/// Display samples are interleaved in labels order, with optional info.units.
+pub struct ListenPart {
+    pub kind: str, pub info: std.json.Value, pub audio: town.sound.Frames
+    pub shown: Vec<f32> = [], pub labels: Vec<str> = []
+}
+
+priv fn listen_flag(info: std.json.Value, key: str) -> bool { member(info, key).as_bool() ?? false }
+
+priv fn listen_silence(channel: str, info: std.json.Value) -> str {
+    if channel == "instrument" {
+        if !(member(info, "phrase") is .Null) { return "The phrase made no sound at the keys' output: the instrument may be muted, its level at 0, or the notes outside the range it sounds in (get_channel \"instrument\", get_mix)." }
+        return "Nothing played the keys while this listened: give notes to play a phrase on them, or listen while the chords or the person play."
+    }
+    if channel == "input" {
+        if member(info, "enabled").as_bool() == .Some(false) { return "The live input is off: nothing comes in until the person switches it on (get_live_input)." }
+        return "The live input is on and nothing came in, or its strip is muted (get_mix)."
+    }
+    if member(info, "played").as_bool() == .Some(false) { return "The timeline stood still while this listened, so only what was already ringing could be heard: leave play on, or start it with set_transport." }
+    if channel == "sound" {
+        if listen_flag(member(info, "strip"), "mute") { return "This sound is muted (set_sound_mix)." }
+        if listen_flag(info, "implicitlyMuted") { return "Another channel is soloed, so this one is silent (get_mix)." }
+        if !(member(info, "loopBrace") is .Null) { return "No stroke of this sound played in the stretch that was listened to, or its level is at 0: list_strokes says where its strokes lie, and set_loop_brace with whole true loops the whole piece again." }
+        return "No stroke of this sound played in the stretch that was listened to, or its level is at 0: list_strokes says where its strokes lie, and fromSec starts the listen there."
+    }
+    "Nothing sounded in the stretch that was listened to: the field may be empty there (list_strokes), everything muted, or the master turned down (get_mix)."
+}
+
+priv fn listen_notes(read: Measurement, channel: str, info: std.json.Value, previous: std.json.Value) -> Vec<str> {
+    let notes: Vec<str> = []
+    let silent = listen_flag(read.report, "silent")
+    if silent { notes.push("Silent: nothing above -70 dBFS came out. ${listen_silence(channel, info)}") }
+    if read.overs > 0 {
+        if channel == "master" { notes.push("${read.overs} samples stood at full scale: it clips.") }
+        else { notes.push("${read.overs} samples stood at full scale or over it on this channel. Nothing clips there, but it is as loud as a channel should go: the master is where it would.") }
+    }
+    if read.broken > 0 { notes.push("${read.broken} samples were no numbers at all: an effect on this channel is broken. Bypass its effects one at a time (update_effect) to find which.") }
+    let stereo = member(read.report, "stereo")
+    if (number(stereo, "correlation") ?? 0.0) < 0.0 { notes.push("The two sides work against each other (correlation under 0): on one speaker part of this cancels.") }
+    let balance = number(stereo, "balanceDb") ?? 0.0
+    if std.f64.abs(balance) >= 60.0 { notes.push(if balance < 0.0 { "Only the left side sounds." } else { "Only the right side sounds." }) }
+    if std.f64.abs(read.dc) >= 0.01 { notes.push("A DC offset of ${digits(rounded(read.dc, 1000.0))}: an effect is pushing the wave off centre.") }
+    if !silent && listen_flag(previous, "silent") { notes.push("The last listen to this channel was silent, so there is nothing to compare with.") }
+    notes
+}
+
+priv fn listen_delta(mut out: Map<str, std.json.Value>, last: std.json.Value, now: std.json.Value, key: str, least: f64) {
+    let .Some(a) = number(last, key) else { return }
+    let .Some(b) = number(now, key) else { return }
+    if std.f64.abs(b-a) >= least { out.insert(key.clone(), value(rounded(b-a, 10.0))) }
+}
+
+priv fn listen_change(last: std.json.Value, now: std.json.Value, info: std.json.Value) -> std.json.Value {
+    let before = member(last, "level"); let after = member(now, "level")
+    if before is .Null || after is .Null { return .Null }
+    let change: Map<str, std.json.Value> = Map.new()
+    for key in ["averageDb", "peakDb", "lufs"] { listen_delta(mut change, before, after, key, if key == "peakDb" { 1.0 } else { 0.5 }) }
+    listen_delta(mut change, member(last, "stereo"), member(now, "stereo"), "widthDb", 0.5)
+    let a = member(last, "spectrum"); let b = member(now, "spectrum")
+    let bands: Map<str, std.json.Value> = Map.new()
+    for band in ["sub", "bass", "lowMid", "mid", "highMid", "high", "air"] { listen_delta(mut bands, a, b, band, 1.0) }
+    if bands.len() > 0 { change.insert("bands", value(bands)) }
+    if number(a, "brightnessHz") is .Some(hz) { listen_delta(mut change, a, b, "brightnessHz", hz * 0.03) }
+    if change.len() == 0 { change.insert("same", value(true)) }
+    if number(info, "sinceSec") is .Some(sec) { change.insert("sinceSec", value(rounded(sec, 1.0))) }
+    if number(last, "seconds") is .Some(seconds) && std.f64.abs((number(info, "seconds") ?? seconds)-seconds) > 0.25 {
+        change.insert("note", value("The last listen was to another stretch (${digits(rounded(seconds, 10.0))} s long), so some of this is the music and not what you changed. Give the same fromSec and seconds to compare like with like."))
+    }
+    value(change)
+}
+
+priv fn listen_parts(mut report: Map<str, std.json.Value>, parts: [ListenPart], master: bool) {
+    let channels: Vec<std.json.Value> = []; let levels: Vec<f64> = []
+    let effects: Vec<std.json.Value> = []
+    let input = std.json.Value.Null; let handed = std.json.Value.Null
+    let prior = std.f64.NEG_INFINITY
+    for part in parts {
+        if part.kind != "channel" && part.kind != "before" && part.kind != "after" { continue }
+        let read = read_listen(part.audio, true, part.kind == "channel")
+        let info = part.info
+        if part.kind == "channel" {
+            let row = fields(read.report)
+            for key in ["channel", "name", "soundId"] {
+                let field = member(info, key)
+                if !(field is .Null) { row.insert(key.clone(), field) }
+            }
+            let rank = 0u64
+            while rank < levels.len() && levels[rank] >= read.average_db { rank += 1 }
+            levels.insert(rank, read.average_db) catch { _ => { continue } }
+            channels.insert(rank, value(row)) catch { _ => { continue } }
+            continue
+        }
+        let db = if listen_flag(read.report, "silent") { std.f64.NEG_INFINITY } else { read.average_db }
+        if part.kind == "before" {
+            if input is .Null { input = read.report } else { handed = read.report }
+        } else {
+            let row = fields(read.report)
+            row.insert("index", value(effects.len()))
+            row.insert("deviceId", member(info, "deviceId")); row.insert("name", member(info, "name"))
+            if listen_flag(info, "bypassed") || listen_flag(info, "bypass") { row.insert("bypassed", value(true)) }
+            else {
+                let readings = listen_readings(part)
+                if !(readings is .Null) { row.insert("readings", readings) }
+            }
+            if db.is_finite() && prior.is_finite() { row.insert("changeDb", value(rounded(db-prior, 10.0))) }
+            if !(handed is .Null) { row.insert("afterVibe", std.mem.replace(mut handed, .Null)) }
+            effects.push(value(row))
+        }
+        prior = db
+    }
+    if master { report.insert("channels", value(channels)) }
+    if !(input is .Null) && !effects.is_empty() {
+        let chain = std.json.object()
+        chain.push("in", input); chain.push("effects", value(effects))
+        report.insert("chain", std.json.ObjectBuilder.finish(move chain))
+    }
+}
+
+/// Previous is the last report for this piece and channel, or Null. The caller
+/// owns the timeline, including when to take and restore the transport.
+pub fn report_listen(parts: [ListenPart], previous: std.json.Value, key: ListenKey = ListenKey {}) -> std.json.Value {
+    if parts.is_empty() || parts[0].kind != "main" { return .Null }
+    let info = parts[0].info
+    let channel = member(info, "channel").as_str() ?? (member(info, "heard").as_str() ?? "master")
+    let read = measure_details(parts[0].audio)
+    let report = fields(read.report)
+    listen_in_key(mut report, read, key)
+    report.insert("heard", value(channel))
+    if number(info, "seconds") is .Some(seconds) { report.insert("seconds", value(rounded(seconds, 100.0))) }
+    for key in ["sound", "phrase", "strip"] {
+        let field = member(info, key)
+        if !(field is .Null) { report.insert(key.clone(), field) }
+    }
+    if channel == "sound" && member(info, "sound") is .Null {
+        let sound = std.json.object()
+        sound.push("soundId", member(info, "soundId")); sound.push("name", member(info, "name"))
+        report.insert("sound", std.json.ObjectBuilder.finish(move sound))
+    }
+    listen_parts(mut report, parts, channel == "master")
+    let change = listen_change(previous, read.report, info)
+    if !(change is .Null) { report.insert("change", change) }
+    let notes = listen_notes(read, channel, info, previous)
+    if !notes.is_empty() { report.insert("notes", value(notes)) }
+    value(report)
+}

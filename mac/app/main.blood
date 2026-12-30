@@ -85,7 +85,7 @@ priv fn rack_layout(s: State, window: f32) -> (f32, f32, f32, f32, f32) {
     let mic = s.town.tab is .Mic
     let blocks = if mic { town.takes.mic_width() } else { town.play.keys_width(s.play, s.town) }
     let width = blocks + (if mic { town.panels.mic_chain_width(s.town) } else { town.panels.keys_chain_width(s.town) })
-    let available = window - (if s.town.browser { 280.0f32 } else { 0.0f32 }) - 120.0
+    let available = window - (if s.town.browser && !s.town.focus { 280.0f32 } else { 0.0f32 }) - 120.0
     let room = std.f32.max(1.0, if width > available { available - 48.0 } else { available })
     let end = std.f32.max(0.0, width - room)
     let x = if s.panels.rack.scrolled == (if mic { "input" } else { "synth" }) { std.f32.min(s.panels.rack.scroll, end) } else { 0.0f32 }
@@ -142,8 +142,11 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                         }
                         if !s.town.focus { v.scope("agent", { move m: town.agent.Msg => Msg.Agent(move m) }) { mut v => town.agent.draw(s.agent, s.town, mut v) } }
                     }
-                    if s.town.focus { return }
-                    v.scope("section", { move m: town.visuals.Msg => Msg.Visuals(move m) }) { mut v => town.visuals.section(s.visuals, s.town, town.field.axis(s.field, s.town, v.width()), mut v) }
+                    if s.town.focus {
+                        if !town.panels.focus_mix_open(s.panels, s.town) { return }
+                    } else {
+                        v.scope("section", { move m: town.visuals.Msg => Msg.Visuals(move m) }) { mut v => town.visuals.section(s.visuals, s.town, town.field.axis(s.field, s.town, v.width()), mut v) }
+                    }
                     v.scope("tabs", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.tabs(s.panels, s.town, mut v) }
                     match s.town.tab {
                         .Mix | .Sound => v.scope("bottom", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.bottom(s.panels, s.town, mut v) }
@@ -807,7 +810,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
             if before is .Some(_) && s.ports.phase is .None && s.exporting.take() is .Some((era, number)) && s.ports.result is .Some(.Saved(r)) {
                 let files: Vec<town.cloud.ExportFile> = []
                 for f in r.files { files.push(town.cloud.ExportFile { path: f.path.clone(), name: f.name.clone(), bytes: f.bytes }) }
-                cmds.send(.Cloud(.Exported { era, number, files, duration: r.length, lufs: r.level.integrated_lufs, peak: town.ports.level_db(r.level.true_peak) }))
+                cmds.send(.Cloud(.Exported { era, number, files, duration: r.length, lufs: r.level.integrated_lufs, peak: town.ports.level_db(r.level.true_peak), sample_db: town.ports.level_db(r.level.peak), wave: r.wave.clone() }))
             }
             pass(mut cmds, move c) { move m => Msg.Ports(move m) }
         }

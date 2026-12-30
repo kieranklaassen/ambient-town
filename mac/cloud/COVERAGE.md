@@ -47,29 +47,29 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | See the exports the account keeps, from the website and from the desktop app, and how much room they take | get_kept_exports | part | The Mac showed both origins and their sizes together. The Mac agent ran only in tests. |
 | Save a kept export to this computer, whichever machine made it | save_kept_export | part | The SHA-256 of a 15,346,844-byte WAV from Chromium matched the download on the Mac. A name collision and a short answer ran only in tests. |
 | Delete a kept export from the account | delete_kept_export | part | Deleting after confirmation removed the browser WAV from Rails but not from Downloads. The Mac agent ran only in tests. |
-| See the SoundCloud account that is connected, the cover and the text made from the piece, and where its upload is, with the links to the profile and the track | get_soundcloud | no |  |
-| Find the site where uploading to SoundCloud is done, from a copy with no server, or where the desktop app's account is connected to SoundCloud | get_soundcloud | no |  |
-| Connect a SoundCloud account, connect it again when SoundCloud no longer takes the sign-in, and disconnect it |  | no |  |
-| Write the title, the description and the tags that go up with the track | set_soundcloud | no |  |
-| Have the model draft the title, the description and the tags | set_soundcloud | no |  |
-| Copy the title, the description and the tags as plain text | get_soundcloud | no |  |
-| Draw another cover from the same piece | set_soundcloud | no |  |
-| Choose how the cover is drawn: its style (brush, grains, haze, rings, ridges, stream, dots, threads), its ground (plain, fade, mesh, glow) and its texture (tape, film, paper, none) | set_soundcloud | no |  |
-| Save the cover as a JPEG file | set_soundcloud | no |  |
-| Choose who can hear the track: private or public | set_soundcloud | no |  |
-| See which exported file goes up, and that the piece is to be exported before it can be uploaded or published | get_soundcloud, get_published, export_audio | no |  |
-| Choose which of an export's two files goes to SoundCloud: the WAV or the MP3 | set_soundcloud | no |  |
-| Upload the exported piece to SoundCloud as a private track, with its cover and text | upload_to_soundcloud | no |  |
-| Upload the piece to SoundCloud for anyone to hear |  | no |  |
-| Send a file that clips to SoundCloud as it is | upload_to_soundcloud | no |  |
-| Send a failed or cut-off upload again, from the file the server kept | upload_to_soundcloud | no |  |
-| See what your account has on the Square, how much it may hold there, and where a publish is | get_published | no |  |
-| Turn the Export panel from Export to Publish and back | get_soundcloud, get_published, export_audio | no |  |
-| Turn the Publish page to one of its two destinations | get_soundcloud, get_published | no |  |
-| Open the Square, the public place where published pieces are listed for anyone to hear | get_published | no |  |
-| Open the page of a piece you published, or copy its address | get_published | no |  |
-| Choose whether the piece is published as audio, as a playable piece or as both | set_published, get_published | no |  |
-| Publish the piece on the Square for anyone to hear, or to play |  | no |  |
-| Publish a file that clips as it is |  | no |  |
-| See the pieces you have published, each with its length, or that it is playable, and the day it was published | get_published | no |  |
-| Delete a piece of yours from the Square, which takes it down | unpublish_piece | no |  |
+| See the SoundCloud account that is connected, the cover and the text made from the piece, and where its upload is, with the links to the profile and the track | get_soundcloud | part | Seen on the Mac with the local stand-in. No external link opened. |
+| Find the site where uploading to SoundCloud is done, from a copy with no server, or where the desktop app's account is connected to SoundCloud | get_soundcloud | part | The Mac offers the account site. No trial with the server switched off. |
+| Connect a SoundCloud account, connect it again when SoundCloud no longer takes the sign-in, and disconnect it |  | part | Chromium connected the local stand-in on the site. Disconnect tested in Blood. Reconnection not tried. |
+| Write the title, the description and the tags that go up with the track | set_soundcloud | part | An edited title went up with the draft's description and tags. The description field shows one line at a time. |
+| Have the model draft the title, the description and the tags | set_soundcloud | part | Local fake Anthropic answered with the sounds, key and date. Pass count and whether chords are playing are missing. |
+| Copy the title, the description and the tags as plain text | get_soundcloud | yes | Read all three from the Mac clipboard. |
+| Draw another cover from the same piece | set_soundcloud | part | Tested rotating Rings without texture. No agent window trial. |
+| Choose how the cover is drawn: its style (brush, grains, haze, rings, ridges, stream, dots, threads), its ground (plain, fade, mesh, glow) and its texture (tape, film, paper, none) | set_soundcloud | part | Decoded all eight styles. Choices survived a restart. The palette is fixed, the caption alphabet limited and the preview coarser than the JPEG. |
+| Save the cover as a JPEG file | set_soundcloud | part | The 1400 px JPEG saved in Downloads matched the one Rails served. Agent window not tried. |
+| Choose who can hear the track: private or public | set_soundcloud | yes | The local stand-in took each choice. The next upload defaulted to private. |
+| See which exported file goes up, and that the piece is to be exported before it can be uploaded or published | get_soundcloud, get_published, export_audio | part | Tried with a WAV and with both files. No window trial before exporting. |
+| Choose which of an export's two files goes to SoundCloud: the WAV or the MP3 | set_soundcloud | yes | Selected MP3 on the Mac. A WAV alone showed no switch. |
+| Upload the exported piece to SoundCloud as a private track, with its cover and text | upload_to_soundcloud | part | A 10,652,294-byte WAV matched the staged file. Only the stand-in received it. |
+| Upload the piece to SoundCloud for anyone to hear |  | part | The stand-in received a public MP3 with the edited title and attached cover. Only the person can do this. |
+| Send a file that clips to SoundCloud as it is | upload_to_soundcloud | part | Blood tests cover explicit consent. No window trial. |
+| Send a failed or cut-off upload again, from the file the server kept | upload_to_soundcloud | part | A deliberate 422 followed by Send again finished the same upload with its cover. Cutoff tested in Blood only. |
+| See what your account has on the Square, how much it may hold there, and where a publish is | get_published | part | Saw the local list, limits and completion. Window agent not tried. |
+| Turn the Export panel from Export to Publish and back | get_soundcloud, get_published, export_audio | yes | Tried both directions on the Mac. |
+| Turn the Publish page to one of its two destinations | get_soundcloud, get_published | yes | Switched on the Mac with shared text and cover. |
+| Open the Square, the public place where published pieces are listed for anyone to hear | get_published | part | The button uses the account site. Browser handoff not tried. |
+| Open the page of a piece you published, or copy its address | get_published | part | Copy link gave the local page's address. Open not tried from the Mac. |
+| Choose whether the piece is published as audio, as a playable piece or as both | set_published, get_published | part | Tried Audio and Both in the window, not Playable alone. |
+| Publish the piece on the Square for anyone to hear, or to play |  | part | Chromium opened the playable and its recording matched the MP3. A WAV-only export became a 320 kbps stereo MP3. Blood tests read back the archive with a take and Local audio. No listening test. |
+| Publish a file that clips as it is |  | part | Shares the clipping check with SoundCloud. No Square window trial with clipping. |
+| See the pieces you have published, each with its length, or that it is playable, and the day it was published | get_published | yes | Saw both kinds and their dates in the Mac list. |
+| Delete a piece of yours from the Square, which takes it down | unpublish_piece | yes | After confirmation the local address returned 404. A second trial also cleared the old Copy link. |

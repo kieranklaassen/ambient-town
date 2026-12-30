@@ -8,7 +8,10 @@ struct Binding {
 struct Maps {
     table: Vec<Binding> = [], picked: str = "", learn: str = "", changed: bool = false
     keys: Set<str> = Set.new(), down: Map<str,str> = Map.new()
+    freeze_key: str = "", freeze_midi: Set<str> = Set.new()
 }
+
+fn Maps.freezing(m: Maps) -> bool { m.freeze_key != "" || !m.freeze_midi.is_empty() }
 
 fn load_maps() -> Vec<Binding> needs { std.sys.Env, std.sys.Fs } {
     let data = std.sys.Fs.read("${glass_folder()}/maps.json") catch { _ => return [] }
@@ -25,6 +28,9 @@ fn Maps.remove(mut m: Maps, key: bool, id: str) -> bool {
     let n = m.table.len()
     m.table.retain({ b => (b.kind == "key") != key || (id != "" && b.control != id) })
     if n == m.table.len() { return false }
+    if id == "" || id == "action:freeze.hold" {
+        if key { m.freeze_key = "" } else { m.freeze_midi = Set.new() }
+    }
     m.changed = true
     true
 }
@@ -88,7 +94,7 @@ fn mapped_key(s: State, desk: town.desk.Town, e: ui.InputEvent) -> ui.Reply<Msg>
     }
     if e.mods != (ui.Mods {}) { return .Pass }
     if s.maps.keys.contains(code) { return .Take }
-    if (s.mapping == .Key && s.maps.picked != "") || s.maps.table.find_index({ b => b.code == code }).is_some() {
+    if code == "KeyN" || (s.mapping == .Key && s.maps.picked != "") || s.maps.table.find_index({ b => b.code == code }).is_some() {
         if repeat { return .Take }
         return .Send(.Mapped { code, down: true })
     }
@@ -96,15 +102,24 @@ fn mapped_key(s: State, desk: town.desk.Town, e: ui.InputEvent) -> ui.Reply<Msg>
 }
 
 fn press_mapping(mut s: State, desk: town.desk.Town, code: str, down: bool, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
-    if !down { let _ = s.maps.keys.remove(code); return }
+    if !down {
+        let _ = s.maps.keys.remove(code)
+        if code == s.maps.freeze_key { s.maps.freeze_key = "" }
+        return
+    }
     let _ = s.maps.keys.insert(code.clone())
     if s.mapping == .Key && s.maps.picked != "" {
         let b = Binding { control: s.maps.picked.clone(), kind: "key", code: code.clone() }
         s.maps.bind(b); return
     }
+    if code == "KeyN" && s.maps.table.find_index({ b => b.code == code }).is_none() {
+        dispatch(mut s,desk,.ToggleComputerKeys,mut out,mut cmds)
+        return
+    }
     let targets = destinations(s,desk)
     for b in s.maps.table.clone() {
         if b.code != code { continue }
+        if b.control == "action:freeze.hold" { s.maps.freeze_key = code.clone(); continue }
         for t in targets { if t.id == b.control { apply_mapping(mut s,desk,t,1.0,true,true,false,mut out,mut cmds) } }
     }
 }
@@ -127,7 +142,7 @@ fn mapped_midi(mut s: State, desk: town.desk.Town, port: str, bytes: [u8], mut o
     let id = "${port.len()}:$port:$ch:$kind:$number"
     let high = if pad { value > 0.0 } else { value >= 0.5 }
     let edge = high && !s.maps.down.contains(id)
-    if !high { let _ = s.maps.down.shift_remove(id) }
+    if !high { let _ = s.maps.down.shift_remove(id); let _ = s.maps.freeze_midi.remove(id) }
     // A note or pedal pressed before mapping still needs its up message.
     if (pad && !high) || (kind == "cc" && number == 64 && !high && s.maps.learn != "") { return false }
     if s.maps.learn != "" {
@@ -138,9 +153,13 @@ fn mapped_midi(mut s: State, desk: town.desk.Town, port: str, bytes: [u8], mut o
     }
     let hits = s.maps.table.filter({ row => row.kind == kind && row.number == number && (row.channel == 0 || row.channel == ch) })
     if hits.is_empty() { return false }
-    if high { let _ = s.maps.down.insert(id,port.clone()) }
+    if high { let _ = s.maps.down.insert(id.clone(),port.clone()) }
     let targets = destinations(s,desk)
     for row in hits {
+        if row.control == "action:freeze.hold" {
+            if edge { let _ = s.maps.freeze_midi.insert(id.clone()) }
+            continue
+        }
         for t in targets { if t.id == row.control { apply_mapping(mut s,desk,t,value,pad,edge,false,mut out,mut cmds) } }
     }
     !(kind == "cc" && number == 64 && !high)

@@ -37,7 +37,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Listen to the piece, to one sound in it, to the keys or to the live input, and hear what a change did | listen | part | Agent passes the arguments to Takes. Checked routing on Linux, not audio analysis. |
+| Listen to the piece, to one sound in it, to the keys or to the live input, and hear what a change did | listen | part | Takes checked the bridge on a Mac satellite. It measured 440 and 880 Hz notes, a 440 Hz rise in brightness and A3/E4 through BlackHole. It measured Utility on a painted sound from 2.25 to 2.75 s after a 1 s lead-in, restored the transport and ranked channels with the master muted. Equal temperament only. Refuses while recording. |
 | Hear a stretch of the piece, of one sound's channel or of a sound's own recording, or the seam where the loop comes round, as audio | render_audio_preview | part | The master only. The door sends a WAV; the agent window gets measurements only. |
 
 ## Talking to the model
@@ -138,7 +138,7 @@ unchanged depth, age and seed, and where a request for several undos stops.
 
 | Tools | Works | What ran and what is missing |
 |---|---|---|
-| get_state | part | Transport, piece name, sounds, stroke and proposal counts, timeline revision, undo and redo, unsaved changes and Field's loop offer. Cached Cloud replies supply station, Kept and account details, including a saved link alongside a local file and recent paths. A follower gets only the station. The automatic chat snapshot omits paths, account details and the offer. Checked with supplied Cloud replies on Linux, not a live account. No engine status or settings. |
+| get_state | part | Transport, piece name, sounds, stroke and proposal counts, timeline revision, undo and redo, unsaved changes and Field's loop offer. Cached Cloud replies supply station, Kept, unreadable session sounds and account details, including a saved link alongside a local file and recent paths. Hints name devices that could not load. A follower gets only the station. The automatic chat snapshot omits paths, account details and the offer. Checked with supplied Cloud replies on Linux, not a live account. No engine status or settings. |
 | list_sounds, get_sound | part | Library handles Factory and Takes, including filters and paging. When Library cannot find an id, get_sound can describe a numeric source in the open piece. No extra rows added to Library's pages or fresh analysis. Checked with supplied Library replies on Linux. |
 | list_strokes | part | Piece's strokes in stacking order, filtered by time and sound, with selection, field settings, pass and chance draws for the current and first 16 lane passes. No selected span, place, variants, chords, ways or passes left. These omissions also apply to edit results. |
 | add_strokes | part | Paints sounds already in the score, choosing free rows where needed. Asks Field about the last eligible whole sound after painting. No library lookup, new variants, selection or audio status. |
@@ -153,7 +153,7 @@ unchanged depth, age and seed, and where a request for several undos stops.
 | propose_strokes | part | Up to 64 in memory for the open piece. Notes and free rows, using sounds already in the piece as for add_strokes. No factory variation. |
 | list_proposals | yes | Waiting proposals, the last 64 answers and a timed wait for those already proposed. Answers distinguish a person from an agent. |
 | resolve_proposals | part | Drop makes no edit. Keep paints the named proposals or all that fit, under the same ids, in one edit. No audio status. |
-| get_mix, set_sound_mix, set_channel_mix, set_control | part | The strips already in the piece and master level. `input.monitor` is the inverse of input mute. Checked on a Mac at 0.49 and 0.5, out of range and with undo, without listening to a microphone. No merged routing, tool states, meters, effects or reverb. Neither get_mix nor get_state lists devices, including those silent here. |
+| get_mix, set_sound_mix, set_channel_mix, set_control | part | The strips already in the piece and master level. `input.monitor` is the inverse of input mute. Checked on a Mac at 0.49 and 0.5, out of range and with undo, without listening to a microphone. No merged routing, tool states, meters, effects or reverb. get_mix does not list devices. |
 | undo, redo | part | Several steps, one ask at a time. Reports the count taken and canUndo and canRedo from the next labels, not the sizes of the stacks. No wait for fresh audio renders after a tempo change. |
 | set_transport, seek | part | Play here, from the placed position or from the start, pause, stop and seek. Reports the resulting state, playhead, placed position and pass. Linux tests supply Desk answers, not engine playback. No loop brace in the report. |
 | set_loop | yes | Changes the switch and settles the lane lengths in one step. The Linux test switches off independently looping lanes and undoes the edit. |
@@ -164,7 +164,8 @@ unchanged depth, age and seed, and where a request for several undos stops.
 | open_session_file, save_session_file | part | Open by picker or an exact path from `session.recentFiles`, Save and Save As, including cancellation. With `account: true` Cloud receives the unchanged arguments. Tested with a supplied Cloud reply, not an account. No file size or report of unreadable assets on local saves. |
 | set_agent_key | part | Reports the source and hint, changes automatic lookup or looks again. No login shell or account. |
 | set_agent_model | part | Reports the choices and saves a choice for the next request. Tested with a stand-in, not a live model. |
-| ask_app_permission, set_app_update, get_performance | no | The app has no permissions or updater interface and does not supply processor and memory readings. |
+| ask_app_permission, set_app_update | no | The app has no permissions or updater interface. |
+| get_performance | part | Audio callback load, engine rate, output latency and the app's resident memory. Missing readings are null with notes. No device breakdown, peak, dropouts or system-wide measures. Checked on Linux with supplied readings, not a live Mac. |
 | render_audio_preview | part | Master ranges, wrap and seam on one pass, with revision checks. Up to 30 seconds, 15 each side of a seam. Render holds the whole lead-in in memory, so the cut must end within two minutes. No export-panel pass count, separate channel or original recording. Linux tests use supplied frames, not a running engine. |
 | save_now | yes | Waits for the app's recovery copy. Success and refusal checked through the door on a Mac. |
 | set_tape_speed | no | The app accepts Tape but Engine.tape does nothing. |
@@ -174,7 +175,7 @@ unchanged depth, age and seed, and where a request for several undos stops.
 **Routed to other parts.** These 212 tools go to the parts in `routes.blood`.
 Field handles select_stroke, set_paint_tool, set_start and set_timeline_view in part;
 Visuals handles get_visuals, list_visual_styles and show_visuals; Ports handles
-export_audio; Takes handles set_recording, set_keep_source, keep_played,
+export_audio; Takes handles listen, set_recording, set_keep_source, keep_played,
 save_take and delete_take. See each part's coverage for its limits. These
 routes were not checked end to end here. For the other names in the groups
 below: **no, routed, the part does not answer yet.**
@@ -182,7 +183,7 @@ below: **no, routed, the part does not answer yet.**
 - devices: get_channel, show_channel, set_instrument, set_instrument_params, audition_instrument_preset, audition_effect_preset, add_effect, update_effect, set_knob_lfo, remove_knob_lfo, move_effect, remove_effect, replace_effect, save_effect_preset, delete_effect_preset, open_device_window, get_plugins, scan_plugins, stop_plugin_scan, set_plugin_buffer, pull_instrument, import_instrument, export_instrument, list_instruments, audition_instrument, edit_instrument_sounds, load_instrument, rename_instrument, delete_instrument
 - input: sample_instrument, walk_catch, take_catch, set_live_input, get_live_input, set_input_source, set_second_input, get_audio_output, set_audio_output, set_recording, keep_played, set_keep_source, set_sing, map_voice, unmap_voice, keep_sung, save_take, delete_take, measure_latency, get_midi_map, map_midi_control, unmap_midi_control, export_audio, set_record_mode, freeze_moment, keep_frozen, open_grains, play_grains, keep_grains, answer_piece, keep_answer, show_prompt, tape_reel, shadow_playing, keep_tape, scrub_grains, clean_sound, set_clean, keep_cleaned, open_window, keep_moment, get_soundcloud, set_soundcloud, upload_to_soundcloud, get_published, set_published, unpublish_piece, get_kept_exports, set_keep_exports, save_kept_export, delete_kept_export, get_map, set_map_mode, map_control, unmap_control, get_push, set_push
 - making: list_devices, get_device, create_sound, update_sound, delete_sound, generate_sound
-- mix: merge_channels, split_channel, reset_peaks, set_strip_tools, set_desk, listen
+- mix: merge_channels, split_channel, reset_peaks, set_strip_tools, set_desk
 - patches: list_patches, list_packs, get_patch, load_preset, load_chain, add_chain, audition_patch, measure_patch, save_preset, save_chain, delete_patch
 - performing: get_perform, go_to_scene, set_sound_in, set_dial, play_cue, add_cue, remove_cue, capture_scene, edit_scene, remove_scene, set_perform_options, reset_performance
 - playing: note_on, note_off, bend_note, play_notes, set_play_tools, get_chords, set_chords, swap_chord, generate_chords, list_tunings, set_tuning, audition_tuning, set_glass, list_note_makers, set_note_maker

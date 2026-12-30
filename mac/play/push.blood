@@ -1,0 +1,165 @@
+namespace town.play
+
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+struct PushSettings {
+    connected: bool = false, pads: str = "notes", page: str = "device", layout: str = "in-key"
+    octave: i32 = 2, accent: bool = false, beat: bool = false
+    @std.Json(omit_empty) led_brightness: Option<f64> = .None
+    @std.Json(omit_empty) display_brightness: Option<f64> = .None
+}
+
+struct Push {
+    settings: PushSettings = PushSettings {}, input: str = "", output: str = "", model: i32 = 0
+    fingers: Vec<PushFinger> = [], serial: u32 = 0, held: Vec<bool> = Vec.filled(128,false)
+    lights: Vec<u8> = Vec.filled(256,255u8), bank: u64 = 0, sounds: bool = false
+    message: str = "", until: u64 = 0, help: bool = false, previous: str = "device"
+    top: u64 = 0, tap: Option<u64> = .None, confirm: str = "", deadline: u64 = 0
+    length_used: bool = false, waiting: bool = false
+}
+
+const PUSH_PAGES: [str;11] = ["device","mix","stroke","chords","scale","piece","perform","browse","setup","sets","export"]
+
+// Only real input and the display clock refresh LEDs. Each MidiOut has an Answer.
+fn push_dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs } {
+    if msg is .Begin && !s.ready { s.push.settings = load_push() }
+    let refresh = msg is .Begin || msg is .PushTick || msg is .PushSet(_) || msg is .Midi { .. } || msg is .MidiGone { .. } || msg is .Do(_)
+    if refresh && !(msg is .MidiGone { .. }) { push_ports(mut s,desk,mut out) }
+    let before = s.push.settings.clone()
+    dispatch(mut s,desk,move msg,mut out,mut cmds)
+    if before != s.push.settings { keep_push(s.push.settings) }
+    if refresh { push_frame(mut s,desk,mut out) }
+    if !s.push.waiting && s.push.settings.connected {
+        s.push.waiting = true
+        cmds.after(std.time.millis(if s.push.input == "" { 1000 } else { 50 }),.PushTick)
+    }
+}
+
+fn Push.say(mut p: Push, text: str, now: u64) {
+    p.message = text.clone(); p.until = now + 2_000_000_000
+}
+
+priv fn push_settings(before: PushSettings, args: std.json.Value) -> PushSettings fails { PlayingError } {
+    arguments(args,["connected","screen","pads","page","layout","octave","accent","beat","ledBrightness","displayBrightness"])?
+    if args is .Object { keys, .. } && keys.len() == 0 { fail .Bad("Give connected, screen, pads, page, layout, octave, accent, beat, ledBrightness or displayBrightness.") }
+    let p = before.clone()
+    for key in ["connected","screen","beat","accent"] {
+        if !has(args,key) { continue }
+        let .Some(on) = field_of(args,key).as_bool() else { fail .Bad("Give $key as true or false.") }
+        match key {
+            "connected" => p.connected = on
+            "screen" => {
+                if !p.connected { fail .Bad("Connect the Push first (connected: true): its screen comes with it.") }
+                if on { fail .Bad("The Mac app describes the display but cannot send it over USB yet.") }
+            }
+            "beat" => p.beat = on
+            _ => p.accent = on
+        }
+    }
+    if has(args,"octave") { p.octave = integer(field_of(args,"octave"),-1,7) ?? -2; if p.octave == -2 { fail .Bad("Give an octave from -1 to 7.") } }
+    if has(args,"pads") { p.pads = field_of(args,"pads").as_str() ?? "" }
+    if p.pads != "notes" && p.pads != "chords" && p.pads != "field" && p.pads != "perform" { fail .Bad("Choose notes, chords, field or perform.") }
+    if has(args,"page") { p.page = field_of(args,"page").as_str() ?? "" }
+    let known = false
+    for page in PUSH_PAGES { if p.page == page { known = true } }
+    if !known { fail .Bad("Choose a Push page.") }
+    if has(args,"layout") { p.layout = field_of(args,"layout").as_str() ?? "" }
+    if p.layout != "in-key" && p.layout != "chromatic" { fail .Bad("Choose in-key or chromatic.") }
+    for key in ["ledBrightness","displayBrightness"] {
+        if !has(args,key) { continue }
+        let n = field_of(args,key).as_f64() ?? -1.0
+        if n < 0.05 || n > 1.0 { fail .Bad("Give $key from 0.05 to 1.") }
+        if key == "ledBrightness" { p.led_brightness = .Some(n) } else { p.display_brightness = .Some(n) }
+    }
+    p
+}
+
+fn load_push() -> PushSettings needs { std.sys.Env, std.sys.Fs } {
+    let data = std.sys.Fs.read("${glass_folder()}/push.json") catch { _ => return PushSettings {} }
+    let args = std.json.decode_bytes<std.json.Value>(data) catch { _ => return PushSettings {} }
+    push_settings(PushSettings {},args) catch { _ => PushSettings {} }
+}
+
+fn keep_push(p: PushSettings) needs { std.sys.Env, std.sys.Fs } {
+    let dir = glass_folder()
+    std.sys.Fs.make_dir_all(dir) catch { _ => return }
+    std.sys.Fs.write_atomic("$dir/push.json",std.bytes.of_str(maker_json(p).encode())) catch { _ => return }
+}
+
+// Pair only matching controller ports, never the keyboard plugged into a Push 3.
+priv fn push_port(name: str) -> i32 {
+    let n = name.trim().lower()
+    if n.contains("external") { return 0 }
+    for i in 3i32..10i32 {
+        if n.contains("midiin$i") || n.contains("midiout$i") || n.contains("midi $i") || n.ends_with(":${i-1}") { return 0 }
+    }
+    let user = n.contains("user port") || n.contains("midiin2") || n.contains("midiout2") || n.contains("midi 2") || n.ends_with(":1")
+    for model in [3i32,2] { if n.contains("ableton push $model") { return model*2 + (if user { 0 } else { 1 }) } }
+    0
+}
+
+fn push_pair(desk: town.desk.Town) -> Option<(str,str,i32)> {
+    for rank in [7i32,6,5,4] {
+        for input in desk.midi_inputs {
+            if push_port(input) != rank { continue }
+            for output in desk.midi_outputs { if push_port(output) == rank { return .Some((input.clone(),output.clone(),rank)) } }
+        }
+    }
+    .None
+}
+
+fn Push.send(p: Push, move bytes: Vec<u8>, mut out: town.desk.Asks) {
+    if p.output != "" { let _ = out.ask(.MidiOut { port: p.output.clone(), bytes: move bytes }) }
+}
+
+fn Push.brightness(p: Push, mut out: town.desk.Asks) {
+    if p.settings.led_brightness is .Some(n) { p.send([240,0,33,29,1,1,6,js_round(n*127.0).to_u8(),247],mut out) }
+    if p.settings.display_brightness is .Some(n) {
+        let v = js_round(n*255.0).to_u8()
+        p.send([240,0,33,29,1,1,8,v & 127u8,v >> 7u8,247],mut out)
+    }
+}
+
+fn push_disconnect(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) {
+    if s.push.input == "" { return }
+    let notes: Vec<Sound> = []
+    s.router.cut_source("push",mut notes)
+    emit_sounds(mut s,desk,move notes,mut out)
+    if desk.midi_outputs.contains(s.push.output) {
+        for i in 0u64..256u64 {
+            if s.push.lights[i] > 0 && s.push.lights[i] < 128 { s.push.send([if i < 128 { 144u8 } else { 176u8 },(i%128).to_u8(),0],mut out) }
+        }
+        s.push.send([240,0,33,29,1,1,30,0,247],mut out)
+        s.push.send([240,0,33,29,1,1,10,0,247],mut out)
+    }
+    s.push = Push { settings: s.push.settings.clone(), serial: s.push.serial, waiting: s.push.waiting }
+    let _ = out.ask(.ReserveMidi(.None))
+}
+
+fn push_ports(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) {
+    if !s.push.settings.connected { push_disconnect(mut s,desk,mut out); return }
+    if s.push.input != "" && desk.midi_inputs.contains(s.push.input) && desk.midi_outputs.contains(s.push.output) { return }
+    push_disconnect(mut s,desk,mut out)
+    let .Some((input,output,rank)) = push_pair(desk) else { return }
+    let notes: Vec<Sound> = []
+    s.midi.gone(input,mut s.router,mut notes)
+    emit_sounds(mut s,desk,move notes,mut out)
+    let _ = out.ask(.ReserveMidi(.Some(input.clone())))
+    s.push.input = input; s.push.output = output; s.push.model = rank/2
+    s.push.send([240,0,33,29,1,1,10,if rank%2 == 0 { 1u8 } else { 0u8 },247],mut out)
+    s.push.send([240,0,33,29,1,1,30,if rank >= 6 { 2u8 } else { 1u8 },247],mut out)
+    s.push.brightness(mut out)
+}
+
+fn push_errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) -> town.desk.Outcome {
+    if e.tool == "get_push" { arguments(e.with,[]) catch { PlayingError.Bad(why) => return .Refused { why } } }
+    else {
+        let p = push_settings(s.push.settings,e.with) catch { PlayingError.Bad(why) => return .Refused { why } }
+        if field_of(e.with,"connected").as_bool() == .Some(true) && push_pair(desk) is .None { return .Refused { why: "No matching Push 2 or 3 MIDI input and output were found." } }
+        let dim = s.push.input != "" && (p.led_brightness != s.push.settings.led_brightness || p.display_brightness != s.push.settings.display_brightness)
+        if p.page != s.push.settings.page { s.push.previous = s.push.settings.page.clone(); s.push.bank = 0 }
+        s.push.settings = move p
+        push_ports(mut s,desk,mut out)
+        if dim { s.push.brightness(mut out) }
+    }
+    .Told(describe_push(s,desk))
+}

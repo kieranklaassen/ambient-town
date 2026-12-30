@@ -6,7 +6,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Switch the browser between samples, presets and chains, and between its tabs | set_layout | part | The five main tabs switch. Samples lists Factory, Made and Takes. The window does not ask set_layout. |
+| Switch the browser between samples, presets and chains, and between its tabs | set_layout | part | The five main tabs switch. Samples lists Factory, Made, Local and Takes. The window does not ask set_layout. |
 | Turn Play on click on and off: whether a click on a browser row also plays it | set_layout | part | On by default, shared across tabs until close. No set_layout here. |
 | Set the preview volume: how loud a browser row is heard | set_layout | part | Shared across tabs until close. Changes on release. No set_layout here. |
 
@@ -14,21 +14,21 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Browse factory, made, library and local sounds, with kind, tempo and length | list_sounds, get_sound | part | Factory and the open piece's Made sounds and Takes. get_sound includes saved recipes and played notes. No account library, local files, analysis on request or stroke-way and chord flags. |
+| Browse factory, made, library and local sounds, with kind, tempo and length | list_sounds, get_sound | part | Factory, the open piece's Made sounds and Takes, and files picked under Local. Local length is known after decoding. get_sound includes saved recipes and played notes. No account library, analysis on request or stroke-way and chord flags. |
 | Tell what pitch a sample is tuned to, how bright it is and whether it is in the key of the piece | get_sound | no |  |
 | Narrow the factory sounds to one pack, to the factory bank or to every pack, and read what a pack is | list_packs, list_sounds | yes |  |
-| Search the samples, and narrow them to one kind | list_sounds | part | Search Factory, Made and Takes. Kind chips on Factory and Made. |
-| Show only the samples in the piece, the ones picked lately, or the starred | list_sounds, get_picks | part | Factory, Made and Takes. No get_picks or saved history. |
-| Star a sample, and take the star off | set_starred | part | Factory, Made and Takes in the window only. No saved stars. |
-| Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | set_brush, audition_sound, stop_audition | part | Factory, Made and Takes. Space in the list. Return asks Field to lay the picked sound across the piece. Field owns brush size. No vary in set_brush yet. |
-| Play and stop a sound | audition_sound, stop_audition | part | Factory, saved takes and saved Made patches with notes or effects over a factory sound, take or another made sound. No sample instruments, note makers, individual bends, sidechains or changes to generated sounds. Explicit stop also asks Play to stop its tuning voice. |
+| Search the samples, and narrow them to one kind | list_sounds | part | Search Factory, Made, Local and Takes. Kind chips on Factory and Made. |
+| Show only the samples in the piece, the ones picked lately, or the starred | list_sounds, get_picks | part | Factory, Made, Local and Takes. No get_picks or saved history. |
+| Star a sample, and take the star off | set_starred | part | Factory, Made, Local and Takes in the window only. No saved stars. |
+| Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | set_brush, audition_sound, stop_audition | part | Factory, Made, Local and Takes. Space in the list. Return asks Field to lay the picked sound across the piece. Field owns brush size. No vary in set_brush yet. |
+| Play and stop a sound | audition_sound, stop_audition | part | Factory, saved takes, Local files and saved Made patches with notes or effects over a factory sound, take or another made sound. Local uses AudioToolbox for mono and stereo, up to ten minutes and 256 MiB decoded. Linux tests cover the worker and limits, not Mac decoding or playback. No sample instruments, note makers, individual bends, sidechains or changes to generated sounds. Explicit stop also asks Play to stop its tuning voice. |
 | Play a sound of the hand once as a cue | play_cue | part | Library prepares an unpainted Factory or Made sound on request and sends Give then Cue. Main and Engine own playback. |
 | Put the play anywhere in a sound that is heard, or start it from there: skip and scrub through a long sample | audition_sound, stop_audition, get_state | part | Seek on release during playback or start at fromSec through audition_sound. No waveform, keyboard seeking or get_state here. |
 | Upload a sound to the library | save_sound_to_library | no |  |
 | Delete a library sound | delete_library_sound | no |  |
 | See the same library on the website and in the desktop app, and whether a sound can be added to it here | list_sounds, get_state | no |  |
-| Add a folder or files from disk, and let the browser read a remembered folder again |  | no |  |
-| See the folders listed under Local as a tree, and read a folder again | list_local_folders, list_sounds | no |  |
+| Add a folder or files from disk, and let the browser read a remembered folder again |  | part | Only the person picks files and folders. The piece keeps relative names and the folder label, not paths. Pick again after restarting to relink. No remembered permissions. |
+| See the folders listed under Local as a tree, and read a folder again | list_local_folders, list_sounds | part | Foldable groups by top folder, with relative names beneath them. Pick again to add or refresh files. No nested tree, removal of disappeared files or list_local_folders. |
 | See the colour tags given to a local file on the Mac, and show only the files of one colour | list_sounds | no |  |
 | Remove a folder from the Local list, forgetting it | remove_local_folder | no |  |
 | Remove every local folder that was added, at once | clear_local_sounds | no |  |

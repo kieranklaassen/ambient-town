@@ -45,3 +45,25 @@ test "MIDI Learn remembers a channel, an omni pad is not a note, and a prior key
         assert out.all[out.all.len()-2].ask is .Amend(ops) && ops[0] is .SetStrip { value: n,.. } && n == -0.5
     }
 }
+
+test "A key and a pedal hold Freeze until the last release without sustaining notes" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town("sine",.None)?
+        let s = State {}
+        let setup = town.desk.Asks.new(.Play,1)
+        send_msg(mut s,desk,errand("map_control",r#"{"control":"action:freeze.hold","key":"D"}"#)?,mut setup)
+        send_msg(mut s,desk,errand("map_control",r#"{"control":"action:freeze.hold","kind":"cc","number":64}"#)?,mut setup)
+        let out = town.desk.Asks.new(.Play,3)
+        let _ = feed_event(mut s,desk,text_down("d",ui.Mods {}),mut out)
+        for n in [64u8,127] { send_msg(mut s,desk,.Midi { port:"Foot",bytes:[176,64,n] },mut out) }
+        let _ = feed_event(mut s,desk,char_up(100,ui.Mods {}),mut out)
+        assert !s.router.sustain() && out.all.len() == 1
+        send_msg(mut s,desk,.Midi { port:"Foot",bytes:[176,64,63] },mut out)
+        send_msg(mut s,desk,.Midi { port:"Foot",bytes:[176,64,127] },mut out)
+        send_msg(mut s,desk,.MidiGone { port:"Foot" },mut out)
+        assert out.all.len() == 4
+        for i in 0u64..4 {
+            assert out.all[i].ask is .Have { part:.Takes,tool:"freeze_moment",with:args } && field_of(args,"pressed").as_bool() == .Some(i%2 == 0)
+        }
+    }
+}

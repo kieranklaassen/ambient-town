@@ -4,6 +4,7 @@ namespace town.engine
 struct Heap {
     root: u64 = 0, delay: u64 = 0, pages: Vec<u64>, retired_audio: Vec<u64>
     space_room: Space = Space {}, generation: u64 = 0, rooms: Vec<Reflection> = [], film: bool = false
+    room_libraries: str = ""
     native: bool = false, devices: Map<str, Plug>, owners: u64 = 0
     pending: Option<Sampler> = .None, bank: Option<Sampler> = .None
     hands: Vec<town.desk.Voice> = [], faders: Map<str, u64> = Map.new()
@@ -68,7 +69,7 @@ struct Insert {
     plug: Option<Plug> = .None
     lines: u64 = 0, trim: u64 = 0
     mix: u64 = 0, composed: f64 = 0.0
-    lift: bool = false, name: u64 = 0
+    lift: bool = false, name: u64 = 0, shown: u64 = 0
     delay: u64, line: u64 = 0, bypass: bool, blend: u64, slot: u64
 }
 
@@ -82,6 +83,7 @@ fn insert(mut h: Heap, mut old: Heap, mut strip: Strip, d: town.score.Device, fo
         for file in a.samples { key.push(":$file") }
         let delay = a.latency.to_u64()
         let node = Insert { sound: .None, next: strip.first, keyed: a.keyed, delay, bypass: d.bypass, slot, blend: h.keep(mut old, "blend:$key", 8 + a.knobs.len() * 8) }
+        node.shown = a.shown.len()
         if d.device_id == "ambient-limiter" && !d.bypass {
             let auto: f64 = 0.0
             for knob in a.knobs { if knob.key == "autoGain" { auto = knob.start } }
@@ -207,7 +209,9 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
     let h = Heap.new()
     let (space, medium) = profile(town.score.vibe(score))
     h.space_room = space; h.generation = old.generation
-    if space != old.space_room { h.generation += 1 }
+    if space.drive > 0.0 && catalog.room_drive is .Some(a) { h.room_libraries.push("drive:${a.library}:${a.floats}") }
+    if space.cents > 0.0 && catalog.room_drift is .Some(a) { h.room_libraries.push(":drift:${a.library}:${a.floats}") }
+    if space != old.space_room || h.room_libraries != old.room_libraries { h.generation += 1 }
     let anchors = pins(mut h, mut old, score)
     let hands = std.mem.replace(mut old.hands, [])
     h.pending = std.mem.replace(mut old.pending, .None)
@@ -248,7 +252,7 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
             let row = strip_for(mut h, mut old, id, strip, destination, buses, folder, catalog, score)
             row.cycle = frame(loop_length_sec ?? 0.0)
             row.voices = h.space(clips.len(), std.mem.size_of<Voice>())
-            if old.states.contains("room:$id") { row.room = room(mut h, mut old, id, rows.len()) }
+            let wet = old.states.contains("room:$id")
             for c in continuous(clips, chosen) {
                 if sources.get_cloned(c.source_id) is .Some(slot) {
                     let v = voice(c, slot, 0)
@@ -259,10 +263,13 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
                     v.state = h.keep(mut old, "clip:$shape", std.mem.size_of<History>() + JOIN * 8)
                     std.ffi.MutPtr.from_raw<Voice>(row.voices).write_at(row.count, v)
                     row.count += 1
-                    if v.send > 0.0 && row.room == 0 { row.room = room(mut h, mut old, id, rows.len()) }
+                    if v.send > 0.0 { wet = true }
                 }
             }
-            if row.room != 0 { row.tails = tails(mut h, mut old, id) }
+            if wet {
+                row.room = room(mut h, mut old, id, rows.len(), folder, catalog)
+                row.tails = tails(mut h, mut old, id)
+            }
             neighbours(row)
             rows.push(row)
         }
@@ -413,6 +420,7 @@ priv fn process(row: Strip, first: u64, dry: u64, n: u64, tempo: Tempo, mut here
         if !c.leaving && node.name != 0 {
             lag += node.delay
             capture(tap, AFTER, node.name, row.audio, n, lag, 0)
+            readings(tap, node, n)
         }
         if c.item == row.plate && row.tone_before == 0 {
             lag += row.film_delay

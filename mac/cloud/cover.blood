@@ -1,0 +1,125 @@
+namespace town.cloud
+
+// The picture has no dependence on the window or the file's location.
+pub struct Cover {
+    style: str = "brush", ground: str = "plain", texture: str = "tape", variation: i64 = 0
+}
+
+fn cover_choices(key: str) -> Vec<str> {
+    match key {
+        "coverStyle" => ["brush", "grains", "haze", "rings", "ridges", "stream", "dots", "threads"]
+        "coverGround" => ["plain", "fade", "mesh", "glow"]
+        "coverTexture" => ["tape", "film", "paper", "none"]
+        "sharing" => ["private", "public"]
+        "kind" => ["audio", "playable", "both"]
+        _ => ["wav", "mp3"]
+    }
+}
+
+fn cover_json(c: Cover) -> std.json.Value {
+    wire([("style", word(c.style)), ("ground", word(c.ground)), ("texture", word(c.texture)), ("variation", num(c.variation))])
+}
+
+fn read_cover(dir: str) -> Cover needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read("$dir/cloud-cover.json") catch { _ => return Cover {} }
+    let v = std.json.Value.parse_bytes(bytes.view_of()) catch { _ => return Cover {} }
+    let c = Cover {}
+    for item in cover_choices("coverStyle") { if item == text_at(v, "style") { c.style = item.clone() } }
+    for item in cover_choices("coverGround") { if item == text_at(v, "ground") { c.ground = item.clone() } }
+    for item in cover_choices("coverTexture") { if item == text_at(v, "texture") { c.texture = item.clone() } }
+    move c
+}
+
+// Aggregate the strokes once. Work per pixel is bounded even on a full score.
+fn cover_bitmap(score: town.score.Score, c: Cover, side: u64) -> Vec<u8> {
+    let bins = std.Vec.zeroed_u8(128 * 12)
+    let length = std.num.max(0.01, score.transport.brace.length_sec ?? 60.0)
+    let row = 0u64
+    for track in score.tracks {
+        if track is .Audio { clips, .. } {
+            for clip in clips {
+                let start = std.num.clamp(128.0 * clip.start_sec / length, 0.0, 127.0).to_u64()
+                let end = std.num.clamp(128.0 * (clip.start_sec + clip.duration_sec) / length, 0.0, 127.0).to_u64()
+                for x in start..(end + 1) { bins[row * 128 + x] = 1 }
+            }
+            row = (row + 5) % 12
+        }
+    }
+    let bytes = std.Vec.zeroed_u8(side * side * 3)
+    let seed = (c.variation.to_u64() % 65536 + 1) * 7919
+    for j in 0..side {
+        let y = j.to_f64() / side.to_f64()
+        for i in 0..side {
+            seed = (seed * 48271) % 2147483647
+            let noise = seed.to_f64() / 2147483647.0
+            let x = i.to_f64() / side.to_f64()
+            let d = ((x - 0.5) * (x - 0.5) + (y - 0.5) * (y - 0.5)).sqrt()
+            let base = match c.ground {
+                "fade" => x * 50.0 + y * 20.0
+                "mesh" => 32.0 + 30.0 * (8.0 * x).cos() * (6.0 * y).sin()
+                "glow" => 90.0 * std.num.max(0.0, 1.0 - d * 1.7)
+                _ => 0.0
+            }
+            let grain = match c.texture {
+                "film" => noise * 22.0
+                "paper" => noise * 8.0 + (y * 990.0 + noise).sin() * 7.0
+                "tape" => if j % 137 == 0 || noise > 0.999 { 44.0 } else { 0.0 }
+                _ => 0.0
+            }
+            let depth = if c.style == "rings" { d * 2.0 } else { y + (x * 7.0 + (c.variation % 1000).to_f64()).sin() * 0.025 }
+            let z = std.num.clamp(depth * 12.0, 0.0, 11.999)
+            let t = if c.style == "rings" {
+                let phase = (c.variation % 128).to_f64() * 0.381966 + 0.5 + (x - 0.5).atan2(0.5 - y) / 6.283186
+                phase - phase.floor()
+            } else { x }
+            let full = bins[z.to_u64() * 128 + (t * 128.0).to_u64()] != 0
+            let f = (z - z.floor() - 0.5).abs()
+            let amount = match c.style {
+                "grains" => if noise > 0.68 + f * 0.55 { 1.0 } else { 0.0 }
+                "haze" => 0.5 + 0.5 * (6.283 * f).cos()
+                "rings" => if f < 0.29 && t > 0.04 { 1.0 } else { 0.0 }
+                "ridges" => if f < 0.03 || (full && f > 0.39) { 1.0 } else { 0.0 }
+                "stream" => if f < 0.35 + 0.12 * (x * 20.0).sin() { 1.0 } else { 0.0 }
+                "dots" => if (x * 270.0).cos() + (y * 270.0).sin() > 0.7 { 1.0 } else { 0.0 }
+                "threads" => if (f * 90.0 + x * 12.0).sin() > 0.55 { 1.0 } else { 0.0 }
+                _ => std.num.clamp(1.4 - f * 3.4 + noise * 0.2, 0.0, 1.0)
+            }
+            let ink = if full { amount } else { 0.09 * amount }
+            let at = 3 * (j * side + i)
+            bytes[at] = std.num.min(255.0, 40.0 + base + grain + ink * (120.0 - z * 7.0)).to_u8()
+            bytes[at + 1] = (31.0 + base + grain + ink * 87.0).to_u8()
+            bytes[at + 2] = std.num.min(255.0, 23.0 + base + grain + ink * (42.0 + z * 7.0)).to_u8()
+        }
+    }
+    move bytes
+}
+
+// A small block alphabet for the caption. Leave a title we cannot set to
+// the text under the picture instead of spelling it incorrectly.
+priv fn caption(mut pixels: Vec<u8>, side: u64, title: str) {
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .-"
+    let glyphs: [u64;39] = [0x75f55,0xe9e9e,0x78887,0xe999e,0xf8e8f,0xf8e88,0x78b97,0x99f99,0xe444e,0x11196,0x9aca9,0x8888f,0x9ff99,0x9db99,0x69996,0xe9e88,0x699b7,0xe9ea9,0x7861e,0xe4444,0x99996,0x999a4,0x99ff9,0x99699,0x99644,0xf124f,0x69996,0x4c44e,0xe168f,0xe161e,0x99f11,0xf8e1e,0x68e96,0xf1244,0x69696,0x69716,0,0x4,0xf00]
+    let scale = std.num.min(side / 100, side * 9 / (50 * (title.len() + 1)))
+    if scale == 0 { return }
+    let ids: Vec<u64> = []
+    for i in 0..title.len() {
+        let ch = title.byte(i)
+        let upper = if ch >= 97 && ch <= 122 { ch - 32 } else { ch }
+        let .Some(index) = std.bytes.rfind_byte(letters, upper) else { return }
+        ids.push(index)
+    }
+    for i in 0..ids.len() { for y in 0..5u64 { for x in 0..4u64 {
+        if (glyphs[ids[i]] & (1u64 << (19 - y * 4 - x))) == 0 { continue }
+        for j in 0..scale { for k in 0..scale {
+            let at = ((side * 9 / 10 + y * scale + j) * side + side / 20 + (i * 5 + x) * scale + k) * 3
+            pixels[at] = 221; pixels[at + 1] = 242; pixels[at + 2] = 255
+        } }
+    } } }
+}
+
+fn cover_jpeg(score: town.score.Score, c: Cover, small: bool, title: str) -> Vec<u8> {
+    let side = if small { 320u64 } else { 1400u64 }
+    let bitmap = cover_bitmap(score, c, side)
+    caption(mut bitmap, side, title)
+    encode_picture(bitmap.view_of(), side)
+}

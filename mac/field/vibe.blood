@@ -17,12 +17,13 @@ fn vibe_details(id: str) -> (str, str, str) {
 fn vibe_reply(desk: town.desk.Town) -> town.desk.Outcome {
     let setting = town.score.vibe(desk.piece.session.score)
     let (name, medium, _) = vibe_details(setting.id)
-    let ready = medium.is_empty() || (!desk.silent.contains("patina") && desk.catalog.find("patina") is .Some(effect) && !effect.library.is_empty())
+    let room_ready = !desk.silent.contains("room-drive") && !desk.silent.contains("room-drift")
+    let medium_ready = medium.is_empty() || (!desk.silent.contains("patina") && desk.catalog.find("patina") is .Some(effect) && !effect.library.is_empty())
     let answer = std.json.object()
     answer.push("id", .Str { value: setting.id.clone() })
     answer.push("name", .Str { value: name })
     answer.push("amount", number(setting.amount))
-    answer.push("heard", .Bool { value: setting.id != "clean" && setting.amount > 0.0 && ready })
+    answer.push("heard", .Bool { value: setting.id != "clean" && setting.amount > 0.0 && room_ready && medium_ready })
     answer.push("medium", if medium.is_empty() { .Null } else { .Str { value: medium } })
     .Told(answer.finish())
 }

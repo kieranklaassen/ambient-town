@@ -53,6 +53,7 @@ pub struct BrowserState {
     pub starred: Set<str> = Set.new()
     /// Sample ids picked to paint with lately, newest first.
     pub recent: Vec<str> = []
+    local_by_name: Map<str, u64> = Map.new()
     pub index: Option<town.library.Index> = .None
     pub load_error: Option<str> = .None
     pub picked: Option<u64> = .None
@@ -81,7 +82,7 @@ fn count_of(count: u64, one: str, many: str) -> str {
 }
 
 /// A saved source can have its own id. Match its URL just as picking does.
-priv fn piece_used_sources(piece: town.score.Document) -> Set<str> {
+priv fn piece_used_sources(piece: town.score.Document, b: BrowserState) -> Set<str> {
     let used: Set<str> = Set.new()
     let tracks = piece.session.score.tracks
     for i in 0..tracks.len() {
@@ -93,13 +94,26 @@ priv fn piece_used_sources(piece: town.score.Document) -> Set<str> {
     }
     let urls: Set<str> = Set.new()
     for source in piece.session.score.sources {
-        if used.contains(source.id) && source.url is .Some(url) { let _ = urls.insert(url.clone()) }
+        if !used.contains(source.id) { continue }
+        if b.source is .Local {
+            if local_key(b, source) is .Some(key) { let _ = urls.insert("local:$key") }
+        } else if source.url is .Some(url) { let _ = urls.insert(url.clone()) }
     }
     urls
 }
 
 /// Builds a `town.score.Source` for `entry`, reusing the piece's existing source for its url when present.
 pub fn source_for_entry(entry: town.library.SoundEntry, piece: town.score.Document) -> town.score.Source {
+    if entry.kind == "local" {
+        for src in piece.session.score.sources {
+            if src.id == entry.sample_id && local_match(src, entry) { return src.clone() }
+        }
+        let meta = std.json.object()
+        meta.push("name", as_json(entry.name))
+        meta.push("local", as_json(true))
+        if !entry.pack_name.is_empty() { meta.push("folder", as_json(entry.pack_name)) }
+        return town.score.Source { id: entry.sample_id.clone(), meta: .Some(meta.finish()), duration_sec: if entry.duration_sec > 0.0 { .Some(entry.duration_sec) } else { .None } }
+    }
     let sources = piece.session.score.sources
     for i in 0..sources.len() {
         if sources[i].url is .Some(url) && url == entry.url {
@@ -147,7 +161,7 @@ fn keys_device(desk: town.desk.Town) -> str {
 /// Called in `on` only when the index, query, pack, scope, kind, fold, stars, recent or piece changes.
 fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_scroll: bool) {
     let leads = b.mode is .Chains || b.mode is .Effects
-    if b.mode is .Samples { b.in_piece = piece_used_sources(desk.piece) }
+    if b.mode is .Samples { b.in_piece = piece_used_sources(desk.piece, b) }
     else if b.mode is .Presets {
         b.instrument = keys_device(desk)
         b.context = "Keys"
@@ -161,7 +175,7 @@ fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_sc
     b.hidden_out_of_piece = 0
     b.counts = ScopeCounts {}
 
-    if b.source is .Library || b.source is .Local {
+    if b.source is .Library {
         if reset_scroll { b.scroll_y = 0.0 }
         return
     }
@@ -348,7 +362,7 @@ fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_sc
                 count = 0
                 for k in visible { if idx.sounds[k].group == g && idx.sounds[k].under.is_none() { count += 1 } }
             }
-            b.flat.push(.Group { key: g.clone(), label: sound_group_label(g), count, open })
+            b.flat.push(.Group { key: g.clone(), label: if b.source is .Local { g.clone() } else { sound_group_label(g) }, count, open })
             if open {
                 for j in i..visible.len() {
                     if idx.sounds[visible[j]].under is .Some(parent) && !b.expanded.contains(parent) { continue }
