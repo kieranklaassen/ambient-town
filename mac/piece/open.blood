@@ -139,21 +139,7 @@ priv fn stray_buses(mut ops: Vec<town.score.Operation>, s: town.score.Score) {
 }
 
 priv fn renamed_strips(mut ops: Vec<town.score.Operation>, s: town.score.Score) fails { Refused } {
-    let seats: Set<str> = Set.new()
-    seats.insert("master"); seats.insert("synth"); seats.insert("input")
-    // A bus only speaks for the mix while its namesake feeds it, even if that track is silent.
-    let channels: Set<str> = Set.new()
-    for t in s.tracks {
-        if t is .Audio { id, destination: .Group { id: bus, .. }, .. } && brush(id) is .Some(sound) && bus == "channel-$sound" {
-            channels.insert(bus.clone())
-        }
-    }
-    for t in s.tracks {
-        let .Audio { id, destination, clips, .. } = t else { continue }
-        if brush(id).is_none() || clips.find_index({ c => !marked(entry(c.meta, "paint"), "gone") }).is_none() { continue }
-        if destination is .Group { id: bus, .. } && channels.contains(bus) { seats.insert(bus.clone()) }
-        else { seats.insert(id.clone()) }
-    }
+    let seats = desk_seats(s, true)
     let ids = owners(s)
     ids.push("master")
     for owner in ids {
@@ -162,7 +148,7 @@ priv fn renamed_strips(mut ops: Vec<town.score.Operation>, s: town.score.Score) 
         for i in 0..chain.len() {
             if !chain[i].id.starts_with("desk:") || chain[i].id == name { continue }
             ops.push(.RemoveDevice { id: chain[i].id.clone() })
-            if !seats.contains(owner) || chain.find_index({ d => d.id == name }).is_some() { continue }
+            if !seats.owners.contains(owner) || chain.find_index({ d => d.id == name }).is_some() { continue }
             let device = chain[i].clone()
             device.id = name.clone()
             ops.push(.AddDevice { owner: owner.clone(), device, index: .Some(i) })
