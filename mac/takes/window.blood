@@ -135,7 +135,7 @@ priv fn listen(mut w: Window, move block: town.desk.Heard) {
         }
     }
     let count = block.frames.left.len()
-    let (low, top) = bucket(block.frames)
+    let (low, top) = bucket(block.frames, 0)
     let high = std.f32.max(-low, top).to_f64()
     if mic(w) && high > 0.0000001 {
         w.floor = std.f64.min(high, w.floor * std.f64.exp2(count.to_f64() / w.rate / 5.0))

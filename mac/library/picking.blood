@@ -84,6 +84,11 @@ priv fn pick(mut b: BrowserState, desk: town.desk.Town, bench: Bench, ix: u64, p
     let .Some(index) = b.index else { return false }
     if ix >= index.sounds.len() { return false }
     let e = index.sounds[ix]
+    if !(b.mode is .Samples) {
+        b.picked = .Some(ix)
+        b.notice = e.why_silent.clone() ?? ""
+        return false
+    }
     let source = source_for_entry(e, desk.piece)
     let id = source.id.clone()
     let url = e.url.clone()
@@ -102,6 +107,7 @@ priv fn pick(mut b: BrowserState, desk: town.desk.Town, bench: Bench, ix: u64, p
 }
 
 priv fn brush_row(b: BrowserState, desk: town.desk.Town) -> Option<u64> {
+    if !(b.mode is .Samples) { return b.flat.find_index({ r => r is .Sample { entry_ix } && b.picked == .Some(entry_ix) }) }
     let .Some(brush) = desk.brush else { return .None }
     let .Some(index) = b.index else { return .None }
     for i in 0..b.flat.len() {
@@ -122,6 +128,11 @@ fn on_samples(mut b: BrowserState, desk: town.desk.Town, bench: Bench, move msg:
         .PickScope(scope) => b.scope = scope
         .PickKind(k) => { b.kind = move k; b.kinds_open = false }
         .MoreKinds => { b.kinds_open = !b.kinds_open; return false }
+        .Expand(id) => {
+            if b.expanded.contains(id) { let _ = b.expanded.remove(id) }
+            else { let _ = b.expanded.insert(move id) }
+            reset = false
+        }
         .ToggleFold(group) => {
             if b.folded.contains(group) { let _ = b.folded.remove(group) }
             else { let _ = b.folded.insert(move group) }
@@ -178,7 +189,12 @@ fn on_samples(mut b: BrowserState, desk: town.desk.Town, bench: Bench, move msg:
                 let row = if down { start } else { start - 1 }
                 if b.flat[row] is .Sample { entry_ix } {
                     scroll_row_into_view(mut b, row, view_h)
-                    return pick(mut b, desk, bench, entry_ix, false, mut out)
+                    let pending = pick(mut b, desk, bench, entry_ix, false, mut out)
+                    if b.index is .Some(idx) {
+                        let entry = idx.sounds[entry_ix]
+                        let _ = out.ask(.Say { title: entry.name.clone(), text: entry.why_silent.clone() ?? entry.description.clone() })
+                    }
+                    return pending
                 }
                 start = if down { row + 1 } else { row }
             }

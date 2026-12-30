@@ -6,7 +6,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Switch the browser between samples, presets and chains, and between its tabs | set_layout | part | The five main tabs and the five Samples sources switch. Only Factory has a list. No set_layout yet. |
+| Switch the browser between samples, presets and chains, and between its tabs | set_layout | part | The five main tabs switch. Of the five Samples sources only Factory has a list. The window does not ask set_layout. |
 | Turn Play on click on and off: whether a click on a browser row also plays it | set_layout | no | Hidden until the app can play previews. |
 | Set the preview volume: how loud a browser row is heard | set_layout | no | Hidden until the app can play previews. |
 
@@ -16,7 +16,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 |---|---|---|---|
 | Browse factory, made, library and local sounds, with kind, tempo and length | list_sounds, get_sound | part | Factory only. The foot shows the written tempo where the bank gives one. No other lists or agent tools yet. |
 | Tell what pitch a sample is tuned to, how bright it is and whether it is in the key of the piece | get_sound | no |  |
-| Narrow the factory sounds to one pack, to the factory bank or to every pack, and read what a pack is | list_packs, list_sounds | part | In the window. No agent tools yet. |
+| Narrow the factory sounds to one pack, to the factory bank or to every pack, and read what a pack is | list_packs, list_sounds | part | In the window and list_packs. No list_sounds yet. |
 | Search the samples, and narrow them to one kind | list_sounds | part | Factory only. |
 | Show only the samples in the piece, the ones picked lately, or the starred | list_sounds, get_picks | part | Factory only. Recent and starred last until close. |
 | Star a sample, and take the star off | set_starred | part | Factory only, until close. |
@@ -43,36 +43,36 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Make a new sound, generated in the key of the piece: a drone, a pad, a texture, a one-shot (a hit) or a melodic sound (a phrase), on any chord of the key or one chosen | generate_sound | no |  |
 | Put another generated sound in the place of one | generate_sound | no |  |
 | Delete a made sound | delete_sound | no |  |
-| Browse presets and chains | list_patches, get_patch | no |  |
-| Narrow the presets to one pack, to the factory presets or to every pack, and read what a pack is | list_packs, list_patches | no |  |
-| Narrow the chains to one pack, to the factory chains or to every pack, and read what a pack is | list_packs, list_patches | no |  |
-| Search the presets and the chains, and narrow them to one kind | list_patches | no |  |
-| Show the sounds of the loaded instrument, put the chains that suit a channel first, or show the ones loaded lately or starred | list_patches, get_state, get_picks | no |  |
-| Star a preset or a chain, and take the star off | set_starred | no |  |
-| Walk the list with the keys: pick the row above or below, play or stop it, load it | audition_patch, stop_audition, load_preset, load_chain | no |  |
+| Browse presets and chains | list_patches, get_patch | part | The factory bank and packs, not ones a person made. |
+| Narrow the presets to one pack, to the factory presets or to every pack, and read what a pack is | list_packs, list_patches | yes |  |
+| Narrow the chains to one pack, to the factory chains or to every pack, and read what a pack is | list_packs, list_patches | yes |  |
+| Search the presets and the chains, and narrow them to one kind | list_patches | part | The factory bank and packs only. |
+| Show the sounds of the loaded instrument, put the chains that suit a channel first, or show the ones loaded lately or starred | list_patches, get_state, get_picks | part | In the window. Recent and starred last until close. No get_picks. |
+| Star a preset or a chain, and take the star off | set_starred | part | In the window until close, not through set_starred. |
+| Walk the list with the keys: pick the row above or below, play or stop it, load it | audition_patch, stop_audition, load_preset, load_chain | part | Arrows pick and Enter loads. No preview while the app refuses Hear. |
 | Hear a preset or chain before loading it | audition_patch, stop_audition, measure_patch | no |  |
-| Load a preset onto the instrument | load_preset | no |  |
-| Load a chain onto a channel | load_chain | no |  |
-| Save an instrument preset or an effect chain | save_preset, save_chain | no |  |
+| Load a preset onto the instrument | load_preset | part | Factory presets change Keys and its effects in one edit. No made presets. Missing devices stay in the piece but cannot play. |
+| Load a chain onto a channel | load_chain | part | Factory chains replace the channel's effects. No made chains. |
+| Save an instrument preset or an effect chain | save_preset, save_chain | no | The + beside the Presets search is left out. |
 | Delete a made preset or chain | delete_patch | no |  |
 
 ## Instrument and effects
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Choose the instrument | set_instrument | no |  |
+| Choose the instrument | set_instrument | part | The errand changes the instrument without replacing its effects. No instrument picker here. |
 | Pick one of the instrument's own presets; step to the next one and the one before | set_instrument_params | no |  |
 | Load another instrument on one of its presets in one go | set_instrument, set_instrument_params | no |  |
 | Hear an instrument's preset before loading it | audition_instrument_preset, stop_audition | no |  |
-| Add an effect (reverb, delay, filter, EQ, compressor and the rest) to a sound, the Keys, the Mic or the Master | add_effect | no |  |
-| Add a whole chain to a sound, the Keys, the Mic or the Master, after the effects it has | add_chain | no |  |
+| Add an effect (reverb, delay, filter, EQ, compressor and the rest) to a sound, the Keys, the Mic or the Master | add_effect | part | In Effects. Panels owns add_effect. No plug-ins here. |
+| Add a whole chain to a sound, the Keys, the Mic or the Master, after the effects it has | add_chain | part | The errand appends a factory chain. The Chains tab replaces rather than appends. |
 | Go between the effects and the chains in the list at the end of a chain; search the chains and narrow them | list_patches, get_patch, get_picks | no |  |
 | Hear a chain from the list at the end of a chain before adding it | audition_patch, stop_audition | no |  |
 | Open a picker, search it and narrow it with its chips | list_devices, get_device, get_channel | no |  |
-| Star an effect, an instrument or a preset; see what is starred and what was picked lately | set_starred, get_picks | no |  |
+| Star an effect, an instrument or a preset; see what is starred and what was picked lately | set_starred, get_picks | part | Effects and presets in the window until close. No instrument stars or errands. |
 | Pick one of an effect's own presets; step to the next one and the one before | update_effect | no |  |
 | Hear an effect's preset before loading it or adding the effect | audition_effect_preset, stop_audition | no |  |
-| Browse every effect with its own presets, and add one to a channel | list_devices, get_device, add_effect, set_layout | no |  |
+| Browse every effect with its own presets, and add one to a channel | list_devices, get_device, add_effect, set_layout | part | Built-in devices and their presets only. No saved presets or plug-ins. Panels owns add_effect and set_layout. |
 | Save an effect as it is set as a preset of your own | save_effect_preset | no |  |
 | Load a preset you saved: on an effect that is loaded, as a new effect, or in a swap | get_device, update_effect, add_effect, replace_effect, audition_effect_preset | no |  |
 | Delete a preset you saved | delete_effect_preset | no |  |

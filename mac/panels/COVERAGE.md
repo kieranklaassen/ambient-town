@@ -15,9 +15,9 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Have audio running; try again when it failed to start | start_audio | no |  |
 | Click or press a key once so the browser lets sound through |  | no |  |
 | Change the colour scheme | set_theme | no |  |
-| Change how the effects and instruments are drawn: studio (3D, photographed from above) or flat | set_plate_look | no |  |
+| Change how the effects and instruments are drawn: studio (3D, photographed from above) or flat | set_plate_look | no | Flat only. The catalog gives a category, not the original plate colours. |
 | Resize the browser, the bottom bar and the docked agent pane | set_layout | no |  |
-| Switch the bottom bar between the chain and the mix | set_layout | part | Mix draws the strips. Sound still shows only track names. The mixer was checked on macOS 27. |
+| Switch the bottom bar between the chain and the mix | set_layout | part | Mix draws the strips (macOS 27). Sound shows the picked chain or a list of sounds (Linux preview). |
 | Jump to the mixer along the bottom, and put it away again | set_layout | part | The Mix cell of the status bar and M do it (checked on macOS 27). Not in focus mode, which is not there yet. |
 | Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | set_layout, find_tools | part | Mix, the tabs, status bar and info view have entries. Long text scrolls. ? shows and hides it (checked on macOS 27). The top bar and its menus have entries too. |
 | Show the browser and put it away; on a narrow screen it is a drawer over the field | set_layout | no | Side chooses Library or Visuals, not whether the column shows. |
@@ -58,25 +58,38 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Take one channel off the desk of the mix, and put it back | set_desk, remove_effect, get_channel | no |  |
 | Take solo off every strip | set_sound_mix, set_channel_mix | part | Clear in Mix. No tools yet. |
 | Switch a strip's ambient EQ and compressor, and the master's limiter, on and off | set_strip_tools | part | In Mix. No tool yet. |
-| Set the Master's reverb (its mix, decay, damping and pre-delay) and gain | set_control | part | Gain in Mix. No reverb controls or tool yet. |
+| Set the Master's reverb (its mix, decay, damping and pre-delay) and gain | set_control | part | Master gain in Mix and the chain. Reverb knobs only for a reverb in the inserts. No tool yet. |
 | Level and pan of the Keys, of all strokes together and of the Mic | set_control | part | Keys and Mic in Mix. No all-strokes controls or tool yet. |
 
 ## Instrument and effects
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Show the chain of another channel: a sound, the Keys, the Mic or the Master | show_channel | part | The tabs and `show_channel` turn to it. No chain is drawn yet. |
-| Open the effects of the sound a stroke or a sample plays | show_channel | no |  |
-| Read a channel's instrument and effects | get_channel | no |  |
-| Turn the instrument's knobs | set_instrument_params | no |  |
-| Turn an effect's knobs, bypass it | update_effect | no |  |
+| Show the chain of another channel: a sound, the Keys, the Mic or the Master | show_channel | part | Chain of, tabs and strip arrows. Sound and Master have sideways page buttons. Keys needs the window to host the strip and chain beside Play. Mic has no chain here. |
+| Open the effects of the sound a stroke or a sample plays | show_channel | part | Sound follows the selection or brush. Merged sounds share a chain. |
+| Read a channel's instrument and effects | get_channel | part | Flat plates use the catalog. Missing libraries and devices the engine could not load show why they are silent. No tool here. |
+| Turn the instrument's knobs | set_instrument_params | part | Keys chain in the Linux preview, not yet in the window. No tool here. |
+| Turn an effect's knobs, bypass it | update_effect | part | Drag, Shift, typed values, choices and the lamp. No tool here. |
 | Put an LFO on a knob of an effect, so the knob's value swings by itself | set_knob_lfo | no |  |
 | Set an LFO's shape, its rate and its depth | set_knob_lfo | no |  |
 | See which knobs an LFO moves, and how | get_channel | no |  |
 | Take an LFO off a knob | remove_knob_lfo | no |  |
-| Put a knob, a fader or a dial back to its default | update_effect, set_instrument_params, set_channel_mix, set_control, set_dial | no |  |
+| Put a knob, a fader or a dial back to its default | update_effect, set_instrument_params, set_channel_mix, set_control, set_dial | part | Double-click a knob, fader or pan dial. |
 | Drag a point on an effect's display: an EQ band, a filter's cutoff, a compressor's threshold | update_effect | no |  |
-| Reorder effects | move_effect | no |  |
-| Remove an effect | remove_effect | no |  |
-| Drag an effect into a chain, between two of its effects | add_effect | no |  |
-| Swap an effect for another, in its place in the chain | replace_effect | no |  |
+| Reorder effects | move_effect | part | Drag the name. No tool here. |
+| Remove an effect | remove_effect | part | The cross removes an insert. No tool here. |
+| Drag an effect into a chain, between two of its effects | add_effect | part | Search and add at the end, before the Master limiter. Drag the name afterwards to move it. |
+| Swap an effect for another, in its place in the chain | replace_effect | part | Swap cell or Q, then search. No tool here. |
+
+On macOS 27, with a stand-in catalog, the Master chain paged to the last
+effect and reported missing libraries. A copy with Tape Echo loaded from KKF
+accepted a drag and undo, typed milliseconds, a change of heads by mouse and
+keyboard, and a swap with Q. Chain of switched from Master to Warm pad Dm9.
+In the Linux preview with the same catalog, the Keys
+strip stayed fixed while a 955-point placeholder for Play and the devices
+scrolled together. Blood 0.0.22 gives the wheel only to the innermost input
+handler. Scroll over gaps or use the page buttons on Sound and Master.
+
+Factory presets and instrument choices come from the catalog. Not included:
+saved presets, made instruments, Randomize, LFOs on knobs, displays with
+draggable points, photographed plates and adding a whole saved chain.

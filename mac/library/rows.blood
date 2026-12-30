@@ -7,6 +7,9 @@ pub enum SourceTab { Factory, Made, Library, Local, Takes }
 @derive(Copy, Eq)
 pub enum Scope { All, InPiece, Recent, Starred }
 
+@derive(Copy, Eq)
+pub enum Channel { Keys, Sound, Mic, Master }
+
 /// One row in the flattened virtual list: either a foldable group header or a sound row.
 @derive(Eq)
 pub enum ListRow {
@@ -32,6 +35,12 @@ struct ScopeCounts {
 
 /// Cached UI state and view model for the browser. Recomputed in `on` only when inputs change, never per frame.
 pub struct BrowserState {
+    pub mode: Mode = .Samples
+    pub onto: Channel = .Keys
+    pub expanded: Set<str> = Set.new()
+    pub context: str = ""
+    instrument: str = ""
+    loading: Option<(u64, u64)> = .None
     pub source: town.library.SourceTab = .Factory
     pub query: str = ""
     /// `"all"` for every pack, `"factory"` for the bank alone, or a pack id.
@@ -113,10 +122,43 @@ pub fn source_for_entry(entry: town.library.SoundEntry, piece: town.score.Docume
     }
 }
 
+fn channel_label(c: Channel) -> str {
+    match c { .Keys => "Keys", .Sound => "Sound", .Mic => "Mic", .Master => "Master" }
+}
+
+priv fn leading(mode: Mode, c: Channel) -> Vec<str> {
+    if mode is .Chains {
+        return match c {
+            .Keys => ["space", "echo", "motion"]
+            .Sound => ["tape", "texture", "pitch"]
+            .Mic => ["echo", "space"]
+            .Master => ["master"]
+        }
+    }
+    match c {
+        .Keys | .Sound => ["reverb", "delay", "modulation", "texture", "pitch", "drive"]
+        .Mic => ["repair", "dynamics", "eq", "drive", "reverb", "delay"]
+        .Master => ["dynamics", "eq", "spatial", "utility", "reverb"]
+    }
+}
+
+fn keys_device(desk: town.desk.Town) -> str {
+    for t in desk.piece.session.score.tracks {
+        if t is .Instrument { device, .. } { return device.device_id.clone() }
+    }
+    ""
+}
+
 /// Recomputes cached search, pack, scope, kind chips and grouped virtual list rows.
 /// Called in `on` only when the index, query, pack, scope, kind, fold, stars, recent or piece changes.
 fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_scroll: bool) {
-    b.in_piece = piece_used_sources(desk.piece)
+    let leads = b.mode is .Chains || b.mode is .Effects
+    if b.mode is .Samples { b.in_piece = piece_used_sources(desk.piece) }
+    else if b.mode is .Presets {
+        b.instrument = keys_device(desk)
+        b.context = "Keys"
+    } else { b.context = channel_label(b.onto) }
+    let instrument = b.instrument
     b.flat.clear()
     b.kind_chips.clear()
     b.active_total = 0
@@ -148,8 +190,40 @@ fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_sc
     }
     b.active_total = active.len()
 
+    // Inside an instrument pack, use its own ten directions in the pack's order.
+    let directions = false
+    if b.mode is .Presets && b.pack != "all" {
+        for p in idx.packs {
+            if p.id == b.pack && p.directions is .Some(groups) {
+                let ordered: Vec<u64> = []
+                for group in groups {
+                    for ix in active { if idx.sounds[ix].direction is .Some(dir) && dir == group.name { ordered.push(ix) } }
+                }
+                directions = true
+                active = move ordered
+                break
+            }
+        }
+    }
+    if leads && b.scope is .InPiece {
+        let first = leading(b.mode, b.onto)
+        let ordered: Vec<u64> = []
+        for kind in first {
+            for ix in active { if idx.sounds[ix].kind == kind { ordered.push(ix) } }
+        }
+        for ix in active {
+            if first.find_index({ k => k == idx.sounds[ix].kind }).is_none() { ordered.push(ix) }
+        }
+        active = move ordered
+    }
     // Check whether any active sound is in the open piece.
+    b.piece_applies = leads
     for i in 0..active.len() {
+        if idx.sounds[active[i]].instrument is .Some(inst) && inst.device_id == instrument {
+            b.context = idx.sounds[active[i]].detail.clone()
+            b.piece_applies = true
+            break
+        }
         if b.in_piece.contains(idx.sounds[active[i]].url) {
             b.piece_applies = true
             break
@@ -161,7 +235,7 @@ fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_sc
 
     // 2. Search (matches pick-search.ts).
     let searching = !town.library.query_words(b.query).is_empty()
-    if b.matched_query != b.query || b.matched_pack != b.pack {
+    if leads || b.matched_query != b.query || b.matched_pack != b.pack {
         b.matches = search_sound_indices(idx.sounds, active, b.query)
         b.matched_query = b.query.clone()
         b.matched_pack = b.pack.clone()
@@ -179,7 +253,7 @@ fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_sc
     for i in 0..found.len() {
         let ix = found[i]
         let sid = idx.sounds[ix].sample_id
-        if b.in_piece.contains(idx.sounds[ix].url) { in_piece_rows.push(ix) }
+        if leads || b.in_piece.contains(idx.sounds[ix].url) || (idx.sounds[ix].instrument is .Some(inst) && inst.device_id == instrument) { in_piece_rows.push(ix) }
         if recent_rank.contains_str(sid) { recent_rows.push(ix) }
         if b.starred.contains(sid) { starred_rows.push(ix) }
     }
@@ -209,7 +283,8 @@ fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_sc
     let group_order: Vec<str> = []
     let seen_groups: Set<str> = Set.new()
     for i in 0..active.len() {
-        let g = idx.sounds[active[i]].group
+        let item = idx.sounds[active[i]]
+        let g = if directions && item.direction is .Some(dir) { dir } else { item.group }
         if !seen_groups.contains(g) {
             let _ = seen_groups.insert(g.clone())
             group_order.push(g.clone())
@@ -217,7 +292,8 @@ fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_sc
     }
     let kind_counts: Map<str, u64> = Map.new()
     for i in 0..scoped.len() {
-        let g = idx.sounds[scoped[i]].group
+        let item = idx.sounds[scoped[i]]
+        let g = if directions && item.direction is .Some(dir) { dir } else { item.group }
         let cur = kind_counts.lookup_str(g) ?? 0
         let _ = kind_counts.insert(g.clone(), cur + 1)
     }
@@ -239,7 +315,8 @@ fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_sc
         .Some(k) => {
             let out: Vec<u64> = []
             for i in 0..scoped.len() {
-                if idx.sounds[scoped[i]].group == k { out.push(scoped[i]) }
+                let item = idx.sounds[scoped[i]]
+                if (if directions && item.direction is .Some(dir) { dir } else { item.group }) == k { out.push(scoped[i]) }
             }
             move out
         }
@@ -248,7 +325,7 @@ fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_sc
     b.visible_count = visible.len()
 
     // Count matches outside the piece when narrowed to InPiece.
-    if b.scope is .InPiece {
+    if b.scope is .InPiece && b.mode is .Samples {
         let hidden: u64 = 0
         for i in 0..found.len() {
             let ix = found[i]
@@ -260,19 +337,27 @@ fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_sc
     }
 
     // 6. Flatten into grouped sections (when not searching and not Recent) or flat rows.
-    let grouped = group_order.len() > 0 && !searching && !(b.scope is .Recent)
+    let grouped = group_order.len() > 0 && !searching && !(b.scope is .Recent) && !(b.mode is .Effects && b.scope is .Starred)
     if grouped {
         let shown: Set<str> = Set.new()
         for i in 0..visible.len() {
             let ix = visible[i]
-            let g = idx.sounds[ix].group
+            let item = idx.sounds[ix]
+            let g = if directions && item.direction is .Some(dir) { dir } else { item.group }
             if shown.contains(g) { continue }
             let _ = shown.insert(g.clone())
             let open = !b.folded.contains(g)
-            b.flat.push(.Group { key: g.clone(), label: sound_group_label(g), count: kind_counts.lookup_str(g) ?? 0, open })
+            let count = kind_counts.lookup_str(g) ?? 0
+            if b.mode is .Effects {
+                count = 0
+                for k in visible { if idx.sounds[k].group == g && idx.sounds[k].under.is_none() { count += 1 } }
+            }
+            b.flat.push(.Group { key: g.clone(), label: sound_group_label(g), count, open })
             if open {
                 for j in i..visible.len() {
-                    if idx.sounds[visible[j]].group == g { b.flat.push(.Sample { entry_ix: visible[j] }) }
+                    if idx.sounds[visible[j]].under is .Some(parent) && !b.expanded.contains(parent) { continue }
+                    let other = idx.sounds[visible[j]]
+                    if (if directions && other.direction is .Some(dir) { dir } else { other.group }) == g { b.flat.push(.Sample { entry_ix: visible[j] }) }
                 }
             }
         }

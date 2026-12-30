@@ -1,12 +1,59 @@
 namespace town.visuals
 
-priv struct TabTest { state: State = State {}, desk: town.desk.Town, messages: Vec<Msg> = [] }
+priv struct TabTest { state: State = State {}, desk: town.desk.Town, messages: Vec<Msg> = [], asks: town.desk.Asks = town.desk.Asks.new(.Visuals,1) }
 
 priv fn draw_tab(t: TabTest, mut v: ui.View<Msg>) { side(t.state,t.desk,mut v) }
 
 priv fn tab_message(mut t: TabTest, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     t.messages.push(move msg)
     cmds
+}
+
+priv fn draw_rows(t: TabTest, mut v: ui.View<Msg>) { section(t.state,t.desk,(40.0,200.0,20.0,20.0),mut v) }
+
+priv fn row_message(mut t: TabTest, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .Lane(e,axis,id,index) { lane_input(mut t.state.browser,t.desk,e,axis,id,index,mut t.asks,mut cmds) }
+    cmds
+}
+
+test "the section skips linked visuals and one drag makes one edit on the field's scrolled axis" {
+    provide { std.sys.Host } {
+        let desk = town.desk.Town { piece: town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?, catalog: town.sound.Catalog { sounds: [] }, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
+        desk.side = .Visuals
+        desk.piece.session.score.tempo = [town.score.Tempo { at_sec: 0.0, bpm: 120.0 }]
+        desk.piece.session.score.meta = .Some(std.json.Value.parse(r#"{"visuals":{"list":[{"kind":"dusk","stroke":"a","lane":3},{"kind":"mirror","beat":4,"beats":6,"later":true}]}}"#)?)
+        let t = TabTest { desk: move desk }
+        let out = town.desk.Asks.new(.Visuals,1)
+        let cmds = ui.Cmds.new<Msg>()
+        on(mut t.state,t.desk,.Do(town.desk.Errand { id: 6, tool: "show_visuals", with: std.json.Value.parse(r#"{"section":true}"#)? }),mut out,mut cmds)
+        on(mut t.state,t.desk,.Do(town.desk.Errand { id: 7, tool: "get_visuals", with: .Null }),mut out,mut cmds)
+        let .Reply { to: 7, outcome: .Told(report) } = out.all[1].ask else { assert false; return }
+        assert flag(report.get("shown")?,"section")
+        let w = ui.Scene.new<Msg>(240.0,40.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(t,mut sh,ui.OutlineText {},draw_rows)
+        let root = ui.key("lanes")
+        assert w.rect_of(root.child("row-0")).is_none()
+        let .Some(r) = w.rect_of(root.child("row-1").child("block")) else { assert false; return }
+        assert r.x == 60.0 && r.w == 60.0
+        w.input_with(mut t,.Down { x: 85.0, y: 8.0 },draw_rows,row_message)
+        w.input_with(mut t,.Move { x: 107.0, y: 28.0 },draw_rows,row_message)
+        assert t.asks.all.is_empty()
+        let .Some(d) = t.state.browser.drag else { assert false; return }
+        assert d.preview.beat == 6.0 && d.preview.lane == 1
+        w.input_with(mut t,.Up { x: 107.0, y: 28.0 },draw_rows,row_message)
+        assert w.focused() == root && w.focus_visible()
+        w.input_with(mut t,.Key { key: .Delete },draw_rows,row_message)
+        assert t.state.browser.picked == 1 && t.state.browser.tab == "In piece"
+        assert t.asks.all.len() == 2
+        let .Edit(edit) = t.asks.all[0].ask else { assert false; return }
+        let .SetMeta { patch } = edit.operations[0] else { assert false; return }
+        let item = patch.get("visuals")?.get("list")?.at(1)?
+        assert town.paint.number(item,"beat",0.0) == 6.0 && town.paint.number(item,"lane",0.0) == 1.0 && flag(item,"later")
+        let .Edit(remove) = t.asks.all[1].ask else { assert false; return }
+        let .SetMeta { patch: gone } = remove.operations[0] else { assert false; return }
+        assert gone.get("visuals")?.get("list")?.len() == 1
+    }
 }
 
 test "Moved by lines up with the source buttons and hovering explains the knob without editing" {

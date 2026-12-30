@@ -62,7 +62,6 @@ pub fn draw(s: town.library.State, desk: town.desk.Town, mut v: ui.View<town.lib
         v.rect("right_rule", edge)
     }
     if !library { return }
-    let name = match s.mode { .Samples => "Samples", .Presets => "Presets", .Chains => "Chains", .Effects => "Effects" }
     v.row("list", ui.Box { w: width, h: .Fill, style }) { mut v =>
         v.col("body", ui.Box { h: .Fill }) { mut v =>
             if !s.silent.is_empty() {
@@ -70,8 +69,12 @@ pub fn draw(s: town.library.State, desk: town.desk.Town, mut v: ui.View<town.lib
                     v.text_box("silent", s.silent, .Fill, .Hug, v.style(ui.Style { color: .Some(l.danger), font: l.font(l.label_size), pad: ui.Insets.xy(12.0, 4.0) }))
                 }
             }
-            if s.mode is .Samples { draw_samples(mut v, s, desk, l) }
-            else { v.text_box("later", "$name list still to come.", .Fill, .Hug, v.style(ui.Style { color: .Some(l.muted), font: l.font(l.text_size, .Regular, .Left), pad: ui.Insets.xy(SIDE, 0.0) })) }
+            match s.mode {
+                .Samples => draw_list(mut v, s.browser, desk, l)
+                .Presets => draw_list(mut v, s.presets, desk, l)
+                .Chains => draw_list(mut v, s.chains, desk, l)
+                .Effects => draw_list(mut v, s.effects, desk, l)
+            }
         }
         v.rect("right_rule", edge)
     }

@@ -3,7 +3,8 @@ namespace town.takes
 priv fn press(tool: str, key: str, argument: std.json.Value) -> Msg {
     let args: Map<str, std.json.Value> = Map.new()
     if key != "" { args.insert(key.clone(), argument.clone()) }
-    .Press { tool: tool.clone(), with: value(args) }
+    let part = if key == "deviceId" || key == "channels" || tool == "set_live_input" { town.desk.Part.Ports } else { town.desk.Part.Takes }
+    .Press { part, tool: tool.clone(), with: value(args) }
 }
 
 priv fn choice(mut v: ui.View<Msg>, l: town.pro.Look, key: str, label: str, on: bool, text: str, move action: Msg) {
@@ -18,25 +19,25 @@ pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
     if !(desk.tab is .Mic) || desk.sheet is .Record || desk.sheet is .Wave { return }
     let l = town.pro.Look.of(desk.scheme)
     let label = v.style(l.words(l.muted, l.label_size))
-    let heading = v.style(ui.Style { font: l.font(l.text_size, .Medium), color: .Some(l.text) })
     let group = ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { bg: .Some(l.press), radius: l.radius, pad: ui.Insets.all(1.0) }) }
     let column = ui.Box { h: .Fill, gap: 6.0, style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.xy(l.space+l.gap, l.space) }) }
-    // Same fixed height as panels.bottom. Without the mix controls, use the
-    // two input columns of device-strip's 380 pt block (176 pt for takes).
+    // Leave room for all four switches at the Mac's text size.
     v.row("mic", ui.Box { h: .Fixed { pt: 200.0 }, gap: 1.0, style: v.style(ui.Style { bg: .Some(l.line) }) }) { mut v =>
-        v.col("source", ui.Box { w: .Fixed { pt: 204.0 }, ..column }) { mut v =>
-            v.text("input", "Live input", heading)
+        v.col("source", ui.Box { w: .Fixed { pt: 232.0 }, ..column }) { mut v =>
+            let live = desk.inputs[0] is .On { .. } || desk.inputs[0] is .Opening
+            choice(mut v, l, "input", "Live input", live, "Opens the same input Record uses. With Record off, Keep can still catch what you play. Switch off to close the input.", press("set_live_input", "enabled", value(!live)))
             v.text("label", "Input", label)
-            let device = s.input.device_id.clone() ?? "default"
+            let device = desk.input_choice.device
+            let selected = desk.input_choice.channels
             let next = "default"
             if desk.input_devices is .Some(names) {
                 let found = device == "default"
                 for name in names {
                     if found { next = name.clone(); break }
-                    found = name == device
+                    found = name == desk.input_choice.name
                 }
             }
-            let title = if device == "default" { "Default input" } else { device.clone() }
+            let title = if device == "default" { "Default input" } else { desk.input_choice.name.clone() }
             let info = town.pro.Info { title: "Input device", text: "Which device the input is taken from: pick the audio interface the microphone or instrument is plugged into. An input that is on moves to it at once. The choice is kept for the next visit. Press for the next device: $next." }
             town.pro.button(mut v, "device", title, town.pro.Press { off: device == next, fill: true }, info, l, { move i => Msg.Say(move i) }, press("set_input_source", "deviceId", value(next)))
             v.row("channels", group) { mut v =>
@@ -45,15 +46,21 @@ pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
                     ("mono", "Mono", "Adds inputs 1 and 2 together and plays the sum in the middle."),
                     ("left", "In 1", "Takes input 1 alone and plays it in the middle: one microphone or a guitar on the first socket of an interface."),
                     ("right", "In 2", "Takes input 2 alone and plays it in the middle: a source on the second socket of an interface.")
-                ] { choice(mut v, l, mode, title, s.input.mode == mode, text, press("set_input_source", "channels", value(mode))) }
+                ] { choice(mut v, l, mode, title, selected == mode, text, press("set_input_source", "channels", value(mode))) }
             }
             let status = match desk.inputs[0] {
                 .Off => "Off", .Opening => "Opening…", .Refused { why } => why.clone()
                 .On { level, .. } => if level > 0.0 { let db = ""; std.text.push_f64(mut db, 20.0 * level.to_f64().log10(), 1); "$db dB" } else { "−∞ dB" }
             }
             v.text("status", status, v.style(l.words(if desk.inputs[0] is .Refused { .. } { l.danger } else { l.text }, l.number_size)))
+            for track in desk.piece.session.score.tracks {
+                if track is .Live { id: "input", strip, .. } {
+                    choice(mut v, l, "monitor", "Hear myself", !strip.mute, "Listen to the live input through the mix. Turn this off when monitoring through your interface to avoid hearing the input twice.", .Monitor(strip.mute))
+                    break
+                }
+            }
         }
-        v.col("takes", ui.Box { w: .Fixed { pt: 176.0 }, ..column }) { mut v =>
+        v.col("takes", ui.Box { w: .Fixed { pt: 200.0 }, ..column }) { mut v =>
             v.text("takes", "A take keeps", label)
             v.row("effects", group) { mut v =>
                 choice(mut v, l, "wet", "With effects", s.input.record_wet, "Takes are recorded after the effects and level of this channel, so a take sounds as the input did; the master reverb is not in it. The other setting, dry, records the input as it comes in.", press("set_input_source", "recordWithEffects", value(true)))
@@ -77,22 +84,6 @@ pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
                 .Finishing => ("Finishing…", "The last of the take is arriving. It lands on the field as a stroke in a moment.")
             }
             town.pro.record(mut v, "record", title, town.pro.Press { on: s.recording, off: s.finishing || s.arming.is_some() }, town.pro.Info { title: title.clone(), text }, l, { move i => Msg.Say(move i) }, press("set_recording", "recording", value(!s.recording)))
-        }
-        // Temporary until panels draws Keep and its source in the top bar.
-        v.col("keep", column) { mut v =>
-            v.text("label", "Keep from", heading)
-            v.row("sources", group) { mut v =>
-                for (source, title, text) in [
-                ("played", "What I played", "Everything you play by hand: the keys, a MIDI keyboard and the chords, and the live input while it is on. Each shows on the field as it is played and lands where it shows, as a sound of its own."),
-                ("keys", "Keys", "What the keys, a MIDI keyboard and the chords play, after the instrument's effects. It shows on the field as it is played, notes and sound, and lands where it shows."),
-                ("input", "Mic", "The live input, as takes are recorded. It shows on the field as it is played, and lands where it shows."),
-                ("strokes", "Sounds", "All painted sound, with every stroke's effects and room: the last pass becomes one new brush under Takes."),
-                ("mix", "Mix", "Everything, as it leaves the master, before the limiter's Auto gain turns it up: the last pass becomes one new brush under Takes, which the limiter does not turn up a second time when it is played.")
-                ] { choice(mut v, l, source, title, s.source == source, text, press("set_keep_source", "from", value(source))) }
-            }
-            let busy = s.keeping.is_some()
-            let info = town.pro.Info { title: "Keep", text: if busy { "Keeping: it waits for the sound to die away, or for the next note, so the tail is not cut off. The section then lands as a stroke." } else { "Keeps what was just played, with nothing armed beforehand." } }
-            town.pro.button(mut v, "press", if busy { "Keeping…" } else { "Keep" }, town.pro.Press { off: busy }, info, l, { move i => Msg.Say(move i) }, press("keep_played", "", .Null))
         }
     }
 }

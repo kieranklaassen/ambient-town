@@ -309,11 +309,8 @@ pub fn build_sounds(
             sample_names.push(dest_name)
         }
 
-        let (about, dropped) = build_about(spec, entry, compiled.info, compiled.header, lib_name.clone(), sample_names)?
+        let about = build_about(spec, entry, compiled.info, compiled.header, lib_name.clone(), sample_names)?
         std.sys.Stdio.eprintln("built ${about.id} -> $lib_name (${about.floats} floats, ${about.knobs.len()} knobs, ${about.presets.len()} presets, latency ${about.latency}, keyed=${about.keyed})")
-        for u in dropped {
-            std.sys.Stdio.eprintln("  unmapped ${about.id}.${u.key}: ${u.reason}")
-        }
         sounds.push(move about)
     }
 

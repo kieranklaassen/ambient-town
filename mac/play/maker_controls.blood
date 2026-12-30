@@ -1,0 +1,134 @@
+namespace town.play
+
+@derive(Eq)
+pub enum MakerAction {
+    Choose(str), Preset(str), Power, Voice { part: str, device: str }
+    Choice { name: str, value: f64 }, Turn { name: str, event: town.pro.Turned }
+}
+
+fn MakerParam.range(p: MakerParam) -> town.pro.Range {
+    town.pro.Range {
+        least: p.min.to_f32(), most: p.max.to_f32(), start: p.plain.to_f32()
+        step: (p.step ?? 0.01).to_f32(), whole: p.step is .Some(_)
+        taper: if p.taper == "log" { .Log } else { .Linear }
+    }
+}
+
+fn maker_action(mut s: State, desk: town.desk.Town, action: MakerAction, mut out: town.desk.Asks) {
+    let before = maker_of(desk.piece.session.score)
+    if action is .Choose(id) {
+        if before.maker_id == id { return }
+        let next = MakerEntry { maker_id: id.clone() }
+        if id == "" { write_maker(before, next, "Notes as they are played", mut out); return }
+        let .Some(d) = s.makers.get_cloned(id.clone()) else { return }
+        if before.parts is .Some(parts) {
+            let shared: Map<str, MakerDevice> = Map.new()
+            for part in d.parts {
+                if parts.get_cloned(part.id.clone()) is .Some(device) { let _ = shared.insert(part.id.clone(), device) }
+            }
+            if !shared.is_empty() { next.parts = .Some(move shared) }
+        }
+        write_maker(before, next, "Notes by ${d.name}", mut out)
+        return
+    }
+    let .Some(d) = s.makers.get_cloned(before.maker_id.clone()) else { return }
+    let next = before.clone()
+    match action {
+        .Choose(_) => {}
+        .Power => {
+            let on = before.bypass ?? false
+            next.bypass = if on { .None } else { .Some(true) }
+            write_maker(before, next, if on { "${d.name} on" } else { "${d.name} off" }, mut out)
+        }
+        .Preset(name) => {
+            next.preset_on(name)
+            write_maker(before, next, "${d.name}: $name", mut out)
+        }
+        .Voice { part, device } => {
+            let label = voice_instruments(desk).get_cloned(device.clone()) ?? "The Keys"
+            for voice in d.parts {
+                if voice.id == part {
+                    next.voice(part, device)
+                    write_maker(before, next, "${voice.name} on $label", mut out)
+                }
+            }
+        }
+        .Choice { name, value } => {
+            let .Some(p) = d.params.get_cloned(name.clone()) else { return }
+            next.turn(d, name, value)
+            write_maker(before, next, "${p.name} of ${d.name}", mut out)
+        }
+        .Turn { name, event } => {
+            let .Some(p) = d.params.get_cloned(name.clone()) else { return }
+            let current = d.values(before).get_cloned(name.clone()) ?? p.plain
+            let given = s.grip.take(name, event, p.range(), current.to_f32())
+            let value = match given {
+                .Moving { value } | .Done { value } => value
+                _ => {
+                    if s.moving && (given is .Cancel || event is .Release) {
+                        s.moving = false
+                        let _ = out.ask(.Cancel)
+                    }
+                    return
+                }
+            }
+            let plain = d.values(MakerEntry { maker_id: d.id.clone(), preset: before.preset.clone() }).get_cloned(name.clone()) ?? p.plain
+            next.turn(d, name, if value == plain.to_f32() { plain } else { p.settle(value.to_f64()) })
+            let moving = given is .Moving { .. }
+            write_maker(before, next, "${p.name} of ${d.name}", mut out, moving, s.moving && !moving)
+            s.moving = moving
+        }
+    }
+}
+
+const MAKER_INFO: str = "Which note maker writes the notes. As played, they go to the instrument as they come. The piece keeps it, picking is one undo step, and an export has it in it. A preset from the bank brings its own, or takes out the one that is there."
+
+fn preset_info(d: MakerSpec) -> str {
+    "Sets every control of ${d.name} to one of its ready-made settings. Turning a control afterwards keeps the name with your change over it. One undo step."
+}
+
+fn voice_info(p: MakerPart) -> str {
+    "${p.description} The voice ${p.name} plays the instrument of the Keys, or another one picked here, which goes through the same effects. If it cannot load, the Keys play the voice. Kits, the sampler, the granular synth and hosted plug-ins cannot play a voice."
+}
+
+fn MakerEntry.instrument(entry: MakerEntry, part: str) -> str {
+    if entry.parts is .Some(parts) && parts.get_cloned(part.clone()) is .Some(device) { return device.device_id.clone() }
+    "keys"
+}
+
+fn maker_options(s: State, desk: town.desk.Town, mut picks: Vec<Pick>) {
+    let entry = maker_of(desk.piece.session.score)
+    let key = s.keys.menu.key
+    if key == "maker" {
+        menu_row(mut picks, "none", "As played", entry.maker_id == "", "Note maker", MAKER_INFO, .Notes(.Choose("")))
+        for d in s.makers.values() {
+            menu_row(mut picks, d.id, d.name, d.id == entry.maker_id, d.name, d.description, .Notes(.Choose(d.id.clone())))
+        }
+        return
+    }
+    let .Some(d) = s.makers.get_cloned(entry.maker_id.clone()) else { return }
+    if key == "preset" {
+        for name in d.presets.keys() {
+            menu_row(mut picks, name, name, entry.preset == .Some(name.clone()), "Preset", preset_info(d), .Notes(.Preset(name.clone())))
+        }
+        return
+    }
+    for part in d.parts {
+        if key != "voice-${part.id}" { continue }
+        let current = entry.instrument(part.id)
+        let instruments = voice_instruments(desk)
+        menu_row(mut picks, "keys", "The Keys", current == "keys", part.name, voice_info(part), .Notes(.Voice { part: part.id.clone(), device: "keys" }))
+        for id in instruments.keys() {
+            let label = instruments.get_cloned(id.clone()) ?? id.clone()
+            menu_row(mut picks, id, label, current == id, part.name, voice_info(part), .Notes(.Voice { part: part.id.clone(), device: id.clone() }))
+        }
+        return
+    }
+    let .Some(p) = d.params.get_cloned(key.clone()) else { return }
+    let .Some(labels) = p.choices else { return }
+    let current = p.settle(d.values(entry).get_cloned(key.clone()) ?? p.plain)
+    for i in 0u64..labels.len() {
+        let value = p.min + i.to_f64()
+        menu_row(mut picks, "$i", labels[i], current == value, p.name, p.description, .Notes(.Choice { name: key.clone(), value }))
+    }
+}

@@ -148,6 +148,24 @@ test "a call is one reversible step and answers with the strokes Piece kept" {
     }
 }
 
+test "Find can look up a control and its place without a model or a door" {
+    provide { std.Unsafe } { provide { System, std.os.Libc, std.sys.SystemFs, std.sys.Clock.Fixed } {
+        let desk = sample()?
+        let s = State {}
+        let out = town.desk.Asks.new(.Agent, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        for query in ["set_tempo", "zzzznoresult"] {
+            on(mut s, desk, .Do(town.desk.Errand { id: 42, tool: "find_tools", with: json("{\"query\":\"$query\",\"limit\":1}") }), mut out, mut cmds)
+        }
+        let .Reply { to: 42, outcome: .Told(body) } = out.all[0].ask else { assert false; return }
+        let rows = body.get("tools")?
+        let first = rows.at(0)?
+        assert rows.len() == 1 && text(first, "name") == "set_tempo"
+        for k in ["title", "action", "area", "place"] { assert !text(first, k).is_empty() }
+        assert out.all[1].ask is .Reply { outcome: .Told(empty), .. } && field(empty, "tools").len() == 0
+    } }
+}
+
 test "one mix call is one edit, on the strip named by the piece" {
     provide { std.sys.Host } {
         let desk = sample()?
@@ -163,6 +181,11 @@ test "one mix call is one edit, on the strip named by the piece" {
         assert master.len() == 1 && master[0] == town.score.Operation.SetStrip { owner: "master", param: "level", value: 1.2 }
         let clips = edit(desk, "set_control", r#"{"controlId":"clips.level","value":0.25}"#)
         assert clips.len() == 1 && clips[0] == town.score.Operation.SetStrip { owner: "clips", param: "level", value: 0.25 }
+        let monitor = edit(desk, "set_control", r#"{"controlId":"input.monitor","value":0.49}"#)
+        assert monitor.len() == 1 && monitor[0] == town.score.Operation.Mute { owner: "input", mute: true }
+        let hear = edit(desk, "set_control", r#"{"controlId":"input.monitor","value":0.5}"#)
+        assert hear.len() == 1 && hear[0] == town.score.Operation.Mute { owner: "input", mute: false }
+        assert edit(desk, "set_control", r#"{"controlId":"input.monitor","value":1.1}"#).is_empty()
         let off = edit(desk, "set_loop", r#"{"enabled":false}"#)
         for ops in [mix, keys, master, clips, off] {
             let score = desk.piece.session.score.clone()
@@ -198,7 +221,7 @@ test "the window answers from the open piece, or says it cannot do the work" {
     provide { std.sys.Host } {
         let desk = sample()?
         let out = town.desk.Asks.new(.Agent, 1)
-        for (name, key) in [("get_state", "timeline"), ("list_sounds", "sounds"), ("get_sound", "name"), ("list_strokes", "strokes"), ("get_mix", "controls")] {
+        for (name, key) in [("list_sounds", "sounds"), ("get_sound", "name"), ("list_strokes", "strokes"), ("get_mix", "controls")] {
             let s = State {}
             let args = if name == "get_sound" { r#"{"soundId":1000000101}"# } else { "{}" }
             s.receive(desk, message(1, name, args), mut out, 0)
@@ -213,6 +236,69 @@ test "the window answers from the open piece, or says it cannot do the work" {
         s.receive(desk, message(2, "save_now", "{}"), mut out, 0)
         assert out.all.is_empty() && flag(json(s.wire.output.to_str()?).get("result")?, "isError")
         assert s.wire.output.to_str()?.contains("recovery copy")
+    }
+}
+
+test "the model asks Field about whole strokes last first and reads its standing offer" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        desk.piece.session.score.sources.push(town.score.Source { id: "1000000234", url: .Some("long.wav"), duration_sec: .Some(60.0) })
+        let out = town.desk.Asks.new(.Agent, 20)
+        let c = Chat { active: 1 }
+        c.hear(1, json(r#"{"content":[{"type":"tool_use","id":"a","name":"add_strokes","input":{"strokes":[{"soundId":1000000234,"startSec":0},{"soundId":1000000101,"startSec":2},{"soundId":1000000234,"startSec":0,"durationSec":4}]}},{"type":"tool_use","id":"b","name":"get_state","input":{}}]}"#), desk, mut out)
+        assert out.all.len() == 1 && out.all[0].ask is .Edit(_)
+        let h = town.piece.History.new()
+        if out.all[0].ask is .Edit(e) { h.does(mut desk.piece.session.score, e.clone())? }
+        c.answer(town.desk.Answer { id: 20, outcome: .Done }, desk, mut out)
+        assert out.all.len() == 2 && out.all[1].ask is .Have { part: .Field, tool: "offer_loop", .. }
+        c.answer(town.desk.Answer { id: 21, outcome: .Told(.Null) }, desk, mut out)
+        let id = if out.all[2].ask is .Have { part: .Field, tool: "offer_loop", with } { text(with, "strokeId") } else { "" }
+        assert !id.is_empty()
+        let offer = json("{\"strokeId\":${quote(id)},\"soundId\":1000000234,\"soundSec\":60,\"extendedBars\":30}")
+        c.answer(town.desk.Answer { id: 22, outcome: .Told(offer.clone()) }, desk, mut out)
+        assert out.all.len() == 4 && out.all[3].ask is .Have { part: .Field, tool: "get_loop_offer", with } && with == json("{}")
+        c.answer(town.desk.Answer { id: 23, outcome: .Told(offer.clone()) }, desk, mut out)
+        let results = json(c.history[1]).get("content")?
+        let added = json(text(results.at(0)?, "content"))
+        let painted = added.get("painted")?
+        assert painted.len() == 3 && text(painted.at(0)?, "strokeId") == id
+        assert out.all[1].ask is .Have { with, .. } && text(with, "strokeId") == text(painted.at(1)?, "strokeId")
+        assert added.get("loopOffer")? == offer && text(added, "ask").contains("answer_loop_offer")
+        let state = json(text(results.at(1)?, "content"))
+        assert state.get("timeline")?.get("loopOffer")? == offer && state.get("hints")?.at(0)? == added.get("ask")?
+        assert h.back.len() == 1
+    }
+}
+
+test "the door keeps the painted result when Field has no offer or refuses the lookup" {
+    provide { std.sys.Host } {
+        for refused in [false, true] {
+            let desk = sample()?
+            let out = town.desk.Asks.new(.Agent, 10)
+            let s = State {}
+            let args = r#"{"strokes":[{"soundId":1000000101,"startSec":2}]}"#
+            s.receive(desk, message(1, "add_strokes", args), mut out, 0)
+            s.answered(desk, town.desk.Answer { id: 10, outcome: .Refused { why: "No edit." } }, mut out)
+            assert out.all.len() == 1 && flag(json(s.wire.output.to_str()?).get("result")?, "isError")
+            s.wire.output.clear()
+            s.receive(desk, message(2, "add_strokes", args), mut out, 0)
+            let h = town.piece.History.new()
+            if out.all[1].ask is .Edit(e) { h.does(mut desk.piece.session.score, e.clone())? }
+            let total = count(desk.piece.session.score)
+            s.answered(desk, town.desk.Answer { id: 11, outcome: .Done }, mut out)
+            assert s.wire.output.is_empty() && out.all[2].ask is .Have { part: .Field, tool: "offer_loop", .. }
+            h.undo(mut desk.piece.session.score)?
+            let answer: town.desk.Outcome = if refused { .Refused { why: "Not available." } } else { .Told(.Null) }
+            s.answered(desk, town.desk.Answer { id: 12, outcome: answer.clone() }, mut out)
+            let body = read_answer(mut s)
+            assert body.get("painted")?.len() == 1 && body.get("total")?.as_u64() == .Some(total)
+            assert body.get_view("ask") is .None && body.get_view("loopOffer") is .None
+            s.receive(desk, message(3, "get_state", "{}"), mut out, 0)
+            assert out.all[3].ask is .Have { part: .Field, tool: "get_loop_offer", .. }
+            s.answered(desk, town.desk.Answer { id: 13, outcome: move answer }, mut out)
+            let timeline = read_answer(mut s).get("timeline")?
+            assert timeline.get_view("loopOffer") is .None && timeline.get("strokes")?.as_u64() == .Some(total - 1)
+        }
     }
 }
 

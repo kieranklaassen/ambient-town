@@ -73,7 +73,7 @@ test "Record waits for the input and Play; stopping the piece finishes the take"
         assert r.out.all.len() == 1 && r.out.all[0].ask is .Listen { from } && from == [.Keys]
         r.out.all.clear()
         r.send(b, order(1, "set_recording", r#"{"recording":true}"#))
-        assert r.out.all[0].ask is .Input { slot: 0, device: .Some(_), .. }
+        assert r.out.all[0].ask is .Have { part: .Ports, tool: "set_live_input", with } && member(with, "enabled").as_bool() == .Some(true)
         assert r.out.all[1].ask is .Takes(t) && t.recording == .Opening
         r.send(b, done(101))
         r.drain(b)
@@ -81,21 +81,23 @@ test "Record waits for the input and Play; stopping the piece finishes the take"
         r.desk.inputs[0] = live()
         r.send(b, .Poll)
         assert r.out.all[2].ask is .Play && r.out.all[3].ask is .Listen { .. }
+        assert r.out.all[4].ask is .Takes(t) && t.moved_earlier_ms == .Some(0.0)
+        r.out.all.clear()
         r.desk.playing = .Playing
         r.send(b, done(103))
-        assert r.out.all[4].ask is .Reply { to: 1, outcome: .Told(v) } && member(v, "recording").as_bool() == .Some(true)
-        assert r.out.all[5].ask is .Takes(t) && t.recording == .On
+        assert r.out.all[0].ask is .Reply { to: 1, outcome: .Told(v) } && member(v, "recording").as_bool() == .Some(true)
+        assert r.out.all[1].ask is .Takes(t) && t.recording == .On
         r.send(b, .Heard([heard(.Input, 0, .Some(0.0), 1, 500, 0.5)]))
         r.drain(b)
-        assert r.out.all[6].ask is .Takes(t) && t.ghosts.len() == 1 && t.ghosts[0].high[0] == 0.5
+        assert r.out.all[2].ask is .Takes(t) && t.ghosts.len() == 1 && t.ghosts[0].high[0] == 0.5
         r.desk.playing = .Stopped
         r.send(b, .Poll)
-        assert r.out.all[7].ask is .Takes(t) && t.recording == .Finishing
+        assert r.out.all[3].ask is .Takes(t) && t.recording == .Finishing
         r.drain(b)
-        assert r.out.all[8].ask is .Store { source: "3000000001", .. }
-        assert r.out.all[9].ask is .Takes(t) && t.recording == .Off && t.ghosts.is_empty()
-        r.send(b, denied(r.out.all[8].id))
-        assert r.out.all.len() == 11 && r.out.all[10].ask is .Say { text, .. } && text.contains("Not allowed.")
+        assert r.out.all[4].ask is .Store { source: "3000000001", .. }
+        assert r.out.all[5].ask is .Takes(t) && t.recording == .Off && t.ghosts.is_empty()
+        r.send(b, denied(r.out.all[4].id))
+        assert r.out.all.len() == 7 && r.out.all[6].ask is .Say { text, .. } && text.contains("Not allowed.")
     }
 }
 
@@ -105,12 +107,13 @@ test "A refused microphone never starts playback or asks twice" {
     let r = rig()?
     r.send(b, .Begin)
     r.send(b, order(1, "set_recording", r#"{"recording":true}"#))
-    r.desk.inputs[0] = .Refused { why: "The microphone is private." }
+    r.desk.inputs[0] = .Refused { why: "Stale device error." }
     r.send(b, .Poll)
-    r.send(b, done(101))
+    assert r.out.all.len() == 3
+    r.send(b, denied(101))
     r.send(b, .Poll)
     assert r.out.all.len() == 5
-    assert r.out.all[3].ask is .Reply { to: 1, outcome: .Refused { why: "The microphone is private." } }
+    assert r.out.all[3].ask is .Reply { to: 1, outcome: .Refused { why: "Not allowed." } }
     assert r.out.all[4].ask is .Takes(t) && t.recording == .Off
 }
 
@@ -121,7 +124,7 @@ test "Record gives the desk time to report the input, waits for permission, but 
     r.send(b, .Begin)
     r.send(b, order(1, "set_recording", r#"{"recording":true}"#))
     for _ in 0..20 { r.send(b, .Poll) }
-    assert r.out.all.len() == 3 && r.out.all[1].ask is .Input { .. }
+    assert r.out.all.len() == 3 && r.out.all[1].ask is .Have { part: .Ports, .. }
     r.send(b, done(101))
     r.send(b, .Poll)
     assert r.out.all.len() == 3
@@ -165,6 +168,42 @@ test "Losing the input says why once and lands the unfinished layer without stop
     }
 }
 
+test "Record waits for the last 77 frames even when stopped 60 frames into a new pass" {
+    provide { std.sys.Host } {
+        for (stopped, fresh) in [(false, false), (true, false), (true, true)] {
+            let b = Bench.new(); defer b.release()
+            let r = rig()?
+            r.desk.inputs[0] = .On { rate: 1000.0, latency_sec: 0.077, level: 0.5, dropped: 0 }
+            r.desk.playing = .Playing
+            r.desk.piece.session.score.transport.brace.length_sec = .Some(1.0)
+            r.send(b, .Begin)
+            r.send(b, order(1, "set_recording", r#"{"recording":true}"#))
+            if !fresh { r.send(b, .Heard([heard(.Input, 0, .Some(0.723), 1, 200, 0.5)])) }
+            r.send(b, .Heard([heard(.Input, 200, .Some(-0.077), 2, 60, 0.4)]))
+            if stopped { r.desk.playing = .Stopped; r.send(b, .Poll) }
+            else { r.send(b, order(2, "set_recording", r#"{"recording":false}"#)) }
+            r.out.all.clear(); r.drain(b)
+            assert r.state.shown.recording == .Finishing && r.state.pending.is_none()
+            let blocks: Vec<town.desk.Heard> = []
+            for i in 0..3u64 {
+                let at: Option<f64> = if stopped { .None } else { .Some(-0.017 + i.to_f64()*0.03) }
+                blocks.push(heard(.Input, 260+i*30, at, if stopped { 3 } else { 2 }, 30, -0.5))
+                blocks.push(heard(.Keys, 260+i*30, at, 2, 30, 0.9))
+            }
+            r.send(b, .Heard(move blocks))
+            r.drain(b)
+            assert r.state.shown.recording == .Off
+            let .Store { frames, .. } = r.out.all[0].ask else { assert false; return }
+            if fresh { assert frames.left.len() == 60 && frames.left[0] == -0.5; continue }
+            assert frames.left.len() == 277 && frames.left[259] == 0.4 && frames.left[276] == -0.5
+            let first = r.out.all[0].id
+            r.out.all.clear(); r.send(b, done(first))
+            r.send(b, done(r.out.all[0].id))
+            assert r.out.all[1].ask is .Store { frames: second, .. } && second.left.len() == 60 && second.left[0] == -0.5
+        }
+    }
+}
+
 test "Both sides of a wrap finish before Store answers; the second waits for the first Edit" {
     provide { std.sys.Host } {
         let b = Bench.new()
@@ -178,8 +217,9 @@ test "Both sides of a wrap finish before Store answers; the second waits for the
         r.send(b, order(1, "set_recording", r#"{"recording":true}"#))
         r.send(b, .Heard([heard(.Input, 0, .Some(0.5), 1, 500, 0.5)]))
         r.send(b, .Heard([heard(.Input, 500, .Some(0.0), 2, 1000, 0.6)]))
+        r.out.all.clear()
         r.send(b, order(2, "set_recording", r#"{"recording":false}"#))
-        assert r.out.all[3].ask is .Reply { to: 2, outcome: .Told(v) } && member(v, "recording").as_bool() == .Some(false)
+        assert r.out.all[0].ask is .Reply { to: 2, outcome: .Told(v) } && member(v, "recording").as_bool() == .Some(false)
         r.out.all.clear()
         r.drain(b)
         assert r.out.all.len() == 2 && r.out.all[1].ask is .Takes(_)
@@ -295,7 +335,7 @@ test "Keeping just the input lands above the keys ghost that is staying behind" 
         r.send(b, .Heard([heard(.Keys, 500, .None, 1, 400, 0.0)]))
         r.send(b, .Heard([heard(.Input, 500, .None, 1, 400, 0.0)]))
         r.drain(b)
-        assert r.out.all[1].ask is .Takes(t) && t.ghosts[0].row == 0.0 && t.ghosts[1].row == 2.0
+        assert r.state.shown.ghosts[0].row == 0.0 && r.state.shown.ghosts[1].row == 2.0
         r.out.all.clear()
         r.send(b, order(3, "keep_played", r#"{"at":0.2,"from":"input"}"#))
         r.drain(b)
@@ -316,29 +356,30 @@ test "Mic choices and Keep survive a visit; bad choices change nothing and a bro
         defer b.release()
         let r = rig()?
         on(mut r.state, r.desk, .Begin, mut r.out, mut r.cmds, b)
-        let choose = order(1, "set_input_source", r#"{"deviceId":"Studio","channels":"right","recordWithEffects":false,"layerFadeDb":1.5}"#)
+        let choose = order(1, "set_input_source", r#"{"recordWithEffects":false,"layerFadeDb":1.5}"#)
         on(mut r.state, r.desk, move choose, mut r.out, mut r.cmds, b)
-        assert r.out.all.len() == 2 && r.out.all[1].ask is .Reply { to: 1, outcome: .Told(v) } && member(v, "enabled").as_bool() == .Some(false)
+        assert r.out.all[1].ask is .Reply { to: 1, outcome: .Told(_) }
+        assert r.out.all[2].ask is .Takes(t) && !t.with_effects && t.layer_fade_db == 1.5
         on(mut r.state, r.desk, order(2, "set_keep_source", r#"{"from":"input"}"#), mut r.out, mut r.cmds, b)
-        let invalid = order(3, "set_input_source", r#"{"deviceId":"other","channels":"left","layerFadeDb":2}"#)
+        let invalid = order(3, "set_input_source", r#"{"recordWithEffects":true,"layerFadeDb":2}"#)
         on(mut r.state, r.desk, move invalid, mut r.out, mut r.cmds, b)
-        assert r.out.all[4].ask is .Reply { to: 3, outcome: .Refused { why } } && why.contains("layerFadeDb")
+        assert r.out.all[5].ask is .Reply { to: 3, outcome: .Refused { why } } && why.contains("layerFadeDb")
         let next = rig()?
         on(mut next.state, next.desk, .Begin, mut next.out, mut next.cmds, b)
         assert next.out.all.len() == 1 && next.out.all[0].ask is .Takes(t) && t.keep_from == .Input
-        next.send(b, order(4, "get_live_input", "{}"))
-        let .Reply { to: 4, outcome: .Told(v) } = next.out.all[1].ask else { assert false; return }
-        assert member(v, "deviceId").as_str() == .Some("Studio") && member(v, "channels").as_str() == .Some("right")
-        assert member(member(v, "takes"), "withEffects").as_bool() == .Some(false)
-        assert member(member(v, "takes"), "layerFadeDb").as_f64() == .Some(1.5)
-        next.send(b, order(5, "set_recording", r#"{"recording":true}"#))
-        assert next.out.all[2].ask is .Input { slot: 0, device: .Some("Studio"), channels: .One { index: 1 } }
-        std.sys.Fs.write("/home/Library/Application Support/Ambient Town/takes.json", std.bytes.of_str("{"))?
+        assert !next.state.input.record_wet && next.state.layer_fade_db == 1.5
+        let path = "/home/Library/Application Support/Ambient Town/takes.json"
+        let saved = std.text.from_utf8_lossy(std.sys.Fs.read(path)?)
+        assert !saved.contains("deviceId") && !saved.contains("mode")
+        std.sys.Fs.write(path, std.bytes.of_str(r#"{"input":{"deviceId":"Studio","mode":"right","recordWet":false},"layerFadeDb":3,"keepFrom":"mix"}"#))?
+        let old = rig()?
+        on(mut old.state, old.desk, .Begin, mut old.out, mut old.cmds, b)
+        assert old.state.source == "mix" && !old.state.input.record_wet && old.state.layer_fade_db == 3.0
+        std.sys.Fs.write(path, std.bytes.of_str("{"))?
         let fresh = rig()?
         on(mut fresh.state, fresh.desk, .Begin, mut fresh.out, mut fresh.cmds, b)
-        fresh.send(b, order(6, "get_live_input", "{}"))
         assert fresh.out.all[0].ask is .Listen { from } && from == [.Keys]
-        assert fresh.out.all[1].ask is .Reply { outcome: .Told(report), .. } && member(report, "deviceId").is_null() && member(report, "channels").as_str() == .Some("stereo")
+        assert fresh.state.input.record_wet && fresh.state.layer_fade_db == 0.0
     }
 }
 
@@ -357,12 +398,14 @@ test "A wet to dry change cuts the layer on the same turn; a fade change does no
         r.out.all.clear()
         r.send(b, order(3, "set_input_source", r#"{"recordWithEffects":false}"#))
         assert r.out.all[1].ask is .Listen { from } && from == [.Keys, .DryInput]
+        assert r.out.all[2].ask is .Takes(t) && !t.with_effects && t.layer_fade_db == 6.0
+        r.out.all.clear()
         r.send(b, .Heard([heard(.Input, 200, .Some(0.2), 1, 100, 0.9)]))
         r.send(b, .Heard([heard(.DryInput, 200, .Some(0.2), 1, 100, -0.5)]))
         r.drain(b)
-        assert r.out.all[2].ask is .Store { frames, .. } && frames.left.len() == 200
-        assert r.out.all[3].ask is .Takes(t) && t.recording == .On && t.ghosts[0].at == 0.2 && t.ghosts[0].low == [-0.5]
-        let first = r.out.all[2].id
+        assert r.out.all[0].ask is .Store { frames, .. } && frames.left.len() == 200
+        assert r.out.all[1].ask is .Takes(t) && t.recording == .On && t.ghosts[0].at == 0.2 && t.ghosts[0].low == [-0.5]
+        let first = r.out.all[0].id
         r.send(b, denied(first))
         r.send(b, order(4, "set_recording", r#"{"recording":false}"#))
         r.out.all.clear()
@@ -371,18 +414,17 @@ test "A wet to dry change cuts the layer on the same turn; a fade change does no
     }
 }
 
-test "Changing a live device uses Input; Keep takes the dry feed only" {
+test "Keep takes the dry feed only" {
     provide { std.sys.Host } {
         let b = Bench.new()
         defer b.release()
         let r = rig()?
         r.desk.inputs[0] = live()
         r.send(b, .Begin)
-        r.send(b, order(1, "set_input_source", r#"{"deviceId":"Desk","channels":"mono","recordWithEffects":false}"#))
-        assert r.out.all[1].ask is .Input { device: .Some("Desk"), channels: .Mono { first: 0 }, .. }
-        assert r.out.all.len() == 3 && r.out.all[2].ask is .Listen { from } && from == [.Keys, .DryInput]
-        r.send(b, done(101))
-        assert r.out.all[3].ask is .Reply { to: 1, outcome: .Told(v) } && member(v, "channels").as_str() == .Some("mono")
+        r.out.all.clear()
+        r.send(b, order(1, "set_input_source", r#"{"recordWithEffects":false}"#))
+        assert r.out.all[0].ask is .Reply { to: 1, outcome: .Told(_) }
+        assert r.out.all[1].ask is .Listen { from } && from == [.Keys, .DryInput]
         r.out.all.clear()
         r.send(b, .Heard([heard(.Input, 0, .None, 1, 200, 0.9)]))
         r.send(b, .Heard([heard(.DryInput, 0, .None, 1, 200, -0.5)]))
