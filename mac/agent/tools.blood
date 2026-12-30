@@ -72,10 +72,6 @@ fn prepare(mut c: Call, desk: town.desk.Town, serial: u64, mut offers: Offers) -
             if !(desk.takes.recording is .Off) { fail Refusal { why: "The tape stays at its own speed while a take is being recorded and until that take has played through once. Stop the recording, or ask again when the loop has come round." } }
             fail Refusal { why: "The Mac audio engine cannot change tape speed yet." }
         }
-        "set_start" => {
-            if flag(c.args, "plain") && (flag(c.args, "another") || c.args.get_view("space") is .Some || c.args.get_view("size") is .Some) { fail Refusal { why: "Give plain, or another with space and size: not both." } }
-            fail Refusal { why: "Starts are not connected to the agent yet." }
-        }
         "set_vibe" => {
             if c.args.get_view("id") is .None && c.args.get_view("amount") is .None { fail Refusal { why: "Give id, amount or both." } }
             fail Refusal { why: "The Mac app cannot set the room and medium of a vibe yet." }

@@ -276,6 +276,7 @@ priv fn save_refused(mut s: State, desk: town.desk.Town, move pipe: SavePipe, re
     let here = pipe.save.number == .Some(desk.piece.number)
     let gone = refusal is .NotFound { account, .. } && account == pipe.save.over_account
     let ended = refusal is .ShareEnded { .. } || (gone && pipe.save.shared_by is .Some(_))
+    if ended && pipe.save.over_id is .Some(id) { lost_share(mut s, id, true, bench) }
     if !here && !pipe.save.key.is_empty() && pipe.rescued is .None && (ended || refusal is .Conflict { .. }) {
         let taken = taken_session_names(s)
         let name = pipe.save.name.clone()
@@ -303,9 +304,6 @@ priv fn save_refused(mut s: State, desk: town.desk.Town, move pipe: SavePipe, re
     if here && ended {
         let info = ShareEndedInfo { by: pipe.save.shared_by ?? "The owner", name: pipe.save.name.clone() }
         s.ended = .Some(info.clone())
-        s.link = .None
-        s.newer = .None
-        let _ = bench.jobs.send(.SaveLink { dir: s.kept_dir.clone(), link: .None })
         end_save(mut s, pipe.errand_id, .Err(share_ended_errand_text(info)), mut out)
         s.error = .None
         return
@@ -339,7 +337,10 @@ priv fn commit_saved_piece(mut s: State, desk: town.desk.Town, move pipe: SavePi
         }
     } else {
         let rows: Vec<SavedSummary> = [saved.clone()]
-        for row in s.sessions { if row.id != saved.id { rows.push(row.clone()) } }
+        for row in s.sessions {
+            if row.id == saved.id { rows[0].shared_with = row.shared_with }
+            else { rows.push(row.clone()) }
+        }
         s.sessions = rows
     }
     clear_replaced(mut s, pipe.save.key, pipe.save.number, pipe.save.over_account, bench)

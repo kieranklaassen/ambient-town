@@ -1,0 +1,125 @@
+namespace town.engine
+
+const FADE_AWAY: u64 = 1440
+priv const OLDEST: u64 = 33
+priv const PREVIEW: u64 = 34
+priv const CURRENT: u64 = 35
+priv const DECAY: u64 = 36
+priv const INDEX: u64 = 37
+
+// The window owns the chain. The callback reads only the latest order and
+// acknowledges it after copying any release into the clock's stereo ring.
+priv const DATA: u64 = 1
+priv const SIZE: u64 = 2
+priv const STEP: u64 = 3
+priv const FROM: u64 = 4
+priv const GAIN: u64 = 5
+priv const PROGRESS: u64 = 6
+
+fn clear_previews(clock: u64, keep: u64) needs { std.Unsafe, town.sound.Library } {
+    let node = word(clock, OLDEST)
+    while node != keep {
+        let next = word(node, 0)
+        if word(node, DATA) != 0 { town.sound.Library.free(word(node, DATA)) }
+        town.sound.Library.free(node)
+        node = next
+    }
+    put(clock, OLDEST, keep)
+}
+
+priv fn publish_preview(clock: u64, node: u64) needs { std.Unsafe, town.sound.Library } {
+    let prior = word(clock, PREVIEW)
+    if prior == 0 { put(clock, OLDEST, node) } else { put(prior, 0, node) }
+    tell(clock, PREVIEW, node)
+    let current = heard(clock, CURRENT)
+    if current != 0 { clear_previews(clock, current) }
+}
+
+/// Play one sound through the master, without giving it a track.
+pub fn Engine.hear(mut e: Engine, move frames: town.sound.Frames, from: f64, gain: f64) needs { std.Unsafe, town.sound.Library } {
+    let size = frames.left.len()
+    let start = std.f64.max(0.0, from)
+    if frames.rate <= 0.0 || start * frames.rate >= size.to_f64() { e.hush(); return }
+    let node = town.sound.Library.zeroed(7, 8)
+    let data = town.sound.Library.zeroed(size, 8)
+    for i in 0..size {
+        write(data, i, frames.left[i])
+        write(data, size + i, if i < frames.right.len() { frames.right[i] } else { frames.left[i] })
+    }
+    put(node, DATA, data); put(node, SIZE, size)
+    put(node, STEP, std.f64.to_bits(frames.rate / RATE)); put(node, FROM, std.f64.to_bits(start))
+    put(node, GAIN, std.f64.to_bits(gain)); put(node, PROGRESS, 1)
+    publish_preview(e.clock, node)
+}
+
+pub fn Engine.hush(mut e: Engine) needs { std.Unsafe, town.sound.Library } {
+    publish_preview(e.clock, town.sound.Library.zeroed(7, 8))
+}
+
+/// Progress counts rendered frames plus one. Zero releases even the final
+/// sample buffer to the window, leaving just the order until the next call.
+pub fn Engine.heard_at(e: Engine) -> Option<f64> needs { std.Unsafe, town.sound.Library } {
+    // Report the latest order immediately, but retire only what the callback has left.
+    let node = word(e.clock, PREVIEW)
+    if node == 0 { return .None }
+    let current = heard(e.clock, CURRENT)
+    if current != 0 { clear_previews(e.clock, current) }
+    let progress = heard(node, PROGRESS)
+    if progress == 0 {
+        if current == node && word(node, DATA) != 0 {
+            town.sound.Library.free(word(node, DATA)); put(node, DATA, 0)
+        }
+        return .None
+    }
+    .Some(std.f64.from_bits(word(node, FROM)) + (progress - 1).to_f64() / RATE)
+}
+
+fn previewing(clock: u64) -> bool needs { std.Unsafe } {
+    if clock == 0 { return false }
+    let node = heard(clock, PREVIEW)
+    node != word(clock, CURRENT) || word(clock, DECAY) != 0 || (node != 0 && word(node, PROGRESS) != 0)
+}
+
+priv fn preview_frames(node: u64, p: u64, index: u64, n: u64, release: bool) needs { std.Unsafe } {
+    let progress = word(node, PROGRESS)
+    if progress == 0 { return }
+    let data = word(node, DATA); let size = word(node, SIZE)
+    let step = std.f64.from_bits(word(node, STEP))
+    let start = std.f64.from_bits(word(node, FROM)) * RATE
+    let gain = std.f64.from_bits(word(node, GAIN)).to_f32()
+    let elapsed = progress - 1
+    for i in 0..n {
+        let pos = (start + elapsed.to_f64()) * step
+        if pos >= size.to_f64() { break }
+        let j = pos.to_u64(); let t = (pos - j.to_f64()).to_f32()
+        let level = gain * std.f32.min(1.0, elapsed.to_f32() / JOIN.to_f32())
+        if release { level *= (FADE_AWAY - i).to_f32() / FADE_AWAY.to_f32() }
+        let a = if release { (index + i) % FADE_AWAY } else { i }
+        let b = a + (if release { FADE_AWAY } else { BLOCK })
+        write(p, a, read(p, a) + level * sample(data, size, j, t))
+        write(p, b, read(p, b) + level * sample(data + size * 4, size, j, t))
+        elapsed += 1
+    }
+    tell(node, PROGRESS, if release || (start + elapsed.to_f64()) * step >= size.to_f64() { 0 } else { elapsed + 1 })
+}
+
+fn audition(clock: u64, p: u64, n: u64) needs { std.Unsafe } {
+    let ring = port(clock, 2) + BLOCK * 16
+    let index = word(clock, INDEX); let decay = word(clock, DECAY)
+    let next = heard(clock, PREVIEW); let old = word(clock, CURRENT)
+    if next != old {
+        if old != 0 && word(old, PROGRESS) != 0 {
+            preview_frames(old, ring, index, FADE_AWAY, true)
+            decay = FADE_AWAY
+        }
+        tell(clock, CURRENT, next)
+    }
+    preview_frames(next, p, 0, n, false)
+    for i in 0..std.num.min(n, decay) {
+        write(p, i, read(p, i) + read(ring, index))
+        write(p, BLOCK + i, read(p, BLOCK + i) + read(ring, FADE_AWAY + index))
+        write(ring, index, 0.0); write(ring, FADE_AWAY + index, 0.0)
+        index = (index + 1) % FADE_AWAY
+    }
+    put(clock, INDEX, index); put(clock, DECAY, decay - std.num.min(n, decay))
+}

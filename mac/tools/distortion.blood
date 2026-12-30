@@ -1,0 +1,39 @@
+namespace town.tools
+
+pub fn distortion_effects() -> Vec<SoundEntry> {
+    [
+        SoundEntry {
+            id: "analog-drive", kkf_path: "effects/distortion/analog_drive.kkf"
+            knob_maps: [KnobMap { key: "circuit", kkf: "circuits" }, KnobMap { key: "mix", kkf: "amount" }]
+        }
+        SoundEntry {
+            id: "howl", kkf_path: "effects/distortion/howl.kkf", bands: true
+            knob_maps: [KnobMap { key: "gain", kkf: "feedback" }]
+        }
+        SoundEntry { id: "low-bitrate", kkf_path: "effects/distortion/low_bitrate.kkf", bands: true }
+        SoundEntry {
+            id: "noise-floor", kkf_path: "effects/distortion/noise_floor.kkf", bands: true
+            knob_maps: [KnobMap { key: "type", kkf: "medium" }]
+        }
+        SoundEntry {
+            id: "patina", kkf_path: "effects/distortion/patina.kkf", bands: true
+            knob_maps: [KnobMap { key: "noise", kkf: "noisy" }]
+        }
+        SoundEntry {
+            id: "radio", kkf_path: "effects/distortion/radio.kkf", bands: true
+            knob_maps: [KnobMap { key: "drift", kkf: "drifting" }]
+        }
+        SoundEntry {
+            id: "re-amp", kkf_path: "effects/distortion/re_amp.kkf", bands: true
+            knob_maps: [KnobMap { key: "noise", kkf: "noisy" }, KnobMap { key: "mix", kkf: "amount" }]
+        }
+        SoundEntry {
+            id: "vintage-digital", kkf_path: "effects/distortion/vintage_digital.kkf", bands: true
+            knob_maps: [KnobMap { key: "companding", kkf: "mu_law" }]
+        }
+        SoundEntry {
+            id: "vinyl", kkf_path: "effects/distortion/vinyl.kkf", bands: true
+            knob_maps: [KnobMap { key: "platter", kkf: "stopped" }]
+        }
+    ]
+}

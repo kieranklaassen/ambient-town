@@ -57,11 +57,15 @@ test "a pad halfway through its attack after a long frame" {
     assert s.map[i] == 52 && s.map[i+1] == 99 && s.map[i+2] == 92 && s.map[i+3] == 141
     assert s.map[(30*64+8)*4+3] == 65
     let f = Follower { signals: move s }
-    f.cue(0.5)
+    f.cue(500,1.0/32.0)
+    f.cue(500,0.75)
     let _ = follow(mut f.signals, mut hit, score, 1.0, town.desk.Perform { levels: Map.new() }, 0.2, f.flares)
     let j = (16*64+2)*4
     assert f.signals.map[j] == 148 && f.signals.map[j+1] == 68 && f.signals.map[j+2] == 60 && f.signals.map[j+3] == 190
     assert f.signals.map[(17*64+3)*4+3] == 93
+    assert f.flares.len() == 1
+    f.cue(501,0.75)
+    assert f.flares.len() == 2 && f.flares[1].x == 0.75
 }
 
 test "the sky comes in in an eighth of a beat, the fold in a beat" {
