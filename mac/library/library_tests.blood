@@ -1,0 +1,381 @@
+namespace town.library
+
+priv fn make_test_town(piece_num: u64, bpm: f64, meta_json: str, move sources: Vec<town.score.Source>) -> town.desk.Town {
+    let raw = r#"{"format":"ambient-town-session","version":1,"name":"Test","savedAt":0,"score":{"format":3,"id":"t","name":"Test","transport":{"loop":{"enabled":false,"lengthSec":null},"quantize":"off"},"tempo":[{"atSec":0,"bpm":"#.clone()
+    raw.push("$bpm")
+    raw.push(r#"}],"master":{"level":1,"inserts":[]},"sources":[],"tracks":[],"elementTracks":[],"groups":[],"returns":[],"lanes":[],"modulators":[],"routes":[],"scenes":[],"slots":[],"meta":"#)
+    raw.push(meta_json)
+    raw.push(r#"},"made":{},"takes":{}}"#)
+    let session = std.json.decode<town.score.Session>(raw) catch { _ => {
+        town.score.Session {
+            format: "ambient-town-session"
+            version: 1
+            name: "Test"
+            saved_at: std.json.Value.Null
+            score: town.score.Score {
+                id: "t"
+                name: "Test"
+                transport: town.score.Transport { brace: town.score.Loop { enabled: false, length_sec: .None }, quantize: .Str { value: "off" } }
+                tempo: []
+                master: town.score.Master { level: 1.0, inserts: [] }
+                sources: []
+                tracks: []
+                element_tracks: []
+                groups: []
+                returns: []
+                lanes: []
+                modulators: []
+                routes: []
+                scenes: []
+                slots: []
+            }
+            made: std.json.Value.Null
+            takes: std.json.Value.Null
+        }
+    } }
+    session.score.sources = move sources
+    let piece = town.score.Document { session, assets: Map.new(), number: piece_num }
+    town.desk.Town {
+        piece
+        catalog: town.sound.Catalog { sounds: [] }
+        levels: Map.new()
+        shapes: Map.new()
+        perform: town.desk.Perform { levels: Map.new() }
+    }
+}
+
+priv fn dummy_ready() -> town.library.Ready {
+    let frames = town.sound.Frames { rate: 48000.0, left: [0.0f32, 0.0f32], right: [0.0f32, 0.0f32] }
+    let shape = town.desk.Shape { low: [0.0f32], high: [0.0f32], onsets: [], kind: "texture", tempo: .None }
+    town.library.Ready { frames, shape }
+}
+
+priv fn drain_jobs(bench: town.library.Bench) -> Vec<town.library.Job> {
+    let jobs: Vec<town.library.Job> = []
+    loop {
+        match bench.jobs.try_recv() {
+            .Ok(j) => jobs.push(move j)
+            .Err(_) => break
+        }
+    }
+    jobs
+}
+
+priv fn has_check_cmd(mut cmds: ui.Cmds<town.library.Msg>) -> bool {
+    let found = false
+    while cmds.pop() is .Some(effect) {
+        match move effect {
+            .After { msg: .Check, .. } => found = true
+            _ => {}
+        }
+    }
+    found
+}
+
+test "worker handles failing jobs then good job on PoolTasks and exits when closed" {
+    provide { std.Unsafe } {
+        provide { std.sys.Host } {
+            provide { std.tasks.PoolTasks, town.sound.Library, town.sound.Dsp } {
+                let tmp = std.r#test.TempDir.with_prefix("town-lib-work-")?
+                defer {
+                    let _ = try {
+                        std.r#test.TempDir.close(move tmp)?
+                        true
+                    } catch {
+                        _ => false
+                    }
+                }
+
+                // Tiny bank with one sound needing a missing device and one valid bypassed-instrument sound.
+                let sounds_json = r#"[{"id":"needs-synth","number":1,"name":"Needs synth","kind":"drone","description":"","phrase":{"notes":[{"atSec":0,"durSec":1,"note":60}]},"durationSec":1,"patch":{"id":"needs-synth","name":"Needs synth","category":"drone","description":"","instrument":{"deviceId":"no-such-device"},"effects":[]}},{"id":"quiet-bypass","number":2,"name":"Quiet","kind":"texture","description":"","phrase":{"notes":[]},"durationSec":0.5,"patch":{"id":"quiet-bypass","name":"Quiet","category":"texture","description":"","instrument":{"deviceId":"no-such-device","bypass":true},"effects":[]}}]"#
+                let archive = zip.Archive.new()
+                archive.put("sounds.json", sounds_json, zip.Method.Stored)?
+                let bank_file = tmp.join("bank.zip")?
+                std.sys.Fs.write(bank_file, archive.to_bytes())?
+                std.sys.Fs.write(tmp.join("catalog.json")?, std.bytes.of_str(r#"{"rate":48000,"sounds":[]}"#))?
+
+                let bench = town.library.Bench.new(tmp.path(), bank_file)
+                scope {
+                    let worker = fork { town.library.work(bench) }
+
+                    let ran = try {
+                        // 1. Failing unknown URL.
+                        let _ = bench.jobs.send(town.library.Job { source: "s1", url: "factory:missing", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal" })
+                        // 2. Failing missing device.
+                        let _ = bench.jobs.send(town.library.Job { source: "s2", url: "factory:needs-synth", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal" })
+                        // 3. Good job after two failures must still succeed.
+                        let _ = bench.jobs.send(town.library.Job { source: "s3", url: "factory:quiet-bypass", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal" })
+
+                        let r1 = bench.results.recv()?
+                        assert r1.source == "s1"
+                        assert r1.outcome == .Err(.NoSuchSound { url: "factory:missing" })
+
+                        let r2 = bench.results.recv()?
+                        assert r2.source == "s2"
+                        assert r2.outcome == .Err(.MissingDevice { id: "no-such-device" })
+
+                        let r3 = bench.results.recv()?
+                        assert r3.source == "s3"
+                        assert !r3.has_bpm
+                        match move r3.outcome {
+                            .Ok(ready) => {
+                                assert ready.frames.rate == 48000.0
+                                assert ready.frames.left.len() == 24000
+                                assert ready.shape.low.len() == 512
+                                assert ready.shape.kind == "texture"
+                            }
+                            .Err(_) => assert false
+                        }
+                        true
+                    } catch {
+                        _ => false
+                    }
+
+                    bench.close()
+                    worker.join_ok()
+                    assert ran
+                }
+                town.library.Bench.release(move bench)
+            }
+        }
+    }
+}
+
+test "Bench.close drops queued jobs so work returns with no results" {
+    provide { std.Unsafe } {
+        provide { std.sys.Host } {
+            provide { std.tasks.PoolTasks, town.sound.Library, town.sound.Dsp } {
+                let bench = town.library.Bench.new("no-sounds", "no-bank.zip")
+                let _ = bench.jobs.send(town.library.Job { source: "s1", url: "factory:a", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal" })
+                let _ = bench.jobs.send(town.library.Job { source: "s2", url: "factory:b", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal" })
+                let _ = bench.jobs.send(town.library.Job { source: "s3", url: "factory:c", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal" })
+                bench.close()
+
+                scope {
+                    let worker = fork { town.library.work(bench) }
+                    worker.join_ok()
+                }
+
+                let got_result = bench.results.try_recv().is_ok()
+                town.library.Bench.release(move bench)
+                assert !got_result
+            }
+        }
+    }
+}
+
+test "on drops late results for an earlier piece number" {
+    provide { std.sys.Host } {
+        let desk = make_test_town(2, 120.0, r#"{"key":{"root":9,"scale":"minor"}}"#, move [
+            town.score.Source { id: "s1", url: .Some("factory:low-drone-d") }
+        ])
+        let bench = town.library.Bench.new("sounds", "library/bank.zip")
+        let s = town.library.State.new()
+        let out = town.desk.Asks.new(.Library, 1)
+        let cmds = ui.Cmds.new<town.library.Msg>()
+
+        // Push a result stamped with piece number 1 while the open piece is 2.
+        let _ = bench.results.send(town.library.Rendered {
+            source: "s1"
+            url: "factory:low-drone-d"
+            piece: 1
+            shift: 0
+            bpm: .Some(120.0)
+            tuning: "equal"
+            has_bpm: false
+            moves_with_key: true
+            outcome: .Ok(dummy_ready())
+        })
+        town.library.on(mut s, desk, bench, .Check, mut out, mut cmds)
+        assert out.all.is_empty()
+        assert !has_check_cmd(mut cmds)
+        town.library.Bench.release(move bench)
+    }
+}
+
+test "on does not ask for the same source twice and keeps failure reasons without polling when idle" {
+    provide { std.sys.Host } {
+        let desk = make_test_town(1, 120.0, r#"{"key":{"root":9,"scale":"minor"}}"#, move [
+            town.score.Source { id: "s1", url: .Some("factory:low-drone-d") }
+            town.score.Source { id: "s2", url: .Some("factory:no-such-sound") }
+        ])
+        let bench = town.library.Bench.new("sounds", "library/bank.zip")
+        let s = town.library.State.new()
+        let out = town.desk.Asks.new(.Library, 1)
+        let cmds = ui.Cmds.new<town.library.Msg>()
+
+        town.library.on(mut s, desk, bench, .Begin, mut out, mut cmds)
+        assert s.ready
+        let first_jobs = drain_jobs(bench)
+        assert first_jobs.len() == 2
+        assert has_check_cmd(mut cmds)
+
+        // Calling Changed with no change while jobs are in flight asks for nothing more.
+        let cmds2 = ui.Cmds.new<town.library.Msg>()
+        town.library.on(mut s, desk, bench, .Changed, mut out, mut cmds2)
+        assert drain_jobs(bench).is_empty()
+
+        // Deliver one success and one failure.
+        let _ = bench.results.send(town.library.Rendered {
+            source: "s1", url: "factory:low-drone-d", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal"
+            has_bpm: false, moves_with_key: true
+            outcome: .Ok(dummy_ready())
+        })
+        let _ = bench.results.send(town.library.Rendered {
+            source: "s2", url: "factory:no-such-sound", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal"
+            has_bpm: false, moves_with_key: false
+            outcome: .Err(.NoSuchSound { url: "factory:no-such-sound" })
+        })
+        let cmds3 = ui.Cmds.new<town.library.Msg>()
+        town.library.on(mut s, desk, bench, .Check, mut out, mut cmds3)
+        // s1 gave Give + Shape; s2 recorded its error and stopped nothing.
+        assert out.all.len() == 2
+        assert out.all[0].ask is .Give { source: "s1", .. }
+        assert out.all[1].ask is .Shape { source: "s1", .. }
+        assert s.failed.contains_str("s2")
+        assert !s.failed.contains_str("s1")
+        // No pending jobs remain, so no Check timer is scheduled.
+        assert !has_check_cmd(mut cmds3)
+
+        // Calling Changed again with the same setting asks for neither s1 nor failed s2.
+        let cmds4 = ui.Cmds.new<town.library.Msg>()
+        town.library.on(mut s, desk, bench, .Changed, mut out, mut cmds4)
+        assert drain_jobs(bench).is_empty()
+        assert !has_check_cmd(mut cmds4)
+
+        town.library.Bench.release(move bench)
+    }
+}
+
+test "on re-renders only bpm sounds on tempo change and only pitched sounds on key change" {
+    provide { std.sys.Host } {
+        let sources: Vec<town.score.Source> = [
+            town.score.Source { id: "drone", url: .Some("factory:low-drone-d") }
+            town.score.Source { id: "beat", url: .Some("factory:club-kick") }
+            town.score.Source { id: "fixed", url: .Some("factory:fixed-fx") }
+        ]
+        let desk = make_test_town(1, 120.0, r#"{"key":{"root":9,"scale":"minor"}}"#, move sources)
+        let d_minor_meta = std.json.Value.parse(r#"{"key":{"root":2,"scale":"minor"}}"#)?
+        let bench = town.library.Bench.new("sounds", "library/bank.zip")
+        let s = town.library.State.new()
+        let out = town.desk.Asks.new(.Library, 1)
+        let cmds = ui.Cmds.new<town.library.Msg>()
+
+        town.library.on(mut s, desk, bench, .Begin, mut out, mut cmds)
+        assert drain_jobs(bench).len() == 3
+
+        let _ = bench.results.send(town.library.Rendered {
+            source: "drone", url: "factory:low-drone-d", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal"
+            has_bpm: false, moves_with_key: true, outcome: .Ok(dummy_ready())
+        })
+        let _ = bench.results.send(town.library.Rendered {
+            source: "beat", url: "factory:club-kick", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal"
+            has_bpm: true, moves_with_key: true, outcome: .Ok(dummy_ready())
+        })
+        let _ = bench.results.send(town.library.Rendered {
+            source: "fixed", url: "factory:fixed-fx", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal"
+            has_bpm: false, moves_with_key: false, outcome: .Ok(dummy_ready())
+        })
+        let cmds_done = ui.Cmds.new<town.library.Msg>()
+        town.library.on(mut s, desk, bench, .Check, mut out, mut cmds_done)
+        assert out.all.len() == 6
+
+        // Change tempo 120 -> 90 BPM: only "beat" (has_bpm = true) should be re-rendered.
+        desk.piece.session.score.tempo[0].bpm = 90.0
+        let cmds_tempo = ui.Cmds.new<town.library.Msg>()
+        town.library.on(mut s, desk, bench, .Changed, mut out, mut cmds_tempo)
+        let tempo_jobs = drain_jobs(bench)
+        assert tempo_jobs.len() == 1
+        assert tempo_jobs[0].source == "beat"
+        assert tempo_jobs[0].bpm == .Some(90.0)
+
+        // A stale 120 BPM result for "beat" is dropped.
+        let out_stale = town.desk.Asks.new(.Library, 10)
+        let _ = bench.results.send(town.library.Rendered {
+            source: "beat", url: "factory:club-kick", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal"
+            has_bpm: true, moves_with_key: true, outcome: .Ok(dummy_ready())
+        })
+        let cmds_stale = ui.Cmds.new<town.library.Msg>()
+        town.library.on(mut s, desk, bench, .Check, mut out_stale, mut cmds_stale)
+        assert out_stale.all.is_empty()
+
+        // Deliver the current 90 BPM result for "beat".
+        let _ = bench.results.send(town.library.Rendered {
+            source: "beat", url: "factory:club-kick", piece: 1, shift: 0, bpm: .Some(90.0), tuning: "equal"
+            has_bpm: true, moves_with_key: true, outcome: .Ok(dummy_ready())
+        })
+        let out_cur = town.desk.Asks.new(.Library, 20)
+        let cmds_cur = ui.Cmds.new<town.library.Msg>()
+        town.library.on(mut s, desk, bench, .Check, mut out_cur, mut cmds_cur)
+        assert out_cur.all.len() == 2
+
+        // Change key A minor (shift 0) -> D minor (shift 5): only "drone" and "beat" re-render, not "fixed".
+        desk.piece.session.score.meta = .Some(move d_minor_meta)
+        let cmds_key = ui.Cmds.new<town.library.Msg>()
+        town.library.on(mut s, desk, bench, .Changed, mut out_cur, mut cmds_key)
+        let key_jobs = drain_jobs(bench)
+        assert key_jobs.len() == 2
+        assert key_jobs[0].source == "drone" && key_jobs[0].shift == 5
+        assert key_jobs[1].source == "beat" && key_jobs[1].shift == 5
+
+        town.library.Bench.release(move bench)
+    }
+}
+
+test "worker renders all four sounds of town.ambient with shapes when TOWN_SOUNDS is set" {
+    provide { std.Unsafe } {
+        provide { std.sys.Host } {
+            let sounds_dir = match std.sys.Env.var("TOWN_SOUNDS") {
+                .Some(d) => if d.is_empty() { "" } else { move d }
+                .None => ""
+            }
+            if sounds_dir.is_empty() {
+                std.sys.Stdio.eprintln("skip: set TOWN_SOUNDS to run worker on town.ambient")
+                return
+            }
+            provide { std.tasks.PoolTasks, town.sound.Library, town.sound.Dsp } {
+                let bench = town.library.Bench.open(sounds_dir)
+                let ids: Vec<str> = ["low-drone-d", "warm-pad-dm9", "hill-wind", "felt-piano-phrase-am"]
+                scope {
+                    let worker = fork { town.library.work(bench) }
+
+                    let ran = try {
+                        // Failing job first, then all four sounds, timing each one.
+                        let _ = bench.jobs.send(town.library.Job { source: "bad", url: "factory:does-not-exist", piece: 0, shift: 0, bpm: .Some(120.0), tuning: "equal" })
+                        let bad = bench.results.recv()?
+                        assert bad.outcome is .Err(.NoSuchSound { .. })
+
+                        for i in 0..ids.len() {
+                            let id = ids[i]
+                            let t = std.time.Timer.start()
+                            let _ = bench.jobs.send(town.library.Job { source: id.clone(), url: "factory:$id", piece: 0, shift: 0, bpm: .Some(120.0), tuning: "equal" })
+                            let res = bench.results.recv()?
+                            let ms = t.elapsed_ms()
+                            match move res.outcome {
+                                .Ok(ready) => {
+                                    assert ready.frames.rate == 48000.0
+                                    assert ready.frames.left.len() == 768000
+                                    assert ready.shape.low.len() == 512
+                                    let tempo_s = match ready.shape.tempo {
+                                        .Some(b) => "$b"
+                                        .None => "none"
+                                    }
+                                    std.sys.Stdio.eprintln("worker $id: ${ms}ms kind=${ready.shape.kind} onsets=${ready.shape.onsets.len()} tempo=$tempo_s")
+                                }
+                                .Err(_) => assert false
+                            }
+                        }
+                        true
+                    } catch {
+                        _ => false
+                    }
+
+                    bench.close()
+                    worker.join_ok()
+                    assert ran
+                }
+                town.library.Bench.release(move bench)
+            }
+        }
+    }
+}
