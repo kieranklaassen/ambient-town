@@ -21,7 +21,7 @@ pub struct Device {
     pub extra: Extra = Extra {}
 }
 
-/// With no level the return sets the level itself.
+/// How much of a strip goes to a return. With no level it passes at full level.
 @derive(Eq)
 pub struct Send { pub target: str, pub level: Option<f64>, pub extra: Extra = Extra {} }
 

@@ -38,6 +38,8 @@ pub struct State {
     /// Who waits for the end of an errand, by its number.
     waiting: Map<u64, town.desk.Part>
     began: bool = false
+    // Where the field was drawn last.
+    placed: Option<ui.Rect> = .None
 }
 
 priv fn draw(s: State, mut v: ui.View<Msg>) {
@@ -107,6 +109,7 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
         .Turn(tab) => s.town.tab = tab
         .Side(side) => s.town.side = side
         .Shape { source, shape } => { let _ = s.town.shapes.insert(move source, move shape) }
+        .Takes(takes) => s.town.takes = move takes
         .Brush(source) => s.town.brush = move source
         .Carry(carried) => s.town.carried = move carried
         .Give { source, frames } => s.engine.give(source, move frames)
@@ -178,6 +181,8 @@ priv fn keys() -> ui.Id { ui.key("window").child("town") }
 priv fn astray(s: ui.Scene<Msg>) -> bool {
     s.focused() != ui.Id.none() && s.focused() != keys() && s.pressed() == ui.Id.none() && !s.focus_visible()
 }
+
+priv fn field() -> ui.Id { keys().child("middle").child("paper").child("field").child("field") }
 
 // Hands on what a part wants done later, as this window's own messages.
 priv fn pass<Part>(mut cmds: ui.Cmds<Msg>, move from: ui.Cmds<Part>, own: |move Part| -> Msg) {
@@ -301,10 +306,18 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {
                 let _ = windows.with_window(ui.app.MAIN) { mut window => town.visuals.show(mut s.visuals, s.town, mut window) }
                 let lost = false
+                let placed: Option<ui.Rect> = .None
                 if windows.find_slot(ui.app.MAIN) is .Some(at) {
                     if windows.take_slot(at) is .Some(slot) {
                         lost = astray(slot.session.scene)
+                        placed = slot.session.scene.rect_of(field())
                         windows.restore_slot(at, move slot)
+                    }
+                }
+                if placed is .Some(rect) {
+                    if s.placed != placed {
+                        s.placed = placed
+                        let _ = windows.send(mut s, ui.app.MAIN, Msg.Field(.Placed(rect)), { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) })
                     }
                 }
                 if lost { let _ = windows.send(mut s, ui.app.MAIN, .Keys, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) }
