@@ -120,6 +120,7 @@ fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
         if go > taken { here.pass = round }
     }
     here.listen = heard(e, LISTEN)
+    inherit_clock(here.listen, word(e, ACK))
     here.inputs = e
     let graph = heard(e, NEXT)
     if graph != 0 {

@@ -68,6 +68,15 @@ it at the current tape speed. On macOS 27, `Master` and
 `Painted` came without a gap for half a minute, through a seek and changes of
 device. The Takes team also checked recording with BlackHole in the app.
 
+`Before` hears the input trim, `After` a named insert, `reverb` or
+`vibe-stage`, and `DrySecond` the second input before gain and routing.
+Active inserts with `kk_shown` send their catalog readings every 4,000
+stored frames. Adding or removing taps keeps the frame count and unread
+blocks for taps that stay subscribed. The callback tests on Linux and
+macOS 27 covered a skipped handover, two delayed inserts, both inputs,
+and a compiled limiter beside a bypassed limiter. This has not been
+checked while recording through the window.
+
 ## Automation
 
 Strip level, pan, input gain and Utility gain follow the timeline sample by

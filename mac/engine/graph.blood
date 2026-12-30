@@ -68,7 +68,7 @@ struct Insert {
     plug: Option<Plug> = .None
     lines: u64 = 0, trim: u64 = 0
     mix: u64 = 0, composed: f64 = 0.0
-    lift: bool = false, name: u64 = 0
+    lift: bool = false, name: u64 = 0, shown: u64 = 0
     delay: u64, line: u64 = 0, bypass: bool, blend: u64, slot: u64
 }
 
@@ -82,6 +82,7 @@ fn insert(mut h: Heap, mut old: Heap, mut strip: Strip, d: town.score.Device, fo
         for file in a.samples { key.push(":$file") }
         let delay = a.latency.to_u64()
         let node = Insert { sound: .None, next: strip.first, keyed: a.keyed, delay, bypass: d.bypass, slot, blend: h.keep(mut old, "blend:$key", 8 + a.knobs.len() * 8) }
+        node.shown = a.shown.len()
         if d.device_id == "ambient-limiter" && !d.bypass {
             let auto: f64 = 0.0
             for knob in a.knobs { if knob.key == "autoGain" { auto = knob.start } }
@@ -413,6 +414,7 @@ priv fn process(row: Strip, first: u64, dry: u64, n: u64, tempo: Tempo, mut here
         if !c.leaving && node.name != 0 {
             lag += node.delay
             capture(tap, AFTER, node.name, row.audio, n, lag, 0)
+            readings(tap, node, n)
         }
         if c.item == row.plate && row.tone_before == 0 {
             lag += row.film_delay

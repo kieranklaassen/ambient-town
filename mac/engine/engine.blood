@@ -7,7 +7,7 @@ pub struct Engine {
     priv clock: u64, priv folder: str, priv catalog: town.sound.Catalog, priv speakers: bool = false
     priv last_order: u64 = 0, priv last_input: u64 = 0
     priv input_names: [Option<str>; 2] = [.None, .None]
-    priv listen_at: u64 = 0, priv listening: Vec<town.desk.From> = [], priv waiting: Vec<u64> = []
+    priv listen_at: u64 = 0, priv listening: Vec<town.desk.From> = [], priv waiting: Vec<PastTaps> = []
     priv sources: Map<str, u64>, priv graph: Heap, priv retired: Vec<Heap>
     priv plugs: Plugs, priv shown: Option<town.score.Score> = .None
     priv trims: Map<str, f64> = Map.new()
@@ -184,7 +184,7 @@ pub fn Engine.finish(move e: Engine) needs { town.sound.Library, std.Unsafe } {
     collect_cues(e.clock, true)
     close_tone(e.clock)
     for p in e.plugs.wakes.values_view() { town.sound.Library.free(p) }
-    for p in e.waiting { town.sound.Library.free(p) }
+    for old in e.waiting { town.sound.Library.free(old.p) }
     if e.listen_at != 0 { town.sound.Library.free(e.listen_at) }
     for slot in e.sources.values_view() { unpin(word(slot, 0)); town.sound.Library.free(slot) }
     for old in e.retired { old.release() }

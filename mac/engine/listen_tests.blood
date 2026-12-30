@@ -84,6 +84,56 @@ test "the tap follows stops, identical seeks, pass jumps, tempo and loop boundar
     } }
 }
 
+test "a recording keeps unread frames and its clock when other listeners come and go" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        e.show(piece(0, false, false), town.sound.Catalog { sounds: [] }); e.play(0.0)
+        e.listen([.Master, .Keys]); live(e.clock, p, p + BLOCK * 4, 73)
+        e.listen([.Master]); e.listen([.Keys, .Master, .Before { owner: "master" }])
+        assert e.heard().is_empty()
+        live(e.clock, p, p + BLOCK * 4, 47)
+        let a = e.heard()
+        assert a.len() == 4 && a[0].from is .Master && a[0].first == 0
+        assert a[1].from is .Keys && a[1].first == 73
+        assert a[2].from is .Master && a[2].first == 73 && a[2].turn == a[0].turn
+        assert a[3].frames.left == a[2].frames.left
+        live(e.clock, p, p + BLOCK * 4, 41)
+        e.listen([.Master]); live(e.clock, p, p + BLOCK * 4, 32)
+        let b = e.heard()
+        assert b.len() == 2 && b[0].first == 120 && b[1].first == 161 && b[1].turn == a[0].turn
+        e.finish(); town.sound.Library.free(p)
+    } }
+}
+
+test "only a tapped active limiter gives its display readings every 4000 frames" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+        let folder = std.sys.Env.var("TOWN_SOUNDS") ?? ""
+        if folder == "" { return }
+        let catalog = std.json.decode_bytes<town.sound.Catalog>(std.sys.Fs.read("$folder/catalog.json")?)?
+        let .Some(a) = catalog.find("ambient-limiter") else { return }
+        if a.shown.is_empty() { return }
+        let e = Engine.offline(folder, catalog); e.give("tone", held(8192, 2.0))
+        let s = piece(0, false, false)
+        let d = town.score.Device { id: "end", device_id: "ambient-limiter", params: Map.new() }
+        let dry = d.clone(); dry.bypass = true; dry.id = "dry"
+        s.master.inserts = [dry, d]
+        e.show(s, catalog); e.listen([.After { device: "dry" }, .After { device: "end" }]); e.play(0.0)
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        for _ in 0..33 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        let blocks = e.heard()
+        let seen: u64 = 0
+        for b in blocks {
+            if b.shown.is_empty() { continue }
+            assert b.from == .After { device: "end" } && b.shown.len() == 3
+            if seen == 0 { assert b.first == 0 }
+            else { assert b.first <= 4000 && b.first + b.frames.left.len() > 4000 && b.shown[0] != 0.0 }
+            seen += 1
+        }
+        assert seen == 2
+        e.finish(); town.sound.Library.free(p)
+    } }
+}
+
 test "ten seconds of unread sound stay intact and lost blocks leave a gap in first" {
     provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
         let e = tone()
