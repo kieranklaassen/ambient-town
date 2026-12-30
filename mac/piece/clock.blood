@@ -1,0 +1,46 @@
+namespace town.piece
+
+/// The factory instruments with a clock, and the presets that change its starting rate.
+priv fn clock_rate(id: str, preset: str) -> f64 {
+    match id {
+        "two-gates" => match preset {
+            "Palms in a row" => 112.0, "Quick lamp" => 126.0, "Calls at dawn" => 66.0,
+            "Random garden" => 92.0, "Five step slide" => 88.0, _ => 104.0
+        }
+        "step-line" => match preset {
+            "Walking bass" => 98.0, "Squelching row" => 122.0, "Glass arpeggio" => 116.0,
+            "Hats in a row" => 112.0, "Slow solo" => 80.0, "Wants mending" => 52.0,
+            "Long held row" => 60.0, "Whistler" => 82.0, "Slow wah" => 22.0,
+            "Shuffle down" => 104.0, "Now and then" => 66.0, _ => 84.0
+        }
+        "ensemble-poly" => match preset { "Wide arpeggio" => 84.0, "Falling drops" => 66.0, _ => 92.0 }
+        "struck-filters" => match preset {
+            "Dripping cave" => 92.0, "Walking drums" => 168.0, "Breath off the beat" => 132.0,
+            "Broken machine" => 126.0, "Heartbeat" => 64.0, "Chord as a kit" => 96.0,
+            "Glass beads" => 84.0, _ => 104.0
+        }
+        _ => 0.0
+    }
+}
+
+/// Keep a clock in step at its own octave. Leave one set by hand alone.
+priv fn follow_clock(mut ops: Vec<town.score.Operation>, score: town.score.Score, from: f64, bpm: f64) fails { Refused } {
+    for track in score.tracks {
+        let .Instrument { id: "synth", device, .. } = track else { continue }
+        let rate = clock_rate(device.device_id, device.preset ?? "")
+        if rate == 0.0 { return }
+        let key = if device.device_id == "ensemble-poly" { "tempo" } else { "rate" }
+        let own = device.params.get_cloned(key) ?? rate
+        if own <= 0.0 { return }
+        let apart = (own / from).log2()
+        if !apart.is_finite() || (apart - nearest(apart)).abs() > 0.005 { return }
+        let low = match device.device_id { "two-gates" => 40.0, "struck-filters" => 30.0, _ => 3.0 }
+        let high = if low == 3.0 { 300.0 } else { 240.0 }
+        let next = bpm * std.f64.pow(2.0, nearest(apart))
+        if !next.is_finite() || next <= 0.0 { return }
+        while next > high { next /= 2.0 }
+        while next < low { next *= 2.0 }
+        if next != own { ops.push(.SetParams { device: device.id.clone(), params: member(key, json(next)?) }) }
+        return
+    }
+}

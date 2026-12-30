@@ -11,7 +11,7 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
     let p = pane(w - 40.0, h - top - 40.0, length, s.zoom, scroll_at(s, desk, w - 40.0))
     if x < 40.0 {
         if y < top + 20.0 { return ("Depth", "Heads the ruler down the left of the field: what a stroke's height does to its sound. Depth is at 100 percent, set with Depth in the toolbar.") }
-        if y < top + 40.0 { return ("Set marker", "Sets a marker where the playhead is: a place to send the playhead back to. While it plays the marker lands on the nearest step of the snap, since a press never lands on the moment that was meant.\nKey: Shift+M.") }
+        if y < top + 40.0 { return ("Set marker", "Sets a marker where the playhead is: a place to send the playhead back to. Setting markers is not built yet.") }
         for i in 0u64..5 {
             let mark = top + 40.0 + p.y(1.0 + i.to_f32() * 5.5)
             if x < 5.0 && y >= mark && y < mark + 15.0 { return ("Depth level", "A stroke with its middle at this height plays at ${-3 * i.to_i64()} dB against one at the top of the field.") }
@@ -23,6 +23,11 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
         return ("Playhead", "The place in the loop that is playing now, or that Play starts from.")
     }
     if y < top + 20.0 {
+        if brace_part(desk.piece.session.score) is .Some((a, b)) {
+            if at >= p.x(a) && at < p.x(b) && y < top + 8.0 {
+                return ("Loop brace", "The loop is around a part of the piece: ${clock(a, 0.01)} to ${clock(b, 0.01)}. Changing it is not built yet.")
+            }
+        }
         if meter(desk.piece.session.score).bpm && y >= top + 2.0 && at < p.x(length) - 10.0 {
             return ("Bar ruler", "The bars of the piece, counted from one. Zoom in to read the counts within a bar and then the parts of a count.")
         }
@@ -31,7 +36,19 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
         }
         return ("Time ruler", "The time along the loop, from 0:00 to its end at ${clock(length, 1.0)}. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.\nThe brace on it is the loop itself, lit while the loop is on: its end drags to make the piece longer or shorter.\nCtrl+L with a stroke or a part selected puts the brace around it: the loop then comes round on that stretch alone, and a click outside it puts the playhead at its start.\nCtrl and the wheel zoom in and out around the pointer. Zoomed in, the wheel alone moves along the loop.\nOn a touch screen two fingers pinch to zoom, and moved together they carry the loop along.")
     }
-    if y < top + 40.0 { return ("Markers", "Places to send the playhead to. Double-click here to set one; the flag at the left sets one where the playhead is. A key or a pad can be given to each in Key Map and MIDI Map.\nKey: Shift+M.") }
+    if y < top + 40.0 {
+        if marker_at(p, desk.piece.session.score, at) is .Some(m) {
+            return (if m.name == "" { "Marker" } else { m.name.clone() }, "A click puts the playhead here, at ${clock(m.sec.to_f32(), 0.01)}. The comma and full stop go to the previous and next markers.")
+        }
+        return ("Markers", "Places to send the playhead to. Setting and moving markers are not built yet.")
+    }
+    if ghost_at(p, desk, at, y - top - 40.0, s.painting) is .Some((i, corner)) {
+        if corner { return ("Keep this section", "Keeps this section of what you just played as a stroke, where it is drawn, with any tool in hand. The other sections stay as they are.") }
+        let g = desk.takes.ghosts[i]
+        let what = if g.from == .Input { "you just played into the live input" } else { "you just played" }
+        let notes = if g.notes.len() == 0 { "" } else if g.notes.len() == 1 { " and 1 note" } else { " and ${g.notes.len()} notes" }
+        return ("Played, not kept", "${std.f64.round(g.sec * 10.0) / 10.0} s$notes $what, drawn where it would land. It is only remembered for now: it does not sound again and is not saved until you keep it. Press it to keep this section as a stroke.")
+    }
     if s.painting {
         if desk.brush is .None { return ("Paint", "Pick a sound in the browser to paint with, or drag one onto the field.\nUntil then a click puts the playhead there and lets go of the selection. Ctrl+drag sketches a sound to be made instead.\nHeight is depth: a stroke at the top sounds near, and lower down it plays quieter, duller, off to a side and further into the room.") }
         return ("Paint", "Drag across the field to paint the brush. Bigger brush, louder. Lower, further away.\nA click lays the whole sound down from that point, as far as the loop has room. Alt lets go of the snap. While the loop is not playing, the brush sounds for as long as it is held. Ctrl+drag sketches a sound to be made instead.")
