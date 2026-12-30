@@ -99,7 +99,7 @@ fn check_output(mut s: Speaker, clock: u64, mut head: u64) needs { Driver, town.
         if !replace(mut s, clock, Driver.resolve(0), true) { problem = 2 }
     }
     let out = if s.unit == 0 { town.desk.Output {} } else { Driver.measure(s.id) }
-    if s.unit != 0 && s.wanted != 0 && out.frames != s.wanted { problem = 3 }
+    if problem == 0 && s.unit != 0 && s.wanted != 0 && out.frames != s.wanted { problem = 3 }
     tell(clock, RESULT, (out.frames.to_u64() << 32) | std.f64.min(4294967295.0, out.latency_sec * 1000000000.0).to_u64())
     tell(clock, PROBLEM, problem)
 }
@@ -116,7 +116,7 @@ extern service HAL {
     fn nap(us: u32) -> i32 = "usleep"
 }
 
-priv fn property(id: u32, selector: u32, output: bool, bytes: u32, uid: u64) -> u64 needs { HAL } {
+fn property(id: u32, selector: u32, output: bool, bytes: u32, uid: u64) -> u64 needs { HAL } {
     let address = Address { selector }
     if output { address.scope = 0x6f757470 }
     let result: u64 = 0

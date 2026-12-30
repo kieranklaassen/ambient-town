@@ -1,0 +1,172 @@
+namespace town.engine
+
+priv const PREVIOUS: u64 = 20
+priv const CROSSING: u64 = 21
+
+priv fn pair(samples: u64, width: u64, mode: u64) -> (f32, f32) needs { std.Unsafe } {
+    let a = std.num.min(width - 1, mode / 4)
+    let b = if mode % 4 == 2 { a } else { std.num.min(width - 1, a + 1) }
+    let l = read(samples, a); let r = read(samples, b)
+    if mode % 4 == 1 { l = (l + r) * 0.5; r = l }
+    (l, r)
+}
+
+// One producer per port. Neither cursor goes backwards, even on a swap.
+fn supply(p: u64, samples: u64, n: u64, width: u64) needs { std.Unsafe } {
+    let end = word(p, WRITTEN)
+    let room = heard(p, USED) + RING - end
+    if width == 0 || n > room {
+        tell(p, LOST, word(p, LOST) + n)
+        return
+    }
+    let mode = heard(p, CHANNELS)
+    let previous = if end == word(p, START) { mode } else { word(p, PREVIOUS) }
+    let length = std.num.max(1, std.f64.round(0.005 * std.f64.from_bits(word(p, HERTZ))).to_u64())
+    let crossing = if previous == mode { 0u64 } else { word(p, CROSSING) }
+    let ring = p + 512
+    for i in 0..n {
+        let at = samples + i * width * 4
+        let (l, r) = pair(at, width, mode)
+        if mode != previous {
+            let (x, y) = pair(at, width, previous)
+            crossing += 1
+            let t = crossing.to_f32() / length.to_f32()
+            l = x + (l - x) * t; r = y + (r - y) * t
+            if crossing >= length { previous = mode; crossing = 0 }
+        }
+        let j = (end + i) % RING * 2
+        write(ring, j, l); write(ring, j + 1, r)
+    }
+    put(p, PREVIOUS, previous); put(p, CROSSING, crossing)
+    tell(p, WRITTEN, end + n)
+}
+
+@derive(Copy)
+struct Reader {
+    order: u64, lost: u64, running: bool, started: bool
+    phase: f64, offset: f64, drift: f64, speed: f64
+    left: f32, right: f32, fade: u64, rise: u64
+    gain: f32, over: f32, remaining: u64, blend: u64
+}
+
+fn reserve(period: u64, ratio: f64, output: u64) -> u64 {
+    let burst = std.f64.ceil(output.to_f64() * ratio).to_u64()
+    std.num.min(RING / 2, std.num.max(512, period + std.num.max(period, burst)))
+}
+
+// Smooth the sawtooth of arriving buffers before correcting the rate.
+// The integral learns the difference between the clocks at zero fill error.
+priv fn steer(mut r: Reader, error: f64, seconds: f64) {
+    r.offset += (error - r.offset) * seconds * 4.0
+    r.drift = std.f64.max(-0.001, std.f64.min(0.001, r.drift + r.offset * seconds * 0.04))
+    r.speed = std.f64.max(-0.003, std.f64.min(0.003, r.drift + r.offset * 0.5))
+}
+
+fn receive(p: u64, mix: u64, n: u64, output: u64) -> bool needs { std.Unsafe } {
+    let ptr = std.ffi.MutPtr.from_raw<Reader>(p + 192)
+    let r = ptr.read()
+    let order = heard(p, WANTED)
+    let on = order % 2 == 1 && heard(p, ANSWER) == order
+    if !on && r.order == 0 && r.fade == 0 { return false }
+    let rate = if on { std.f64.from_bits(word(p, HERTZ)) } else { RATE }
+    let ratio = rate / RATE
+    let target = reserve(word(p, PERIOD), ratio, output)
+    let lost = heard(p, LOST)
+    let end = heard(p, WRITTEN)
+    let pos = word(p, USED)
+    let blend = heard(p, BLEND)
+    let gain: f32 = if blend == 0 { 1.0 } else { std.f32.from_bits((blend & 0xffffffff).to_u32()) }
+    let over: f32 = if blend >> 32 == 2 { 1.0 } else { 0.0 }
+    let fresh = on && order != r.order
+    if fresh || !on || r.lost != lost {
+        if r.running { r.fade = JOIN }
+        r.running = false; r.lost = lost; r.order = if on { order } else { 0 }
+        r.offset = 0.0; r.drift = 0.0; r.speed = 0.0
+        if fresh {
+            pos = std.num.max(pos, std.num.min(end, word(p, START))); r.started = false
+            if r.fade == 0 { r.gain = gain; r.over = over; r.blend = blend; r.remaining = 0 }
+        } else if on {
+            tell(p, STARVED, word(p, STARVED) + end - pos)
+            pos = end
+        }
+    }
+    if on && heard(p, WANTED) != order { return true }
+    if blend != r.blend { r.blend = blend; r.remaining = JOIN }
+    if on && !r.running && r.fade == 0 && end - pos >= target {
+        let skip = end - pos - target
+        if skip > 0 { tell(p, STARVED, word(p, STARVED) + skip) }
+        pos += skip
+        r.running = true; r.started = true; r.rise = JOIN; r.phase = 0.0
+    }
+    if r.running {
+        steer(mut r, ((end - pos).to_f64() - r.phase - target.to_f64()) / rate, n.to_f64() / RATE)
+    }
+    let step = ratio * (1.0 + r.speed)
+    let ring = p + 512
+    let peak: f32 = 0.0
+    let missing: u64 = 0
+    for i in 0..n {
+        if r.running && (end - pos < 2 || (end - pos).to_f64() < r.phase + step) {
+            r.running = false; r.fade = JOIN
+        }
+        let x: f32 = 0.0
+        let y: f32 = 0.0
+        if r.running {
+            let a = pos % RING * 2
+            let b = (pos + 1) % RING * 2
+            let t = r.phase.to_f32()
+            x = read(ring, a); y = read(ring, a + 1)
+            x += t * (read(ring, b) - x); y += t * (read(ring, b + 1) - y)
+            r.phase += step
+            let advance = r.phase.to_u64()
+            pos += advance; r.phase -= advance.to_f64()
+            if r.rise > 0 {
+                let up = (JOIN - r.rise).to_f32() / JOIN.to_f32()
+                x *= up; y *= up; r.rise -= 1
+            }
+            r.left = x; r.right = y
+        } else {
+            if on && r.started { missing += 1 }
+            if r.fade > 0 {
+                let down = r.fade.to_f32() / JOIN.to_f32()
+                x = r.left * down; y = r.right * down; r.fade -= 1
+            }
+        }
+        if r.remaining > 0 {
+            r.gain += (gain - r.gain) / r.remaining.to_f32()
+            r.over += (over - r.over) / r.remaining.to_f32()
+            r.remaining -= 1
+        }
+        x *= r.gain; y *= r.gain
+        peak = std.f32.max(peak, std.f32.max(std.f32.abs(x), std.f32.abs(y)))
+        write(mix, i, read(mix, i) + x * (1.0 - r.over))
+        write(mix, BLOCK + i, read(mix, BLOCK + i) + y * (1.0 - r.over))
+        if r.over != 0.0 {
+            write(mix, 2 * BLOCK + i, x * r.over); write(mix, 3 * BLOCK + i, y * r.over)
+        }
+    }
+    if missing > 0 { tell(p, STARVED, word(p, STARVED) + missing) }
+    tell(p, USED, pos)
+    tell(p, PEAK, std.f32.to_bits(std.f32.min(1.0, peak)).to_u64())
+    if on { tell(p, LAG, frame((word(p, HARDWARE) + target).to_f64() / rate)) }
+    ptr.write(r)
+    true
+}
+
+fn microphones(clock: u64, n: u64) -> u64 needs { std.Unsafe } {
+    if clock == 0 { return 0 }
+    let mix = port(clock, 2)
+    let output = heard(clock, RESULT) >> 32
+    if heard(port(clock, 0), WANTED) == 0 && heard(port(clock, 1), WANTED) == 0 { return 0 }
+    for i in 0..n { for j in 0..4u64 { write(mix, j * BLOCK + i, 0.0) } }
+    let first = receive(port(clock, 0), mix, n, output)
+    let second = receive(port(clock, 1), mix, n, output)
+    if first || second { mix } else { 0 }
+}
+
+fn add_input(p: u64, mix: u64, n: u64) needs { std.Unsafe } {
+    for i in 0..n {
+        write(p, i, read(p, i) + read(mix, i))
+        write(p, BLOCK + i, read(p, BLOCK + i) + read(mix, BLOCK + i))
+    }
+}

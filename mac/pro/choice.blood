@@ -1,0 +1,143 @@
+/// Sets of buttons, tabs and ticks.
+namespace town.pro
+
+pub struct Segment {
+    pub label: str
+    pub info: town.pro.Info
+    pub off: bool = false
+    pub neutral: bool = false
+}
+
+@derive(Copy)
+pub struct Choice {
+    pub selected: u64
+    pub off: bool = false
+    pub fill: bool = false
+    pub soft: bool = false
+}
+
+priv fn next_segment(parts: [town.pro.Segment], from: u64, back: bool) -> u64 {
+    let i = from
+    loop {
+        i = if back { (i + parts.len() - 1) % parts.len() } else { (i + 1) % parts.len() }
+        if !parts[i].off { return i }
+    }
+}
+
+/// Only the arrows, Home and End ask the caller to move focus with cmds.focus.
+/// A click, Enter or Space picks the value without asking for focus.
+pub fn choice<Msg>(mut v: ui.View<Msg>, key: str, parts: [town.pro.Segment], how: town.pro.Choice, l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg, pick: |u64, Option<ui.Id>| -> Msg) {
+    let w: ui.Sizing = if how.fill { .Fill } else { .Hug }
+    let style = v.style(ui.Style { bg: .Some(l.press), radius: l.radius, pad: ui.Insets.all(1.0) })
+    v.row(key, ui.Box { w, h: .Fixed { pt: l.row }, style }) { mut v =>
+        for i in 0u64..parts.len() {
+            let part = parts[i]
+            let on = i == how.selected
+            let off = how.off || part.off
+            let full = on && !off && !part.neutral && !how.soft
+            let bg = if !on { ui.Color.clear() } else if off || part.neutral { l.press_row_chosen }
+                else if full { l.accent_fill } else { ui.Color.over_srgb(l.press, l.accent_fill, 0.18) }
+            let ink = if off { if on { l.press_muted } else { l.off } } else if full { l.on_accent } else { l.text }
+            let inset = if on { 1.0 } else { 0.0 }
+            let style = v.style(ui.Style { bg: .Some(bg), radius: l.radius - 1.0, pad: ui.Insets.all(inset) })
+            let group = v.scope_id().child("part")
+            v.row_at("part", i, ui.Box { w, h: .Fill, style }) { mut v =>
+                let id = v.scope_id().child("action")
+                let over = v.is_hovered(id)
+                let button = v.style(ui.Style {
+                    bg: .Some(ui.Color.clear()), hover_bg: .Some(if on { bg } else { l.press_row_over })
+                    pressed_bg: .Some(if on { bg } else { l.press_row_chosen })
+                    border: .Some(ui.Color.clear()), pressed_border: .Some(if on { ink } else { l.accent }), border_w: 2.0
+                    pad: ui.Insets.xy(l.space - inset + if i == 0 { 0.0 } else { 0.5 }, 0.0), radius: l.radius - 1.0 - inset
+                })
+                v.row("action", ui.Box { w, h: .Fill, style: button, align: .Center }) { mut v =>
+                    let font = l.font(l.text_size, if on { .Medium } else { .Regular }, .Center)
+                    v.text_box("name", part.label, w, .Hug, v.style(ui.Style { font, color: .Some(ink) }))
+                }
+                describe_press(mut v, part.label, off, if on { ui.SELECTED } else { 0u8 }, over, part.info, say, pick(i, .None))
+                if off { return }
+                for k in [ui.KeyIn.Left, .Right, .Up, .Down, .Home, .End] {
+                    let from = match k { .Home => parts.len() - 1, .End => 0u64, _ => i }
+                    let to = next_segment(parts, from, k is .Left || k is .Up || k is .End)
+                    v.on_key(k, ui.Mods {}, pick(to, .Some(group.index(to).child("action"))))
+                }
+            }
+        }
+    }
+}
+
+priv fn describe_press<Msg>(mut v: ui.View<Msg>, label: str, off: bool, flags: u8, over: bool, info: town.pro.Info,
+    say: |move town.pro.Info| -> Msg, move msg: Msg) {
+    if off {
+        v.describe(flags | ui.DISABLED, label)
+        return
+    }
+    v.on_click(move msg)
+    v.describe(flags, label)
+    press_info(mut v, over, info, say)
+}
+
+pub struct Tab {
+    pub on: bool = false
+    pub off: bool = false
+    pub note: str = ""
+    pub lit: bool = false
+    pub bar: bool = false
+    pub width: ui.Sizing = .Hug
+}
+
+pub fn tab<Msg>(mut v: ui.View<Msg>, key: str, label: str, how: town.pro.Tab, info: town.pro.Info, l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg, move msg: Msg) {
+    let over = v.is_hovered(v.scope_id().child(key))
+    let ink = if how.off { l.off } else if how.on || over || (how.bar && how.note != "") { l.text } else { l.muted }
+    let style = v.style(ui.Style { border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(l.accent) })
+    let height = if how.bar { l.bar } else { l.row }
+    // The library divides what is left of its bar among the names, padding included.
+    let pad = if !(how.width is .Hug) { 0.0 } else if how.bar { l.space + l.gap } else { l.space }
+    v.stack(key, ui.Box { w: how.width, h: .Fixed { pt: height }, style }) { mut v =>
+        v.row("words", ui.Box { w: how.width, h: .Fill, align: .Center, justify: .Center, gap: l.space, pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+            let font = l.font(l.text_size, if how.on { .Medium } else { .Regular })
+            v.text("name", label, v.style(ui.Style { font, color: .Some(ink) }))
+            if how.note != "" {
+                let note = if how.off { l.off } else if how.lit { l.accent } else if over { l.text } else { l.muted }
+                let face = l.font(l.text_size, if how.lit { .Medium } else { .Regular })
+                let width = std.f32.min(168.0, v.measure_text(how.note, face))
+                v.text_box("note", how.note, .Fixed { pt: width }, .Hug, v.style(ui.Style { font: face, color: .Some(note) }))
+            }
+        }
+        if how.on {
+            v.col("under", ui.Box { h: .Fill, justify: .End }) { mut v =>
+                v.rect("line", ui.Box { h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(if how.off { l.off } else { l.accent }) }) })
+            }
+        }
+    }
+    describe_press(mut v, label, how.off, if how.on { ui.SELECTED } else { 0u8 }, over, info, say, move msg)
+}
+
+pub fn tick<Msg>(mut v: ui.View<Msg>, key: str, label: str, how: town.pro.Press, info: town.pro.Info, l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg, move msg: Msg) {
+    let over = v.is_hovered(v.scope_id().child(key))
+    let style = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(l.quiet_over), pressed_bg: .Some(l.press_over)
+        border: .Some(ui.Color.clear()), pressed_border: .Some(l.accent), border_w: 2.0, radius: l.radius
+        pad: ui.Insets { left: 5.0, right: 7.0, top: 0.0, bottom: 0.0 }
+    })
+    v.row(key, ui.Box { w: if how.fill { .Fill } else { .Hug }, h: .Fixed { pt: l.row }, style, align: .Center, gap: 7.0 }) { mut v =>
+        let box = v.style(ui.Style {
+            bg: .Some(if !how.on { ui.Color.clear() } else if how.off { l.press_chosen } else { l.accent })
+            border: .Some(if how.on { ui.Color.clear() } else { l.edge }), border_w: 1.0, radius: l.radius
+        })
+        v.stack("box", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: box }) { mut v =>
+            if how.on {
+                v.canvas("mark", ui.Size { w: 14.0, h: 14.0 }) { mut c, _ =>
+                    let pen = ui.canvas.StrokeStyle { width: 1.7, ink: if how.off { l.off } else { l.on_accent } }
+                    c.line(ui.canvas.Pt.new(2.5, 6.0), ui.canvas.Pt.new(6.0, 9.5), pen)
+                    c.line(ui.canvas.Pt.new(4.5, 10.5), ui.canvas.Pt.new(11.5, 3.5), pen)
+                }
+            }
+        }
+        v.text("name", label, v.style(l.words(if how.off { l.off } else { l.text }, l.text_size)))
+    }
+    describe_press(mut v, label, how.off, if how.on { ui.CHECKED } else { 0u8 }, over, info, say, move msg)
+}

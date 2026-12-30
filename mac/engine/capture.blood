@@ -1,0 +1,117 @@
+namespace town.engine
+
+extern service HalInput {
+    fn format(unit: u64, id: u32, scope: u32, bus: u32, mut value: Format, mut size: u32) -> i32 = "AudioUnitGetProperty"
+    fn render(unit: u64, flags: u64, time: u64, bus: u32, frames: u32, list: u64) -> i32 = "AudioUnitRender"
+    fn size(id: u32, mut address: Address, count: u32, qualifier: u64, mut bytes: u32) -> i32 = "AudioObjectGetPropertyDataSize"
+    fn streams(id: u32, mut address: Address, count: u32, qualifier: u64, mut bytes: u32, data: u64) -> i32 = "AudioObjectGetPropertyData"
+}
+
+priv fn input_device(node: u64) -> u32 needs { HAL, std.Unsafe } {
+    if word(node, 2) == 0 { return property(1, 0x64496e20, false, 4, 0).to_u32() }
+    let uid = HAL.string(0, node + 32, word(node, 2), 0x08000100, 0)
+    if uid == 0 { return 0 }
+    defer HAL.release(uid)
+    property(1, 0x75696464, false, 4, uid).to_u32()
+}
+
+priv fn in_frames(id: u32, selector: u32) -> u64 needs { HAL } {
+    let address = Address { selector, scope: 0x696e7074 }
+    let frames: u64 = 0; let qualifier: u64 = 0; let bytes: u32 = 4
+    if HAL.get(id, mut address, 0, mut qualifier, mut bytes, mut frames) != 0 { return 0 }
+    frames
+}
+
+priv fn input_delay(id: u32) -> u64 needs { HAL, HalInput, town.sound.Library, std.Unsafe } {
+    let delay = in_frames(id, 0x6c746e63) + in_frames(id, 0x73616674)
+    let streams = Address { selector: 0x73746d23, scope: 0x696e7074 }
+    let bytes: u32 = 0
+    if HalInput.size(id, mut streams, 0, 0, mut bytes) != 0 || bytes < 4 { return delay }
+    let data = town.sound.Library.zeroed(bytes.to_u64(), 1)
+    defer town.sound.Library.free(data)
+    if HalInput.streams(id, mut streams, 0, 0, mut bytes, data) != 0 { return delay }
+    let extra: u64 = 0
+    for i in 0..(bytes.to_u64() / 4) {
+        let stream = std.ffi.MutPtr.from_raw<u32>(data).read_at(i)
+        extra = std.num.max(extra, property(stream, 0x6c746e63, false, 4, 0))
+    }
+    delay + extra
+}
+
+priv const MAX_CAPTURE: u64 = 8192
+
+priv fn prepare_input(p: u64, unit: u64, id: u32) -> bool needs { HAL, HalInput, Core, CoreCallback, Symbols, std.Unsafe, town.sound.Library } {
+    let yes: u32 = 1; let no: u32 = 0; let target = id
+    if HAL.device(unit, 2003, 1, 1, mut yes, 4) != 0 || HAL.device(unit, 2003, 2, 0, mut no, 4) != 0 || HAL.device(unit, 2000, 0, 0, mut target, 4) != 0 { return false }
+    let f = Format { rate: RATE, id: 0x6c70636d, flags: 9, packet: 0, frames: 1, frame: 0, channels: 0, bits: 32 }
+    let bytes: u32 = 40
+    if HalInput.format(unit, 8, 1, 1, mut f, mut bytes) != 0 || f.channels == 0 || f.channels > 1024 || !(f.rate >= 8000.0 && f.rate <= 384000.0) { return false }
+    let width = f.channels * 4
+    let format = Format { rate: f.rate, id: 0x6c70636d, flags: 9, packet: width, frames: 1, frame: width, channels: f.channels, bits: 32 }
+    if Core.format(unit, 8, 2, 1, format, 40) != 0 || CoreCallback.callback(unit, 2005, 0, 0, Callback { proc: Symbols.record().raw(), context: p }, 16) != 0 { return false }
+    let list = town.sound.Library.zeroed(24 + MAX_CAPTURE * width.to_u64(), 1)
+    if list == 0 { return false }
+    put(list, 0, 1); put(list, 2, list + 24)
+    put(p, LIST, list); put(p, WIDTH, f.channels.to_u64())
+    put(p, UNIT, unit); put(p, DEVICE, id.to_u64())
+    let delay = input_delay(id)
+    let period = property(id, 0x6673697a, false, 4, 0)
+    put(p, HERTZ, std.f64.to_bits(f.rate)); put(p, PERIOD, period); put(p, HARDWARE, delay)
+    tell(p, LAG, frame((delay + reserve(period, f.rate / RATE, 0)).to_f64() / f.rate))
+    Core.initialize(unit) == 0 && Core.start(unit) == 0
+}
+
+priv fn close_input(p: u64) needs { Core, town.sound.Library, std.Unsafe } {
+    let unit = word(p, UNIT)
+    if unit == 0 { return }
+    let _ = Core.stop(unit); let _ = Core.uninit(unit); let _ = Core.dispose(unit)
+    town.sound.Library.free(word(p, LIST)); put(p, LIST, 0); put(p, UNIT, 0)
+}
+
+layer MacInput: Capture needs { HAL, HalInput, Core, CoreCallback, Symbols, town.sound.Library, std.Unsafe } {
+    fn open(p: u64, node: u64) -> bool {
+        let id = input_device(node)
+        if id == 0 { return false }
+        let component = Core.find(0, Description { kind: 0x61756f75, subtype: 0x6168616c, maker: 0x6170706c })
+        let unit: u64 = 0
+        if component == 0 || Core.make(component, mut unit) != 0 { return false }
+        if prepare_input(p, unit, id) { return true }
+        if word(p, UNIT) != 0 { close_input(p) } else { let _ = Core.dispose(unit) }
+        false
+    }
+    fn alive(p: u64) -> bool { property(word(p, DEVICE).to_u32(), 0x6c69766e, false, 4, 0) != 0 }
+    fn close(p: u64) { close_input(p) }
+}
+
+@c_fn("town_record")
+pub fn record(p: u64, flags: u64, time: u64, _bus: u32, frames: u32, _io: u64) -> i32 {
+    provide { std.Unsafe, HalInput } {
+        let n = frames.to_u64(); let width = word(p, WIDTH); let list = word(p, LIST)
+        if n <= MAX_CAPTURE {
+            put(list, 1, width | ((n * width * 4) << 32))
+            if HalInput.render(word(p, UNIT), flags, time, 1, frames, list) == 0 && word(list, 2) != 0 && word(list, 1) >> 32 >= n * width * 4 {
+                supply(p, word(list, 2), n, width)
+                return 0
+            }
+        }
+        tell(p, LOST, word(p, LOST) + n)
+    }
+    0
+}
+
+@c_fn("town_inputs")
+pub fn inputs(clock: u64) -> u64 {
+    provide { std.Unsafe } { provide { HAL, HalInput, Core, CoreCallback, Symbols, town.sound.Library, MacInput } {
+        let head = clock + IN_QUEUE * 8
+        while heard(clock, QUIT) == 0 {
+            check_inputs(clock, mut head)
+            for _ in 0..25 {
+                if heard(head, 0) != 0 || heard(clock, QUIT) != 0 { break }
+                let _ = HAL.nap(10000)
+            }
+        }
+        for i in 0..2u64 { close_input(port(clock, i)) }
+        if head != clock + IN_QUEUE * 8 { town.sound.Library.free(head) }
+    } }
+    0
+}

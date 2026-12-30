@@ -116,7 +116,7 @@ fn begin_block(p: u64, here: Place, n: u64, length: u64, tempo: Tempo, playing: 
     p
 }
 
-fn capture(p: u64, kind: u64, owner: u64, audio: u64, n: u64, delay: u64) needs { std.Unsafe } {
+fn capture(p: u64, kind: u64, owner: u64, audio: u64, n: u64, delay: u64, latency: u64) needs { std.Unsafe } {
     if p == 0 { return }
     if kind == MASTER {
         if word(p, LIFT) != 0 { return }
@@ -128,7 +128,7 @@ fn capture(p: u64, kind: u64, owner: u64, audio: u64, n: u64, delay: u64) needs 
         let want = word(t, 0)
         if want == STRIP { if !same(word(t, 1), owner) { continue } }
         else if want != kind { continue }
-        put(t + 16, pos % ROOM, delay)
+        put(t + 16, pos % ROOM, if want == MIC || want == DRY { delay + latency } else { delay })
         let samples = t + 16 + ROOM * 8
         for i in 0..n {
             let k = ((pos + i) % ROOM) * 2

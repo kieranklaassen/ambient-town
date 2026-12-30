@@ -283,7 +283,7 @@ fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_sc
     else { b.scroll_y = std.f32.min(b.scroll_y, std.f32.max(0.0, b.flat.len().to_f32() * ROW_H - b.viewport)) }
 }
 
-fn list_at_for(flat: [town.library.ListRow], scroll_y: f32, view_h: f32) -> ui.ListAt {
+fn list_at_for(flat: [town.library.ListRow], scroll_y: f32, view_h: f32, window_h: f32) -> ui.ListAt {
     let count = flat.len()
     if count == 0 { return ui.ListAt.none() }
     let vh = if std.f32.is_finite(view_h) && view_h > 0.0 { view_h } else { 400.0f32 }
@@ -295,7 +295,7 @@ fn list_at_for(flat: [town.library.ListRow], scroll_y: f32, view_h: f32) -> ui.L
     let within = off - anchor.to_f32() * ROW_H
     let top = 0.0f32 - within
     let first = anchor
-    let vis_rows = std.f32.ceil((vh + within) / ROW_H).to_u64()
+    let vis_rows = std.f32.ceil((window_h + within) / ROW_H).to_u64()
     let end = std.num.min(count, anchor + vis_rows)
 
     // Sticky group header: the last Group row at or above `anchor`, pushed out by the next Group row.
