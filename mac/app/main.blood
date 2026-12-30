@@ -14,6 +14,7 @@ pub enum Msg {
     Play(town.play.Msg)
     Begin
     Look(u64)
+    KeepLocal
     // Gives the keys back to the window.
     Keys
     // Something other than the window has the focus now, or no longer has it.
@@ -24,6 +25,9 @@ pub enum Msg {
 
 pub struct State {
     town: town.desk.Town
+    kept: str
+    keep_pending: bool = false
+    auto_keep: bool = false
     engine: town.engine.Engine
     history: town.piece.History
     field: town.field.State
@@ -238,6 +242,7 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
             return put(mut s, town.score.Document { session, assets: Map.new() }, .None)
         }
         .Open { path } => return open(mut s, move path)
+        .Recover => return keep_local(mut s)
         .Pick { extensions, folders } => {
             s.away = true
             let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions { can_choose_directories: folders, allows_multiple: true, allowed_extensions: extensions }) catch { _ => { return .Refused { why: "The Mac gave no window to pick a file in." } } }
@@ -408,7 +413,9 @@ priv fn open(mut s: State, move path: Option<str>) -> town.desk.Outcome needs { 
     }
     try {
         let piece = town.score.Document.read(std.sys.Fs.read(file)?)?
-        put(mut s, move piece, .Some(move file))
+        let outcome = put(mut s, move piece, .Some(file.clone()))
+        if outcome is .Done { remember(mut s, file) }
+        move outcome
     } catch {
         std.sys.IoError { .. } => .Refused { why: "That file could not be read." }
         town.score.Unreadable.NotASession { reason } => .Refused { why: match reason {
@@ -450,7 +457,8 @@ priv fn save(mut s: State, move path: Option<str>) -> town.desk.Outcome needs { 
     }
     s.town.piece.session.saved_at = .Str { value: std.time.format_rfc3339(std.sys.Clock.wall()) }
     let bytes = s.town.piece.write() catch { _ => { return .Refused { why: "The piece could not be put into a file." } } }
-    std.sys.Fs.write(file, bytes) catch { _ => { return .Refused { why: "The file could not be written." } } }
+    std.sys.Fs.write_atomic(file, bytes) catch { _ => { return .Refused { why: "The file could not be written." } } }
+    remember(mut s, file)
     s.town.file = .Some(move file)
     s.town.unsaved = false
     .Done
@@ -543,6 +551,10 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
         .Plugins(m) => { asks.by = .Plugins; let c = ui.Cmds.new<town.plugins.Msg>(); town.plugins.on(mut s.plugins, s.town, move m, mut asks, mut c, plugs); pass(mut cmds, move c) { move m => Msg.Plugins(move m) } }
         .Takes(m) => { asks.by = .Takes; let c = ui.Cmds.new<town.takes.Msg>(); town.takes.on(mut s.takes, s.town, move m, mut asks, mut c, taking); pass(mut cmds, move c) { move m => Msg.Takes(move m) } }
         .Play(m) => { asks.by = .Play; let c = ui.Cmds.new<town.play.Msg>(); town.play.on(mut s.play, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Play(move m) } }
+        .KeepLocal => if s.keep_pending {
+            if s.history.is_moving() { cmds.after(std.time.millis(750), .KeepLocal) }
+            else if keep_local(mut s) is .Refused { why } { s.town.info = .Some(("Recovery", move why)) }
+        }
         .Begin => {
             s.began = true
             cmds.focus(keys())
@@ -664,6 +676,10 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
     }
     if s.changed {
         s.changed = false
+        if s.auto_keep && !s.keep_pending {
+            s.keep_pending = true
+            cmds.after(std.time.millis(1500), .KeepLocal)
+        }
         s.town.undo = label(s.history.back)
         s.town.redo = label(s.history.forth)
         cmds.send(Msg.Library(.Changed))
@@ -717,14 +733,22 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         let piece = if bundled { "town.ambient" } else { std.sys.Env.var("TOWN_PIECE") ?? "town.ambient" }
         let fonts = if bundled { "pro/fonts" } else { std.sys.Env.var("TOWN_FONTS") ?? "pro/fonts" }
         try {
-            let document = town.score.Document.read(std.sys.Fs.read(piece)?)?
+            let kept = "${town.cloud.resolve_kept_dir()}/Blood"
+            let auto_keep = bundled || std.sys.Env.var("TOWN_PIECE") is .None
+            let prior: Option<town.score.Document> = if auto_keep { recover(kept) } else { .None }
+            let restored = prior.is_some()
+            let document = match move prior {
+                .Some(doc) => doc
+                .None => town.score.Document.read(std.sys.Fs.read(piece)?)?
+            }
             let history = amended(mut document)?
             let catalog = sounds_in(sounds)
             let engine = town.engine.Engine.new(sounds)?
             engine.show(document.session.score, catalog)
             let silent = engine.silent(document.session.score)
             let s = State {
-                town: town.desk.Town { piece: document, catalog, levels: Map.new(), shapes: Map.new(), silent, perform: town.desk.Perform { levels: Map.new() } }
+                town: town.desk.Town { piece: document, catalog, recent: recent_files(kept), unsaved: restored, levels: Map.new(), shapes: Map.new(), silent, perform: town.desk.Perform { levels: Map.new() } }
+                kept, auto_keep
                 engine
                 waiting: Map.new()
                 history
@@ -793,6 +817,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                     if typing != s.town.typing { let _ = windows.send(mut s, ui.app.MAIN, .Typing(typing), { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading, clouds, plugs) }) }
                     if lost { let _ = windows.send(mut s, ui.app.MAIN, .Keys, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading, clouds, plugs) }) }
                 }
+                if s.keep_pending && keep_local(mut s) is .Refused { why } { std.sys.Stdio.eprintln(why) }
                 town.agent.stop(mut s.agent)
                 town.ports.stop(mut s.ports)
                 town.plugins.stop(plugs)
