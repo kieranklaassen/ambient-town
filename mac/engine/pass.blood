@@ -67,5 +67,5 @@ fn source(v: Voice, pass: u64) -> u64 needs { std.Unsafe } {
 fn lane(here: Place, length: u64, cycle: u64) -> Place {
     if cycle == 0 || cycle == length { return here }
     let elapsed = here.pass * length + here.at
-    Place { at: elapsed % cycle, pass: elapsed / cycle, jump: here.jump }
+    Place { at: elapsed % cycle, pass: elapsed / cycle, jump: here.jump, fraction: here.fraction, speed: here.speed }
 }

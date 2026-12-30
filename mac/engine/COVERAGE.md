@@ -12,7 +12,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Read or change the pass | set_pass | part | `Engine.pass` and `Engine.go` are connected to the desk. Stop resets the count; seek keeps it. There is no separate pause order. |
 | Give a sound its own loop length | set_realign | part | Audio tracks count their own passes. Lane lengths round to the nearest sample, less than a sample from today's app in the first passes (0.2–0.6 samples measured in the third), drifting by up to half a sample per pass. Level automation is not wired yet. |
 | Set the piece's seed | set_seed | part | Stroke chance uses the seed and the counted pass. The Linux tests check draws against live-mix, including non-ASCII stroke ids. |
-| Push and pull the tape: play a little faster or slower, by hand | set_tape_speed | no |  |
+| Push and pull the tape: play a little faster or slower, by hand | set_tape_speed | part | Tape moves the playhead and strokes at 0.25–4×, keeping fractional frames across changes. Keys, inputs, previews and effects keep the speaker clock. Tested in the callback on macOS 27, not by hand. The caller must restore normal speed for recording. |
 | Hear a click on every count of the bar while the piece plays | set_time | no |  |
 
 On Linux the bounce and callback tests cover turn sources, including a
@@ -57,10 +57,10 @@ Tests cover stopped sound, seeks to the same place, loop and tempo changes,
 and finger events with and without a compiled instrument. `Painted` listens
 to the `clips` group. Strip taps hear the fader before mute. `Master` hears
 the mix before the first active limiter with auto gain, or after the last
-insert otherwise. Each tap subtracts the delay up to that point. Speed is
-one until tape is wired. On macOS 27, `Master` and
+insert otherwise. Each tap reports the delay in speaker frames and subtracts
+it at the current tape speed. On macOS 27, `Master` and
 `Painted` came without a gap for half a minute, through a seek and changes of
-device. No take has been recorded in the app yet.
+device. The Takes team also checked recording with BlackHole in the app.
 
 ## Mixer
 
@@ -100,7 +100,7 @@ sound libraries and about 2 % with its effects, against 13 % for both before
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Export the piece to a file, of one pass of the loop or many | export_audio | part | A worker renders frames, including the requested lead and tail. On macOS 27 its file had the same bits as a bounce alone while the piece played and was edited. The last limiter can take a lower ceiling. Whole-file auto gain still needs to use the new lift meter. |
+| Export the piece to a file, of one pass of the loop or many | export_audio | part | A worker renders frames, including the requested lead and tail. The last limiter can take a lower ceiling. With auto gain and `kk_shown`, the lowest lift from one listen sets the gain from the first sample. Older libraries keep live gain. Checked on macOS 27 with a quiet opening and a loud ending. Live keys and Perform are not in the bounce. |
 | See how far an export is, and how loud the file came out | get_state, export_audio | part | Progress and cancellation were checked with a worker on Linux and macOS 27. Not loudness. |
 
 ## Painting
@@ -128,4 +128,6 @@ in the map passes through or stays silent, without borrowing the live one.
 
 Checked on Linux and macOS 27 with shared memory and a stand-in helper,
 including moving an effect between strips, bypass, loss and a separate
-offline render. Not checked here with a third-party plug-in.
+offline render. In a separate Mac app check the Plug-ins team played
+AUReverb2 and Dexed at once. Killing one helper left the transport running
+and the other plug-in working.

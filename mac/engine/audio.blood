@@ -53,6 +53,7 @@ const PLAY_TIME: u64 = 29
 const BURST: u64 = 30
 const WITHIN: u64 = 31
 const OUT_SAFETY: u64 = 32
+const TAPE: u64 = 39
 const CLOCK_WORDS: u64 = 48 + 2 * PORT_WORDS + 2 * BLOCK + FADE_AWAY
 
 @inline @overflow(wrap)
@@ -70,7 +71,10 @@ fn tell(e: u64, i: u64, v: u64) needs { std.Unsafe } {
 }
 
 @derive(Copy)
-struct Place { at: u64, pass: u64 = 0, jump: bool = false, seek: bool = false, listen: u64 = 0, inputs: u64 = 0, failed: bool = false }
+struct Place {
+    at: u64, fraction: f64 = 0.0, speed: f64 = 1.0, pass: u64 = 0
+    jump: bool = false, seek: bool = false, listen: u64 = 0, inputs: u64 = 0, failed: bool = false
+}
 
 fn request(e: u64, serial: u64) -> u64 { e + (10 + (serial % 2) * 5) * 8 }
 
@@ -100,7 +104,10 @@ fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
     let seek = word(slot, 3)
     let go = word(slot, 4)
     let taken = word(e, TAKEN)
-    let here = Place { at: word(e, FRAME), pass: word(e, ROUND) }
+    let position = std.f64.from_bits(word(e, FRAME))
+    let speed = std.f64.from_bits(heard(e, TAPE))
+    let here = Place { at: position.to_u64(), fraction: position - position.floor(), pass: word(e, ROUND) }
+    if speed > 0.0 { here.speed = speed }
     // A writer that lapped us gets the next block. Never retry or wait.
     std.sync.fence(std.sync.Ordering.Acquire)
     if word(e, ORDER) != serial {
@@ -108,7 +115,7 @@ fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
         flags = word(e, PLAYING)
     } else if serial != taken {
         here.jump = true
-        if seek > taken { here.at = target; here.seek = (flags & 2) != 0 }
+        if seek > taken { here.at = target; here.fraction = 0.0; here.seek = (flags & 2) != 0 }
         if go > taken { here.pass = round }
     }
     here.listen = heard(e, LISTEN)
@@ -137,7 +144,7 @@ fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
     }
     tell(e, ACK, here.listen)
     put(e, PLAYING, flags)
-    tell(e, FRAME, here.at)
+    tell(e, FRAME, std.f64.to_bits(here.at.to_f64() + here.fraction))
     tell(e, ROUND, here.pass)
     tell(e, TAKEN, serial)
     tell(e, SEEN, graph)
