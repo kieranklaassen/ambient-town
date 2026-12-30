@@ -496,15 +496,23 @@ priv fn station_panel(line: Line, outside: bool, mut v: ui.View<Msg>) {
         }
     }
     if !line.note.is_empty() { sheet_error(mut v, "station_note", line.note) }
-    if !line.following && first_peer(line) is .None { return }
+    if !line.following && !unclaimed(line) && first_peer(line) is .None { return }
     let name = if main_peer(line) is .Some(i) { line.peers[i].name.clone() } else { "another station" }
     let style = v.style(ui.Style { pad: ui.Insets.xy(12.0, 4.0) })
     v.row("station_mode", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0, style }) { mut v =>
-        sheet_status(mut v, "mode", if line.following { if present(line) { "Control mode · $name" } else { "Waiting for $name" } } else { "Control $name?" })
-        if !line.following {
-            town.pro.button(mut v, "control", if line.confirm { "Enter anyway" } else { "Control mode" }, town.pro.Press {}, town.pro.Info { title: "Control mode", text: "Puts this piece aside and works the main station without playing here." }, l, say, .Control(true))
+        sheet_status(mut v, "mode", if line.following { if present(line) { "Control mode · $name" } else { "Waiting for $name" } } else if unclaimed(line) { "Playing here until a main station joins." } else { "Control $name?" })
+        if !line.following && !unclaimed(line) {
+            town.pro.button(mut v, "control", if line.confirm { "Enter anyway" } else { "Control mode" }, town.pro.Press {}, town.pro.Info { title: "Control mode", text: "Puts this piece aside and works the main station without playing here. This Mac remembers your choice." }, l, say, .Control(true))
         }
-        town.pro.button(mut v, "alone", "Play here", town.pro.Press {}, town.pro.Info { title: "Play here", text: "Returns to this Mac's own piece and plays it here." }, l, say, .Control(false))
+        let info = if line.following && !present(line) { "Returns to this Mac's piece for now. This Mac still remembers control mode." } else { "Plays this Mac's own piece here. This Mac remembers your choice." }
+        town.pro.button(mut v, "alone", "Play here", town.pro.Press {}, town.pro.Info { title: "Play here", text: info }, l, say, .Control(false))
+    }
+    if line.following && !outside {
+        sheet_status(mut v, "local_controls", "Here: $HERE")
+        if !remote_ready(line) { sheet_status(mut v, "waiting", "Main controls wait until the piece is back in step.") }
+        sheet_status(mut v, "main_controls", "Main: $ON_MAIN")
+        sheet_status(mut v, "off_controls", "Off here: $OFF")
+        sheet_status(mut v, "off_audio", "Off here: $OFF_AUDIO")
     }
 }
 

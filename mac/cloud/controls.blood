@@ -149,7 +149,10 @@ fn publish_change(mut l: Line, move op: std.json.Value, move echo: std.json.Valu
 }
 
 pub fn changed_here(mut s: State, move op: std.json.Value) {
-    if !s.line.following { publish_change(mut s.line, move op, .Null) }
+    if !s.line.following {
+        s.local_used = true
+        publish_change(mut s.line, move op, .Null)
+    }
 }
 
 pub fn edited_there(mut s: State, from: str, n: i64, edit: town.score.Edit, ok: bool) {
@@ -178,7 +181,7 @@ pub fn route(mut s: State, ask: town.desk.Ask, agent: bool) -> Option<town.desk.
         .Have { part, tool, .. } => if part is .Cloud && allowed_while_following(tool) { return .None }
         _ => {}
     }
-    if !present(s.line) || s.line.piece.epoch.is_empty() || !s.line.piece.loading.is_empty() || s.line.piece.need {
+    if !remote_ready(s.line) {
         return .Some(.Refused { why: "Waiting for the main station. Play here returns to your own piece." })
     }
     let sent = match ask {

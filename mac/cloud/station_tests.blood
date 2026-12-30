@@ -64,6 +64,101 @@ priv fn queued(l: Line, kind: str) -> std.json.Value {
     .Null
 }
 
+test "a remembered remote waits without a claim, joins a late main and remembers Play here only while connected" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, town.net.SocketTest, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_KEPT", "/prefs")
+        std.sys.Env.TestControl.set("TOWN_SERVER", "https://example.org")
+        let b = Bench.new(); defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        let desk = test_town(test_doc(7), false)
+        let first = pair(false); first.kept_dir = "/prefs"
+        turn(mut first, desk, .Control(true), b, mut a)
+        first.line.peers[0].gone = 100
+        turn(mut first, desk, .Control(false), b, mut a)
+        assert !controlling(first)
+        let s = test_exports(); s.account = .Some(Account { email: "me@test", id: .Some("me") })
+        turn(mut s, desk, .Begin, b, mut a); turn(mut s, desk, .Look, b, mut a)
+        assert std.sys.Fs.read_text("/prefs/cloud-station.json")? == "\"control\""
+        let c = ui.Cmds.new<Msg>()
+        s.account_era += 1
+        stations(mut s, mut c)
+        let .Some(id) = town.net.SocketControl.current() else { assert false; return }
+        let confirm = wire([("type", word("confirm_subscription")), ("identifier", word(s.line.channel))])
+        assert town.net.SocketControl.deliver(id, confirm.encode())
+        line_turn(mut s.line, 20); line_turn(mut s.line, 1600)
+        assert text_at(field(roster(s.line), "station"), "role") == "alone-unclaimed" && s.line.claim == 0
+        deliver(mut s.line, id, 2000, parse_frame(r#"{"kind":"hello","station":"web","stationKind":"computer","run":"page","name":"Safari","rev":2,"plays":true,"claimedAt":1900,"compat":12}"#))
+        turn(mut s, desk, .StationTick, b, mut a)
+        assert !controlling(s) && s.line.offered
+        s.list_loaded = true
+        turn(mut s, desk, .StationTick, b, mut a)
+        assert controlling(s) && s.line.target == "web"
+        turn(mut s, desk, ask_export(10, "set_station", wire([("mode", word("alone"))])), b, mut a)
+        let next = pair(false)
+        turn(mut next, desk, .Begin, b, mut a); turn(mut next, desk, .Look, b, mut a)
+        assert std.sys.Fs.read_text("/prefs/cloud-station.json")? == "\"play\""
+        next.line.task = .Some(id)
+        line_turn(mut next.line, 2100)
+        assert !next.line.offered && next.line.claim != 0
+        close_line(s)
+    }
+}
+
+test "a local press, edit, restore or waiting save keeps a remembered remote on its own piece" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let b = Bench.new(); defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        for event in ["press", "play", "edit", "restore", "pending", "behind", "clash", "other build", "away"] {
+            let desk = test_town(test_doc(7), false)
+            let s = pair(false); s.account = .Some(Account { email: "me@test", id: .Some("me") })
+            s.initial_piece = .Some((7, .None)); s.list_loaded = true
+            s.line.control = .Some(true); s.line.offered = true
+            match event {
+                "press" => local_activity(mut s)
+                "play" => desk.playing = .Playing
+                "edit" => changed_here(mut s, .Null)
+                "restore" => desk.piece.number += 1
+                "pending" => s.pending.push(PendingSave { name: "Dusk", key: "q", over_account: .Some("me") })
+                "behind" => s.link = .Some(SessionLink { score_hash: "hash", behind: true })
+                "clash" => s.newer = .Some(NewerSave { theirs: SavedSummary { id: 9, name: "Dusk", updated_at: "" } })
+                "other build" => s.line.peers[0].compat += 1
+                _ => s.line.peers[0].gone = 99
+            }
+            turn(mut s, desk, .StationTick, b, mut a)
+            desk.playing = .Stopped
+            turn(mut s, desk, .StationTick, b, mut a)
+            assert !controlling(s) && s.line.offered
+        }
+    }
+}
+
+test "Account and private cloud state explain remote controls even while the main is away" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let b = Bench.new(); defer b.release()
+        let s = pair(false); s.server = .Some("https://example.org")
+        let desk = test_town(test_doc(7), false)
+        let a = town.desk.Asks.new(.Cloud, 1)
+        turn(mut s, desk, .Control(true), b, mut a)
+        desk.remote = true; desk.sheet = .Account
+        s.line.piece.epoch = "piece"
+        for i in 0..2u64 {
+            if i == 1 { s.line.peers[0].gone = 100 }
+            turn(mut s, desk, ask_export(i + 10, "get_cloud_state", wire([])), b, mut a)
+            let .Reply { outcome: .Told(v), .. } = a.all[i].ask else { assert false; return }
+            let controls = field(field(v, "station"), "controls")
+            assert json_bool_field(controls, "ready") == .Some(i == 0)
+            assert text_at(controls, "here").contains("Play here") && text_at(controls, "main").contains("undo") && text_at(controls, "off").contains("Recording")
+            assert !v.encode().contains("My piece") && field(field(roster(s.line), "station"), "controls").is_null()
+            let view = ui.View.new<Msg>(128, 1280.0, 720.0)
+            draw_account_sheet(s, desk, mut view)
+            let text = std.text.from_utf8(view.decl.bytes.clone()) catch { _ => "" }
+            assert text.contains("Here: View") && text.contains("Main: Field") && text.contains("Off here: Files")
+            assert text.contains("Main controls wait") == (i == 1)
+        }
+        assert town.net.TestControl.sent().is_empty()
+    }
+}
+
 test "a remote takes a gzip snap, checks entry order and sends only edits and presses, leaving its link alone" {
     provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
         let s = pair(false)

@@ -12,12 +12,25 @@ fn present(l: Line) -> bool {
 
 fn line_status(l: Line) -> str { if l.on { "on" } else if l.refused { "refused" } else { "connecting" } }
 
+fn remote_ready(l: Line) -> bool {
+    present(l) && !l.piece.epoch.is_empty() && l.piece.loading.is_empty() && !l.piece.need
+}
+
+fn unclaimed(l: Line) -> bool {
+    l.control == .Some(true) && !l.following && !l.offered && l.on && l.now - l.confirmed >= 1500
+}
+
+const HERE: str = "View, tabs, brush, station list and Play here."
+const ON_MAIN: str = "Field edits, drags, undo, redo, play, pause, stop and seek."
+const OFF: str = "Files, account saves, sharing, export and publishing."
+const OFF_AUDIO: str = "Recording, audio settings, plug-ins, auditions and live notes."
+
 fn roster(l: Line) -> std.json.Value {
     let mine = leading(l)
     let first = main_peer(l)
     let main = if mine { word("Mac app") } else if first is .Some(i) { word(l.peers[i].name) } else { std.json.Value.Null }
     let role = if l.following { if present(l) { "remote" } else { "waiting" } }
-        else if l.offered { "offered" } else if mine { "main" } else if l.claim == 0 { "looking" } else { "alone" }
+        else if l.offered { "offered" } else if mine { "main" } else if unclaimed(l) { "alone-unclaimed" } else if l.claim == 0 { "looking" } else { "alone" }
     let rows = std.buf.new<std.json.Value>()
     let remotes = std.buf.new<std.json.Value>()
     let count = 1i64
@@ -55,10 +68,41 @@ fn roster(l: Line) -> std.json.Value {
     wire([("station", st.finish()), ("stations", .List { items: move rows }), ("line", word(line_status(l)))])
 }
 
-fn station_choice(mut s: State, desk: town.desk.Town, enter: bool, confirmed: bool, eid: Option<u64>, mut out: town.desk.Asks) {
+// Main can also tell us of a press that changes nothing visible on the desk.
+pub fn local_activity(mut s: State) { s.local_used = true }
+
+fn observe_local(mut s: State, desk: town.desk.Town, msg: Msg) {
+    if s.local_used || s.line.following || desk.remote { return }
+    if desk.unsaved || desk.edits != 0 || !(desk.playing is .Stopped) || desk.at != 0.0 || desk.placed_sec != 0.0
+        || desk.heard_at is .Some(_) || desk.bounce is .Some(_) || !(desk.takes.recording is .Off)
+        || !(desk.hand is .Nothing) || desk.carried is .Some(_) || desk.typing || !(desk.sheet is .None)
+        || !desk.proposals.is_empty() || s.open_pipe is .Some(_) || s.awaiting_replace is .Some(_) || s.save_pipe is .Some(_)
+        || (s.initial_piece is .Some((n, path)) && (desk.piece.number != n || desk.file != path)) {
+        s.local_used = true
+    }
+    match msg {
+        .Begin | .StationTick | .Look | .Answer(_) | .Hover { .. } => {}
+        .Do(e) => if e.tool != "get_cloud_state" && e.tool != "get_stations" { s.local_used = true }
+        _ => s.local_used = true
+    }
+}
+
+fn resume_control(mut s: State, desk: town.desk.Town) {
+    if s.local_used || desk.remote || s.line.control != .Some(true) || !s.line.offered || !s.line.on || s.line.following
+        || s.line.era != s.account_era || !s.list_loaded || s.initial_piece is .None || account_id(s) is .None
+        || !(s.busy is .Idle) || has_inflight(s) || !s.flush.is_empty() || s.newer is .Some(_) || s.ended is .Some(_)
+        || s.confirm is .Some(_) || has_remotes(s.line) || (s.link is .Some(l) && (l.behind || l.edited)) { return }
+    for p in s.pending { if p.over_account == account_id(s) { return } }
+    let .Some(i) = first_peer(s.line) else { return }
+    if s.line.peers[i].gone != 0 || s.line.peers[i].compat != COMPAT || s.line.peers[i].heard < s.line.confirmed { return }
+    switch_mode(mut s, true)
+}
+
+fn station_choice(mut s: State, desk: town.desk.Town, enter: bool, confirmed: bool, eid: Option<u64>, bench: Bench, mut out: town.desk.Asks) {
     let why = ""
     if enter && !s.line.following {
         if !s.line.on || first_peer(s.line) is .None { why = "No other station plays, so there is nothing to control." }
+        else if first_peer(s.line) is .Some(j) && s.line.peers[j].gone != 0 { why = "That station is away." }
         else if first_peer(s.line) is .Some(j) && s.line.peers[j].compat != COMPAT { why = "That station runs another build. Update the older one first." }
         else if !(s.busy is .Idle) || has_inflight(s) || s.awaiting_replace is .Some(_) || desk.bounce is .Some(_) || !(desk.takes.recording is .Off) {
             why = "Finish the work on this piece before entering control mode."
@@ -71,10 +115,20 @@ fn station_choice(mut s: State, desk: town.desk.Town, enter: bool, confirmed: bo
         if eid is .Some(id) { refuse_errand(mut out, id, why) } else { s.line.note = move why }
         return
     }
+    // Play here while the main is away is a way out for this run only.
+    if enter || !s.line.following || present(s.line) {
+        s.remembered_control = .Some(enter)
+        if !s.kept_dir.is_empty() { let _ = bench.jobs.send(.KeepStation { dir: s.kept_dir.clone(), control: enter }) }
+    }
+    switch_mode(mut s, enter)
+    if eid is .Some(id) { tell_errand(mut out, id, roster(s.line)) }
+}
+
+priv fn switch_mode(mut s: State, enter: bool) {
     s.line.note = ""
     s.line.confirm = false
     s.line.offered = false
-    s.line.chosen = true
+    s.line.control = .Some(enter)
     if enter != s.line.following {
         s.line.piece = Transmission {}
         s.line.job = 0
@@ -95,5 +149,4 @@ fn station_choice(mut s: State, desk: town.desk.Town, enter: bool, confirmed: bo
         s.line.following = false
         if s.line.claim == 0 { claim_line(mut s.line, true) }
     }
-    if eid is .Some(id) { tell_errand(mut out, id, roster(s.line)) }
 }

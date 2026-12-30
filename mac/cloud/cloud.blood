@@ -120,6 +120,9 @@ pub struct State {
     pub_page: Publishing = Publishing {}
     line: Line = Line {}
     line_timer: bool = false
+    remembered_control: Option<bool> = .None
+    initial_piece: Option<(u64, Option<str>)> = .None
+    local_used: bool = false
     pub token: SecretToken = SecretToken.empty()
     pub sign_out_token: SecretToken = SecretToken.empty()
     pub server: Option<str> = .None
@@ -451,7 +454,12 @@ pub fn on(
     mut out: town.desk.Asks,
     mut cmds: ui.Cmds<Msg>,
 ) needs { std.sys.Env, std.sys.Clock, std.sys.Random, town.net.Net } {
-    if msg is .StationTick { s.line_timer = false; return }
+    observe_local(mut s, desk, msg)
+    if msg is .StationTick {
+        s.line_timer = false
+        resume_control(mut s, desk)
+        return
+    }
     if s.line.following {
         match msg {
             .SaveLinked { id, .. } => { refuse_errand(mut out, id, "Play here before saving."); return }
@@ -472,8 +480,9 @@ pub fn on(
 
     match move msg {
         .StationTick => {}
-        .Control(enter) => station_choice(mut s, desk, enter, s.line.confirm, .None, mut out)
+        .Control(enter) => station_choice(mut s, desk, enter, s.line.confirm, .None, bench, mut out)
         .Begin => {
+            s.initial_piece = .Some((desk.piece.number, desk.file.clone()))
             s.server = resolve_server()
             s.kept_dir = resolve_kept_dir()
             s.link_doc_number = desk.piece.number
@@ -858,7 +867,11 @@ priv fn poll_bench(
             .ReadStation { key, score } => read_station(mut s.line, key, move score)
             .Export { key, result } => export_result(mut s, key, move result, bench, mut out, mut cmds)
             .Publish { key, result } => prepared(mut s, key, move result, mut out)
-            .StartupLoaded { account, token, keychain_error, link, pending, number, mark, keeping, cover } => {
+            .StartupLoaded { account, token, keychain_error, link, pending, number, mark, keeping, cover, control } => {
+                if s.remembered_control is .None {
+                    s.remembered_control = control
+                    s.line.control = control
+                }
                 if s.pub_page.text.is_null() { s.pub_page.cover = move cover }
                 if s.kept.setting == 0 { s.kept.on = keeping }
                 s.started = true
@@ -1145,7 +1158,7 @@ priv fn handle_errand(
         if tool == "set_station" && !(field(with, "mode") is .Null) {
             let mode = text_at(with, "mode")
             if mode != "control" && mode != "alone" { refuse_errand(mut out, eid, "Choose control or alone."); return }
-            station_choice(mut s, desk, mode == "control", json_bool_field(with, "confirmed") == .Some(true), .Some(eid), mut out)
+            station_choice(mut s, desk, mode == "control", json_bool_field(with, "confirmed") == .Some(true), .Some(eid), bench, mut out)
         } else { tell_errand(mut out, eid, roster(s.line)) }
         return
     }
