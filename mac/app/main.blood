@@ -382,6 +382,9 @@ priv fn from_station(mut s: State, move action: town.cloud.StationAction, mut cm
                 .Undo => change(mut s, .Undo)
                 .Redo => change(mut s, .Redo)
                 .Play => does(mut s, .Play, mut cmds)
+                .PlayStart => does(mut s, .PlayStart, mut cmds)
+                .PlayPlaced => does(mut s, .PlayPlaced, mut cmds)
+                .Pause => does(mut s, .Pause, mut cmds)
                 .Stop => does(mut s, .Stop, mut cmds)
                 .Seek { sec } => does(mut s, .Seek { sec }, mut cmds)
                 _ => town.desk.Outcome.Refused { why: "That press belongs on the main station." }

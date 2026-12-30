@@ -56,8 +56,18 @@ priv fn press(body: std.json.Value, now: i64) -> Option<town.desk.Ask> {
     }
     if tool == "set_transport" {
         let state = text_at(args, "state")
+        if args.get_view("from") is .Some(_) {
+            if state != "playing" { return .None }
+            return match text_at(args, "from") {
+                "here" => .Some(.Play)
+                "placed" => .Some(.PlayPlaced)
+                "start" => .Some(.PlayStart)
+                _ => .None
+            }
+        }
         if state == "playing" { return .Some(.Play) }
-        if state == "stopped" || state == "paused" { return .Some(.Stop) }
+        if state == "paused" { return .Some(.Pause) }
+        if state == "stopped" { return .Some(.Stop) }
     }
     .None
 }
@@ -156,11 +166,15 @@ priv fn call_main(mut l: Line, tool: str, move args: std.json.Value, agent: bool
     numbered(mut l, to, move body)
 }
 
+fn allowed_while_following(tool: str) -> bool {
+    tool == "set_station" || tool == "get_stations" || tool == "get_cloud_state"
+}
+
 /// Only UI-local asks pass the gate. The engine, account and files never see a remote score.
 pub fn route(mut s: State, ask: town.desk.Ask, agent: bool) -> Option<town.desk.Outcome> {
     match ask {
         .Reply { .. } | .Take(_) | .Show(_) | .Turn(_) | .Side(_) | .Dress(_) | .Say { .. } | .Brush(_) | .Carry(_) => return .None
-        .Have { part, tool, .. } => if part is .Cloud && (tool == "set_station" || tool == "get_stations") { return .None }
+        .Have { part, tool, .. } => if part is .Cloud && allowed_while_following(tool) { return .None }
         _ => {}
     }
     if !present(s.line) || s.line.piece.epoch.is_empty() || !s.line.piece.loading.is_empty() || s.line.piece.need {
@@ -168,6 +182,9 @@ pub fn route(mut s: State, ask: town.desk.Ask, agent: bool) -> Option<town.desk.
     }
     let sent = match ask {
         .Play => call_main(mut s.line, "set_transport", wire([("state", word("playing"))]), agent)
+        .PlayStart => call_main(mut s.line, "set_transport", wire([("state", word("playing")), ("from", word("start"))]), agent)
+        .PlayPlaced => call_main(mut s.line, "set_transport", wire([("state", word("playing")), ("from", word("placed"))]), agent)
+        .Pause => call_main(mut s.line, "set_transport", wire([("state", word("paused"))]), agent)
         .Stop => call_main(mut s.line, "set_transport", wire([("state", word("stopped"))]), agent)
         .Seek { sec } => call_main(mut s.line, "seek", wire([("positionSec", std.json.Value.from_f64(sec))]), agent)
         .Undo => call_main(mut s.line, "undo", wire([]), agent)

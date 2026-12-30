@@ -95,6 +95,8 @@ test "a remote takes a gzip snap, checks entry order and sends only edits and pr
         let entry = parse_frame("{\"kind\":\"entry\",\"run\":\"page\",\"n\":2,\"epoch\":\"music\",\"seq\":6,\"after\":4,\"op\":{\"type\":\"score.rename\",\"name\":\"New\"}}")
         s.line.incoming = .Some(("web", entry.clone()))
         assert station_turn(mut s, desk, b, mut c) is .Some(.Entry(.Rename { name })) && name == "New"
+        let cached = town.desk.Ask.Have { part: .Cloud, tool: "get_cloud_state", with: wire([]) }
+        assert route(mut s, cached, true) is .None
         assert route(mut s, .Save, false) is .Some(.Refused { .. })
         assert route(mut s, .Play, false) is .Some(.Done)
         assert text_at(queued(s.line, "call"), "tool") == "set_transport"
@@ -105,8 +107,55 @@ test "a remote takes a gzip snap, checks entry order and sends only edits and pr
         assert station_turn(mut s, desk, b, mut c) is .None && !queued(s.line, "need").is_null()
         s.line.peers[0].gone = 9000
         assert route(mut s, .Play, false) is .Some(.Refused { .. })
+        assert route(mut s, cached, true) is .None
+        assert route(mut s, .Have { part: .Cloud, tool: "get_soundcloud", with: wire([]) }, true) is .Some(.Refused { .. })
         on(mut s, desk, .Control(false), b, mut a, mut c)
         assert !controlling(s) && s.link is .Some(link) && link.name == "My piece" && s.link_doc_number == 7
+    }
+}
+
+test "station transport keeps here, placed, start and pause distinct in both directions" {
+    let main = pair(true)
+    let remote = pair(false)
+    remote.line.following = true; remote.line.target = "web"; remote.line.piece.epoch = "music"
+    let asks: Vec<town.desk.Ask> = [.Play, .PlayStart, .PlayPlaced, .Pause, .Stop]
+    let expected = [r#"{"state":"playing"}"#, r#"{"state":"playing","from":"start"}"#, r#"{"state":"playing","from":"placed"}"#, r#"{"state":"paused"}"#, r#"{"state":"stopped"}"#]
+    for i in 0..asks.len() {
+        remote.line.queue = []; remote.line.bytes = 0
+        assert route(mut remote, asks[i], false) is .Some(.Done)
+        let call = queued(remote.line, "call")
+        assert text_at(call, "tool") == "set_transport" && field(call, "args") == parse_frame(expected[i])
+        let .Some(.Press { ask, .. }) = main_action(mut main.line, 0, call) else { assert false; return }
+        assert match i { 0 => ask is .Play, 1 => ask is .PlayStart, 2 => ask is .PlayPlaced, 3 => ask is .Pause, _ => ask is .Stop }
+    }
+    let call = queued(remote.line, "call")
+    let args = parse_frame(r#"{"state":"playing","from":"here"}"#)
+    assert main_action(mut main.line, 0, set_json_key(call, "args", args)) is .Some(.Press { ask: .Play, .. })
+    for bad in [word("elsewhere"), num(1), std.json.Value.Null] {
+        assert main_action(mut main.line, 0, set_json_key(call, "args", set_json_key(args, "from", bad))) is .None
+    }
+}
+
+test "paused then stopped at the same position sends a fresh status without placedSec" {
+    let main = pair(true)
+    let remote = pair(false)
+    remote.line.following = true; remote.line.target = "web"
+    let desk = test_town(test_doc(7), false)
+    let there = test_town(test_doc(8), false)
+    let b = Bench.new(); defer b.release()
+    let c = ui.Cmds.new<Msg>()
+    desk.at = 7.0
+    for paused in [true, false] {
+        main.line.queue = []; main.line.bytes = 0
+        desk.playing = if paused { .Paused } else { .Stopped }
+        let _ = station_turn(mut main, desk, b, mut c)
+        let status = queued(main.line, "status")
+        let t = field(field(status, "parts"), "transport")
+        assert t.get_view("placedSec") is .None && text_at(t, "state") == (if paused { "paused" } else { "stopped" })
+        remote.line.incoming = .Some(("web", set_json_key(status, "run", word("page"))))
+        let _ = station_turn(mut remote, there, b, mut c)
+        show_status(remote, mut there)
+        assert there.at == 7.0 && (if paused { there.playing is .Paused } else { there.playing is .Stopped })
     }
 }
 
