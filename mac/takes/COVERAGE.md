@@ -13,7 +13,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Merge the selected strokes into one stroke of one new sound | merge_strokes | no | Blood tests answer Render with samples, check Store and one replacement edit, and check cleanup on refusal. The app now renders the full mix of the selection, including shared effects and without a tail. No listening test. |
+| Merge the selected strokes into one stroke of one new sound | merge_strokes | no | Blood tests answer Render with samples, check Store and one replacement edit, and check cleanup on refusal. The agent sends this errand to the field, which refuses it. The app renders the full mix of the selection, including shared effects and without a tail. No listening test. |
 
 ## Instrument and effects
 
@@ -46,10 +46,10 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Record takes with or without the input's effects; let earlier layers fade each pass | set_input_source | part | On 30 December the Mac remembered channels and earlier layers. Blood tests press the controls in the new column layout and switch taps mid-pass. No real input tested. |
 | Record the live input onto the field, in time with the loop; on and off while the loop plays | set_recording | part | Record refused without an input on the Mac on 30 December. Tests lay each pass with made-up sound; no real input tested. |
 | Read why Record did not start, and go to the Mic tab from there | set_recording, get_live_input, show_channel | part | Mic shows the input refusal and reports a failed press. No shortcut from the refusal to Mic. |
-| Keep everything that was just played as strokes, with nothing armed | keep_played | part | Mic has Keep. Blood tests keep samples and notes, including a key still down and a lost release after a gap. No sound or notes arrive from the engine yet. |
-| See what is being played on the field, notes and sound, and press a section to keep it | set_keep_source, keep_played | no | Tests check the notes in the ghosts sent to the field. No real sound or field press tried. |
+| Keep everything that was just played as strokes, with nothing armed | keep_played | part | On 30 December on a Mac, computer keys played over the piece became takes with strokes where they were played, also across the loop edge, and Undo took the strokes away. The mix and the painted sounds became 32 s brushes. Two passes of the painted sounds, saved as WAV, line up to the frame. The live input was not tried. Keep still belongs in the top bar, and its key is missing. |
+| See what is being played on the field, notes and sound, and press a section to keep it | set_keep_source, keep_played | part | On 30 December on a Mac, played keys were drawn with their notes as they sounded, and a press on the section kept it where it was drawn. The live input was not tried. |
 | Keep what was just played into the live input, with nothing recording | keep_played, set_keep_source | part | Mic offers the input and Keep. Tests keep dry instead of wet samples. No real input yet. |
-| Choose what Keep listens to: everything played, the keys, the mic, all painted sound, or the mix | set_keep_source | part | All five choices are drawn and remembered. The Mic controls were tried on a Mac on 30 December. The new columns were tested in FakeShell on Linux only. Keep still belongs in the top bar. |
+| Choose what Keep listens to: everything played, the keys, the mic, all painted sound, or the mix | set_keep_source | part | All five choices are drawn and remembered. On a Mac on 30 December everything played, the keys, the painted sounds and the mix were kept, the mic was not. Keep still belongs in the top bar. |
 | Go into a way of recording in the Record panel, see which ways are at work, and go back to the list of them | set_record_mode | no |  |
 | Sing, hum or whistle a line in and have it play the instrument as notes | set_sing | no |  |
 | Play the Keys with the voice, from where the Keys are played | set_sing, set_record_mode | no |  |
@@ -132,5 +132,5 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Name the instrument and make it from what is kept | pull_instrument | no |  |
 | Close Pull instrument without making anything, zoom its wave, and read what was found | pull_instrument | no |  |
 | Browse the takes and paint with one | list_sounds, set_brush, set_layout | no |  |
-| Save a take as a WAV file | save_take | no | Blood tests check the 16-bit WAV, name and cancellation through SaveFile. No control yet; not tried on a Mac. |
-| Delete a take | delete_take | no | Tests check Forget and refuse takes in use by strokes or the piece's instrument. No control yet. |
+| Save a take as a WAV file | save_take | part | On 30 December the agent's errand wrote takes through the Mac's save panel, at full length. No control yet. |
+| Delete a take | delete_take | part | On 30 December the agent's errand deleted a take on the Mac and refused one with strokes. No control yet. |
