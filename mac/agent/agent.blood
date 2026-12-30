@@ -8,6 +8,7 @@ pub enum Msg {
     Check
     Wake
     Poll
+    WaitEnded(u64)
     Toggle
     Settings
     Draft(str)
@@ -44,7 +45,12 @@ struct Call {
     ask: u64 = 0
     name: str
     args: std.json.Value
+    by: str = "The agent"
+    steps: u64 = 1
     ids: Vec<str> = []
+    before: f64 = 0.0
+    body: str = ""
+    waiting: u64 = 0
     split_notes: str = ""
 }
 
@@ -84,23 +90,28 @@ fn State.receive(mut s: State, desk: town.desk.Town, msg: std.json.Value, mut ou
     let id = field(msg, "call").as_u64() ?? 0
     let until = field(msg, "until").as_u64() ?? 0
     if until <= now { return }
-    let call = Call { id, until, name: text(params, "name"), args: arguments(params) }
-    let ask = prepare(mut call, desk, out.next) catch { Refusal { why } => { s.reply(id, outcome(why, true)); return } }
+    let caller = std.text.trim(text(field(msg, "caller"), "name"))
+    let call = Call { id, until, name: text(params, "name"), args: arguments(params), by: if caller.is_empty() { "An outside agent" } else { caller.clone() } }
+    let ask = prepare(mut call, desk, out.next, mut s.chat.offers) catch { Refusal { why } => { s.reply(id, outcome(why, true)); return } }
     match move ask {
         .Some(what) => { call.ask = out.ask(move what); s.pending.push(move call) }
         .None => s.reply(id, result(call, desk))
     }
+    s.chat.offers.wake(desk, mut out, .None)
 }
 
-fn State.answered(mut s: State, desk: town.desk.Town, answer: town.desk.Answer) {
+fn State.answered(mut s: State, desk: town.desk.Town, answer: town.desk.Answer, mut out: town.desk.Asks) {
+    s.chat.offers.finish(answer, desk)
     for i in 0..s.pending.len() {
         if s.pending[i].ask != answer.id { continue }
         let call = s.pending.remove(i) catch { _ => return }
+        if answer.outcome is .Done && call.again(desk, mut out) { s.pending.push(move call); return }
+        call.waiting = s.chat.offers.waiting.len()
         match answer.outcome {
             .Done => s.reply(call.id, result(call, desk))
             .Told(what) => s.reply(call.id, outcome(what.as_str() ?? what.encode(), false))
             .Rendered(_) => s.reply(call.id, result(call, desk))
-            .Refused { why } => s.reply(call.id, outcome(why, true))
+            .Refused { why } => s.reply(call.id, refused_call(call, why))
         }
         return
     }
@@ -133,6 +144,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     let tick = msg is .Check
     match move msg {
         .Begin => {
+            s.chat.offers.draw = std.rand.seeded(std.sys.Clock.now())
             s.chat.wire.raw = spawn_worker(System.talk().raw())
             s.chat.setting(0, "look", .Null)
             s.chat.poll(desk, mut out, mut cmds)
@@ -146,11 +158,15 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         .Answer(answer) => {
             if s.chat.waiting is .Some(call) && call.ask == answer.id {
                 s.chat.answer(answer, desk, mut out)
+                s.chat.offers.wake(desk, mut out, .None)
                 s.chat.poll(desk, mut out, mut cmds)
                 return
             }
-            s.answered(desk, answer); if s.wire.output.is_empty() { return }
+            s.answered(desk, answer, mut out)
+            s.chat.offers.wake(desk, mut out, .None)
+            if s.wire.output.is_empty() { return }
         }
+        .WaitEnded(id) => { s.chat.offers.wake(desk, mut out, .Some(id)); return }
         .Toggle => { s.chat.open = !s.chat.open; s.showing_settings = false; return }
         .Settings => { s.showing_settings = !s.showing_settings; return }
         .Draft(words) => { s.chat.draft = move words; return }
@@ -169,6 +185,10 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         .Wake => s.watched = true
         .Check => {}
         .Do(errand) => {
+            if errand.tool == "list_proposals" {
+                s.chat.offers.wait(errand, desk, mut out, mut cmds)
+                return
+            }
             if std.text.split(SETTINGS, " ").contains(errand.tool) {
                 let why = validate(json(TOOLS), errand.tool, errand.with)
                 if !why.is_empty() || s.chat.settings.len() >= 16 {

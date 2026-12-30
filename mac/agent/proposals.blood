@@ -1,0 +1,148 @@
+/// Both agents see the same suggestions. Only keeping them touches the piece.
+namespace town.agent
+
+struct Proposal { stroke: town.piece.Stroke, note: str, by: str }
+struct Wait { to: u64, ids: Vec<str>, armed: bool = false }
+struct Offers {
+    draw: std.rand.Rng = std.rand.seeded(0)
+    piece: u64 = 0
+    bpm: f64 = 120.0
+    serial: u64 = 0
+    waiting: Vec<Proposal> = []
+    answered: Vec<str> = []
+    keeping: Option<Wait> = .None
+    waits: Vec<Wait> = []
+}
+
+fn Offers.sync(mut o: Offers, desk: town.desk.Town) {
+    let score = desk.piece.session.score
+    if desk.piece.number != o.piece {
+        o.piece = desk.piece.number
+        o.waiting.clear()
+        o.answered.clear()
+        o.keeping = .None
+    }
+    let bpm = tempo(score)
+    if bpm == o.bpm { return }
+    let stretch = o.bpm / bpm
+    for i in 0..o.waiting.len() {
+        let x = o.waiting[i].stroke.clone()
+        x.start_sec = (x.start_sec / (60.0 / o.bpm) * 1e9).round() / 1e9 * (60.0 / bpm)
+        // Piece changes the source length too for sounds that follow the beat.
+        if x.source_duration_sec is .Some(old) && score.sources.find_index({ s => s.id == x.source }) is .Some(j) && score.sources[j].duration_sec is .Some(now) && now != old && (now - old * stretch).abs() < 1e-6 {
+            x.duration_sec *= stretch
+            x.offset_sec *= stretch
+            x.fade_in_sec *= stretch
+            x.fade_out_sec *= stretch
+            if x.phase_sec is .Some(phase) { x.phase_sec = .Some(phase * stretch) }
+            x.source_duration_sec = .Some(now)
+        }
+        o.waiting[i].stroke = move x
+    }
+    o.bpm = bpm
+}
+
+fn Proposal.describe_offer(p: Proposal, score: town.score.Score) -> str {
+    let note = if p.note.is_empty() { "" } else { ",\"note\":${quote(p.note)}" }
+    let past = if p.stroke.start_sec < length(score) { "" } else { ",\"pastEnd\":\"It starts past the end of the piece as long as it is now, so it is not on the field and cannot be kept. A longer piece (set_length) has it again; resolve_proposals with drop lets it go.\"" }
+    describe_as(p.stroke, "proposalId", ",\"proposedBy\":${quote(p.by)}$note$past")
+}
+
+fn Offers.listing(o: Offers, score: town.score.Score, waited: str) -> str {
+    let rows: Vec<str> = []
+    for p in o.waiting { rows.push(p.describe_offer(score)) }
+    let more = if waited.is_empty() { "" } else { ",\"waited\":${quote(waited)}" }
+    "{\"waiting\":${array(rows)},\"answered\":${array(o.answered)}$more}"
+}
+
+priv fn Offers.record(mut o: Offers, ids: Vec<str>, answer: str) {
+    let rest: Vec<Proposal> = []
+    for p in o.waiting {
+        let x = p.stroke
+        if !ids.contains(x.id) { rest.push(p.clone()); continue }
+        let kept = if answer == "kept" { ",\"strokeId\":${quote(x.id)}" } else { "" }
+        o.answered.push("{\"proposalId\":${quote(x.id)},\"soundId\":${x.source},\"name\":${quote(x.name)},\"answer\":\"$answer\",\"answeredBy\":\"agent\"$kept}")
+        if o.answered.len() > 64 { let _ = try o.answered.remove(0) }
+    }
+    o.waiting = move rest
+}
+
+fn Offers.resolve(mut o: Offers, mut c: Call, score: town.score.Score, serial: u64) -> town.score.Edit fails { town.piece.Refused } {
+    let ids: Vec<str> = []
+    let named = c.args.get_view("proposalIds") is .Some
+    if field(c.args, "proposalIds") is .List { items } {
+        for i in 0..items.len() {
+            let id = items[i].as_str() ?? ""
+            if o.waiting.find_index({ p => p.stroke.id == id }) is .None { fail cannot_edit("No proposal \"$id\" is waiting. Call list_proposals for the ones that are, and what became of the rest.") }
+            if !ids.contains(id) { ids.push(id.clone()) }
+        }
+    } else { for p in o.waiting { ids.push(p.stroke.id.clone()) } }
+    if ids.is_empty() { fail cannot_edit("No proposals are waiting.") }
+    if o.keeping.is_some() { fail cannot_edit("The app is still keeping proposals. Wait for its answer first.") }
+    if text(c.args, "answer") == "drop" {
+        o.record(ids, "dropped")
+        c.body = "{\"dropped\":${ids.len()},\"waiting\":${o.waiting.len()}}"
+        return town.score.Edit { operations: [], label: "" }
+    }
+    let added: Vec<town.piece.Stroke> = []
+    let end = length(score)
+    let why = ""
+    for p in o.waiting {
+        let x = p.stroke
+        if !ids.contains(x.id) { continue }
+        if x.start_sec >= end {
+            if why.is_empty() { why = "Proposal \"${x.id}\" starts at ${hundredths(x.start_sec)} s, past the end of the piece, which is ${hundredths(end)} s long now: nothing was kept. Make the piece longer (set_length) and keep it again, or drop it." }
+            continue
+        }
+        if score.sources.find_index({ s => s.id == x.source }) is .None { fail cannot_edit("The sound of proposal \"${x.id}\" is no longer in the piece. Nothing was kept.") }
+        added.push(x.clone())
+    }
+    if !why.is_empty() && (named || added.is_empty()) { fail cannot_edit(why) }
+    let past = ids.len() - added.len()
+    if past > 0 {
+        let note = if past == 1 { "1 proposal starts past the end of the piece and still waits: a longer piece (set_length) has it again, drop lets it go." } else { "$past proposals start past the end of the piece and still wait: a longer piece (set_length) has them again, drop lets them go." }
+        c.split_notes = ",\"pastEnd\":${quote(note)}"
+    }
+    for id in ids { if added.find_index({ x => x.id == id }) is .Some { c.ids.push(id.clone()) } }
+    let edit = town.piece.paint(score, added, [], "Keep proposals")?
+    if !edit.operations.is_empty() { o.keeping = .Some(Wait { to: serial, ids: c.ids.clone() }) }
+    edit
+}
+
+/// An edit can still land after Stop or after the caller disconnected.
+fn Offers.finish(mut o: Offers, answer: town.desk.Answer, desk: town.desk.Town) {
+    o.sync(desk)
+    if o.keeping is .Some(w) && w.to == answer.id {
+        let ids = w.ids.clone()
+        o.keeping = .None
+        if answer.outcome is .Done { o.record(ids, "kept") }
+    }
+}
+
+fn Offers.wait(mut o: Offers, e: town.desk.Errand, desk: town.desk.Town, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    o.sync(desk)
+    let .Some(i) = o.waits.find_index({ w => w.to == e.id }) else {
+        let _ = out.ask(.Reply { to: e.id, outcome: .Refused { why: "No call is waiting for these proposals." } })
+        return
+    }
+    o.waits[i].armed = true
+    o.wake(desk, mut out, .None)
+    if o.waits.find_index({ w => w.to == e.id }) is .Some {
+        cmds.after(std.time.millis(number(e.with, "waitSec", 0.0).to_i64() * 1000), .WaitEnded(e.id))
+    }
+}
+
+fn Offers.wake(mut o: Offers, desk: town.desk.Town, mut out: town.desk.Asks, expired: Option<u64>) {
+    if o.waits.is_empty() { return }
+    o.sync(desk)
+    let i: u64 = 0
+    while i < o.waits.len() {
+        let w = o.waits[i]
+        if !w.armed { i += 1; continue }
+        let done = o.waiting.find_index({ p => w.ids.contains(p.stroke.id) }) is .None
+        if !done && expired != .Some(w.to) { i += 1; continue }
+        let words = if done { "every proposal was answered" } else { "the wait ran out with proposals still waiting" }
+        let _ = out.ask(.Reply { to: w.to, outcome: .Told(json(o.listing(desk.piece.session.score, words))) })
+        let _ = try o.waits.swap_remove(i)
+    }
+}
