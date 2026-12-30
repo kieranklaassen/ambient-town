@@ -12,14 +12,14 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Have the timeline follow the playhead, or stay put | set_timeline_view | part | Button, shortcuts and tool. A hand scroll or stroke drag while playing holds the view until Follow or another Play. The field samples playback while held, so a quick stop and restart can go unnoticed. No saved preference. Not checked on a Mac. |
+| Have the timeline follow the playhead, or stay put | set_timeline_view | part | Button, shortcuts and tool. A hand scroll or stroke drag while playing holds the view until Follow or another Play. A quick stop and restart between samples can go unnoticed. No saved preference. Follow, hold and resume were seen on a Mac before the timer learned to stop, and not since. |
 | Zoom the timeline in and out, and scroll along it | set_timeline_view | part | Keys, wheel, tool and zoom buttons in the row or under More. No pinch or saved view yet. Not checked on a Mac. |
 | Loop on or off | set_loop | no |  |
-| Loop a part of the piece: put the loop brace around a stroke, several strokes, or a selected part of one | set_loop_brace | no |  |
+| Loop a part of the piece: put the loop brace around a stroke, several strokes, or a selected part of one | set_loop_brace | part | Draws a saved brace and dims the strokes outside it, seen on a Mac. Its band is filled, where today's is a line. No setting or moving it. |
 | Loop the whole piece again | set_loop_brace | no |  |
 | Duplicate the loop: the piece twice as long, with every stroke painted again in its second half | set_length | no |  |
 | Set a marker where the playhead is, or anywhere on the timeline | set_marker | no |  |
-| Send the playhead to a marker, to the next one or the one before; play from a marker | go_to_marker | no |  |
+| Send the playhead to a marker, to the next one or the one before; play from a marker | go_to_marker | part | Reads saved markers. Click, comma, full stop and the tool ask for a seek. The tool can ask for Play but reports the requested position before transport answers. No double click or marker selection. The click, comma and full stop were tried on a Mac in a window with only the field; the tool was not. |
 | Move, name and remove a marker | set_marker, remove_marker | no |  |
 | Read the piece by time, in seconds, or by BPM, in bars and beats on a grid | set_time | part | Reads meta.time for the ruler, grid and bar count. No controls or set_time. Not checked on a Mac. |
 | Set the time signature | set_time | no | Reads the saved signature only. Not checked on a Mac. |
@@ -50,7 +50,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Copy, cut, paste, delete, duplicate, split, crop, mute or reverse a part of strokes | edit_span | no |  |
 | Carry a part of strokes somewhere else, or a copy of it; nudge it a step | edit_span | no |  |
 | Move, copy, cut, paste, duplicate or nudge several selected strokes together | update_strokes, duplicate_strokes, remove_strokes | part | Drag a selection on one track in time and depth. No copy, cut, paste, duplicate, nudge or tools yet. |
-| Move, resize, repeat, trim a stroke; on or off the grid | update_strokes | part | Command frees a move; Option frees a trim or paint. Option on the body refuses a copy. No brush resize, special endings, full repeat phase handling, custom grid or update_strokes. Not checked on a Mac. |
+| Move, resize, repeat, trim a stroke; on or off the grid | update_strokes | part | Command frees a move; Option frees a trim or paint. Option on the body refuses a copy. The drag remembers modifier changes. X11 does not send changes during the drag. No brush resize, special endings, full repeat phase handling, custom grid or update_strokes. Command on a move and Option on a trim were tried on a Mac and land where today's do; a key pressed halfway through a drag was not. |
 | Fade in and out; crossfade two strokes of a sound | update_strokes | no |  |
 | Set a stroke's own level | update_strokes | no |  |
 | Mute, reverse | update_strokes | no |  |
@@ -75,3 +75,9 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Make a new sound in the place of the one in hand | generate_sound, set_hand | no |  |
 | Drag a sound of the hand onto the field | get_hand, add_strokes | no |  |
 | Leave a sketch without words in focus mode, so the hand fills it | get_hand, fill_sketch | no |  |
+
+## Takes
+
+| What a person does | Agent's tools | Works | What is missing |
+|---|---|---|---|
+| See what is being played on the field, notes and sound, and press a section to keep it | keep_played | part | Draws Town.takes.ghosts and asks Takes to keep one by time and channel. Checked with bench data, not a live buffer. No landing state or grouping across the loop. The press was tried on a Mac. |

@@ -1,0 +1,485 @@
+/// The row of tabs at the head of the bottom bar: Mix, Sound, Keys, Mic (and Master while showing), plus solo status, Reset peaks, Desk and fold.
+namespace town.panels
+
+/// Formats the sound count beside Mix ("No sounds yet", "1 sound", "4 sounds").
+priv fn sounds_note(count: u64) -> str {
+    if count == 0 { "No sounds yet" }
+    else if count == 1 { "1 sound" }
+    else { "$count sounds" }
+}
+
+/// Counts audio tracks in the score.
+priv fn audio_track_count(score: town.score.Score) -> u64 {
+    let n: u64 = 0
+    for t in score.tracks {
+        if t is .Audio { .. } { n += 1 }
+    }
+    n
+}
+
+/// Finds the active sound for the Sound tab: the selected audio track or the brush's track, if any.
+priv fn active_sound(desk: town.desk.Town) -> Option<(str, str, u64, SoundKind)> {
+    let score = desk.piece.session.score
+    let want_track: str = match desk.hand {
+        .Strip { owner } => owner
+        .Clips { track, .. } => track
+        _ => ""
+    }
+    let want_source: str = match desk.brush {
+        .Some(src) => src.id
+        .None => ""
+    }
+    let ix: u64 = 0
+    for t in score.tracks {
+        if t is .Audio { id, name, clips, .. } {
+            let by_hand = want_track != "" && id == want_track
+            let by_brush = want_track == "" && want_source != "" && (id == "brush-$want_source" || (clips.len() > 0 && clips[0].source_id == want_source))
+            if by_hand || by_brush {
+                let (colour, kind) = audio_track_look(score, id, name, clips, ix)
+                return .Some((id.clone(), name.clone(), colour, kind))
+            }
+            ix += 1
+        }
+    }
+    .None
+}
+
+/// Human name for the Keys instrument (from the catalog if present, else title-cased id).
+priv fn instrument_name(desk: town.desk.Town) -> str {
+    for t in desk.piece.session.score.tracks {
+        if t is .Instrument { device, .. } {
+            if desk.catalog.find(device.device_id) is .Some(about) {
+                if about.name != "" { return about.name }
+            }
+            return title_device_id(device.device_id)
+        }
+    }
+    "Sine"
+}
+
+priv fn title_device_id(id: str) -> str {
+    if id == "sine" { return "Sine" }
+    if id == "string-machine" { return "String Machine" }
+    if id == "fm-bell" { return "FM Bell" }
+    if id == "ambient-pad" { return "Ambient Pad" }
+    if id == "" { return "Sine" }
+    let bytes = std.bytes.of_str(id)
+    if bytes.len() == 0 { return "Sine" }
+    let out: Vec<u8> = []
+    let cap = true
+    for b in bytes {
+        if b == 45u8 || b == 95u8 {
+            out.push(32u8)
+            cap = true
+        } else if cap && b >= 97u8 && b <= 122u8 {
+            out.push(b - 32u8)
+            cap = false
+        } else {
+            out.push(b)
+            cap = false
+        }
+    }
+    std.text.from_utf8(out) catch { std.Malformed { .. } => id.clone() }
+}
+
+/// Reads the live instrument track id (usually "synth").
+priv fn keys_track_id(score: town.score.Score) -> str {
+    for t in score.tracks {
+        if t is .Instrument { id, .. } { return id.clone() }
+    }
+    "synth"
+}
+
+/// Reads the live input track id (usually "input").
+priv fn mic_track_id(score: town.score.Score) -> str {
+    for t in score.tracks {
+        if t is .Live { id, .. } { return id.clone() }
+    }
+    "input"
+}
+
+/// Word beside Mic from `desk.inputs`.
+priv fn mic_note(desk: town.desk.Town) -> (str, bool) {
+    let any_on = false
+    let any_opening = false
+    for inp in desk.inputs {
+        match inp {
+            .On { .. } => { any_on = true }
+            .Opening => { any_opening = true }
+            _ => {}
+        }
+    }
+    if any_on { ("On", true) }
+    else if any_opening { ("Opening", false) }
+    else { ("Off", false) }
+}
+
+/// Live peak in dBFS for a channel, falling back to `desk.inputs` for Mic.
+priv fn channel_live_db(desk: town.desk.Town, owner: str, is_mic: bool) -> f64 {
+    let (ldb, rdb) = live_peak_db(desk, owner)
+    let top = if ldb > rdb { ldb } else { rdb }
+    if is_mic {
+        let inp_amp: f32 = 0.0
+        for inp in desk.inputs {
+            if inp is .On { level, .. } {
+                if level > inp_amp { inp_amp = level }
+            }
+        }
+        let inp_db = amp_to_db(inp_amp)
+        if inp_db > top { return inp_db }
+    }
+    top
+}
+
+/// What sign precedes a tab's name in the bottom bar.
+@derive(Copy, Eq)
+priv enum TabSign { None, Dot, Sound(SoundKind), Keys, Mic, Speaker }
+
+/// Draws one tab button with optional mini meter, sign, name, note, and bottom accent underline.
+priv fn tab_item(
+    mut v: ui.View<Msg>,
+    key: str,
+    active: bool,
+    sign: TabSign,
+    db: f64,
+    hue: ui.Color,
+    label: str,
+    note: str,
+    note_lit: bool,
+    hovered_info: str,
+    info: Info,
+    msg: Msg,
+    l: town.pro.Look
+) {
+    let bg_style = v.style(ui.Style {
+        hover_bg: .Some(ui.Color.over_srgb(l.panel, l.text, 0.04))
+    })
+    let name_style = v.style(if active {
+        ui.Style {
+            color: .Some(l.text)
+            font: ui.Font { scale: l.text_size, face: ui.FACE_MEDIUM, explicit_face: true }
+        }
+    } else {
+        ui.Style {
+            color: .Some(l.text)
+            font: ui.Font { scale: l.text_size }
+        }
+    })
+    let note_style = v.style(if note_lit {
+        ui.Style {
+            color: .Some(l.accent)
+            font: ui.Font { scale: l.text_size, face: ui.FACE_MEDIUM, explicit_face: true }
+        }
+    } else {
+        l.words(l.muted, l.text_size)
+    })
+
+    v.col(key, ui.Box { w: .Hug, h: .Fill, style: bg_style }) { mut v =>
+        v.row("inner", ui.Box {
+            w: .Hug
+            h: .Fill
+            gap: 8.0
+            align: .Center
+            pad: ui.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0, specified: true }
+        }) { mut v =>
+            if !(sign is .None) {
+                v.row("sign_group", ui.Box { w: .Hug, h: .Hug, gap: 3.0, align: .Center }) { mut v =>
+                    mini_meter(mut v, "meter", db, hue, l)
+                    match sign {
+                        .Dot => {
+                            v.row("sign_dot", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, align: .Center, justify: .Center }) { mut v =>
+                                v.rect("dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: v.style(ui.Style { bg: .Some(hue), radius: 3.5 }) })
+                            }
+                        }
+                        .Sound(k) => {
+                            v.canvas("sign", ui.Size { w: 14.0, h: 14.0 }) { mut c, _ =>
+                                paint_sound_icon(mut c, k, 14.0, hue)
+                            }
+                        }
+                        .Keys => {
+                            v.canvas("sign", ui.Size { w: 14.0, h: 14.0 }) { mut c, _ =>
+                                paint_keys_icon(mut c, 14.0, hue)
+                            }
+                        }
+                        .Mic => {
+                            v.canvas("sign", ui.Size { w: 14.0, h: 14.0 }) { mut c, _ =>
+                                paint_mic_icon(mut c, 14.0, hue)
+                            }
+                        }
+                        .Speaker => {
+                            v.canvas("sign", ui.Size { w: 14.0, h: 14.0 }) { mut c, _ =>
+                                paint_speaker_icon(mut c, 14.0, hue)
+                            }
+                        }
+                        .None => {}
+                    }
+                }
+            }
+            v.text("label", label, name_style)
+            if note != "" {
+                v.text("note", note, note_style)
+            }
+        }
+        let line_color = if active { l.accent } else { ui.Color.clear() }
+        v.rect("underline", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(line_color) }) })
+    }
+    v.on_input({ move ev =>
+        match ev.kind {
+            .Down { button: .Left, .. } => .Send(msg.clone())
+            k => hover_reply(hovered_info.clone(), Info { key: info.key.clone(), title: info.title.clone(), text: info.text.clone() }, k)
+        }
+    })
+}
+
+/// Draws the row of tabs at the head of the bottom bar.
+pub fn tabs(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.panels.Msg>) {
+    let l = town.pro.Look.own()
+    let score = desk.piece.session.score
+    let n_sounds = audio_track_count(score)
+    let picked = active_sound(desk)
+    let is_master_hand = desk.hand is .Strip { owner } && owner == "master"
+    let folded = !s.bottom
+    let (mic_word, mic_on) = mic_note(desk)
+    let keys_id = keys_track_id(score)
+    let mic_id = mic_track_id(score)
+    let soloed = solo_count(score)
+
+    v.col("tabs_wrap", ui.Box {
+        h: .Fixed { pt: l.bar + 1.0 }
+        style: v.style(ui.Style { bg: .Some(l.panel) })
+    }) { mut v =>
+        v.rect("top_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(l.line) }) })
+        v.row("tabs_row", ui.Box {
+            h: .Fill
+            align: .Start
+            pad: ui.Insets { left: 4.0, top: 0.0, right: 6.0, bottom: 0.0, specified: true }
+        }) { mut v =>
+            // Left: places of the bottom bar
+            v.row("places", ui.Box { w: .Hug, h: .Fill, align: .Start }) { mut v =>
+                // 1. Mix
+                let mix_on = desk.tab is .Mix && !folded
+                tab_item(
+                    mut v,
+                    "tab_mix",
+                    mix_on,
+                    .None,
+                    std.f64.NEG_INFINITY,
+                    l.muted,
+                    "Mix",
+                    sounds_note(n_sounds),
+                    false,
+                    s.hovered_info,
+                    Info {
+                        key: "tab:mix"
+                        title: "Mix"
+                        text: "The first tab of the bottom bar: every channel as a mixer strip, side by side, with its level, pan, mute and solo. Beside the word is how many painted sounds play through it. Sounds merged into one channel share a strip, so there can be fewer strips than sounds; the keys, the mic and the Master are always there and are not counted."
+                    },
+                    .TurnTab(.Mix),
+                    l
+                )
+
+                // 2. Sound
+                let sound_on = desk.tab is .Sound && !folded && !is_master_hand
+                let (snd_db, snd_hue, snd_sign, snd_note): (f64, ui.Color, TabSign, str) = match picked {
+                    .Some((id, name, colour, kind)) => (channel_live_db(desk, id, false), brush_hue(colour, l), TabSign.Sound(kind), name)
+                    .None => (std.f64.NEG_INFINITY, l.muted, TabSign.Dot, if n_sounds > 0 { "None picked" } else { "None yet" })
+                }
+                tab_item(
+                    mut v,
+                    "tab_sound",
+                    sound_on,
+                    snd_sign,
+                    snd_db,
+                    snd_hue,
+                    "Sound",
+                    snd_note,
+                    false,
+                    s.hovered_info,
+                    Info {
+                        key: "tab:sound"
+                        title: "Sound chain"
+                        text: "A tab of the bottom bar: the chain of one painted sound, that of the selected stroke, else of the brush. Every stroke of it on the field runs through the effects there, after its own level. The sound is named beside the word. Before it are the sign and the colour of its strip in the Mix, with a thin meter that rises while it is heard."
+                    },
+                    .TurnTab(.Sound),
+                    l
+                )
+
+                // 3. Keys
+                let keys_on = desk.tab is .Keys && !folded
+                tab_item(
+                    mut v,
+                    "tab_keys",
+                    keys_on,
+                    .Keys,
+                    channel_live_db(desk, keys_id, false),
+                    keys_hue(),
+                    "Keys",
+                    instrument_name(desk),
+                    false,
+                    s.hovered_info,
+                    Info {
+                        key: "tab:keys"
+                        title: "Keys chain"
+                        text: "A tab of the bottom bar: the chain of the Keys, from what plays them through the chords, the instrument and its effects. The instrument is named beside the word. Before it are the sign and the colour of their strip in the Mix, with a thin meter that rises while they are heard."
+                    },
+                    .TurnTab(.Keys),
+                    l
+                )
+
+                // 4. Mic
+                let mic_active = desk.tab is .Mic && !folded
+                tab_item(
+                    mut v,
+                    "tab_mic",
+                    mic_active,
+                    .Mic,
+                    channel_live_db(desk, mic_id, true),
+                    mic_hue(),
+                    "Mic",
+                    mic_word,
+                    mic_on,
+                    s.hovered_info,
+                    Info {
+                        key: "tab:mic"
+                        title: "Mic chain"
+                        text: "A tab of the bottom bar: the chain of the live input, a microphone or an instrument on the audio input, with Record and its effects. Beside the word is whether it is on, or which way of Record is at work: a moment held by a pedal is said here when Record is put away. Before it are its sign and the colour of its strip in the Mix, with a thin meter that rises while the input is heard."
+                    },
+                    .TurnTab(.Mic),
+                    l
+                )
+
+                // 5. Master (passing tab, shown while Master's chain is open)
+                if desk.tab is .Sound && !folded && is_master_hand {
+                    tab_item(
+                        mut v,
+                        "tab_master",
+                        true,
+                        .Speaker,
+                        channel_live_db(desk, "master", false),
+                        master_hue(l),
+                        "Master",
+                        "",
+                        false,
+                        s.hovered_info,
+                        Info {
+                            key: "tab:master"
+                            title: "Master chain"
+                            text: "The chain of the Master: every channel added together, through the reverb, on the way to the speakers. It has a tab while it shows; the arrow of the Master's strip in the Mix opens it."
+                        },
+                        .OpenChain { tab: .Sound, owner: "master" },
+                        l
+                    )
+                }
+            }
+
+            // Spacer pushes end controls to the right
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+
+            // Right: Soloed count, Reset peaks, Desk, Fold
+            v.row("end", ui.Box { w: .Hug, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                if soloed > 0 {
+                    v.row("soloed", ui.Box { w: .Hug, h: .Fixed { pt: l.row }, gap: 6.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+                        v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: v.style(ui.Style { bg: .Some(l.solo), radius: 2.0 }) })
+                        v.text("count", "$soloed soloed", v.style(l.words(l.text, l.label_size)))
+                        let clear_style = v.style(ui.Style {
+                            bg: .Some(surface_tint(l))
+                            hover_bg: .Some(surface_hover(l))
+                            color: .Some(l.muted)
+                            hover_color: .Some(l.text)
+                            radius: l.radius
+                            pad: ui.Insets.xy(8.0, 0.0)
+                            font: ui.Font { scale: l.label_size }
+                        })
+                        v.button_box("clear", "Clear", .Hug, .Fixed { pt: l.row }, clear_style, .ClearSolo)
+                        attach_info(mut v, s.hovered_info, Info {
+                            key: "tab:clear_solo"
+                            title: "Clear solo"
+                            text: "Takes solo off every strip at once, so all of them are heard again. For the sounds and the keys that is one step of undo."
+                        })
+                    }
+                    attach_info(mut v, s.hovered_info, Info {
+                        key: "tab:soloed"
+                        title: "Soloed"
+                        text: "How many strips have solo on. While any has, only the soloed strips are heard; the Master is never silenced."
+                    })
+                }
+
+                if desk.tab is .Mix && !folded {
+                    let action_style = v.style(ui.Style {
+                        bg: .Some(surface_tint(l))
+                        hover_bg: .Some(surface_hover(l))
+                        color: .Some(l.muted)
+                        hover_color: .Some(l.text)
+                        radius: l.radius
+                        pad: ui.Insets.xy(8.0, 0.0)
+                        font: ui.Font { scale: l.label_size }
+                    })
+                    v.button_box("reset_peaks", "Reset peaks", .Hug, .Fixed { pt: l.row }, action_style, .ResetPeaks)
+                    attach_info(mut v, s.hovered_info, Info {
+                        key: "tab:reset_peaks"
+                        title: "Reset peaks"
+                        text: "Resets the peak number of every strip at once, the Master among them, and puts out the lamps over their meters. The number under the meter of a strip, and at the head of the Master, is the highest peak its channel has reached since it was last reset; a press on one resets that one."
+                    })
+
+                    // Desk button (chip + "Desk")
+                    let desk_style = v.style(ui.Style {
+                        bg: .Some(surface_tint(l))
+                        hover_bg: .Some(surface_hover(l))
+                        radius: l.radius
+                        pad: ui.Insets.xy(8.0, 0.0)
+                    })
+                    v.row("desk", ui.Box { w: .Hug, h: .Fixed { pt: l.row }, gap: 6.0, align: .Center, style: desk_style }) { mut v =>
+                        v.canvas("chip", ui.Size { w: 14.0, h: 9.0 }) { mut c, _ =>
+                            paint_desk_icon(mut c, l.muted)
+                        }
+                        v.text("label", "Desk", v.style(l.words(l.muted, l.label_size)))
+                    }
+                    v.on_input({ move ev =>
+                        match ev.kind {
+                            .Down { button: .Left, .. } => .Send(.NotYet {
+                                title: "Desk"
+                                text: "The new app cannot put the mix on a desk yet."
+                            })
+                            k => hover_reply(s.hovered_info.clone(), Info {
+                                key: "tab:desk"
+                                title: "Desk"
+                                text: "Puts the whole mix on a mixing desk: opens the desks, side by side, each with a word for what it does. The mix is on none now."
+                            }, k)
+                        }
+                    })
+                }
+
+                // Fold chevron button
+                let fold_style = v.style(ui.Style {
+                    bg: .Some(surface_tint(l))
+                    hover_bg: .Some(surface_hover(l))
+                    radius: l.radius
+                })
+                v.row("fold", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: l.row }, align: .Center, justify: .Center, style: fold_style }) { mut v =>
+                    v.canvas("icon", ui.Size { w: 12.0, h: 12.0 }) { mut c, _ =>
+                        if folded { paint_chevron_up(mut c, l.muted) }
+                        else { paint_chevron_down(mut c, l.muted) }
+                    }
+                }
+                v.on_input({ move ev =>
+                    match ev.kind {
+                        .Down { button: .Left, .. } => .Send(.ToggleFold)
+                        k => hover_reply(s.hovered_info.clone(), Info {
+                            key: "tab:fold"
+                            title: if folded { "Open the bottom bar" } else { "Fold the bottom bar" }
+                            text: if folded {
+                                "Opens the bottom bar again: the Mix, or the chain it was showing, at the height it had.\nKey: ⌘+⌥+L."
+                            } else {
+                                "Folds the bottom bar down to one row and gives its rows to the field. What plays through it goes on playing.\nKey: ⌘+⌥+L."
+                            }
+                        }, k)
+                    }
+                })
+            }
+        }
+
+        // Bottom rule under the tabs row (hidden when folded)
+        let rule_color = if folded { ui.Color.clear() } else { l.line }
+        v.rect("rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(rule_color) }) })
+    }
+}

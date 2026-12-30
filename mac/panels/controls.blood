@@ -1,0 +1,718 @@
+/// Shared maths, formatting, icons, hover info and temporary controls for `town.panels`.
+/// Control signatures stay plain so `town.pro` can replace them directly later.
+namespace town.panels
+
+pub const FADER_MIN_DB: f64 = -60.0
+pub const FADER_MAX_DB: f64 = 6.0
+pub const READING_FLOOR_DB: f64 = -90.0
+pub const PEAK_HOT_DB: f64 = -6.0
+pub const MASTER_PEAK_HOT_DB: f64 = -0.1
+pub const DEFAULT_MASTER_LEVEL: f64 = 0.8
+
+/// Information shown in the info view when the pointer rests on a control.
+pub struct Info {
+    pub key: str
+    pub title: str
+    pub text: str
+}
+
+/// What kind of sound a painted strip carries, for its glyph and default EQ preset.
+@derive(Copy, Eq)
+pub enum SoundKind { Drone, Pad, Texture, Melodic, Oneshot, Beat }
+
+/// Converts a fader reading in dB to linear gain; anything at or below -60 dB is silent.
+pub fn fader_db_to_level(db: f64) -> f64 {
+    if !std.f64.is_finite(db) || db <= FADER_MIN_DB { 0.0 }
+    else { std.f64.pow(10.0, db / 20.0) }
+}
+
+/// Converts a linear gain to a clamped fader dB reading in [-60, 6].
+pub fn level_to_fader_db(level: f64) -> f64 {
+    if !(level > 0.0) || !std.f64.is_finite(level) { return FADER_MIN_DB }
+    std.f64.clamp(20.0 * std.f64.log10(level), FADER_MIN_DB, FADER_MAX_DB)
+}
+
+/// Maps a fader dB value onto [0, 1] (0 at bottom, 1 at top), linear in dB as the meter is.
+pub fn db_to_fader_place(db: f64) -> f32 {
+    let r = town.pro.Range { least: FADER_MIN_DB.to_f32(), most: FADER_MAX_DB.to_f32(), start: 0.0 }
+    r.place(db.to_f32())
+}
+
+/// Maps a normalized [0, 1] fader place back to dB, snapped to tenths of a dB.
+pub fn fader_place_to_db(place: f32) -> f64 {
+    let r = town.pro.Range { least: FADER_MIN_DB.to_f32(), most: FADER_MAX_DB.to_f32(), start: 0.0 }
+    let raw = r.value(place).to_f64()
+    std.f64.round(raw * 10.0) / 10.0
+}
+
+/// Maps a dBFS meter reading onto [0, 1] across [-60, 0].
+pub fn db_to_meter_place(db: f64) -> f32 {
+    if !std.f64.is_finite(db) { return if db > 0.0 { 1.0 } else { 0.0 } }
+    ui.clamp01(((db - FADER_MIN_DB) / (0.0 - FADER_MIN_DB)).to_f32())
+}
+
+/// Converts a linear peak amplitude (0..1+) to dBFS, or -inf below silence.
+pub fn amp_to_db(amp: f32) -> f64 {
+    if !(amp > 0.0) || !std.f32.is_finite(amp) { std.f64.NEG_INFINITY }
+    else { 20.0 * std.f64.log10(amp.to_f64()) }
+}
+
+/// Formats a non-negative integer with at least two digits ("00", "05", "32").
+priv fn two_digits(n: u64) -> str {
+    if n < 10 { "0$n" } else { "$n" }
+}
+
+/// Formats a tenths-rounded non-negative value as "whole.tenth", e.g. 19 -> "1.9".
+priv fn tenths_str(abs_tenths: u64) -> str {
+    let whole = abs_tenths / 10
+    let frac = abs_tenths % 10
+    "$whole.$frac"
+}
+
+/// Formats a fader dB value as today's app does: "0.0", "−1.9", "+1.5", "−∞" (and optional " dB").
+pub fn format_db(db: f64, with_unit: bool) -> str {
+    let suffix = if with_unit { " dB" } else { "" }
+    if !std.f64.is_finite(db) || db <= FADER_MIN_DB { return "−∞$suffix" }
+    let rounded = std.f64.round(db * 10.0).to_i64()
+    if rounded == 0 { return "0.0$suffix" }
+    if rounded < 0 {
+        let mag = (0 - rounded).to_u64()
+        "−${tenths_str(mag)}$suffix"
+    } else {
+        let mag = rounded.to_u64()
+        "+${tenths_str(mag)}$suffix"
+    }
+}
+
+/// Formats a linear level in dB, with or without the trailing " dB".
+pub fn format_level(level: f64, with_unit: bool) -> str {
+    format_db(level_to_fader_db(level), with_unit)
+}
+
+/// Formats a meter peak reading in dBFS to one decimal, or "−∞" below the reading floor.
+pub fn format_peak(db: f64) -> str {
+    if !std.f64.is_finite(db) || !(db > READING_FLOOR_DB) { return "−∞" }
+    let rounded = std.f64.round(db * 10.0).to_i64()
+    if rounded == 0 { return "0.0" }
+    if rounded < 0 {
+        let mag = (0 - rounded).to_u64()
+        "−${tenths_str(mag)}"
+    } else {
+        let mag = rounded.to_u64()
+        tenths_str(mag)
+    }
+}
+
+/// Formats pan in [-1, 1] as "C", "L25" or "R50".
+pub fn format_pan(pan: f64) -> str {
+    let amount = std.f64.round(std.f64.abs(pan) * 50.0).to_u64()
+    if amount == 0 { "C" }
+    else if pan < 0.0 { "L$amount" }
+    else { "R$amount" }
+}
+
+/// Splits playhead time into ("m:ss", ".cc") matching `clockText(sec, 2)` in time-text.ts.
+pub fn clock_parts(sec: f64) -> (str, str) {
+    let clamped = if sec > 0.0 && std.f64.is_finite(sec) { sec } else { 0.0 }
+    let total_cs = std.f64.round(clamped * 100.0).to_u64()
+    let mins = total_cs / 6000
+    let rem_cs = total_cs % 6000
+    let secs = rem_cs / 100
+    let cs = rem_cs % 100
+    ("$mins:${two_digits(secs)}", ".${two_digits(cs)}")
+}
+
+/// Formats loop length as "m:ss" matching `clockText(sec, 0)` in time-text.ts.
+pub fn clock_length(sec: f64) -> str {
+    let clamped = if sec > 0.0 && std.f64.is_finite(sec) { sec } else { 0.0 }
+    let total_s = std.f64.round(clamped).to_u64()
+    let mins = total_s / 60
+    let secs = total_s % 60
+    "$mins:${two_digits(secs)}"
+}
+
+/// Splits a strip name into two balanced lines when it does not fit comfortably on one.
+pub fn name_lines(name: str) -> (str, str) {
+    let trimmed = name.trim()
+    if trimmed.len() <= 11 { return (trimmed, "") }
+    let raw = trimmed.split(" ")
+    let words: Vec<str> = []
+    for w in raw { if w.len() > 0 { words.push(w.clone()) } }
+    if words.len() <= 1 { return (trimmed, "") }
+    let best: u64 = 0
+    let least: u64 = 1000000
+    for at in 1u64..words.len() {
+        let left_len: u64 = 0
+        for i in 0u64..at {
+            if i > 0 { left_len += 1 }
+            left_len += words[i].len()
+        }
+        let right_len: u64 = 0
+        for i in at..words.len() {
+            if i > at { right_len += 1 }
+            right_len += words[i].len()
+        }
+        let longer = if left_len > right_len { left_len } else { right_len }
+        if longer < least { least = longer; best = at }
+    }
+    if best == 0 { return (trimmed, "") }
+    let first: str = ""
+    for i in 0u64..best {
+        if i > 0 { first.push(" ") }
+        first.push(words[i])
+    }
+    let second: str = ""
+    for i in best..words.len() {
+        if i > best { second.push(" ") }
+        second.push(words[i])
+    }
+    (first, second)
+}
+
+/// The six brush colours from today's Graphite scheme (`welcome.css` / `family-hue.ts`).
+pub fn brush_hue(index: u64, l: town.pro.Look) -> ui.Color {
+    match index {
+        1 => town.pro.ink(0x5FB3A6)
+        2 => town.pro.ink(0x5A9AC0)
+        3 => town.pro.ink(0xA9B060)
+        4 => town.pro.ink(0x6FA070)
+        5 => town.pro.ink(0xD0B860)
+        6 => town.pro.ink(0x8F9994)
+        _ => l.accent
+    }
+}
+
+pub fn keys_hue() -> ui.Color { town.pro.ink(0xD9A0E8) }
+pub fn mic_hue() -> ui.Color { town.pro.ink(0x8FB3CF) }
+pub fn master_hue(l: town.pro.Look) -> ui.Color { ui.Color.mix_srgb(l.panel, l.text, 0.78) }
+
+/// Subtle translucent button surface matching today's `color-mix(text 8%, panel)`.
+pub fn surface_tint(l: town.pro.Look) -> ui.Color { ui.Color.over_srgb(l.panel, l.text, 0.08) }
+pub fn surface_hover(l: town.pro.Look) -> ui.Color { ui.Color.over_srgb(l.panel, l.text, 0.14) }
+
+/// Lit toggle background and ink matching today's `al-cell--on` / `al-tool`.
+pub fn accent_tint(l: town.pro.Look) -> ui.Color { ui.Color.over_srgb(l.panel, l.accent, 0.20) }
+pub fn accent_ink(l: town.pro.Look) -> ui.Color { ui.Color.mix_srgb(l.text, l.accent, 0.65) }
+
+/// Plate colour chip shown in a strip's Effects button for known ambient devices.
+pub fn plate_color(device_id: str, l: town.pro.Look) -> ui.Color {
+    if device_id == "plate-reverb" { town.pro.ink(0xA6B8CC) }
+    else if device_id == "ambient-eq" { town.pro.ink(0xC9CFA0) }
+    else if device_id == "ambient-comp" { town.pro.ink(0x366B36) }
+    else if device_id == "ambient-limiter" { town.pro.ink(0x232B45) }
+    else { l.muted }
+}
+
+/// Shared hover-info response for any control's `on_input` handler.
+/// Asks `.Say` once on enter and consumes subsequent moves without re-sending.
+pub fn hover_reply(hovered: str, info: Info, kind: ui.InputKind) -> ui.Reply<Msg> {
+    match kind {
+        .Move => {
+            if hovered == info.key { .Take }
+            else { .Send(.HoverInfo { key: info.key.clone(), title: info.title.clone(), text: info.text.clone() }) }
+        }
+        .Leave => {
+            if hovered == info.key { .Send(.LeaveInfo(info.key.clone())) }
+            else { .Pass }
+        }
+        _ => .Pass
+    }
+}
+
+/// Attaches an info entry to the node just closed in `v`.
+pub fn attach_info(mut v: ui.View<Msg>, hovered: str, info: Info) {
+    v.on_input { move e => hover_reply(hovered, info, e.kind) }
+}
+
+/// Paints a sound-kind glyph matching `SoundIcon` (viewBox 0 0 10 10), scaled to `size` x `size`.
+pub fn paint_sound_icon(mut c: ui.canvas.Ctx, kind: SoundKind, size: f32, ink: ui.Color) {
+    let s = size / 10.0
+    let st = ui.canvas.StrokeStyle { width: 1.0 * s, ink, caps: ui.CAP_ROUND }
+    match kind {
+        .Drone => {
+            c.line(ui.canvas.Pt.new(1.0 * s, 3.5 * s), ui.canvas.Pt.new(9.0 * s, 3.5 * s), st)
+            c.line(ui.canvas.Pt.new(1.0 * s, 6.5 * s), ui.canvas.Pt.new(9.0 * s, 6.5 * s), st)
+        }
+        .Pad => {
+            c.quad_bezier(ui.canvas.Pt.new(1.0 * s, 8.0 * s), ui.canvas.Pt.new(5.0 * s, 0.5 * s), ui.canvas.Pt.new(9.0 * s, 8.0 * s), st)
+        }
+        .Texture => {
+            let dot = ui.canvas.StrokeStyle { width: 1.6 * s, ink, caps: ui.CAP_ROUND }
+            c.line(ui.canvas.Pt.new(2.0 * s, 3.0 * s), ui.canvas.Pt.new(2.05 * s, 3.0 * s), dot)
+            c.line(ui.canvas.Pt.new(5.0 * s, 2.5 * s), ui.canvas.Pt.new(5.05 * s, 2.5 * s), dot)
+            c.line(ui.canvas.Pt.new(8.0 * s, 3.5 * s), ui.canvas.Pt.new(8.05 * s, 3.5 * s), dot)
+            c.line(ui.canvas.Pt.new(3.0 * s, 6.0 * s), ui.canvas.Pt.new(3.05 * s, 6.0 * s), dot)
+            c.line(ui.canvas.Pt.new(6.0 * s, 5.5 * s), ui.canvas.Pt.new(6.05 * s, 5.5 * s), dot)
+            c.line(ui.canvas.Pt.new(8.5 * s, 7.0 * s), ui.canvas.Pt.new(8.55 * s, 7.0 * s), dot)
+            c.line(ui.canvas.Pt.new(4.5 * s, 8.0 * s), ui.canvas.Pt.new(4.55 * s, 8.0 * s), dot)
+        }
+        .Melodic => {
+            c.line(ui.canvas.Pt.new(5.5 * s, 7.5 * s), ui.canvas.Pt.new(5.5 * s, 2.0 * s), st)
+            c.line(ui.canvas.Pt.new(5.5 * s, 2.0 * s), ui.canvas.Pt.new(8.5 * s, 3.0 * s), st)
+            c.arc(ui.canvas.Pt.new(4.0 * s, 7.5 * s), 1.5 * s, 0.0, 6.2831, st)
+        }
+        .Oneshot => {
+            c.line(ui.canvas.Pt.new(1.0 * s, 8.0 * s), ui.canvas.Pt.new(1.0 * s, 2.0 * s), st)
+            c.line(ui.canvas.Pt.new(1.0 * s, 2.0 * s), ui.canvas.Pt.new(4.0 * s, 6.5 * s), st)
+            c.line(ui.canvas.Pt.new(4.0 * s, 6.5 * s), ui.canvas.Pt.new(9.0 * s, 8.0 * s), st)
+        }
+        .Beat => {
+            c.line(ui.canvas.Pt.new(1.5 * s, 2.0 * s), ui.canvas.Pt.new(1.5 * s, 8.0 * s), st)
+            c.line(ui.canvas.Pt.new(4.0 * s, 5.0 * s), ui.canvas.Pt.new(4.0 * s, 8.0 * s), st)
+            c.line(ui.canvas.Pt.new(6.5 * s, 2.0 * s), ui.canvas.Pt.new(6.5 * s, 8.0 * s), st)
+            c.line(ui.canvas.Pt.new(9.0 * s, 5.0 * s), ui.canvas.Pt.new(9.0 * s, 8.0 * s), st)
+        }
+    }
+}
+
+/// Paints the Keys channel sign matching `KeysIcon` (viewBox 0 0 10 10), scaled to `size` x `size`.
+pub fn paint_keys_icon(mut c: ui.canvas.Ctx, size: f32, ink: ui.Color) {
+    let s = size / 10.0
+    let st = ui.canvas.StrokeStyle { width: 1.0 * s, ink }
+    c.line(ui.canvas.Pt.new(0.5 * s, 2.5 * s), ui.canvas.Pt.new(9.5 * s, 2.5 * s), st)
+    c.line(ui.canvas.Pt.new(9.5 * s, 2.5 * s), ui.canvas.Pt.new(9.5 * s, 7.5 * s), st)
+    c.line(ui.canvas.Pt.new(9.5 * s, 7.5 * s), ui.canvas.Pt.new(0.5 * s, 7.5 * s), st)
+    c.line(ui.canvas.Pt.new(0.5 * s, 7.5 * s), ui.canvas.Pt.new(0.5 * s, 2.5 * s), st)
+    c.line(ui.canvas.Pt.new(3.5 * s, 2.5 * s), ui.canvas.Pt.new(3.5 * s, 7.5 * s), st)
+    c.line(ui.canvas.Pt.new(6.5 * s, 2.5 * s), ui.canvas.Pt.new(6.5 * s, 7.5 * s), st)
+}
+
+/// Paints the Mic channel sign matching `MicIcon` (viewBox 0 0 10 10), scaled to `size` x `size`.
+pub fn paint_mic_icon(mut c: ui.canvas.Ctx, size: f32, ink: ui.Color) {
+    let s = size / 10.0
+    let st = ui.canvas.StrokeStyle { width: 1.0 * s, ink, caps: ui.CAP_ROUND }
+    c.arc(ui.canvas.Pt.new(5.0 * s, 2.0 * s), 1.5 * s, 3.14159, 6.28318, st)
+    c.line(ui.canvas.Pt.new(3.5 * s, 2.0 * s), ui.canvas.Pt.new(3.5 * s, 4.5 * s), st)
+    c.line(ui.canvas.Pt.new(6.5 * s, 2.0 * s), ui.canvas.Pt.new(6.5 * s, 4.5 * s), st)
+    c.arc(ui.canvas.Pt.new(5.0 * s, 4.5 * s), 1.5 * s, 0.0, 3.14159, st)
+    c.arc(ui.canvas.Pt.new(5.0 * s, 4.5 * s), 3.5 * s, 0.0, 3.14159, st)
+    c.line(ui.canvas.Pt.new(5.0 * s, 8.0 * s), ui.canvas.Pt.new(5.0 * s, 9.5 * s), st)
+}
+
+/// Paints the Master speaker sign matching `SpeakerIcon` (viewBox 0 0 10 10), scaled to `size` x `size`.
+pub fn paint_speaker_icon(mut c: ui.canvas.Ctx, size: f32, ink: ui.Color) {
+    let s = size / 10.0
+    let st = ui.canvas.StrokeStyle { width: 1.0 * s, ink, caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(0.5 * s, 3.5 * s), ui.canvas.Pt.new(2.5 * s, 3.5 * s), st)
+    c.line(ui.canvas.Pt.new(2.5 * s, 3.5 * s), ui.canvas.Pt.new(5.5 * s, 1.0 * s), st)
+    c.line(ui.canvas.Pt.new(5.5 * s, 1.0 * s), ui.canvas.Pt.new(5.5 * s, 9.0 * s), st)
+    c.line(ui.canvas.Pt.new(5.5 * s, 9.0 * s), ui.canvas.Pt.new(2.5 * s, 6.5 * s), st)
+    c.line(ui.canvas.Pt.new(2.5 * s, 6.5 * s), ui.canvas.Pt.new(0.5 * s, 6.5 * s), st)
+    c.line(ui.canvas.Pt.new(0.5 * s, 6.5 * s), ui.canvas.Pt.new(0.5 * s, 3.5 * s), st)
+    c.line(ui.canvas.Pt.new(7.5 * s, 3.5 * s), ui.canvas.Pt.new(7.5 * s, 6.5 * s), st)
+    c.line(ui.canvas.Pt.new(9.5 * s, 2.0 * s), ui.canvas.Pt.new(9.5 * s, 8.0 * s), st)
+}
+
+pub fn paint_browser_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.2, ink }
+    c.line(ui.canvas.Pt.new(1.0, 1.0), ui.canvas.Pt.new(11.0, 1.0), st)
+    c.line(ui.canvas.Pt.new(11.0, 1.0), ui.canvas.Pt.new(11.0, 9.0), st)
+    c.line(ui.canvas.Pt.new(11.0, 9.0), ui.canvas.Pt.new(1.0, 9.0), st)
+    c.line(ui.canvas.Pt.new(1.0, 9.0), ui.canvas.Pt.new(1.0, 1.0), st)
+    c.line(ui.canvas.Pt.new(3.2, 2.5), ui.canvas.Pt.new(3.2, 7.5), ui.canvas.StrokeStyle { width: 2.2, ink })
+}
+
+pub fn paint_town_mark(mut c: ui.canvas.Ctx, ink: ui.Color, bg: ui.Color) {
+    let pill = ui.canvas.StrokeStyle { width: 9.0, ink, caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(5.0, 5.0), ui.canvas.Pt.new(15.0, 5.0), pill)
+    let bar = ui.canvas.StrokeStyle { width: 1.3, ink: bg, caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(5.0, 4.2), ui.canvas.Pt.new(5.0, 5.8), bar)
+    c.line(ui.canvas.Pt.new(7.5, 3.0), ui.canvas.Pt.new(7.5, 7.0), bar)
+    c.line(ui.canvas.Pt.new(10.0, 2.2), ui.canvas.Pt.new(10.0, 7.8), bar)
+    c.line(ui.canvas.Pt.new(12.5, 3.4), ui.canvas.Pt.new(12.5, 6.6), bar)
+    c.line(ui.canvas.Pt.new(15.0, 4.2), ui.canvas.Pt.new(15.0, 5.8), bar)
+}
+
+pub fn paint_play_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    c.tri_solid(ui.canvas.Pt.new(2.0, 1.0), ui.canvas.Pt.new(9.0, 5.0), ui.canvas.Pt.new(2.0, 9.0), ink, 0u32)
+}
+
+pub fn paint_stop_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 6.5, ink }
+    c.line(ui.canvas.Pt.new(5.0, 1.8), ui.canvas.Pt.new(5.0, 8.2), st)
+}
+
+pub fn paint_loop_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.25, ink, caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(2.0, 5.8), ui.canvas.Pt.new(2.0, 3.0), st)
+    c.line(ui.canvas.Pt.new(2.0, 3.0), ui.canvas.Pt.new(9.5, 3.0), st)
+    c.line(ui.canvas.Pt.new(7.8, 1.3), ui.canvas.Pt.new(9.5, 3.0), st)
+    c.line(ui.canvas.Pt.new(7.8, 4.7), ui.canvas.Pt.new(9.5, 3.0), st)
+    c.line(ui.canvas.Pt.new(10.0, 4.2), ui.canvas.Pt.new(10.0, 7.0), st)
+    c.line(ui.canvas.Pt.new(10.0, 7.0), ui.canvas.Pt.new(2.5, 7.0), st)
+    c.line(ui.canvas.Pt.new(4.2, 5.3), ui.canvas.Pt.new(2.5, 7.0), st)
+    c.line(ui.canvas.Pt.new(4.2, 8.7), ui.canvas.Pt.new(2.5, 7.0), st)
+}
+
+pub fn paint_record_icon(mut c: ui.canvas.Ctx, ink: ui.Color, filled: bool) {
+    c.arc(ui.canvas.Pt.new(6.0, 6.0), 4.5, 0.0, 6.28318, ui.canvas.StrokeStyle { width: 1.4, ink })
+    if filled {
+        c.arc(ui.canvas.Pt.new(6.0, 6.0), 2.2, 0.0, 6.28318, ui.canvas.StrokeStyle { width: 4.4, ink })
+    }
+}
+
+pub fn paint_keep_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.2, ink, caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(1.0, 3.5), ui.canvas.Pt.new(1.0, 1.0), st)
+    c.line(ui.canvas.Pt.new(1.0, 1.0), ui.canvas.Pt.new(3.5, 1.0), st)
+    c.line(ui.canvas.Pt.new(8.5, 1.0), ui.canvas.Pt.new(11.0, 1.0), st)
+    c.line(ui.canvas.Pt.new(11.0, 1.0), ui.canvas.Pt.new(11.0, 3.5), st)
+    c.line(ui.canvas.Pt.new(11.0, 6.5), ui.canvas.Pt.new(11.0, 9.0), st)
+    c.line(ui.canvas.Pt.new(11.0, 9.0), ui.canvas.Pt.new(8.5, 9.0), st)
+    c.line(ui.canvas.Pt.new(3.5, 9.0), ui.canvas.Pt.new(1.0, 9.0), st)
+    c.line(ui.canvas.Pt.new(1.0, 9.0), ui.canvas.Pt.new(1.0, 6.5), st)
+    c.line(ui.canvas.Pt.new(6.0, 5.0), ui.canvas.Pt.new(6.05, 5.0), ui.canvas.StrokeStyle { width: 2.8, ink, caps: ui.CAP_ROUND })
+}
+
+pub fn paint_chevron_down(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.25, ink, caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(3.0, 4.5), ui.canvas.Pt.new(6.0, 7.5), st)
+    c.line(ui.canvas.Pt.new(6.0, 7.5), ui.canvas.Pt.new(9.0, 4.5), st)
+}
+
+pub fn paint_chevron_up(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.25, ink, caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(3.0, 7.5), ui.canvas.Pt.new(6.0, 4.5), st)
+    c.line(ui.canvas.Pt.new(6.0, 4.5), ui.canvas.Pt.new(9.0, 7.5), st)
+}
+
+pub fn paint_arrow_right(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.15, ink, caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(1.0, 5.0), ui.canvas.Pt.new(9.0, 5.0), st)
+    c.line(ui.canvas.Pt.new(6.2, 2.2), ui.canvas.Pt.new(9.0, 5.0), st)
+    c.line(ui.canvas.Pt.new(6.2, 7.8), ui.canvas.Pt.new(9.0, 5.0), st)
+}
+
+pub fn paint_cross_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.25, ink, caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(2.5, 2.5), ui.canvas.Pt.new(7.5, 7.5), st)
+    c.line(ui.canvas.Pt.new(7.5, 2.5), ui.canvas.Pt.new(2.5, 7.5), st)
+}
+
+pub fn paint_undo_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.2, ink, caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(4.5, 1.5), ui.canvas.Pt.new(2.0, 3.8), st)
+    c.line(ui.canvas.Pt.new(2.0, 3.8), ui.canvas.Pt.new(4.5, 6.1), st)
+    c.line(ui.canvas.Pt.new(2.0, 3.8), ui.canvas.Pt.new(7.5, 3.8), st)
+    c.arc(ui.canvas.Pt.new(7.5, 6.1), 2.3, -1.5708, 1.5708, st)
+    c.line(ui.canvas.Pt.new(7.5, 8.4), ui.canvas.Pt.new(5.0, 8.4), st)
+}
+
+pub fn paint_redo_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.2, ink, caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(7.5, 1.5), ui.canvas.Pt.new(10.0, 3.8), st)
+    c.line(ui.canvas.Pt.new(10.0, 3.8), ui.canvas.Pt.new(7.5, 6.1), st)
+    c.line(ui.canvas.Pt.new(10.0, 3.8), ui.canvas.Pt.new(4.5, 3.8), st)
+    c.arc(ui.canvas.Pt.new(4.5, 6.1), 2.3, 1.5708, 4.7124, st)
+    c.line(ui.canvas.Pt.new(4.5, 8.4), ui.canvas.Pt.new(7.0, 8.4), st)
+}
+
+pub fn paint_more_dots(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let dot = ui.canvas.StrokeStyle { width: 2.2, ink, caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(3.0, 5.0), ui.canvas.Pt.new(3.1, 5.0), dot)
+    c.line(ui.canvas.Pt.new(7.0, 5.0), ui.canvas.Pt.new(7.1, 5.0), dot)
+    c.line(ui.canvas.Pt.new(11.0, 5.0), ui.canvas.Pt.new(11.1, 5.0), dot)
+}
+
+pub fn paint_desk_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.0, ink }
+    c.line(ui.canvas.Pt.new(0.5, 0.5), ui.canvas.Pt.new(4.0, 0.5), st)
+    c.line(ui.canvas.Pt.new(6.0, 0.5), ui.canvas.Pt.new(9.5, 0.5), st)
+    c.line(ui.canvas.Pt.new(11.5, 0.5), ui.canvas.Pt.new(13.5, 0.5), st)
+    c.line(ui.canvas.Pt.new(13.5, 0.5), ui.canvas.Pt.new(13.5, 3.5), st)
+    c.line(ui.canvas.Pt.new(13.5, 5.5), ui.canvas.Pt.new(13.5, 8.5), st)
+    c.line(ui.canvas.Pt.new(13.5, 8.5), ui.canvas.Pt.new(10.0, 8.5), st)
+    c.line(ui.canvas.Pt.new(8.0, 8.5), ui.canvas.Pt.new(4.5, 8.5), st)
+    c.line(ui.canvas.Pt.new(2.5, 8.5), ui.canvas.Pt.new(0.5, 8.5), st)
+    c.line(ui.canvas.Pt.new(0.5, 8.5), ui.canvas.Pt.new(0.5, 5.5), st)
+    c.line(ui.canvas.Pt.new(0.5, 3.5), ui.canvas.Pt.new(0.5, 0.5), st)
+}
+
+pub fn paint_piano_keys_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.0, ink }
+    c.line(ui.canvas.Pt.new(0.5, 0.5), ui.canvas.Pt.new(12.5, 0.5), st)
+    c.line(ui.canvas.Pt.new(12.5, 0.5), ui.canvas.Pt.new(12.5, 9.5), st)
+    c.line(ui.canvas.Pt.new(12.5, 9.5), ui.canvas.Pt.new(0.5, 9.5), st)
+    c.line(ui.canvas.Pt.new(0.5, 9.5), ui.canvas.Pt.new(0.5, 0.5), st)
+    c.line(ui.canvas.Pt.new(4.5, 5.5), ui.canvas.Pt.new(4.5, 9.5), st)
+    c.line(ui.canvas.Pt.new(8.5, 5.5), ui.canvas.Pt.new(8.5, 9.5), st)
+    let black = ui.canvas.StrokeStyle { width: 2.6, ink }
+    c.line(ui.canvas.Pt.new(4.5, 1.0), ui.canvas.Pt.new(4.5, 5.2), black)
+    c.line(ui.canvas.Pt.new(8.5, 1.0), ui.canvas.Pt.new(8.5, 5.2), black)
+}
+
+/// Paints the mixer fader scale ticks between the fader and the meter (0 at 6/66 down, 12 dB steps).
+pub fn paint_scale_marks(mut c: ui.canvas.Ctx, h: f32, l: town.pro.Look) {
+    let top: f32 = 8.0
+    let travel: f32 = h - 16.0
+    let major = ui.canvas.StrokeStyle { width: 1.0, ink: l.edge }
+    let minor = ui.canvas.StrokeStyle { width: 1.0, ink: l.line }
+    let zero_st = ui.canvas.StrokeStyle { width: 1.5, ink: l.text }
+    for step in 0u64..12u64 {
+        let db = 6.0 - step.to_f64() * 6.0
+        let y = top + (1.0 - db_to_fader_place(db)) * travel
+        if step == 1u64 {
+            c.line(ui.canvas.Pt.new(1.0, y), ui.canvas.Pt.new(9.0, y), zero_st)
+        } else if step % 2 == 1 {
+            c.line(ui.canvas.Pt.new(1.0, y), ui.canvas.Pt.new(9.0, y), major)
+        } else {
+            c.line(ui.canvas.Pt.new(5.0, y), ui.canvas.Pt.new(9.0, y), minor)
+        }
+    }
+}
+
+/// Draws a stereo segmented vertical level meter (peak + held peak + clip lamp) on a 26 x h canvas.
+pub fn stereo_meter(
+    mut v: ui.View<Msg>,
+    key: str,
+    left_db: f64,
+    right_db: f64,
+    held_db: f64,
+    hue: ui.Color,
+    h: f32,
+    l: town.pro.Look,
+    hovered: str,
+    info: Info,
+    owner: str,
+) {
+    let l_pos = db_to_meter_place(left_db)
+    let r_pos = db_to_meter_place(right_db)
+    let held_pos = if held_db > READING_FLOOR_DB { db_to_meter_place(held_db) } else { -1.0 }
+    let clipped = held_db >= 0.0
+    v.row(key, ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: h } }) { mut v =>
+        v.on_click(.ResetPeak(owner.clone()))
+        v.canvas("bars", ui.Size { w: 26.0, h }) { mut c, _ =>
+            let top: f32 = 8.0
+            let travel: f32 = h - 16.0
+            // Top of the meter sits at 0 dB (6/66 down the fader travel); clip lamp sits right above it.
+            let meter_top = top + (6.0 / 66.0) * travel
+            let meter_bot = top + travel
+            let meter_h = meter_bot - meter_top
+            let clip_ink = if clipped { l.danger } else { l.sunken }
+            c.line(ui.canvas.Pt.new(2.0, meter_top - 4.0), ui.canvas.Pt.new(24.0, meter_top - 4.0), ui.canvas.StrokeStyle { width: 3.5, ink: clip_ink })
+            // Background wells for L and R channels.
+            let well_x0: f32 = 7.0
+            let well_x1: f32 = 19.0
+            c.line(ui.canvas.Pt.new(well_x0, meter_top), ui.canvas.Pt.new(well_x0, meter_bot), ui.canvas.StrokeStyle { width: 10.0, ink: l.sunken })
+            c.line(ui.canvas.Pt.new(well_x1, meter_top), ui.canvas.Pt.new(well_x1, meter_bot), ui.canvas.StrokeStyle { width: 10.0, ink: l.sunken })
+            // Segmented bars (24 segments from -60 to 0 dB).
+            let segs: u64 = 24
+            let step = meter_h / segs.to_f32()
+            let seg_h = step - 1.2
+            for i in 0u64..segs {
+                let frac = (i.to_f32() + 0.5) / segs.to_f32()
+                let y = meter_bot - (i.to_f32() + 0.5) * step
+                let seg_ink = if frac >= 0.9 { l.danger } else if frac >= 0.8 { l.warn } else { hue }
+                if l_pos >= frac - 0.02 && l_pos > 0.001 {
+                    c.line(ui.canvas.Pt.new(2.0, y), ui.canvas.Pt.new(12.0, y), ui.canvas.StrokeStyle { width: seg_h, ink: seg_ink })
+                }
+                if r_pos >= frac - 0.02 && r_pos > 0.001 {
+                    c.line(ui.canvas.Pt.new(14.0, y), ui.canvas.Pt.new(24.0, y), ui.canvas.StrokeStyle { width: seg_h, ink: seg_ink })
+                }
+            }
+            // Held peak marker line.
+            if held_pos >= 0.0 {
+                let py = meter_bot - held_pos * meter_h
+                let p_ink = if held_db >= PEAK_HOT_DB { l.danger } else { l.text }
+                c.line(ui.canvas.Pt.new(2.0, py), ui.canvas.Pt.new(24.0, py), ui.canvas.StrokeStyle { width: 1.5, ink: p_ink })
+            }
+        }
+    }
+    attach_info(mut v, hovered, info)
+}
+
+/// Draws a thin vertical live level meter (4x16) for a tab in the tabs row, matching `.al-bar-tab .lm-meter`.
+pub fn mini_meter(mut v: ui.View<Msg>, key: str, db: f64, hue: ui.Color, l: town.pro.Look) {
+    let pos = db_to_meter_place(db)
+    v.canvas(key, ui.Size { w: 4.0, h: 16.0 }) { mut c, _ =>
+        c.line(ui.canvas.Pt.new(2.0, 0.0), ui.canvas.Pt.new(2.0, 16.0), ui.canvas.StrokeStyle { width: 4.0, ink: l.sunken })
+        if pos > 0.01 {
+            let y0 = 16.0 - pos * 16.0
+            let ink = if db >= PEAK_HOT_DB { l.danger } else { hue }
+            c.line(ui.canvas.Pt.new(2.0, y0), ui.canvas.Pt.new(2.0, 16.0), ui.canvas.StrokeStyle { width: 4.0, ink })
+        }
+    }
+}
+
+/// Draws a horizontal output level meter (36x6) for the top bar.
+pub fn horiz_meter(mut v: ui.View<Msg>, key: str, db: f64, l: town.pro.Look) {
+    let pos = db_to_meter_place(db)
+    v.canvas(key, ui.Size { w: 36.0, h: 6.0 }) { mut c, _ =>
+        c.line(ui.canvas.Pt.new(0.0, 3.0), ui.canvas.Pt.new(36.0, 3.0), ui.canvas.StrokeStyle { width: 5.0, ink: l.sunken })
+        if pos > 0.01 {
+            let fill = pos * 36.0
+            let ink = if db >= MASTER_PEAK_HOT_DB { l.danger } else if db >= -12.0 { l.warn } else { l.accent }
+            c.line(ui.canvas.Pt.new(0.0, 3.0), ui.canvas.Pt.new(fill, 3.0), ui.canvas.StrokeStyle { width: 5.0, ink })
+        }
+    }
+}
+
+/// Draws a strip pan dial (32x32) with its value readout ("C", "L25", "R50") underneath.
+/// Handles hover info, drag Moving->Edit, Escape cancel, and double-click reset to center.
+pub fn pan_dial(
+    mut v: ui.View<Msg>,
+    key: str,
+    owner: str,
+    pan: f64,
+    active_drag: Option<Drag>,
+    hue: ui.Color,
+    l: town.pro.Look,
+    hovered: str,
+    info: Info,
+) {
+    let shown = match active_drag {
+        .Some(d) if d.kind is .Pan && d.owner == owner => d.last_val
+        _ => pan
+    }
+    let at = town.pro.Range { least: -1.0, most: 1.0, start: 0.0 }.place(shown.to_f32())
+    let is_center = std.f64.round(std.f64.abs(shown) * 50.0).to_u64() == 0
+    v.col(key, ui.Box { w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 50.0 }, gap: 2.0, align: .Center }) { mut v =>
+        v.canvas("dial", ui.Size { w: 32.0, h: 32.0 }) { mut c, _ =>
+            let mid = ui.canvas.Pt.new(16.0, 16.0)
+            let sweep: f32 = 4.886922
+            let top_angle: f32 = -1.5707964
+            let from = top_angle - sweep / 2.0
+            let to = from + sweep * at
+            c.arc(mid, 13.5, from, from + sweep, ui.canvas.StrokeStyle { width: 2.0, ink: l.line })
+            if !is_center {
+                if to > top_angle {
+                    c.arc(mid, 13.5, top_angle, to, ui.canvas.StrokeStyle { width: 2.0, ink: hue })
+                } else {
+                    c.arc(mid, 13.5, to, top_angle, ui.canvas.StrokeStyle { width: 2.0, ink: hue })
+                }
+            }
+            c.arc(mid, 5.5, 0.0, 6.28318, ui.canvas.StrokeStyle { width: 11.0, ink: l.sunken })
+            c.arc(mid, 11.0, 0.0, 6.28318, ui.canvas.StrokeStyle { width: 1.0, ink: l.edge })
+            let dx = std.f32.cos(to)
+            let dy = std.f32.sin(to)
+            c.line(ui.canvas.Pt.new(16.0 + 3.5 * dx, 16.0 + 3.5 * dy), ui.canvas.Pt.new(16.0 + 9.5 * dx, 16.0 + 9.5 * dy), ui.canvas.StrokeStyle { width: 1.6, ink: l.text, caps: ui.CAP_ROUND })
+        }
+        v.text("val", format_pan(shown), v.style(l.words(if is_center { l.muted } else { l.text }, l.label_size)))
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Down { button: .Left, clicks } => {
+                if clicks >= 2u32 {
+                    .Send(.ResetControl { kind: .Pan, owner: owner.clone(), default_val: 0.0 })
+                } else {
+                    .Send(.DragStart { kind: .Pan, owner: owner.clone(), initial: pan, start_x: e.x, start_y: e.y, rect_h: e.rect.h })
+                }
+            }
+            .Move => {
+                match active_drag {
+                    .Some(d) if d.kind is .Pan && d.owner == owner => {
+                        let delta = ((e.x - d.start_x) - (e.y - d.start_y)).to_f64() / 100.0
+                        let next = std.f64.round(std.f64.clamp(d.start_val + delta, -1.0, 1.0) * 100.0) / 100.0
+                        .Send(.DragMove { kind: .Pan, owner: owner.clone(), next })
+                    }
+                    _ => hover_reply(hovered, info, .Move)
+                }
+            }
+            .Up { button: .Left } => {
+                match active_drag {
+                    .Some(d) if d.kind is .Pan && d.owner == owner => .Send(.DragEnd { kind: .Pan, owner: owner.clone(), final_val: d.last_val })
+                    _ => .Pass
+                }
+            }
+            .Cancel => {
+                match active_drag {
+                    .Some(d) if d.kind is .Pan && d.owner == owner => .Send(.DragCancel)
+                    _ => .Pass
+                }
+            }
+            .Key { key: .Escape, .. } => {
+                match active_drag {
+                    .Some(d) if d.kind is .Pan && d.owner == owner => .Send(.DragCancel)
+                    _ => .Pass
+                }
+            }
+            .Leave => hover_reply(hovered, info, .Leave)
+            _ => .Pass
+        }
+    }
+}
+
+/// Draws a vertical channel fader (34 x h) with metallic cap and 0 dB groove mark.
+/// Dragging sends Moving while moving and one Edit on release; Escape cancels; double-click resets.
+pub fn channel_fader(
+    mut v: ui.View<Msg>,
+    key: str,
+    owner: str,
+    level: f64,
+    default_level: f64,
+    active_drag: Option<Drag>,
+    h: f32,
+    l: town.pro.Look,
+    hovered: str,
+    info: Info,
+) {
+    let shown = match active_drag {
+        .Some(d) if d.kind is .Level && d.owner == owner => d.last_val
+        _ => level
+    }
+    let db = level_to_fader_db(shown)
+    let place = db_to_fader_place(db)
+    v.row(key, ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: h }, align: .Center, justify: .Center }) { mut v =>
+        v.canvas("track", ui.Size { w: 34.0, h }) { mut c, _ =>
+            let cx: f32 = 17.0
+            let top: f32 = 8.0
+            let travel: f32 = h - 16.0
+            // Groove outline and dark inner slot.
+            c.line(ui.canvas.Pt.new(cx, top), ui.canvas.Pt.new(cx, top + travel), ui.canvas.StrokeStyle { width: 5.0, ink: l.line, caps: ui.CAP_ROUND })
+            c.line(ui.canvas.Pt.new(cx, top), ui.canvas.Pt.new(cx, top + travel), ui.canvas.StrokeStyle { width: 3.0, ink: l.sunken, caps: ui.CAP_ROUND })
+            // 0 dB mark on the track.
+            let y0 = top + (1.0 - db_to_fader_place(0.0)) * travel
+            c.line(ui.canvas.Pt.new(cx - 8.0, y0), ui.canvas.Pt.new(cx + 8.0, y0), ui.canvas.StrokeStyle { width: 1.0, ink: l.edge })
+            // Cap position.
+            let cy = top + (1.0 - place) * travel
+            // Cap outer bevel, fill and center line.
+            c.line(ui.canvas.Pt.new(cx - 10.0, cy), ui.canvas.Pt.new(cx + 10.0, cy), ui.canvas.StrokeStyle { width: 12.0, ink: l.edge, caps: ui.CAP_ROUND })
+            c.line(ui.canvas.Pt.new(cx - 9.0, cy), ui.canvas.Pt.new(cx + 9.0, cy), ui.canvas.StrokeStyle { width: 10.0, ink: l.raised, caps: ui.CAP_ROUND })
+            c.line(ui.canvas.Pt.new(cx - 8.0, cy), ui.canvas.Pt.new(cx + 8.0, cy), ui.canvas.StrokeStyle { width: 1.6, ink: l.text })
+        }
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Down { button: .Left, clicks } => {
+                if clicks >= 2u32 {
+                    .Send(.ResetControl { kind: .Level, owner: owner.clone(), default_val: default_level })
+                } else {
+                    .Send(.DragStart { kind: .Level, owner: owner.clone(), initial: level, start_x: e.x, start_y: e.y, rect_h: h })
+                }
+            }
+            .Move => {
+                match active_drag {
+                    .Some(d) if d.kind is .Level && d.owner == owner => {
+                        let travel = if d.rect_h > 20.0 { d.rect_h - 16.0 } else { 100.0 }
+                        let start_place = db_to_fader_place(level_to_fader_db(d.start_val))
+                        let next_place = ui.clamp01(start_place - (e.y - d.start_y) / travel)
+                        let next_db = fader_place_to_db(next_place)
+                        let next_lvl = fader_db_to_level(next_db)
+                        .Send(.DragMove { kind: .Level, owner: owner.clone(), next: next_lvl })
+                    }
+                    _ => hover_reply(hovered, info, .Move)
+                }
+            }
+            .Up { button: .Left } => {
+                match active_drag {
+                    .Some(d) if d.kind is .Level && d.owner == owner => .Send(.DragEnd { kind: .Level, owner: owner.clone(), final_val: d.last_val })
+                    _ => .Pass
+                }
+            }
+            .Cancel => {
+                match active_drag {
+                    .Some(d) if d.kind is .Level && d.owner == owner => .Send(.DragCancel)
+                    _ => .Pass
+                }
+            }
+            .Key { key: .Escape, .. } => {
+                match active_drag {
+                    .Some(d) if d.kind is .Level && d.owner == owner => .Send(.DragCancel)
+                    _ => .Pass
+                }
+            }
+            .Leave => hover_reply(hovered, info, .Leave)
+            _ => .Pass
+        }
+    }
+}

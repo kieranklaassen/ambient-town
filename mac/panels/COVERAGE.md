@@ -12,11 +12,11 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Change the colour scheme | set_theme | no |  |
 | Change how the effects and instruments are drawn: studio (3D, photographed from above) or flat | set_plate_look | no |  |
 | Resize the browser, the bottom bar and the docked agent pane | set_layout | no |  |
-| Switch the bottom bar between the chain and the mix | set_layout | no |  |
-| Jump to the mixer along the bottom, and put it away again | set_layout | no |  |
-| Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | set_layout, find_tools | no |  |
+| Switch the bottom bar between the chain and the mix | set_layout | part | The row of tabs turns Mix, Sound, Keys, Mic and Perform (checked on macOS 27). Mix and Sound still show the names of the tracks and nothing else. |
+| Jump to the mixer along the bottom, and put it away again | set_layout | part | The Mix cell of the status bar does it. The mixer itself is not drawn yet, and the key M does nothing. |
+| Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | set_layout, find_tools | part | Only the tabs, the status bar and the view itself have entries. A long text is cut off at the foot, where today's scrolls. The key ? does nothing. |
 | Show the browser and put it away; on a narrow screen it is a drawer over the field | set_layout | no |  |
-| Fold the bottom bar down to one row, and open it again | set_layout | no |  |
+| Fold the bottom bar down to one row, and open it again | set_layout | part | Folds Mix and Sound. Keys, Mic and Perform stay open, since the app draws them whether the bar is folded or not. |
 | Fold Randomize at the head of a sound's chain to a spine, and open it again | set_layout | no |  |
 | Draw the whole page larger on a touch screen, for a finger | set_layout | no |  |
 | Go full screen, and back to the window | set_layout | no |  |
@@ -55,7 +55,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Show the chain of another channel: a sound, the Keys, the Mic or the Master | show_channel | no |  |
+| Show the chain of another channel: a sound, the Keys, the Mic or the Master | show_channel | part | The tabs and `show_channel` turn to it. No chain is drawn yet. |
 | Open the effects of the sound a stroke or a sample plays | show_channel | no |  |
 | Read a channel's instrument and effects | get_channel | no |  |
 | Turn the instrument's knobs | set_instrument_params | no |  |

@@ -1,0 +1,173 @@
+namespace town.library
+
+priv fn shape_near(a: f64, b: f64, eps: f64) -> bool {
+    std.f64.abs(a - b) <= eps
+}
+
+priv fn stereo_same(move ch: Vec<f32>, rate: f64) -> town.sound.Frames {
+    let right = ch.clone()
+    town.sound.Frames { rate, left: move ch, right: move right }
+}
+
+priv fn read_wav_f32(path: str) -> town.sound.Frames needs { std.sys.Fs } fails { std.sys.IoError } {
+    let data = std.sys.Fs.read(path)?
+    let sr = (data[24].to_u32()) | (data[25].to_u32() << 8) | (data[26].to_u32() << 16) | (data[27].to_u32() << 24)
+    let dlen = (data[40].to_u32()) | (data[41].to_u32() << 8) | (data[42].to_u32() << 16) | (data[43].to_u32() << 24)
+    let n = (dlen / 8u32).to_u64()
+    let left: Vec<f32> = Vec.with_capacity(n)
+    let right: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let off = 44 + i * 8
+        let lb = (data[off].to_u32()) | (data[off + 1].to_u32() << 8) | (data[off + 2].to_u32() << 16) | (data[off + 3].to_u32() << 24)
+        let rb = (data[off + 4].to_u32()) | (data[off + 5].to_u32() << 8) | (data[off + 6].to_u32() << 16) | (data[off + 7].to_u32() << 24)
+        left.push(std.f32.from_bits(lb))
+        right.push(std.f32.from_bits(rb))
+    }
+    town.sound.Frames { rate: sr.to_f64(), left: move left, right: move right }
+}
+
+test "describe_audio matches live-mix computePeaks and analyzeSound on synthetic signals" {
+    // Expected values below came from running live-mix's computePeaks and analyzeSound
+    // on these exact signals in Node (.amp/in/orb-backup/shape-ref.mjs).
+    let sr: f64 = 48000.0
+    let sr_u: u64 = 48000
+
+    // 1. Click train at 120 BPM (8 sharp bursts 0.5 s apart over 4 s).
+    let n_click = sr_u * 4
+    let clicks: Vec<f32> = Vec.filled(n_click, 0.0f32)
+    for hit in 0..8u64 {
+        let start = hit * (sr_u / 2)
+        for k in 0..2400u64 {
+            if start + k >= n_click { break }
+            let dt = k.to_f64() / sr
+            clicks[start + k] = (std.f64.exp(-dt / 0.008) * std.f64.sin(std.f64.TAU * 1000.0 * dt)).to_f32()
+        }
+    }
+    let s_click = town.library.describe_audio(stereo_same(move clicks, sr))
+    assert s_click.kind == "beat"
+    assert s_click.onsets.len() == 8
+    assert shape_near(s_click.onsets[0], 0.000020833333333333333, 1e-9)
+    assert shape_near(s_click.onsets[1], 0.5000208333333334, 1e-9)
+    assert shape_near(s_click.onsets[7], 3.500020833333333, 1e-9)
+    let .Some(bpm) = s_click.tempo else { assert false; return }
+    assert shape_near(bpm, 120.0, 1e-6)
+    assert s_click.low.len() == 512 && s_click.high.len() == 512
+    assert shape_near(s_click.low[0].to_f64(), -0.9105103611946106, 1e-5)
+    assert shape_near(s_click.high[0].to_f64(), 0.9692332148551941, 1e-5)
+    assert shape_near(s_click.low[64].to_f64(), -0.9105103611946106, 1e-5)
+    assert shape_near(s_click.high[64].to_f64(), 0.9692332148551941, 1e-5)
+
+    // 2. Steady 220 Hz sine tone (2 s, amp 0.5).
+    let n_tone = sr_u * 2
+    let tone: Vec<f32> = Vec.with_capacity(n_tone)
+    for i in 0..n_tone {
+        tone.push((0.5 * std.f64.sin((std.f64.TAU * 220.0 * i.to_f64()) / sr)).to_f32())
+    }
+    let s_tone = town.library.describe_audio(stereo_same(move tone, sr))
+    assert s_tone.kind == "drone"
+    assert s_tone.onsets.is_empty()
+    assert s_tone.tempo.is_none()
+    assert shape_near(s_tone.low[0].to_f64(), -0.4999725818634033, 1e-5)
+    assert shape_near(s_tone.high[0].to_f64(), 0.4999571740627289, 1e-5)
+
+    // 3. Deterministic xorshift32 noise (2 s, amp 0.3).
+    let noise: Vec<f32> = Vec.with_capacity(n_tone)
+    let state: u32 = 0x12345678u32
+    for _ in 0..n_tone {
+        state = state ^ (state << 13)
+        state = state ^ (state >> 17)
+        state = state ^ (state << 5)
+        noise.push((((state.to_f64() / 4294967295.0) * 2.0 - 1.0) * 0.3).to_f32())
+    }
+    let s_noise = town.library.describe_audio(stereo_same(move noise, sr))
+    assert s_noise.kind == "texture"
+    assert s_noise.onsets.is_empty()
+    assert s_noise.tempo.is_none()
+    assert shape_near(s_noise.low[0].to_f64(), -0.29364433884620667, 1e-5)
+    assert shape_near(s_noise.high[0].to_f64(), 0.2958318591117859, 1e-5)
+
+    // 4. One decaying 440 Hz hit starting at t = 0.05 s over 1.5 s.
+    let n_hit: u64 = 72000
+    let hit: Vec<f32> = Vec.filled(n_hit, 0.0f32)
+    let hit_start: u64 = 2400
+    for i in hit_start..n_hit {
+        let dt = (i - hit_start).to_f64() / sr
+        hit[i] = (std.f64.exp(-dt / 0.08) * std.f64.sin(std.f64.TAU * 440.0 * dt)).to_f32()
+    }
+    let s_hit = town.library.describe_audio(stereo_same(move hit, sr))
+    assert s_hit.kind == "oneshot"
+    assert s_hit.onsets.len() == 1
+    assert shape_near(s_hit.onsets[0], 0.050020833333333334, 1e-9)
+    assert s_hit.tempo.is_none()
+    assert s_hit.low[0] == 0.0f32 && s_hit.high[0] == 0.0f32
+    assert shape_near(s_hit.high[17].to_f64(), 0.9928709268569946, 1e-5)
+
+    // 5. Silence (1 s).
+    let silence: Vec<f32> = Vec.filled(sr_u, 0.0f32)
+    let s_sil = town.library.describe_audio(stereo_same(move silence, sr))
+    assert s_sil.kind == "texture"
+    assert s_sil.onsets.is_empty()
+    assert s_sil.tempo.is_none()
+    assert s_sil.low.len() == 512 && s_sil.high.len() == 512
+    assert s_sil.low[0] == 0.0f32 && s_sil.high[511] == 0.0f32
+
+    // 6. Source shorter than 512 frames (100 frames, ramp -0.5..+0.5 in L, +0.5..-0.5 in R).
+    let short_l: Vec<f32> = Vec.with_capacity(100)
+    let short_r: Vec<f32> = Vec.with_capacity(100)
+    for i in 0..100u64 {
+        short_l.push((-0.5 + i.to_f64() / 99.0).to_f32())
+        short_r.push((0.5 - i.to_f64() / 99.0).to_f32())
+    }
+    let s_short = town.library.describe_audio(town.sound.Frames { rate: sr, left: move short_l, right: move short_r })
+    assert s_short.kind == "texture"
+    assert s_short.onsets.is_empty()
+    assert s_short.tempo.is_none()
+    assert s_short.low.len() == 512 && s_short.high.len() == 512
+    assert shape_near(s_short.low[0].to_f64(), -0.5, 1e-6)
+    assert shape_near(s_short.high[0].to_f64(), 0.5, 1e-6)
+    assert shape_near(s_short.low[255].to_f64(), -0.005050505045801401, 1e-6)
+    assert shape_near(s_short.high[255].to_f64(), 0.005050505045801401, 1e-6)
+    assert shape_near(s_short.low[511].to_f64(), -0.5, 1e-6)
+    assert shape_near(s_short.high[511].to_f64(), 0.5, 1e-6)
+}
+
+test "describe_audio matches live-mix on /tmp/ref wavs when present" {
+    provide { std.sys.Host } {
+        if !(std.sys.Fs.exists("/tmp/ref/low-drone-d.wav")?) {
+            std.sys.Stdio.eprintln("skip: /tmp/ref wavs not present")
+            return
+        }
+        // Expected values from live-mix via .amp/in/orb-backup/shape-ref.mjs:
+        // low-drone-d: drone, 1 onset [0], tempo null
+        // warm-pad-dm9: pad, 0 onsets, tempo null
+        // hill-wind: texture, 0 onsets, tempo null
+        // felt-piano-phrase-am: melodic, 5 onsets [1.611875, 2.831854, 6.112021, 8.4025, 9.622625], tempo null
+        let ids: Vec<str> = ["low-drone-d", "warm-pad-dm9", "hill-wind", "felt-piano-phrase-am"]
+        let want_kinds: Vec<str> = ["drone", "pad", "texture", "melodic"]
+        let want_onsets: Vec<u64> = [1, 0, 0, 5]
+        for i in 0..ids.len() {
+            let id = ids[i]
+            let frames = read_wav_f32("/tmp/ref/$id.wav")?
+            let shape = town.library.describe_audio(frames)
+            let tempo_str = match shape.tempo {
+                .Some(b) => "$b"
+                .None => "none"
+            }
+            std.sys.Stdio.eprintln("ref shape $id: kind=${shape.kind} onsets=${shape.onsets.len()} tempo=$tempo_str min0=${shape.low[0]} max0=${shape.high[0]}")
+            assert shape.kind == want_kinds[i]
+            assert shape.onsets.len() == want_onsets[i]
+            assert shape.tempo.is_none()
+            assert shape.low.len() == 512 && shape.high.len() == 512
+            if id == "low-drone-d" {
+                assert shape_near(shape.onsets[0], 0.0, 1e-6)
+            }
+            if id == "felt-piano-phrase-am" {
+                assert shape_near(shape.onsets[0], 1.611875, 1e-6)
+                assert shape_near(shape.onsets[1], 2.831854, 1e-6)
+                assert shape_near(shape.onsets[2], 6.112021, 1e-6)
+                assert shape_near(shape.onsets[3], 8.4025, 1e-6)
+                assert shape_near(shape.onsets[4], 9.622625, 1e-6)
+            }
+        }
+    }
+}
