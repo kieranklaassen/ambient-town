@@ -1,0 +1,20 @@
+namespace town.piece
+
+/// Each choice stands alone. Consecutive adjustments of the same vibe undo together.
+pub fn set_vibe(score: town.score.Score, id: Option<str>, amount: Option<f64>) -> town.score.Edit fails { Refused } {
+    if id is .Some(name) && !town.score.vibe_ids().contains(name) { return idle() }
+    let before = town.score.vibe(score)
+    let next = before.clone()
+    if id is .Some(name) { next.id = name.clone() }
+    if amount is .Some(n) { next.amount = town.score.vibe_amount(n) }
+    if next == before { return idle() }
+    let m = fields(entry(score.meta, "vibe"))
+    m.insert("id", json(next.id)?)
+    m.insert("amount", json(next.amount)?)
+    let pick = before.id != next.id
+    town.score.Edit {
+        label: if pick { "Change vibe" } else { "Change vibe amount" },
+        joins: if pick { "" } else { "vibe.amount" },
+        operations: [.SetMeta { patch: member("vibe", value(move m)) }]
+    }
+}
