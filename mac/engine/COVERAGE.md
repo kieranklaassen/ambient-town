@@ -6,7 +6,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Play, pause, stop | set_transport | part | Audio clips play, and Stop lets the tails ring (checked live on macOS 27). Live keys also sound while stopped (Linux callback test). The app still has to supply the sources. |
+| Play, pause, stop | set_transport | part | Audio clips play, and Stop lets the tails ring (checked live on macOS 27). Live keys also sound while stopped (one compiled instrument, checked live on macOS 27). The app still has to supply the sources. |
 | Put the playhead somewhere, and it stays there | seek | part | Audio clips only. |
 | Jump back to the start of the piece | seek | part | Audio clips only. |
 | Push and pull the tape: play a little faster or slower, by hand | set_tape_speed | no |  |
@@ -24,15 +24,15 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Play notes | note_on, note_off, play_notes | part | Live notes by track and finger, checked with three compiled instruments on Linux. Not scheduled performances. |
+| Play notes | note_on, note_off, play_notes | part | Live notes by track and finger. Three compiled instruments pass the callback test on Linux and macOS 27, and one was played live on macOS 27. Not scheduled performances. |
 | Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | Pitch and pressure by note id. No separate slide value in the desk request. |
 
 ## Export
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Export the piece to a file, of one pass of the loop or many | export_audio | part | A worker renders frames, including the requested lead and tail. The last limiter can take a lower ceiling. KKF does not expose the lift meter for whole-file auto gain. The app and Ports still have to run the job and write the file. |
-| See how far an export is, and how loud the file came out | get_state, export_audio | part | Progress and cancellation were checked with a worker on Linux. Not loudness. |
+| Export the piece to a file, of one pass of the loop or many | export_audio | part | A worker renders frames, including the requested lead and tail. On macOS 27 its file had the same bits as a bounce alone while the piece played and was edited. The last limiter can take a lower ceiling. KKF does not expose the lift meter for whole-file auto gain. The app and Ports still have to run the job and write the file. |
+| See how far an export is, and how loud the file came out | get_state, export_audio | part | Progress and cancellation were checked with a worker on Linux and macOS 27. Not loudness. |
 
 ## Painting
 
