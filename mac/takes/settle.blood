@@ -14,6 +14,24 @@ fn fault(mut s: State, to: Option<u64>, why: str, mut out: town.desk.Asks) {
     } else { let _ = out.ask(.Say { title: "Record take", text: why.clone() }) }
 }
 
+priv fn sound_take(item: std.json.Value) -> Option<u64> {
+    let sound = member(item, "sampleId").as_u64()?
+    let id = member(item, "source").as_u64()?
+    if sound < 2000000000 || sound >= BASE || id <= BASE || id >= 4000000000 { return .None }
+    match text(item, "kind") {
+        "texture" | "pad" | "drone" | "oneshot" | "melodic" | "beat" => {}
+        _ => { return .None }
+    }
+    for key in ["name", "description"] { if member(item, key).as_str().is_none() { return .None } }
+    for key in ["durationSec", "skipSec", "loopCrossfadeSec", "fadeOutSec", "peakDb"] {
+        if number(item, key).is_none() { return .None }
+    }
+    let patch = item.get_view("patch")?
+    for key in ["id", "name", "category", "description"] { if member(patch, key).as_str().is_none() { return .None } }
+    if !patch.get_view("effects")?.is_array() || !item.get_view("notes")?.is_array() { return .None }
+    .Some(id)
+}
+
 fn reserved(s: State, session: town.score.Session) -> Vec<u64> {
     let ids: Vec<u64> = [s.high]
     if s.merging is .Some(m) { ids.push(m.sample) }
@@ -21,6 +39,22 @@ fn reserved(s: State, session: town.score.Session) -> Vec<u64> {
     for i in 0..session.takes.len() {
         let entry = session.takes.at(i) catch { _ => { continue } }
         if member(entry, "sampleId").as_u64() is .Some(id) { ids.push(id) }
+    }
+    // A session can still name a take whose WAV was lost before it was saved.
+    if session.score.meta is .Some(meta) && meta.get_view("perform") is .Some(set) && set.get_view("cues") is .Some(cues) {
+        for i in 0..cues.len() {
+            let .Some(cue) = cues.at_view(i) else { continue }
+            let sample = text(cue, "sample")
+            if sample.starts_with("+") { continue }
+            let id = std.num.parse_u64(sample) catch { _ => 0 }
+            if id > BASE && id < 4000000000 { ids.push(id) }
+        }
+    }
+    for i in 0..session.made.len() {
+        let .Some(item) = session.made.at_view(i) else { continue }
+        if text(item, "kind") == "instrument" {
+            if recipe(item) is .Some(r) { ids.push(r.take) }
+        } else if sound_take(item) is .Some(id) { ids.push(id) }
     }
     ids
 }

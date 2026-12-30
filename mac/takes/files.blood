@@ -135,9 +135,9 @@ fn file_job(mut f: Files, library: Option<str>, q: Request, next: u64, mut impor
         return saving(move archive)
     }
     let out: Map<str, std.json.Value> = Map.new()
-    if member(args, "dismiss").as_bool() ?? false { f = Files {} }
-    else if member(args, "loadLess").as_bool() ?? false {
-        finish_files(mut f, library, true, next, mut imported)?
+    if q.e.tool == "import_instrument" && (member(args, "dismiss").as_bool() ?? false) { f = Files {} }
+    else if q.e.tool == "open_instrument" || (member(args, "loadLess").as_bool() ?? false) {
+        if q.e.tool == "import_instrument" { finish_files(mut f, library, true, next, mut imported)? }
         if imported == 0 { fail Problem { why: std.text.join(f.note, " ") } }
         let .Some(dir) = library else { fail bad_file() }
         let book = read_book(dir)?

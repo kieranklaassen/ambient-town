@@ -40,6 +40,28 @@ priv fn done(id: u64) -> Msg { .Answer(town.desk.Answer { id, outcome: .Done }) 
 priv fn denied(id: u64) -> Msg { .Answer(town.desk.Answer { id, outcome: .Refused { why: "Not allowed." } }) }
 priv fn live() -> town.desk.Input { .On { rate: 1000.0, latency_sec: 0.0, level: 0.5, dropped: 0 } }
 
+test "Record skips lost takes named by a cue, a made sound and an instrument" {
+    provide { std.sys.Host } {
+        for (cue, source, take) in [(9u64, 3u64, 5u64), (5, 9, 3), (3, 5, 9)] {
+            let b = Bench.new(); defer b.release()
+            let r = rig()?
+            r.desk.piece.session.score.meta = .Some(std.json.Value.parse("{\"perform\":{\"cues\":[{\"sample\":\"300000000$cue\"},{\"sample\":3000000099},{\"sample\":\"3000000098x\"}]}}")?)
+            let sound = fields(std.json.Value.parse(r#"{"sampleId":2000000001,"kind":"pad","name":"Pad","description":"","patch":{"id":"p","name":"P","category":"user","description":"","effects":[]},"notes":[],"durationSec":1,"skipSec":0,"loopCrossfadeSec":0,"fadeOutSec":0,"peakDb":0}"#)?)
+            sound.insert("source", value(BASE+source))
+            let bell = fields(with_bell()?.desk.piece.session.made.at(0)?)
+            bell.insert("take", value(BASE+take))
+            let made: Vec<std.json.Value> = [value(sound), value(bell), std.json.Value.parse(r#"{"sampleId":2000000002,"take":3000000099,"source":3000000099}"#)?]
+            r.desk.piece.session.made = value(made)
+            r.desk.inputs[0] = live(); r.desk.playing = .Playing
+            r.send(b, .Begin); r.send(b, order(1, "set_recording", r#"{"recording":true}"#))
+            r.send(b, .Heard(heard(.Input, 0, .Some(0.0), 1, 500, 0.5)))
+            r.drain(b); r.send(b, order(2, "set_recording", r#"{"recording":false}"#))
+            r.out.all.clear(); r.drain(b)
+            assert r.out.all[0].ask is .Store { source: "3000000010", .. }
+        }
+    }
+}
+
 test "Record waits for the input and Play; stopping the piece finishes the take" {
     provide { std.sys.Host } {
         let b = Bench.new()
@@ -209,7 +231,9 @@ test "Keep reports the chosen source once and waits for a ring, Store and Edit b
         r.send(b, order(2, "keep_played", "{}"))
         r.drain(b)
         assert r.out.all.len() == 1 && r.out.all[0].ask is .Reply { to: 2, outcome: .Refused { .. } }
-        r.send(b, .Heard([heard(.Keys, 200, .None, 1, 200, -0.4)]))
+        let keys = heard(.Keys, 200, .None, 1, 200, -0.4)
+        keys.notes = [town.desk.Pressed { id: 1, at: 200, hz: 440.0, force: 0.5, down: true }]
+        r.send(b, .Heard([move keys]))
         r.drain(b)
         assert r.out.all[1].ask is .Takes(t) && t.ghosts[0].low[1] == -0.4 && t.ghosts[0].open
         r.out.all.clear()
@@ -218,14 +242,14 @@ test "Keep reports the chosen source once and waits for a ring, Store and Edit b
         assert r.out.all.is_empty()
         r.send(b, .Heard([heard(.Keys, 400, .None, 1, 350, 0.0)]))
         r.drain(b)
-        assert r.out.all.len() == 2 && r.out.all[0].ask is .Store { frames, .. } && frames.left.len() == 270
+        assert r.out.all.len() == 2 && r.out.all[0].ask is .Store { frames, take, .. } && frames.left.len() == 270 && member(take, "notes").len() == 1
         assert r.out.all[1].ask is .Takes(t) && t.ghosts.is_empty()
         let store = r.out.all[0].id
         r.send(b, done(store))
         assert r.out.all.len() == 3 && r.out.all[2].ask is .Edit(e) && e.label == "Keep what was played"
         let edit = r.out.all[2].id
         r.send(b, done(edit))
-        assert r.out.all.len() == 4 && r.out.all[3].ask is .Reply { to: 3, outcome: .Told(v) } && member(v, "kept").len() == 1
+        assert r.out.all.len() == 4 && r.out.all[3].ask is .Reply { to: 3, outcome: .Told(v) } && member(v, "kept").len() == 1 && number(member(v, "kept").at(0)?, "notes") == .Some(1.0)
     }
 }
 
@@ -490,6 +514,52 @@ priv fn Rig.accept_edit(mut r: Rig, b: Bench) {
     assert r.out.all.len() == 2 && r.out.all[1].ask is .Reply { to: 9, outcome: .Told(_) }
 }
 
+test "Save as new and refresh use the piece's take, and undo changes neither library recipe" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Live, std.sys.Random.Live } {
+        let b = Bench.new(); defer b.release()
+        let r = with_bell()?
+        r.send(b, .Begin); r.drain(b)
+        let local = fields(r.desk.piece.session.made.at(0)?)
+        local.insert("take", value(3000000042u64))
+        let made: Vec<std.json.Value> = [value(local)]
+        r.desk.piece.session.made = value(made)
+        r.desk.piece.session.takes = std.json.Value.parse(r#"[{"sampleId":3000000042,"sampleRate":1000,"file":"audio/b.wav"}]"#)?
+        r.desk.piece.number += 1; r.send(b, .Poll); r.drain(b)
+        r.instrument_order(b, "rename_instrument", r#"{"instrument":"b","name":"Chime"}"#)
+        assert r.out.all[0].ask is .Made { instrument, edit: .None } && number(instrument,"take") == .Some(3000000042.0)
+        r.send(b, done(r.out.all[0].id))
+        r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","gainDb":-4}"#)
+        r.accept_edit(b)
+        let before = r.desk.piece.session.score.meta.clone()
+        let dir = "/home/Library/Application Support/Ambient Town"
+        for accept in [false, true] {
+            r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","save":"new"}"#)
+            let .Made { instrument, edit: .Some(edit) } = r.out.all[0].ask else { assert false; return }
+            assert text(instrument, "name") == "Chime 2" && number(instrument,"take") == .Some(3000000042.0)
+            assert edit.label == "Play Chime 2" && edit.operations.len() == 1
+            let .SetMeta { patch } = edit.operations[0] else { assert false; return }
+            let id = text(instrument, "id")
+            assert id != "b" && text(member(patch,"instrument"),"id") == id
+            if !accept {
+                r.send(b, denied(r.out.all[0].id)); r.drain(b)
+                assert read_book(dir)?.instruments.len() == 1 && r.out.all[1].ask is .Reply { outcome: .Refused { .. }, .. }
+                continue
+            }
+            r.desk.piece.session.score.meta = .Some(patch.clone())
+            r.send(b, done(r.out.all[0].id))
+            assert r.out.all[1].ask is .Reply { outcome: .Told(v), .. } && text(v,"savedAs") == "Chime 2"
+            assert playing(r.desk.piece) is .Some(n) && n.edits.is_none() && n.id == id
+        }
+        // Undo restores just the score, as the app's history does.
+        r.desk.piece.session.score.meta = move before
+        r.send(b, .Poll); r.drain(b)
+        let book = read_book(dir)?
+        assert book.instruments.len() == 2 && playing(r.desk.piece) is .Some(n) && n.id == "b" && n.edits.is_some()
+        assert recipe(book.instruments[0]) is .Some(old) && old.take == BASE+1 && old.sounds[0].edit.gain_db.is_none()
+        assert recipe(book.instruments[1]) is .Some(copy) && copy.take == BASE+1 && copy.sounds[0].edit.gain_db == .Some(-4.0) && book.audio.get(copy.id)?.file == book.audio.get("b")?.file
+    }
+}
+
 test "Instrument edits stay in their scope, reset keeps an empty override and revert drops it" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Live, std.sys.Random.Live } {
         std.sys.Env.Test.set("HOME", "/home")
@@ -502,7 +572,9 @@ test "Instrument edits stay in their scope, reset keeps an empty override and re
         r.accept_edit(b)
         assert playing(r.desk.piece) is .Some(n) && n.edits is .Some(list) && number(list[0], "fadeIn") == .Some(60.0)
         r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","in":"library","gainDb":-6}"#)
-        assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && member(v, "sounds").at_view(0) is .Some(x) && number(x, "fadeInSec") == .Some(0.0)
+        assert r.out.all[0].ask is .Made { instrument, edit: .None } && recipe(instrument) is .Some(item) && item.sounds[0].edit.gain_db == .Some(-6.0)
+        r.send(b, done(r.out.all[0].id))
+        assert r.out.all[1].ask is .Reply { outcome: .Told(v), .. } && member(v, "sounds").at_view(0) is .Some(x) && number(x, "fadeInSec") == .Some(0.0)
         r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b"}"#)
         assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && member(v, "sounds").at_view(0) is .Some(x) && number(x, "gainDb") == .Some(0.0)
         r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","reset":true}"#)
@@ -515,7 +587,9 @@ test "Instrument edits stay in their scope, reset keeps an empty override and re
         r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","gainDb":4}"#)
         r.accept_edit(b)
         r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","save":"instrument"}"#)
-        assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && number(v, "soundsChangedInLibrary") == .Some(1.0) && number(v, "soundsThatDifferFromLibrary") == .Some(0.0)
+        assert r.out.all[0].ask is .Made { instrument, edit: .None } && recipe(instrument) is .Some(item) && item.sounds[0].edit.gain_db == .Some(4.0)
+        r.send(b, done(r.out.all[0].id))
+        assert r.out.all[1].ask is .Reply { outcome: .Told(v), .. } && number(v, "soundsChangedInLibrary") == .Some(1.0) && number(v, "soundsThatDifferFromLibrary") == .Some(0.0)
     }
 }
 
@@ -529,8 +603,6 @@ test "Reopening never overwrites a made instrument; its WAV outlives the piece" 
         r.drain(b)
         r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","sound":"hit","hear":true,"gainDb":-4}"#)
         assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("cannot play")
-        r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","save":"new"}"#)
-        assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("cannot add")
         for tool in ["load_instrument", "audition_instrument"] {
             r.instrument_order(b, tool, r#"{"instrument":"no such bell"}"#)
             assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("No made instrument")
@@ -540,7 +612,9 @@ test "Reopening never overwrites a made instrument; its WAV outlives the piece" 
         r.instrument_order(b, "delete_instrument", r#"{"instrument":"b"}"#)
         assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("This piece plays it")
         r.instrument_order(b, "rename_instrument", r#"{"instrument":"b","name":"  Small  bell "}"#)
-        assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && text(v, "to") == "Small bell"
+        assert r.out.all[0].ask is .Made { instrument, edit: .None } && text(instrument,"name") == "Small bell"
+        r.send(b, done(r.out.all[0].id))
+        assert r.out.all[1].ask is .Reply { outcome: .Told(v), .. } && text(v, "to") == "Small bell"
         r.desk.piece.number += 1
         r.send(b, .Poll)
         r.drain(b)
