@@ -19,6 +19,10 @@ pub fn hears(s: State, desk: town.desk.Town, move event: ui.InputEvent) -> ui.Re
         for held in s.held { if held == '?' { return .Send(.Release(held)) } }
     }
     if desk.typing || mods.cmd || mods.ctrl || mods.opt { return .Pass }
+    if desk.sheet is .Find || desk.sheet is .Settings || desk.sheet is .Shortcuts {
+        if event.kind is .Key { key: .Escape, repeat: false } { return .Send(.Sheets(.Close)) }
+        return .Pass
+    }
     if event.kind is .Key { key: .Escape, repeat: false } && desk.focus && desk.sheet is .None { return .Send(.Focus) }
     let (ch, repeat) = match event.kind {
         .KeyUp { .. } => return .Pass

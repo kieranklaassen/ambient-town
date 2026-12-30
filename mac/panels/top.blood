@@ -51,7 +51,7 @@ fn key_edit(score: town.score.Score, choice: KeyChoice) -> Option<town.score.Edi
     .Some(town.score.Edit { operations: [.SetMeta { patch: patch.finish() }], label: if choice is .Tuning(_) { "Change tuning" } else { "Change key" } })
 }
 
-fn clock(score: town.score.Score, at: f64) -> (str, str, str, bool) {
+fn timing(score: town.score.Score) -> (f64, u64, u64, bool, f64) {
     let bpm = if score.tempo.len() > 0 { std.f64.round(std.f64.clamp(score.tempo[0].bpm, 40.0, 240.0) * 100.0) / 100.0 } else { 120.0 }
     let (beats, unit, by_bpm) = (4u64, 4u64, false)
     let written = 16.0f64
@@ -67,6 +67,11 @@ fn clock(score: town.score.Score, at: f64) -> (str, str, str, bool) {
             }
         }
     }
+    (bpm, beats, unit, by_bpm, written)
+}
+
+fn clock(score: town.score.Score, at: f64) -> (str, str, str, bool) {
+    let (bpm, beats, unit, by_bpm, written) = timing(score)
     // Length is written in bars of four, even when the piece is not in four.
     let bar = beats.to_f64() * 4.0 / unit.to_f64()
     let bars = std.f64.clamp(std.f64.round(written * 4.0 / bar), 1.0, std.f64.floor(1024.0 / bar)).to_u64()
@@ -271,6 +276,7 @@ priv fn confirm_new(mut v: ui.View<Msg>, desk: town.desk.Town, l: town.pro.Look)
 
 /// Draws the menu that is open, over all of the window. The app calls it last.
 pub fn menus(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    if desk.focus && desk.sheet is .None { sheet_keys(mut v) }
     if !menu_open(s, desk) { return }
     let l = town.pro.Look.of(desk.scheme)
     if s.menu is .ConfirmNew { confirm_new(mut v, desk, l); return }
@@ -356,7 +362,7 @@ pub fn top(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
             about(mut v, s, "More", "The controls of the top bar that do not fit in the window.")
         }
         let cmd = ui.Mods { cmd: true }
-        v.key(.Char { ch: 'k' }, cmd, .OpenSheet { sheet: .Find, title: "Find" })
+        sheet_keys(mut v)
         v.key(.Char { ch: 'o' }, cmd, .OpenPiece)
         v.key(.Char { ch: 's' }, cmd, .SavePiece)
         v.key(.Char { ch: 's' }, ui.Mods { cmd: true, shift: true }, .SaveAs)

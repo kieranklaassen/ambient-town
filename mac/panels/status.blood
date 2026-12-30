@@ -95,7 +95,7 @@ pub fn status(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pa
                     k => hover_reply(s.hovered_info.clone(), Info {
                         key: "status:find"
                         title: "Find"
-                        text: "Opens a list of everything the app does. Type a few letters of what you want, and Return does it or says where it is. What has no name there goes to the agent, and this bar says what it did.\nKey: ⌘+K."
+                        text: "Type a few letters of what you want. Return runs the lit command. Web references say where a control is, but do not run it.\nKey: ⌘+K."
                     }, k)
                 }
             })
@@ -268,7 +268,7 @@ pub fn status(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pa
                         text: if settings_open {
                             "Closes the settings."
                         } else {
-                            "Opens the settings in a window of sections: the colour scheme, the audio devices and buffer, the agent, the list of keyboard shortcuts, Clear field and Sign out."
+                            "Opens the colour schemes, time, audio devices, agent, keyboard shortcuts and Clear field.\nKey: ⌘+,."
                         }
                     },
                     .OpenSheet { sheet: .Settings, title: "Settings" },
