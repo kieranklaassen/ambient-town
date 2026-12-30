@@ -8,7 +8,8 @@ pub fn about(id: str, item: Found, knobs: Vec<Knob>) -> town.sound.About {
         if !k.automatable || k.bypass { continue }
         let high = (std.num.max(2, k.choices.len()) - 1).to_f64()
         let start = k.initial * high
-        rows.push(town.sound.Knob { key: "p${k.id}", index: k.index, name: k.name.clone(), unit: k.label.clone(), least: 0.0, most: high, scale: 1.0 / high, start: if k.choices.is_empty() { start } else { start.round() }, choices: k.choices.clone() })
+        // Only the editor knows physical units. The piece stores a fraction or a choice index.
+        rows.push(town.sound.Knob { key: "p${k.id}", index: k.index, name: k.name.clone(), least: 0.0, most: high, scale: 1.0 / high, start: if k.choices.is_empty() { start } else { start.round() }, choices: k.choices.clone() })
     }
     town.sound.About { id: id.clone(), name: item.name.clone(), kind: kind.clone(), category: kind, notes: item.instrument, floats: 0, knobs: move rows, presets: [], samples: [] }
 }
