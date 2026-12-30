@@ -850,7 +850,10 @@ test "stop_audition sends exactly one Hush even when another part started playba
         for playing in [false, true] {
             s.preview.playing = playing
             on(mut s, desk, bench, .Do(town.desk.Errand { id: 9, tool: "stop_audition", with: std.json.object().finish() }), mut out, mut cmds)
-            assert out.all.len() == 2 && out.all[0].ask is .Hush && out.all[1].ask is .Reply { to: 9, outcome: .Told(_) }
+            assert out.all.len() == 3 && out.all[0].ask is .Hush && out.all[2].ask is .Reply { to: 9, outcome: .Told(_) }
+            assert out.all[1].ask is .Have { part: .Play, tool: "stop_audition", with } && with == std.json.object().finish()
+            on(mut s, desk, bench, .Answer(town.desk.Answer { id: out.all[1].id, outcome: .Done }), mut out, mut cmds)
+            assert out.all.len() == 3
             out.all.clear()
         }
     }
@@ -919,7 +922,7 @@ test "Shared preview cancels across tabs, uses the picked recipe and replies onl
         on(mut s, desk, bench, .Answer(town.desk.Answer { id, outcome: .Done }), mut out, mut cmds)
         assert out.all[1].ask is .Reply { to: 92, outcome: .Told(v) } && v.get_view("lengthSec") is .Some(n) && n.as_f64() == .Some(1.0)
         on(mut s, desk, bench, .Do(town.desk.Errand { id: 93, tool: "stop_audition", with: std.json.object().finish() }), mut out, mut cmds)
-        assert out.all[2].ask is .Hush && out.all[3].ask is .Reply { to: 93, outcome: .Told(_) }
+        assert out.all[2].ask is .Hush && out.all[4].ask is .Reply { to: 93, outcome: .Told(_) }
 
         out.all.clear()
         on(mut s, desk, bench, .PickMode(.Effects), mut out, mut cmds)
@@ -975,7 +978,7 @@ test "play_sample sends the full factory address and supplied holder to the shar
         on(mut s, desk, bench, .Answer(town.desk.Answer { id, outcome: .Done }), mut out, mut cmds)
         assert out.all[1].ask is .Reply { to: 71, outcome: .Told(v) } && v.get_view("soundId") is .Some(n) && n.as_u64() == .Some(456)
         on(mut s, desk, bench, .Do(town.desk.Errand { id: 72, tool: "stop_audition", with: std.json.object().finish() }), mut out, mut cmds)
-        assert out.all[2].ask is .Hush && out.all[3].ask is .Reply { to: 72, outcome: .Told(_) }
+        assert out.all[2].ask is .Hush && out.all[4].ask is .Reply { to: 72, outcome: .Told(_) }
     }
 }
 
