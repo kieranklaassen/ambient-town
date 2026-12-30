@@ -4,7 +4,7 @@ namespace town.engine
 fn unpin(data: u64) needs { town.sound.Library, std.Unsafe } {
     if data == 0 { return }
     let owners = word(data - 8, 0) - 1
-    if owners == 0 { town.sound.Library.free(data - 8) } else { put(data - 8, 0, owners) }
+    if owners == 0 { town.sound.Library.free(data - 16) } else { put(data - 8, 0, owners) }
 }
 
 /// A snapshot, borrowed by one worker. The worker never visits the window's maps or live source slots.
