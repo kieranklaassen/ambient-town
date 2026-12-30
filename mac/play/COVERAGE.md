@@ -29,16 +29,16 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Play notes | note_on, note_off, play_notes | part | Agent presses and timed phrases share the router and note maker with the keyboards and chords. Releasing all agent notes cancels the phrase, not other hands. MIDI and Push are not wired yet. |
-| Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | Held notes and independent phrase voices send tuned pitch, press and slide. A maker's notes have no finger. `heard` uses the stock instrument descriptors until the catalog supplies the flag. The glass and MPE MIDI are not wired yet. |
+| Play notes | note_on, note_off, play_notes | part | MIDI, agent notes and phrases share the router and maker with the keyboards and chords. Port removal releases its notes and pedal. Push is not wired yet. |
+| Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | Held notes and independent phrase voices send tuned pitch, press and slide. Tested two MPE fingers on one key, pedal and unplug with MIDI messages on Linux, not hardware. A maker's notes have no finger. |
 | Show the glass in the Keys chain, or the small keyboard; choose how its keys lie, its octave and its rows; have fingers settle, and press by moving up a key | set_glass | no |  |
 | Make the glass taller or lower in focus mode | set_glass | no |  |
 | Latch; scale lock, key and scale | set_play_tools | yes |  |
 | Set the key of the piece | set_play_tools | yes |  |
 | Set the tuning of the piece, and the note it is built on | set_play_tools, set_tuning | yes | The Keys tuning browser and errands set a tuning, its scale where applicable and a separate root or the key. |
-| Give the instrument on Keys, or one painted sound, a tuning of its own; have it follow the piece again | set_tuning, list_tunings | part | Choose the target in the Keys tuning browser. Edits preserve other holders. Made sounds use their recipes; factory sources without instrument details are assumed pitched unless marked otherwise. Library still refuses to render tunings other than Equal. |
+| Give the instrument on Keys, or one painted sound, a tuning of its own; have it follow the piece again | set_tuning, list_tunings | part | Choose the target in the Keys tuning browser. Edits preserve other holders. Made sounds use their recipes; factory sources without instrument details are assumed pitched unless marked otherwise. |
 | Look through the tunings: search them, narrow them to one kind, and see how far each key lies from Equal | list_tunings | yes | The browser and errand describe all 24 tunings, their kinds, keys and cents from Equal. |
-| Hear a chord or a scale in a tuning before it is taken, on the instrument or on a plain tone | audition_tuning, stop_audition | part | Both use a separate KKF instrument through `Engine.lay`. Plain uses Sine, including for factory sounds without a patch. The agent routes `stop_audition` to Library. |
+| Hear a chord or a scale in a tuning before it is taken, on the instrument or on a plain tone | audition_tuning, stop_audition | part | Both use a separate KKF instrument through `Engine.lay`. Plain uses Sine, including for factory sounds without a patch. Checked the master meter with transport stopped on Mac. Library forwards Stop to Play in its branch. |
 | Turn the computer keyboard on and off: its letters play notes, or are shortcuts | set_play_tools, set_computer_keys | part | Starts on. The status button, the Keys tab toggle and both errands release held keys on switch-off and report changes with `Ask.Keys`. `N` and persistence are not wired yet. |
 | Read the chord loop and what each place could take | get_chords | yes |  |
 | Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all | set_chords | part | The panel and errand play and edit the loop. The player uses elapsed monotonic time, not the timer delay. Tape speed stays at 1 until `Town` supplies it. `Town` does not say whether audio is ready. |
