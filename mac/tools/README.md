@@ -7,7 +7,7 @@ original in live-mix.
 It needs `kkf`, Clang and Blood 0.0.22 on the path, and three checkouts: the
 private `kkfonie-plugins` and `kkfonie-lang` side by side, and `kkfonie-studio`
 at the commit that `package.json` pins for live-mix (`3e6fae9577`). Use
-`ambient-town-sine` (`fb960e3427`) in `kkfonie-plugins` and
+`ambient-town-sine` (`3eeb62822e`) in `kkfonie-plugins` and
 `ambient-town-voices` (`c66a4129cb`) in `kkfonie-lang`.
 Ember needs ordered key history for Mono and Legato. Felt uses a voice limit
 and sostenuto protection. Glitch Kit lets each hit end while a key stays
