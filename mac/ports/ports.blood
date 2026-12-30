@@ -10,6 +10,7 @@ pub enum Msg {
     Devices
     Listed
     Close
+    Publish
     Say(town.pro.Info)
     Menu(str)
     Audio { tool: str, args: std.json.Value }
@@ -63,6 +64,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         .Devices => s.changed()
         .Listed => s.listed_devices(desk, mut out)
         .Close => { s.menu = ""; s.notice = .None; let _ = out.ask(.Show(.None)) }
+        .Publish => { let _ = out.ask(.Show(.Publish)) }
         .Say(info) => { let _ = out.ask(.Say { title: info.title, text: info.text }) }
         .Menu(name) => s.menu = if s.menu == name { "" } else { move name }
         .Choose(input) => { s.menu = ""; s.choose(move input, mut out); s.keep(); s.listen(mut out) }
