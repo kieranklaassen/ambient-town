@@ -9,8 +9,9 @@ struct Preview {
     request: Option<town.desk.Errand> = .None, name: str = ""
 }
 
-fn stop(mut p: Preview, mut out: town.desk.Asks) {
-    if p.asking.is_some() || p.playing { let _ = out.ask(.Hush) }
+fn stop(mut p: Preview, mut out: town.desk.Asks, explicit: bool = false) {
+    // Takes shares the player. Only an explicit stop should silence another part.
+    if explicit || p.asking.is_some() || p.playing { let _ = out.ask(.Hush) }
     if p.request is .Some(req) { let _ = out.ask(.Reply { to: req.id, outcome: .Refused { why: "The preview was cancelled." } }) }
     p = Preview { play_on_click: p.play_on_click, db: p.db, generation: p.generation }
 }
