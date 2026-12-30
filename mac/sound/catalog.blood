@@ -72,6 +72,9 @@ pub struct Catalog {
     pub zone_sampler: Option<town.sound.About> = .None
     /// The metronome plays this instrument by pitch and velocity.
     pub tick: Option<town.sound.About> = .None
+    /// These process the room send and return only. Their delay is not on the direct path.
+    pub room_drive: Option<town.sound.About> = .None
+    pub room_drift: Option<town.sound.About> = .None
 }
 
 pub fn Catalog.find(c: town.sound.Catalog, id: str) -> Option<view town.sound.About> {
