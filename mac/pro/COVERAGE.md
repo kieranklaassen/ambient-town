@@ -11,11 +11,11 @@ part does with them. The measures and states are in [Pro UI](../../docs/pro-ui.m
 | Read what a control does by pointing at it or reaching it with Tab | part | A control that is off gives no info. Blood puts what the pointer can reach in the Tab order too. Tab must skip it. |
 | Drag a fader or turn a knob by its middle or ring | part | The pointer keeps its usual shape. Blood sets it for a window, not for one control. Coming straight onto the ring, the track lights up on the next movement. |
 | Set a number with the keys, turn it finely with Shift, double-click for the usual value or cancel a drag with Escape | yes | |
-| Type or drag the number under a fader or knob, or turn it with the wheel | no | The number is text. Neither control handles the wheel. |
+| Type or drag the number under a fader or knob, or turn it with the wheel | part | `editable_fader`, `editable_fader_with_meter` and `editable_knob` take a `Number` each. Their readouts are separate Tab stops. Only a focused control takes the wheel. The `Grip` calls still draw plain text. Delete after the app has taken back focus needs app routing. |
 | Read peak and RMS on a strip, see a held peak and clear it and the clip lamp | part | The caller supplies readings and clears its own peak number on the same click. The meter draws no number. Tab stops at a meter, which it does not on the web. Blood draws its focus ring outside the bars. |
 | Read the Output peak or the small level on a bottom bar tab | yes | The tab has one plain bar, no hold and no lamp. |
 | Read the horizontal meter in the top bar | no | Only vertical meters are drawn. |
-| Use a slider or an editable number field | no | |
+| Use a slider or an editable number field | part | A slider can put its words above the line, take a bipolar range and reset to its usual value. A Figure can use a different step for dragging. Both commit typed values on Return or blur, not as each digit arrives. They read units including pan and kHz, not arithmetic or clock times. |
 | Choose from a dropdown | yes | The list is a Pro menu, not the browser's own select. A mark shows the value, and a pick closes the list. The usual value is quieter. |
 | Choose one of a few values side by side | yes | Arrows wrap and skip values that are off. Home and End go to the ends. Only these keys ask the caller to move focus. A click, Enter or Space picks without asking for focus. Tab reaches each enabled value. |
 | Change tabs | yes | The chosen tab has a line under it. A bar tab can show a count or word beside its name. The caller still draws any sign or meter. |
@@ -119,3 +119,14 @@ The list and the column beside it scrolled independently. The scroll stop
 took the arrows. Blood draws its ring outside the list, so a parent that
 clips at the same edge can cut off a side of the ring. The Settings hint
 appeared above its button in all nine schemes.
+
+On Linux, scene tests cover opening and leaving a number by mouse and keys,
+grouping arrows and wheel turns, dragging a level in half dB and jumping,
+dragging and resetting a slider. Headless renders of the four Depth sliders
+were compared with the web in all nine schemes, with focus on the first line.
+
+In the Mac gallery, the wheel took a focused slider from 40 to 43 and left
+an unfocused one alone. Double-click restored 100. Escape put a drag back
+at 64. Typing 2k, R32 and -7.5 set the knob, pan and fader. A click away
+kept R20 on a bipolar slider. The inside slider moved from 40 to 20 on a
+drag over its number. The gallery has no undo history, agent or MIDI input.

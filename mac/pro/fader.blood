@@ -108,10 +108,14 @@ priv fn emit_fader<Msg>(
     info: town.pro.Info,
     l: town.pro.Look,
     say: |move town.pro.Info| -> Msg,
-    send: |town.pro.Turned| -> Msg,
+    dispatch: |move town.pro.NumberEvent| -> Msg,
     has_meter: bool,
     meter: |mut ui.View<Msg>| -> (),
+    editable: bool,
+    n: town.pro.Number,
 ) {
+    let f = town.pro.Figure { value: spec.value, range: spec.range, unit: spec.unit.clone(), signed: spec.signed, floor: spec.floor.clone(), off: spec.off, width: 60.0 }
+    let edit = if spec.hide_value { ui.Id.none() } else { v.scope_id().child(key).child("input") }
     let height = if spec.height > 24.0 { spec.height } else { 24.0 }
     let track_h = height - 16.0
     let body_w: f32 = if spec.marks.is_empty() { 40.0 } else { 60.0 }
@@ -123,8 +127,8 @@ priv fn emit_fader<Msg>(
     let a11y_val = if unit_text == "" { num_text.clone() } else { "${num_text} ${unit_text}" }
 
     if held {
-        v.key(.Escape, ui.Mods {}, send(.Cancel))
-        v.key(.Escape, ui.Mods { shift: true }, send(.Cancel))
+        v.key(.Escape, ui.Mods {}, dispatch(.Turn(.Cancel)))
+        v.key(.Escape, ui.Mods { shift: true }, dispatch(.Turn(.Cancel)))
     }
 
     let body_id = v.scope_id().child(key).child("main").child("body")
@@ -197,40 +201,24 @@ priv fn emit_fader<Msg>(
                     match e.kind {
                         .Down { button: .Left, clicks } => {
                             if clicks >= 2u32 {
-                                .Send(send(.Reset))
+                                .Send(dispatch(.Turn(.Reset)))
                             } else {
-                                .Send(send(.Grab {
+                                .Send(dispatch(.Turn(.Grab {
                                     x: e.x, y: e.y, travel: .Fader { length: track_h }
                                     shift: e.mods.shift, free: e.mods.cmd || e.mods.ctrl
-                                }))
+                                })))
                             }
                         }
                         .Move => {
                             if held {
-                                .Send(send(.Drag { x: e.x, y: e.y, shift: grip.shift, free: grip.free }))
+                                .Send(dispatch(.Turn(.Drag { x: e.x, y: e.y, shift: grip.shift, free: grip.free })))
                             } else if !was_hovered {
                                 .Send(say(info.clone()))
                             } else {
                                 .Pass
                             }
                         }
-                        .Mods => if held { .Send(send(.Mods { shift: e.mods.shift, free: e.mods.cmd || e.mods.ctrl })) } else { .Pass }
-                        .Up { button: .Left } => if held { .Send(send(.Release)) } else { .Pass }
-                        .Cancel => if held { .Send(send(.Cancel)) } else { .Pass }
-                        .Focus => .Send(say(info.clone()))
-                        .Key { key: k, repeat: _ } => {
-                            if held && k is .Escape {
-                                .Send(send(.Cancel))
-                            } else if !held {
-                                match key_to_turned(k, e.mods) {
-                                    .Some(t) => .Send(send(t))
-                                    .None => .Pass
-                                }
-                            } else {
-                                .Pass
-                            }
-                        }
-                        _ => .Pass
+                        _ => body_input(e, held, editable, body_id, edit, f, n, info, say, dispatch)
                     }
                 }
             }
@@ -241,7 +229,8 @@ priv fn emit_fader<Msg>(
             }
         }
         if !spec.hide_value {
-            draw_readout(mut v, num_text, unit_text, spec.off, l)
+            if editable { number_box(mut v, f, n, false, .Center, 20.0, info, l, say, dispatch) }
+            else { draw_readout(mut v, num_text, unit_text, spec.off, l) }
         }
     }
 }
@@ -258,7 +247,7 @@ pub fn fader_with_meter<Msg>(
     send: |town.pro.Turned| -> Msg,
     meter: |mut ui.View<Msg>| -> (),
 ) {
-    emit_fader(mut v, key, spec, grip, info, l, say, send, true, meter)
+    emit_fader(mut v, key, spec, grip, info, l, say, { move e => send(turn_only(e)) }, true, meter, false, town.pro.Number {})
 }
 
 /// Vertical fader with no meter beside it.
@@ -272,5 +261,15 @@ pub fn fader<Msg>(
     say: |move town.pro.Info| -> Msg,
     send: |town.pro.Turned| -> Msg,
 ) {
-    emit_fader(mut v, key, spec, grip, info, l, say, send, false) { _ => {} }
+    emit_fader(mut v, key, spec, grip, info, l, say, { move e => send(turn_only(e)) }, false, { _ => {} }, false, town.pro.Number {})
+}
+
+pub fn editable_fader<Msg>(mut v: ui.View<Msg>, key: str, spec: town.pro.Fader, n: town.pro.Number, info: town.pro.Info,
+    l: town.pro.Look, say: |move town.pro.Info| -> Msg, send: |move town.pro.NumberEvent| -> Msg) {
+    emit_fader(mut v, key, spec, n.grip, info, l, say, send, false, { _ => {} }, true, n)
+}
+
+pub fn editable_fader_with_meter<Msg>(mut v: ui.View<Msg>, key: str, spec: town.pro.Fader, n: town.pro.Number, info: town.pro.Info,
+    l: town.pro.Look, say: |move town.pro.Info| -> Msg, send: |move town.pro.NumberEvent| -> Msg, meter: |mut ui.View<Msg>| -> ()) {
+    emit_fader(mut v, key, spec, n.grip, info, l, say, send, true, meter, true, n)
 }

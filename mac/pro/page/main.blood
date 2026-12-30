@@ -17,9 +17,7 @@ priv enum Msg {
     ToggleView
     ToggleChosen
     ToggleRecord
-    Fader(town.pro.Turned)
-    Knob(town.pro.Turned)
-    Pan(town.pro.Turned)
+    Number(u64, town.pro.NumberEvent)
     Clear
     ClearHot
     ClearLive
@@ -73,10 +71,8 @@ priv struct State {
     view_on: bool = false
     chosen_on: bool = false
     record_on: bool = false
-    grip: town.pro.Grip = town.pro.Grip.new()
-    level: f32 = -6.0
-    cutoff: f32 = 800.0
-    pan: f32 = -0.5
+    numbers: Vec<town.pro.Number>
+    values: [f32; 10] = [-6.0, 800.0, -0.5, 40.0, 100.0, 40.0, 40.0, -0.5, -6.5, 0.0]
     meter: town.pro.Meter = town.pro.Meter {}
     hot: town.pro.Meter = town.pro.Meter {}
     live: town.pro.Meter = town.pro.Meter {}
@@ -396,51 +392,51 @@ priv fn numbers(mut v: ui.View<Msg>, s: State, l: town.pro.Look, shown: town.pro
         // Row 3: faders and knobs matching web-shots/<scheme>.png (fader, knob, knob-pan are live)
         v.row("row3", ui.Box { h: .Hug, gap: 28.0, align: .Start }) { mut v =>
             cell(mut v, "fader", l) { mut v =>
-                town.pro.fader_with_meter(
+                town.pro.editable_fader_with_meter(
                     mut v, "fader",
-                    town.pro.Fader { label: "Level", value: s.level, range: fader_range() },
-                    s.grip, info_of("Level", "Drag vertically, Shift for fine, double-click for 0 dB."), l,
+                    town.pro.Fader { label: "Level", value: s.values[0], range: fader_range() },
+                    s.numbers[0], info_of("Level", "Drag vertically, Shift for fine, double-click for 0 dB."), l,
                     { move i => Msg.Say(move i) },
-                    { t => Msg.Fader(t) },
+                    { move t => Msg.Number(0, move t) },
                 ) { mut v =>
                     town.pro.meter(mut v, "live", s.live, town.pro.MeterSpec { kind: .Beside(fader_range()), hue: .Some(l.clip[1u64]) },
                         info_of("Level meter", "Peak and average after the fader. Click to clear the peak and lamp."), l, { move i => Msg.Say(move i) }, .ClearLive)
                 }
             }
             cell(mut v, "fader-off", l) { mut v =>
-                town.pro.fader(
+                town.pro.editable_fader(
                     mut v, "fader-off",
                     town.pro.Fader { label: "Level", value: -6.0, range: fader_range(), off: true },
-                    s.grip, info_of("Level", "Disabled fader."), l,
+                    s.numbers[0], info_of("Level", "Disabled fader."), l,
                     { move i => Msg.Say(move i) },
-                    { t => Msg.Fader(t) },
+                    { move t => Msg.Number(0, move t) },
                 )
             }
             cell(mut v, "knob", l) { mut v =>
-                town.pro.knob(
+                town.pro.editable_knob(
                     mut v, "knob",
-                    town.pro.Knob { label: "Cutoff", value: s.cutoff, range: cutoff_range(), unit: "Hz" },
-                    s.grip, info_of("Cutoff", "Drag up/right, Shift for fine, double-click for 1 kHz."), l,
+                    town.pro.Knob { label: "Cutoff", value: s.values[1], range: cutoff_range(), unit: "Hz" },
+                    s.numbers[1], info_of("Cutoff", "Drag up/right, Shift for fine, double-click for 1 kHz."), l,
                     { move i => Msg.Say(move i) },
-                    { t => Msg.Knob(t) },
+                    { move t => Msg.Number(1, move t) },
                 )
             }
             cell(mut v, "knob-pan", l) { mut v =>
-                town.pro.knob(
+                town.pro.editable_knob(
                     mut v, "knob-pan",
-                    town.pro.Knob { label: "Pan", value: s.pan, range: pan_range(), unit: "pan" },
-                    s.grip, info_of("Pan", "Bipolar knob filling from centre."), l,
+                    town.pro.Knob { label: "Pan", value: s.values[2], range: pan_range(), unit: "pan" },
+                    s.numbers[2], info_of("Pan", "Bipolar knob filling from centre."), l,
                     { move i => Msg.Say(move i) },
-                    { t => Msg.Pan(t) },
+                    { move t => Msg.Number(2, move t) },
                 )
             }
             cell(mut v, "knob-off", l) { mut v =>
-                town.pro.knob(
+                town.pro.editable_knob(
                     mut v, "knob-off",
                     town.pro.Knob { label: "Cutoff", value: 800.0, range: cutoff_range(), unit: "Hz", off: true },
-                    s.grip, info_of("Cutoff", "Disabled knob."), l,
+                    s.numbers[1], info_of("Cutoff", "Disabled knob."), l,
                     { move i => Msg.Say(move i) },
-                    { t => Msg.Knob(t) },
+                    { move t => Msg.Number(1, move t) },
                 )
             }
             cell(mut v, "meter", l) { mut v =>
@@ -465,7 +461,45 @@ priv fn numbers(mut v: ui.View<Msg>, s: State, l: town.pro.Look, shown: town.pro
                     { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) })
             }
         }
+        v.row("sliders", ui.Box { gap: 20.0 }) { mut v =>
+            for i in 3u64..7 {
+                let key = number_key(i)
+                cell(mut v, key, l) { mut v =>
+                    town.pro.slider(mut v, key, town.pro.Slider { label: "Depth", value: s.values[i], range: depth_range(), unit: "%",
+                        width: if i == 6 { 160.0 } else { 240.0 }, inside: i == 6, off: i == 5 }, s.numbers[i],
+                        info_of("Depth", "Drag the line or enter a percentage. Reset returns to 100%."), l,
+                        { move a => Msg.Say(move a) }, { move t => Msg.Number(i, move t) })
+                }
+            }
+        }
+        v.row("figures", ui.Box { gap: 20.0 }) { mut v =>
+            cell(mut v, "bipolar", l) { mut v =>
+                town.pro.slider(mut v, "bipolar", town.pro.Slider { label: "Pan", value: s.values[7], range: pan_range(), unit: "pan", width: 320.0 },
+                    s.numbers[7], info_of("Pan", "Type L25, C or R25."), l, { move a => Msg.Say(move a) }, { move t => Msg.Number(7, move t) })
+            }
+            for i in 8u64..10 {
+                let key = number_key(i)
+                cell(mut v, key, l) { mut v => level_example(mut v, s, i, key, l) }
+            }
+        }
 }
+
+priv fn level_example(mut v: ui.View<Msg>, s: State, i: u64, key: str, l: town.pro.Look) {
+    v.row("level", ui.Box { w: .Hug, align: .Center, gap: l.space }) { mut v =>
+        v.text("label", "Level", v.style(l.words(l.muted, l.label_size)))
+        town.pro.figure(mut v, key, town.pro.Figure { value: s.values[i], range: stroke_range(), unit: "dB", drag_step: 0.5 },
+            s.numbers[i], info_of("Level", "Type a level or drag up or down. Arrows step by 1 dB."), l,
+            { move a => Msg.Say(move a) }, { move t => Msg.Number(i, move t) })
+    }
+}
+
+priv fn number_key(i: u64) -> str {
+    let names = ["fader", "knob", "knob-pan", "slider", "slider-usual", "slider-off", "slider-inside", "bipolar", "figure", "figure-usual"]
+    names[i].clone()
+}
+
+priv fn depth_range() -> town.pro.Range { town.pro.Range { least: 0.0, most: 100.0, start: 100.0 } }
+priv fn stroke_range() -> town.pro.Range { town.pro.Range { least: -36.0, most: 6.0, by_step: true } }
 
 priv fn fields(mut v: ui.View<Msg>, s: State, l: town.pro.Look) {
         v.row("fields", ui.Box { h: .Hug, gap: 16.0 }) { mut v =>
@@ -629,17 +663,24 @@ priv fn sets(s: State, mut v: ui.View<Msg>, l: town.pro.Look, shown: town.pro.Me
 }
 
 priv fn apply_number(
-    mut grip: town.pro.Grip,
+    mut grip: town.pro.Number,
     mut last: str,
-    key: str,
-    turned: town.pro.Turned,
-    range: town.pro.Range,
-    unit: str,
-    signed: bool,
-    floor: str,
+    i: u64,
+    move event: town.pro.NumberEvent,
+    mut cmds: ui.Cmds<Msg>,
     mut val: f32,
 ) {
-    match grip.take(key, turned, range, val) {
+    let key = number_key(i)
+    let (range, unit) = match i {
+        0 => (fader_range(), "dB")
+        1 => (cutoff_range(), "Hz")
+        2 | 7 => (pan_range(), "pan")
+        8 | 9 => (stroke_range(), "dB")
+        _ => (depth_range(), "%")
+    }
+    let signed = i == 0
+    let floor = if signed { "−∞" } else { "" }
+    match grip.take(key, move event, range, val, mut cmds, { move a => Msg.Say(move a) }, { move t => Msg.Number(i, move t) }) {
         .Nothing => {}
         .Moving { value } => {
             val = value
@@ -703,9 +744,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.record_on = !s.record_on
             s.last = if s.record_on { "record: on" } else { "record: off" }
         }
-        .Fader(t) => apply_number(mut s.grip, mut s.last, "fader", t, fader_range(), "dB", true, "−∞", mut s.level)
-        .Knob(t) => apply_number(mut s.grip, mut s.last, "knob", t, cutoff_range(), "Hz", false, "", mut s.cutoff)
-        .Pan(t) => apply_number(mut s.grip, mut s.last, "knob-pan", t, pan_range(), "pan", false, "", mut s.pan)
+        .Number(i, t) => apply_number(mut s.numbers[i], mut s.last, i, move t, mut cmds, mut s.values[i])
         .Clear => { s.meter.clear(); s.last = "meter: cleared" }
         .ClearHot => { s.hot.clear(); s.last = "meter-hot: cleared" }
         .ClearLive => { s.live.clear(); s.last = "live: cleared" }
@@ -746,7 +785,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Tick => {
             s.ms += 16u64
-            let peak = s.level - 12.0 + 12.0 * std.f32.sin(s.ms.to_f32() * 0.003)
+            let peak = s.values[0] - 12.0 + 12.0 * std.f32.sin(s.ms.to_f32() * 0.003)
             s.live.read(peak, peak - 6.0, s.ms)
             cmds.after(std.time.millis(16), .Tick)
         }
@@ -777,6 +816,11 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 cmds.focus(root.child("fields").child(s.focus_cell).child("c").child("input"))
             } else if s.focus_cell == "chip" || s.focus_cell == "chip-on" || s.focus_cell == "colour" {
                 cmds.focus(root.child("chips").child(s.focus_cell).child("c"))
+            } else if s.focus_cell.starts_with("figure") {
+                cmds.focus(root.child("figures").child(s.focus_cell).child("level").child(s.focus_cell).child("value"))
+            } else if s.focus_cell.starts_with("slider") || s.focus_cell == "bipolar" {
+                let id = root.child(if s.focus_cell == "bipolar" { "figures" } else { "sliders" }).child(s.focus_cell).child(s.focus_cell)
+                cmds.focus(if s.focus_cell == "slider-inside" { id.child("line") } else { id.child("words").child("line") })
             } else if s.focus_cell == "fader" {
                 cmds.focus(root.child("row3").child("fader").child("fader").child("main").child("body"))
             } else if s.focus_cell == "knob" || s.focus_cell == "knob-pan" {
@@ -804,7 +848,7 @@ priv fn requested_page(open_menu: str, focus_cell: str) -> str {
     if open_menu == "sheet" || open_menu == "tooltip" || focus_cell == "list" || focus_cell == "scroll" { "Lists" }
         else if open_menu == "menu" || open_menu == "stroke" { "Numbers" }
         else { match focus_cell {
-            "fader" | "knob" | "knob-pan" | "meter" => "Numbers"
+            "fader" | "knob" | "knob-pan" | "meter" | "slider" | "slider-inside" | "slider-usual" | "bipolar" | "figure" | "figure-usual" => "Numbers"
             "field" | "search" | "search-typed" | "find" | "chip" | "chip-on" | "colour" => "Fields"
             _ => "Buttons"
         } }
@@ -815,7 +859,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
     let fonts_dir = std.sys.Env.var("PRO_FONTS") ?? "fonts"
     let focus_cell = std.sys.Env.var("PRO_FOCUS") ?? ""
     let open_menu = std.sys.Env.var("PRO_OPEN") ?? ""
-    let s = State { scheme: parse_scheme(scheme_name), focus_cell, open_menu }
+    let s = State { scheme: parse_scheme(scheme_name), focus_cell, open_menu, numbers: [town.pro.Number.new() for i in 0u64..10] }
     s.meter.read(-9.0, -14.0, 0u64)
     s.hot.read(0.0, -8.0, 0u64)
     s.hot.read(-2.0, -8.0, 1501u64)

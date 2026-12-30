@@ -1,0 +1,341 @@
+namespace town.pro
+
+pub struct Figure {
+    pub value: f32
+    pub range: town.pro.Range
+    pub unit: str = ""
+    pub signed: bool = false
+    pub floor: str = ""
+    pub off: bool = false
+    pub width: f32 = 74.0
+    pub drag_step: f32 = 0.0
+}
+
+/// One per editable control. The caller, not the editor, owns the value.
+pub struct Number {
+    priv grip: town.pro.Grip = town.pro.Grip.new()
+    priv focus: ui.Id = ui.Id.none()
+    priv back: ui.Id = ui.Id.none()
+    priv editing: bool = false
+    priv text: ui.TextField = ui.TextField {}
+    priv wheel: f32 = 0.0
+    priv parts: f32 = 0.0
+    priv run: bool = false
+    priv awaiting_double: bool = false
+    priv serial: u64 = 0
+    priv pull: bool = false
+    priv line: f32 = 0.0
+    priv drag_step: f32 = 0.0
+}
+
+pub enum NumberEvent {
+    Turn(town.pro.Turned)
+    Focus(ui.Id, town.pro.Info)
+    Blur(ui.Id)
+    Wheel(f32, bool)
+    Finish(u64)
+    Open(ui.Id, ui.Id, str, bool)
+    Edit(ui.FieldChange)
+    Shut(Option<f32>, bool)
+    Press { x: f32, y: f32, pull: bool, length: f32, jump: Option<f32>, drag_step: f32, shift: bool, free: bool }
+}
+
+pub fn Number.new() -> town.pro.Number { town.pro.Number {} }
+pub fn Number.origin(n: town.pro.Number) -> f32 { n.grip.origin() }
+
+// The original controls never declare an editor or wheel handler.
+priv fn turn_only(e: town.pro.NumberEvent) -> town.pro.Turned {
+    if e is .Turn(t) { return t }
+    assert false
+    .Cancel
+}
+
+/// Read the same units that format_number writes. A bare frequency is in Hz.
+pub fn read_number(text: str, r: town.pro.Range, unit: str, floor: str = "") -> Option<f32> {
+    let t = std.text.lower(text.trim()).replace("−", "-").replace(",", ".")
+    if t == "" { return .None }
+    if floor != "" && (t == std.text.lower(floor).replace("−", "-") || t == "-inf" || t == "inf" || t == "∞") { return .Some(r.least) }
+    let factor = 1.0f32
+    if unit == "pan" {
+        if t == "c" { return .Some(0.0) }
+        factor = if t.contains("l") { -0.02 } else { 0.02 }
+        t = t.replace("l", "").replace("r", "").replace("%", "").trim()
+    } else {
+        let suffix = std.text.lower(unit)
+        if unit == "Hz" && (t.ends_with("khz") || t.ends_with("k")) {
+            suffix = if t.ends_with("k") { "k" } else { "khz" }; factor = 1000.0
+        } else if unit == "ms" && !t.ends_with("ms") && t.ends_with("s") {
+            suffix = "s"; factor = 1000.0
+        } else if unit == "s" && t.ends_with("ms") {
+            suffix = "ms"; factor = 0.001
+        } else if unit == "deg" && t.ends_with("°") { suffix = "°" }
+        if suffix != "" && t.ends_with(suffix) { t = std.text.strip_suffix(t, suffix) catch { _ => return .None } }
+    }
+    let value = std.num.parse_f64(t.trim()) catch { _ => return .None }
+    let raw = value.to_f32() * factor
+    if !std.f32.is_finite(raw) { return .None }
+    .Some(r.clean(raw, true))
+}
+
+priv fn whole_part(mut rest: f32, delta: f32) -> f32 {
+    if rest * delta < 0.0 { rest = 0.0 }
+    rest += delta
+    let n = if rest < 0.0 { (rest - 0.000001).ceil() } else { (rest + 0.000001).floor() }
+    rest -= n
+    n
+}
+
+priv fn changed(mut g: town.pro.Grip, value: f32) -> town.pro.Given {
+    if value == g.last_value { return .Nothing }
+    g.last_value = value
+    .Moving { value }
+}
+
+priv fn finish_number(mut n: town.pro.Number) -> town.pro.Given {
+    n.run = false
+    n.serial += 1
+    if n.grip.last_value == n.grip.start_value { .Nothing } else { .Done { value: n.grip.last_value } }
+}
+
+// Taking hold during a wheel/key burst keeps the original undo point.
+priv fn grab_number(mut n: town.pro.Number, key: str, t: town.pro.Turned, r: town.pro.Range, value: f32) {
+    let start = if n.run { n.grip.start_value } else { value }
+    n.run = false
+    let _ = n.grip.take(key, t, r, value)
+    n.grip.start_value = start
+}
+
+priv fn nudge<Msg>(mut n: town.pro.Number, steps: f32, r: town.pro.Range, value: f32, mut cmds: ui.Cmds<Msg>, send: |move town.pro.NumberEvent| -> Msg) -> town.pro.Given {
+    if n.grip.active() { return .Nothing }
+    if !n.run { n.grip.start_value = value; n.grip.last_value = value; n.run = true }
+    n.awaiting_double = false
+    n.serial += 1
+    cmds.after(std.time.millis(500), send(.Finish(n.serial)))
+    let by = if r.whole && !r.by_step { whole_part(mut n.parts, steps) } else { steps }
+    if by == 0.0 { return .Nothing }
+    // A one-dB arrow from a half-dB level keeps the half.
+    if r.by_step && r.taper is .Linear && !r.whole {
+        return changed(mut n.grip, r.clean(value + by * r.step, true))
+    }
+    changed(mut n.grip, r.step_by(value, by))
+}
+
+/// Route delayed messages back to this same Number. Apply Moving and Done to
+/// the caller's value; on Cancel put back origin(), without saving a step.
+pub fn Number.take<Msg>(mut n: town.pro.Number, key: str, move e: town.pro.NumberEvent, r: town.pro.Range, value: f32,
+    mut cmds: ui.Cmds<Msg>, say: |move town.pro.Info| -> Msg, send: |move town.pro.NumberEvent| -> Msg) -> town.pro.Given {
+    match move e {
+        .Focus(id, info) => { n.focus = id; cmds.send(say(move info)) }
+        .Blur(id) => {
+            if n.focus == id { n.focus = ui.Id.none(); n.wheel = 0.0 }
+            // The app takes focus back on mouse-up, before a possible second click.
+            if n.run && !n.awaiting_double { return finish_number(mut n) }
+        }
+        .Finish(serial) => if n.run && serial == n.serial { return finish_number(mut n) }
+        .Wheel(delta, fine) => {
+            let k = whole_part(mut n.wheel, delta * (if r.whole { 0.3 } else { 1.0 }))
+            if k != 0.0 { return nudge(mut n, k * (if fine { 0.1 } else { 1.0 }), town.pro.Range { by_step: false, ..r }, value, mut cmds, send) }
+        }
+        .Open(id, back, initial, select) => {
+            let finish = n.run || n.grip.active()
+            n.grip.held = ""
+            n.back = back
+            n.editing = true
+            n.text.set(initial)
+            if select { n.text.select_all() }
+            cmds.focus(id)
+            if finish { return finish_number(mut n) }
+        }
+        .Edit(change) => if n.editing { let _ = n.text.apply_change(change) }
+        .Shut(result, blur) => if n.editing {
+            n.editing = false
+            n.focus = ui.Id.none()
+            if !blur { cmds.focus(n.back) }
+            if result is .Some(x) && x != value { return .Done { value: x } }
+        }
+        .Press { x, y, pull, length, jump, drag_step, shift, free } => {
+            n.pull = pull
+            n.line = length
+            n.drag_step = drag_step
+            grab_number(mut n, key, .Grab { x, y, travel: .Middle, shift, free }, r, value)
+            if jump is .Some(p) {
+                let to = r.clean(r.value(p))
+                n.grip.place = r.place(to)
+                return changed(mut n.grip, to)
+            }
+        }
+        .Turn(t) => {
+            if t is .Step { steps } { return nudge(mut n, steps, r, value, mut cmds, send) }
+            if t is .Grab { .. } {
+                n.pull = false; n.line = 0.0
+                grab_number(mut n, key, t, r, value)
+                return .Nothing
+            }
+            if t is .Drag { x, y, shift, free } && (n.pull || n.line > 0.0) && n.grip.active() {
+                return move_number(mut n, x, y, shift, free, r)
+            }
+            if n.run && t is .Reset | .End { .. } {
+                n.run = false
+                let target = if t is .End { high } { if high { r.most } else { r.least } } else { r.start }
+                let to = r.clean(target, true)
+                if to != n.grip.start_value { return .Done { value: to } }
+                if to != value { return .Cancel }
+                return .Nothing
+            }
+            if t is .Cancel && n.run { n.run = false; return .Cancel }
+            if t is .Release && n.line > 0.0 && !n.grip.moved && n.grip.active() && n.grip.last_value != n.grip.start_value {
+                n.grip.held = ""
+                n.run = true
+                n.awaiting_double = true
+                n.serial += 1
+                cmds.after(std.time.millis(400), send(.Finish(n.serial)))
+                return .Nothing
+            }
+            return n.grip.take(key, t, r, value)
+        }
+    }
+    .Nothing
+}
+
+priv fn move_number(mut n: town.pro.Number, x: f32, y: f32, shift: bool, free: bool, r: town.pro.Range) -> town.pro.Given {
+    let dx = x - n.grip.last_x
+    let dy = y - n.grip.last_y
+    let field = n.drag_step > 0.0
+    if !n.grip.moved {
+        let distance = if field { dy.abs() } else { std.f32.hypot(dx, dy) }
+        if distance < 3.0 { return .Nothing }
+        n.grip.moved = true
+        dx -= std.f32.clamp(dx, -4.0, 4.0)
+        dy = if field { 0.0 } else { dy - std.f32.clamp(dy, -4.0, 4.0) }
+    }
+    n.grip.last_x = x
+    n.grip.last_y = y
+    let rate = if !shift { 1.0 } else if field { 0.2 } else { 0.1 }
+    if n.line > 0.0 { n.grip.place += rate * dx / n.line }
+    else {
+        let span = r.most - r.least
+        if span <= 0.0 { return .Nothing }
+        let stride = if field { n.drag_step } else { r.stride() }
+        let pace = std.f32.clamp(200.0 * stride / span, 2.0, 8.0)
+        let by = if r.taper is .Linear { stride / (pace * span) } else { 1.0 / 400.0 }
+        n.grip.place = ui.clamp01(n.grip.place + rate * by * (if field { -dy } else { dx - dy }))
+    }
+    let drag = if field { town.pro.Range { step: n.drag_step, ..r } } else { r }
+    changed(mut n.grip, drag.clean(r.value(n.grip.place), shift && !field, free && !field))
+}
+
+priv fn initial_text(f: town.pro.Figure) -> str {
+    let (text, unit) = town.pro.format_number(f.value, f.range, f.unit, f.signed, f.floor)
+    if unit != "" && unit != f.unit { return "$text $unit" }
+    text.replace("−", "-")
+}
+
+priv fn body_input<Msg>(e: ui.InputEvent, held: bool, editable: bool, id: ui.Id, edit: ui.Id, f: town.pro.Figure, n: town.pro.Number,
+    info: town.pro.Info, say: |move town.pro.Info| -> Msg, send: |move town.pro.NumberEvent| -> Msg) -> ui.Reply<Msg> {
+    match e.kind {
+        .Mods => if held { .Send(send(.Turn(.Mods { shift: e.mods.shift, free: e.mods.cmd || e.mods.ctrl }))) } else { .Pass }
+        .Up { button: .Left } => if held { .Send(send(.Turn(.Release))) } else { .Pass }
+        .Cancel => if held { .Send(send(.Turn(.Cancel))) } else { .Pass }
+        _ => {
+            if editable { return number_keys(e, id, edit, f, n, info, send) }
+            if e.kind is .Focus { return .Send(say(info.clone())) }
+            if e.kind is .Key { key, .. } {
+                if held && key is .Escape { return .Send(send(.Turn(.Cancel))) }
+                if !held && key_to_turned(key, e.mods) is .Some(t) { return .Send(send(.Turn(t))) }
+            }
+            .Pass
+        }
+    }
+}
+
+priv fn number_keys<Msg>(e: ui.InputEvent, id: ui.Id, edit: ui.Id, f: town.pro.Figure, n: town.pro.Number,
+    info: town.pro.Info, send: |move town.pro.NumberEvent| -> Msg) -> ui.Reply<Msg> {
+    match e.kind {
+        .Focus => .Send(send(.Focus(id, info.clone())))
+        .Blur => .Send(send(.Blur(id)))
+        .Wheel { dx, dy, .. } => {
+            if n.focus.is_none() || n.grip.active() || n.editing || e.mods.ctrl || e.mods.cmd || (dx.abs() > dy.abs() && !e.mods.shift) { return .Pass }
+            .Send(send(.Wheel(-(if dy != 0.0 { dy } else { dx }) / 30.0, e.mods.shift)))
+        }
+        .Key { key, .. } => {
+            if key is .Escape && (n.grip.active() || n.run) { return .Send(send(.Turn(.Cancel))) }
+            if n.grip.active() || e.mods.cmd || e.mods.ctrl || e.mods.opt { return .Pass }
+            if key is .Enter && !edit.is_none() { return .Send(send(.Open(edit, id, initial_text(f), true))) }
+            if key is .Char { ch } && !edit.is_none() && "0123456789.,-−".contains(std.text.from_scalar(ch)) {
+                return .Send(send(.Open(edit, id, std.text.from_scalar(ch), false)))
+            }
+            if key_to_turned(key, e.mods) is .Some(t) { return .Send(send(.Turn(t))) }
+            .Pass
+        }
+        .Text { text } => {
+            if !edit.is_none() && !n.grip.active() && text != "" && "0123456789.,-−".contains(text) {
+                return .Send(send(.Open(edit, id, text.clone(), false)))
+            }
+            .Pass
+        }
+        _ => .Pass
+    }
+}
+
+/// A standalone number box, with an optional drag step distinct from its arrow step.
+pub fn figure<Msg>(mut v: ui.View<Msg>, key: str, spec: town.pro.Figure, n: town.pro.Number, info: town.pro.Info,
+    l: town.pro.Look, say: |move town.pro.Info| -> Msg, send: |move town.pro.NumberEvent| -> Msg) {
+    v.col(key, ui.Box { w: .Hug }) { mut v =>
+        number_box(mut v, spec, n, true, .Center, l.main_row, info, l, say, send)
+    }
+}
+
+priv fn number_box<Msg>(mut v: ui.View<Msg>, f: town.pro.Figure, n: town.pro.Number, field: bool, align: ui.Justify,
+    height: f32, info: town.pro.Info, l: town.pro.Look, say: |move town.pro.Info| -> Msg, send: |move town.pro.NumberEvent| -> Msg, inside_travel: f32 = 0.0) {
+    let id = v.scope_id().child("value")
+    let edit = v.scope_id().child("input")
+    let over = v.is_hovered(id)
+    let w = ui.Sizing.Fixed { pt: f.width }
+    let h = ui.Sizing.Fixed { pt: height }
+    if n.editing && !f.off {
+        let style = v.style(ui.Style { font: l.font(l.number_size, .Regular, .Center), color: .Some(l.text), bg: .Some(l.field),
+            border_w: 1.0, border: .Some(l.accent), radius: l.radius, pad: ui.Insets.xy(2.0, 0.0) })
+        v.text_field("input", "", n.text, ui.FieldSpec { w, h, style }, { move c => send(.Edit(move c)) })
+        v.describe(0u8, info.title)
+        let result: Option<f32> = if n.text.value == initial_text(f) { .None } else { town.pro.read_number(n.text.value, f.range, f.unit, f.floor) }
+        v.on_key(.Enter, ui.Mods {}, send(.Shut(result, false)))
+        v.on_key(.Escape, ui.Mods {}, send(.Shut(.None, false)))
+        v.on_input { move e => match e.kind {
+            .Blur => .Send(send(.Shut(result, true)))
+            .Focus => .Send(say(info.clone()))
+            _ => .Pass
+        } }
+        return
+    }
+    let (num, unit) = town.pro.format_number(f.value, f.range, f.unit, f.signed, f.floor)
+    let bg = if field { l.field } else { ui.Color.clear() }
+    let style = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if field { bg } else { l.sunken }), radius: l.radius,
+        border_w: 1.0, border: .Some(if !field { ui.Color.clear() } else if f.off { l.line } else { l.edge }),
+        hover_border: .Some(if field { l.text } else { ui.Color.clear() }), pressed_border: .Some(l.accent),
+        pad: if align is .Start { ui.Insets { left: 7.0 } } else { ui.Insets.xy(if field { l.space } else { 2.0 }, 0.0) } })
+    v.row("value", ui.Box { w, h, style, align: .Center, justify: if field { .End } else { align } }) { mut v =>
+        if field {
+            let ink = if f.off { l.off } else if f.value == f.range.start && !over && n.focus != id { l.press_muted } else { l.text }
+            v.row("readout", ui.Box { w: .Hug, h: .Hug, gap: l.gap, align: .Center }) { mut v =>
+                v.text("num", num, v.style(l.words(ink, l.text_size)))
+                if unit != "" { v.text("unit", unit, v.style(l.words(if f.off { l.off } else { l.muted }, l.hint_size))) }
+            }
+        } else { draw_readout(mut v, num, unit, f.off, l) }
+    }
+    if f.off { v.describe(ui.DISABLED, info.title); return }
+    v.describe(0u8, "${info.title}: $num $unit")
+    let held = n.grip.active() && n.pull
+    let step = if !field { 0.0 } else if f.drag_step > 0.0 { f.drag_step } else { f.range.step }
+    v.on_input { move e => match e.kind {
+        .Down { button: .Left, clicks } => if clicks >= 2 { .Send(send(.Turn(.Reset))) } else {
+            .Send(send(.Press { x: e.x, y: e.y, pull: true, length: inside_travel, jump: .None, drag_step: step, shift: e.mods.shift, free: e.mods.cmd || e.mods.ctrl }))
+        }
+        .Move => if held { .Send(send(.Turn(.Drag { x: e.x, y: e.y, shift: n.grip.shift, free: n.grip.free }))) }
+            else if !over { .Send(say(info.clone())) } else { .Pass }
+        .Mods => if held { .Send(send(.Turn(.Mods { shift: e.mods.shift, free: e.mods.cmd || e.mods.ctrl }))) } else { .Pass }
+        .Up { button: .Left } => if !held { .Pass } else if n.grip.moved { .Send(send(.Turn(.Release))) }
+            else { .Send(send(.Open(edit, ui.Id.none(), initial_text(f), true))) }
+        .Cancel => if held { .Send(send(.Turn(.Cancel))) } else { .Pass }
+        _ => number_keys(e, id, edit, f, n, info, send)
+    } }
+}
