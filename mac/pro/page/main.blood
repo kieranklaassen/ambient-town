@@ -132,6 +132,7 @@ priv struct Stroke {
     way: str = "Climb"
     far: str = "50%"
     holds: u64 = 1
+    vary: [u64; 4] = [40, 25, 50, 50]
     sounds: str = "Always"
     pass: u64 = 0
     stay: bool = false
@@ -189,6 +190,10 @@ priv fn stroke_menu(mut rows: town.pro.MenuRows, s: Stroke) {
         rows.item("ways", "Every way, drawn", info_of("Every way, drawn", "See all the ways."))
     }
     rows.fold("randomize", "Randomize", if s.sounds == "Always" { "sounds every pass" } else { s.sounds }, s.sounds == "Always", info_of("Randomize", "Choose how often the stroke sounds.")) { mut rows =>
+        rows.amount("chords", "Chords", s.vary[0], info_of("Vary: Chords", "How often a new stroke plays another chord and how far away."))
+        rows.amount("speed", "Speed", s.vary[1], info_of("Vary: Speed", "How far a new stroke's speed is from its sound's."))
+        rows.amount("pattern", "Pattern", s.vary[2], info_of("Vary: Pattern", "How much of its phrase a new stroke leaves out or moves."))
+        rows.amount("touch", "Touch", s.vary[3], info_of("Vary: Touch", "How much the timing, pitch and strength of each note vary."))
         rows.cells("Sounds", "") { mut r =>
             for name in ["Always", "3/4", "2/3", "1/2", "1/3", "1/4"] { r.cell(name, name, info_of(name, "Set the chance of sounding."), town.pro.MenuCell { on: .Some(name == s.sounds) }) }
         }
@@ -206,6 +211,16 @@ priv fn stroke_menu(mut rows: town.pro.MenuRows, s: Stroke) {
     }
     rows.group(true)
     rows.head("Sound", "Warm pad B♭m9")
+}
+
+priv fn take_menu(mut s: State, event: town.pro.MenuEvent) {
+    if s.menu.take_amount(event, s.turns) is .Some(change) {
+        let kinds = ["chords", "speed", "pattern", "touch"]
+        for i in 0u64..4u64 {
+            if change.id == kinds[i] { s.stroke.vary[i] = change.amount }
+        }
+        s.last = "${change.id} ${change.amount}${if change.done { "" } else { "…" }}"
+    }
 }
 
 priv fn stroke_pick(mut s: Stroke, id: str, seed: u64) {
@@ -553,10 +568,11 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.width = info.w
             s.height = info.h
             s.turns += 1
+            take_menu(mut s, .Wait)
         }
         .Menu(event) => {
             let key = s.menu.key.clone()
-            s.menu.take(event, s.turns)
+            take_menu(mut s, event)
             match move event {
                 .Walk { info, .. } => s.info = .Some(move info)
                 .Pick { id, choice } => {
