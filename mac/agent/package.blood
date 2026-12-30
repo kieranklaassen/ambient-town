@@ -3,6 +3,6 @@ Package {
     name: "town.agent"
     entry: "town.agent.main"
     caps: [.Env, .Fs, .Clock, .Stdio, .Random]
-    ffi: Ffi { symbols: ["chmod", "socketpair", "pthread_create", "pthread_detach", "town_door"] }
+    ffi: Ffi { symbols: ["chmod", "socketpair", "pthread_create", "pthread_detach", "town_door", "poll", "shutdown"] }
     deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "town.desk" }, Dep { name: "town.pro" }, Dep { name: "town.score" }, Dep { name: "town.sound", allow_ffi: true }]
 }

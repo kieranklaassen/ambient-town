@@ -9,6 +9,76 @@ priv fn message(id: u64, name: str, args: str) -> std.json.Value {
     json("{\"call\":$id,\"until\":100,\"params\":{\"name\":${quote(name)},\"arguments\":$args}}")
 }
 
+test "every tool has one home or a named refusal" {
+    let tools = json(TOOLS)
+    let names = std.text.split("find_tools get_guide get_notes set_outside_agent get_mix get_sound get_state list_sounds list_strokes new_session redo save_session_file seek set_channel_mix set_control set_loop set_sound_mix set_theme set_transport undo $WAITING $UNBUILT", " ")
+    for (part, group) in errands() {
+        assert !(part is .App) && !(part is .Agent)
+        for name in std.text.split(group, " ") { names.push(name.clone()) }
+    }
+    assert names.len() == 253 && tools.len() == names.len()
+    for i in 0..tools.len() {
+        let name = text(tools.at(i)?, "name")
+        assert names.contains(name)
+        for j in 0..i { assert names[i] != names[j] }
+    }
+}
+
+test "an errand keeps its arguments and the three kinds of answer" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        let s = State {}
+        let out = town.desk.Asks.new(.Agent, 41)
+        let args = r#"{"source":"vowel"}"#
+        assert validate(json(TOOLS), "map_voice", json(args)) == ""
+        for i in 0..3u64 { s.receive(desk, message(i + 1, "map_voice", args), mut out, 0) }
+        assert out.all.len() == 3 && s.wire.output.is_empty()
+        assert out.all[0].ask is .Have { part: .Takes, tool: "map_voice", with } && with == json(args)
+        s.answered(desk, town.desk.Answer { id: 43, outcome: .Told(json(r#"{"level":1}"#)) })
+        s.answered(desk, town.desk.Answer { id: 41, outcome: .Refused { why: "No input." } })
+        s.answered(desk, town.desk.Answer { id: 42, outcome: .Done })
+        let replies = std.text.split(s.wire.output.to_str()?, "\n")
+        assert number(json(replies[0]), "call", 0.0) == 3.0 && replies[0].contains("level")
+        assert flag(field(json(replies[1]), "result"), "isError") && replies[1].contains("No input.")
+        assert !flag(field(json(replies[2]), "result"), "isError") && replies[2].contains("Done.")
+    }
+}
+
+test "Settings can close and reopen the same door through Do" {
+    provide { std.Unsafe } { provide { System, std.os.Libc, std.mem.Arena, std.sys.SystemFs, std.sys.Random.Live, std.sys.Clock.Live } {
+        let desk = sample()?
+        let dir = "../.amp/in/orb-backup/switch-${secret()}"
+        assert private_folder(dir)
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        let pair = Ends {}
+        assert System.pair(1, 1, 0, mut pair) == 0
+        let fd = std.os.from_raw(pair.window)
+        let ok = try { std.os.set_nonblocking(fd)?; true } catch { _ => false }
+        let s = State { wire: Wire { raw: std.os.into_raw(move fd) } }
+        assert ok
+        defer close(pair.window)
+        defer close(pair.worker)
+        let d = Door { dir: dir.clone(), port: 0, on: false, token: secret(), tools: json(TOOLS), sessions: Map.new(), window: Wire { raw: pair.worker }, connect: connections() }
+        let cmds = ui.Cmds.new<Msg>()
+        let out = town.desk.Asks.new(.Agent, 20)
+        for i in 0..4u64 {
+            let enabled = i % 2 == 0
+            let args = json("{\"on\":$enabled}")
+            on(mut s, desk, .Do(town.desk.Errand { id: i, tool: "set_outside_agent", with: args }), mut out, mut cmds)
+            assert d.window.read()
+            let request = d.window.line() ?? .Null
+            assert field(request, "setting").as_u64() == .Some(i)
+            d.control(i, field(request, "args"))
+            assert d.window.flush()
+            on(mut s, desk, .Wake, mut out, mut cmds)
+            assert s.ready == enabled && d.on == enabled && (d.listener >= 0) == enabled
+            assert flag(kept(d.dir), "on") == enabled
+            assert out.all.len() == i + 1 && out.all[i].ask is .Reply { to, outcome: .Told(state) } && to == i && flag(state, "on") == enabled && text(field(state, "connect"), "claudeCode").contains("town-stdio") && text(field(state, "connect"), "codex").contains("town-stdio") && !state.encode().contains(d.token)
+        }
+        assert cmds.pop() is .None
+    } }
+}
+
 priv fn edit(desk: town.desk.Town, name: str, args: str) -> Vec<town.score.Operation> {
     let out = town.desk.Asks.new(.Agent, 42)
     let s = State {}
@@ -18,29 +88,38 @@ priv fn edit(desk: town.desk.Town, name: str, args: str) -> Vec<town.score.Opera
     []
 }
 
-test "painting and cutting ask once and keep the clip separate from the brush" {
+priv fn paint_args(name: str, args: str) -> Call { Call { id: 1, until: 100, name: name.clone(), args: json(args) } }
+
+test "the requested paint is read but never sent as an incomplete edit" {
     provide { std.sys.Host } {
         let desk = sample()?
         let id = "region-02ca864c-071c-4826-959b-a10bcac83c14"
         let ids = "[${quote(id)}]"
-        let track = "brush-1000000101"
-        let added = edit(desk, "add_strokes", r#"{"strokes":[{"soundId":1000000101,"startSec":4},{"soundId":1000000101,"startSec":0,"durationSec":4,"fadeInSec":1,"muted":true}]}"#)
+        let score = desk.piece.session.score
+        let add = paint_args("add_strokes", r#"{"strokes":[{"soundId":1000000101,"startSec":4},{"soundId":1000000101,"startSec":0,"durationSec":4,"fadeInSec":1,"muted":true}]}"#)
+        let added = requested(mut add, score, 1)?
         assert added.len() == 2
-        assert added[0] is .AddClip { track: "brush-1000000101", clip } && clip.start_sec == 4.0 && clip.duration_sec == 16.0 && clip.source_id == "1000000101" && number(paint(clip), "rows", 0.0) == 2.0
-        assert added[1] is .AddClip { clip, .. } && clip.muted == .Some(true) && flag(paint(clip), "mute") && number(paint(clip), "fadeIn", 0.0) == 1.0
-        let updated = edit(desk, "update_strokes", "{\"updates\":[{\"strokeId\":${quote(id)},\"gainDb\":-6,\"row\":9}]}")
-        assert updated.len() == 1 && updated[0] is .UpdateClip { patch, .. } && number(field(field(patch, "meta"), "paint"), "gain", 0.0) == -6.0
-        let copied = edit(desk, "duplicate_strokes", "{\"strokeIds\":$ids,\"shiftSec\":4,\"shiftRows\":-2}")
-        assert copied.len() == 1 && copied[0] is .AddClip { clip, .. } && clip.start_sec == 4.0 && clip.id != id && number(paint(clip), "row", 0.0) == 16.0
-        let split = edit(desk, "split_strokes", "{\"strokeIds\":$ids,\"atSec\":4}")
-        assert split.len() == 2
-        assert split[0] is .UpdateClip { patch, .. } && number(patch, "durationSec", 0.0) == 4.0
-        assert split[1] is .AddClip { clip, .. } && clip.start_sec == 4.0 && clip.offset_sec == 4.0 && clip.duration_sec == 12.0
-        let removed = edit(desk, "remove_strokes", "{\"strokeIds\":$ids}")
-        assert removed.len() == 1 && removed[0] == town.score.Operation.RemoveClip { track, id }
-        let cleared = edit(desk, "clear_strokes", "{}")
-        assert cleared.len() == count(desk.piece.session.score) && cleared.len() > 1
-        for op in cleared { assert op is .RemoveClip }
+        assert added[0].start_sec == 4.0 && added[0].duration_sec == 16.0 && added[0].source_id == "1000000101"
+        assert flag(paint(added[1]), "mute") && number(paint(added[1]), "fadeIn", 0.0) == 1.0
+        let change = paint_args("update_strokes", "{\"updates\":[{\"strokeId\":${quote(id)},\"gainDb\":-6,\"row\":9}]}")
+        let updated = requested(mut change, score, 2)?
+        assert updated.len() == 1 && number(paint(updated[0]), "gain", 0.0) == -6.0
+        let copy = paint_args("duplicate_strokes", "{\"strokeIds\":$ids,\"shiftSec\":4,\"shiftRows\":-2}")
+        let copied = requested(mut copy, score, 3)?
+        assert copied.len() == 1 && copied[0].start_sec == 4.0 && copied[0].id != id && number(paint(copied[0]), "row", 0.0) == 16.0
+        let cut = paint_args("split_strokes", "{\"strokeIds\":$ids,\"atSec\":4}")
+        let split = requested(mut cut, score, 4)?
+        assert split.len() == 2 && split[0].duration_sec == 4.0 && split[1].offset_sec == 4.0 && split[1].duration_sec == 12.0
+        let remove = paint_args("remove_strokes", "{\"strokeIds\":$ids}")
+        let clear = paint_args("clear_strokes", "{}")
+        assert requested(mut remove, score, 5)?.is_empty() && remove.ids == [id]
+        assert requested(mut clear, score, 6)?.is_empty() && clear.ids.len() == count(score)
+        let out = town.desk.Asks.new(.Agent, 1)
+        for name in std.text.split(WAITING, " ") {
+            let s = State {}
+            s.receive(desk, message(1, name, "{}"), mut out, 0)
+            assert out.all.is_empty() && s.wire.output.to_str()?.contains("waiting for the part that edits strokes")
+        }
     }
 }
 
@@ -97,13 +176,13 @@ test "the window answers from the open piece, or says it cannot do the work" {
             if name == "get_sound" { assert text(body, key) == "Low drone D" }
         }
         let s = State {}
-        s.receive(desk, message(2, "get_guide", "{}"), mut out, 0)
+        s.receive(desk, message(2, "save_now", "{}"), mut out, 0)
         assert out.all.is_empty() && flag(json(s.wire.output.to_str()?).get("result")?, "isError")
         assert s.wire.output.to_str()?.contains(MISSING)
     }
 }
 
-test "the transport and the length each take one ask" {
+test "the transport and the theme each take one ask" {
     provide { std.sys.Host } {
         let desk = sample()?
         let out = town.desk.Asks.new(.Agent, 1)
@@ -114,11 +193,8 @@ test "the transport and the length each take one ask" {
         assert out.all.len() == 3 && out.all[0].ask is .Play && out.all[1].ask is .Stop && out.all[2].ask is .Redo
         let off = edit(desk, "set_loop", r#"{"enabled":false}"#)
         assert off.len() == 1 && off[0] == town.score.Operation.SetLoop { enabled: .Some(false), length_sec: .Set { value: 32.0 } }
-        let slower = edit(desk, "set_tempo", r#"{"bpm":60}"#)
-        assert slower.len() >= 2 && slower[0] is .SetTempo { segments } && segments[0].bpm == 60.0
-        assert slower[1] == town.score.Operation.SetLoop { enabled: .None, length_sec: .Set { value: 64.0 } }
-        let longer = edit(desk, "set_length", r#"{"bars":32}"#)
-        assert longer.len() == 2 && longer[0] is .SetMeta { patch } && number(field(patch, "length"), "bars", 0.0) == 32.0
-        assert longer[1] == slower[1]
+        s.receive(desk, message(4, "set_theme", r#"{"theme":"mist"}"#), mut out, 0)
+        s.receive(desk, message(5, "new_session", "{}"), mut out, 0)
+        assert out.all.len() == 5 && out.all[3].ask is .Dress(.Mist) && out.all[4].ask is .New
     }
 }

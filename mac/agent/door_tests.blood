@@ -1,9 +1,89 @@
 namespace town.agent
 
+test "a long answer starts once and a departing client stops waiting" {
+    provide { std.Unsafe } { provide { std.os.Libc, std.sys.SystemFs, std.sys.Random.Live } {
+        let listener = std.os.tcp_listen(0x7f000001, 0, 32)?
+        defer { let _ = try std.os.close(move listener) }
+        let port = std.os.port_of(listener)?
+        let d = Door { port, token: secret(), tools: json(TOOLS), sessions: Map.new(), dir: "", window: Wire {} }
+        let clients: Vec<Client> = []
+        let peers: Vec<i32> = []
+        for i in 0..20u64 {
+            peers.push(std.os.into_raw(std.os.tcp_connect(0x7f000001, port, .None)?))
+            admit(mut clients, std.os.into_raw(std.os.accept_nonblocking(listener)?), i)
+        }
+        assert clients.len() == 8
+        let peer = std.os.tcp_connect(0x7f000001, port, .None)?
+        defer { let _ = try std.os.close(move peer) }
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_plugins"}}"#
+        std.os.send_all(peer, "POST /mcp HTTP/1.1\r\nHost: localhost:$port\r\nAuthorization: Bearer ${d.token}\r\nContent-Length: ${body.len()}\r\n\r\n$body")?
+        admit(mut clients, std.os.into_raw(std.os.accept_nonblocking(listener)?), 100)
+        let c = clients.pop() ?? Client { wire: Wire {}, deadline: 0 }
+        defer close(c.wire.raw)
+        assert c.step(mut d, 101) && c.waiting == 1 && c.deadline == 900_000_000_101
+        for raw in peers { close(raw) }
+        for client in clients { close(client.wire.raw) }
+        assert c.step(mut d, 15_000_000_101)
+        assert c.step(mut d, 31_000_000_000) && c.waiting == 1
+        let buf: [u8; 1024] = [0; 1024]
+        let bytes = std.bytes.Bytes.new()
+        while !bytes.to_str()?.ends_with("\r\n\r\n  ") {
+            let n = std.os.recv(peer, mut buf)?
+            assert n > 0
+            bytes.push_bytes(buf[0..n])
+        }
+        let head = bytes.into_str()?
+        assert head.starts_with("HTTP/1.1 200") && !head.contains("Content-Length")
+        c.waiting = 0
+        c.batch.reply(outcome("Finished.", false))
+        c.advance(mut d, 32_000_000_000)
+        assert !c.step(mut d, 32_000_000_001)
+        let size = std.os.recv(peer, mut buf)?
+        assert std.bytes.to_str(buf[0..size])?.contains("Finished.")
+        let gone = std.os.into_raw(std.os.tcp_connect(0x7f000001, port, .None)?)
+        let other = Client { wire: Wire { raw: std.os.into_raw(std.os.accept_nonblocking(listener)?) }, waiting: 2, deadline: 900_000_000_000 }
+        defer close(other.wire.raw)
+        close(gone)
+        let poll = std.os.poll_batch(other.wire.raw, std.os.POLLIN)
+        assert std.os.Libc.poll(mut poll, std.ffi.CNfds.from_u64(1), 1000)? > 0
+        assert !other.step(mut d, 1)
+    } }
+}
+
+test "the guide, notes and searches answer without a window" {
+    provide { std.Unsafe } { provide { std.os.Libc, std.sys.SystemFs, std.sys.Random.Live } {
+        let d = Door { port: 0, token: secret(), tools: json(TOOLS), sessions: Map.new(), dir: "", window: Wire {} }
+        for (name, args, expected) in [
+            ("get_guide", "{}", "Ambient Town is a workstation"),
+            ("get_notes", "{}", "beats-in-a-piece"),
+            ("get_notes", r#"{"topic":"beats-and-breath"}"#, "body"),
+            ("find_tools", "{}", "253"),
+            ("find_tools", r#"{"names":["new_session"]}"#, "cannotBeUndone"),
+            ("find_tools", r#"{"query":"sleep"}"#, "get_notes"),
+            ("find_tools", r#"{"query":"export an mp3","limit":1}"#, "export_audio"),
+            ("find_tools", r#"{"query":"zoom the timeline"}"#, "set_timeline_view")
+        ] {
+            let body = json("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":${quote(name)},\"arguments\":$args}}")
+            let c = Client { wire: Wire {}, deadline: 10, batch: Batch.read(move body) }
+            c.advance(mut d, 0)
+            assert c.waiting == 0 && c.batch.body().contains(expected)
+        }
+        assert d.window.output.is_empty()
+        let init = json(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Test","version":"2"}}}"#)
+        let client = Client { wire: Wire {}, deadline: 10, batch: Batch.read(move init) }
+        client.advance(mut d, 0)
+        assert field(json(d.setting(.Null)?), "agents") == json(r#"[{"name":"Test","version":"2"}]"#)
+        assert identity(d.token, d.token) == "null"
+        assert command(r#"/A $B/`x`/town-stdio"#) == r#""/A \$B/\`x\`/town-stdio""#
+        assert command("/a/town-stdio") == "/a/town-stdio"
+    } }
+}
+
 test "the catalog is complete and a refusal names the wrong field" {
     let tools = std.json.Value.parse(TOOLS)?
     assert tools.len() == 253
     assert validate(tools, "seek", json("{}")).contains("positionSec")
+    assert validate(tools, "set_instrument_params", json(r#"{"params":{"cutoff":"flat"}}"#)).contains("params.cutoff")
     assert validate(tools, "set_tempo", json(r#"{"bpm":241}"#)).contains("bpm")
     assert validate(tools, "set_loop", json(r#"{"enabled":"yes"}"#)).contains("enabled")
     assert validate(tools, "set_transport", json(r#"{"state":"go"}"#)).contains("state")

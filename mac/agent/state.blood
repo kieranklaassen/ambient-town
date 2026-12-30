@@ -2,6 +2,8 @@
 namespace town.agent
 
 pub extern service System {
+    fn wait(mut watches: Watches, count: std.ffi.CNfds, ms: i32) -> i32 = "poll"
+    fn finish(raw: i32, how: i32) -> i32 = "shutdown"
     fn mode(path: std.ffi.CStr, bits: u32) -> i32 = "chmod"
     fn pair(domain: i32, kind: i32, protocol: i32, mut ends: Ends) -> i32 = "socketpair"
     fn start(mut thread: u64, attrs: u64, run: u64, context: u64) -> i32 = "pthread_create"
@@ -11,6 +13,34 @@ pub extern service System {
 
 @repr(C) @derive(Copy)
 pub struct Ends { window: i32 = -1, worker: i32 = -1 }
+
+/// Sixteen clients, the listener and the window, all in one wait.
+@repr(C) @derive(Copy)
+pub struct Watches { items: [Watch; 18] }
+
+@repr(C) @derive(Copy)
+struct Watch { fd: i32, events: i16 = std.os.POLLIN, revents: i16 = 0 }
+
+fn command(path: str) -> str {
+    let plain = true
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if !(b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 45 || b == 46 || b == 47 || b == 95) { plain = false; break }
+    }
+    if plain { return path.clone() }
+    let line = path.clone()
+    for ch in ["\\", "\"", "$", "`"] { line = std.text.replace(line, ch, "\\$ch") }
+    "\"$line\""
+}
+
+fn connections() -> str needs { std.os.Libc } {
+    let binary = std.os.self_path() catch { _ => return "" }
+    let folder = std.path.parent(binary) catch { _ => return "" }
+    let line = command("$folder/town-stdio")
+    let claude = quote("claude mcp add --scope user ambient-live -- $line")
+    let codex = quote("codex mcp add ambient-live -- $line")
+    ",\"connect\":{\"claudeCode\":$claude,\"codex\":$codex}"
+}
 
 fn directory() -> str needs { std.sys.Env } {
     let folder = std.sys.Env.var("AMBIENT_LIVE_HOME") ?? ""

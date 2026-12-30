@@ -65,22 +65,7 @@ fn duration(score: town.score.Score, id: str) -> f64 {
     0.0
 }
 
-/// The same room as paint-depth.ts: lower rows move back, and alternate sides every four rows.
-fn place(mut clip: town.score.Clip, row: f64, rows: f64, gain: f64, amount: f64) {
-    let down = (row + rows / 2.0 - 1.0).max(0.0)
-    let depth = (down / 22.0).min(1.0) * amount.clamp(0.0, 1.0)
-    let level = -12.0 * depth
-    clip.gain_db = 6.0 * (rows / 2.0).log2() + gain + (level * 100.0).round() / 100.0
-    clip.pan = if amount > 0.0 { .Some((700.0 * depth.sqrt() * (down * 0.7853981633974483).sin()).round() / 1000.0) } else { .None }
-    clip.lowpass_hz = .None
-    clip.space_db = .None
-    if depth > 0.0 {
-        clip.lowpass_hz = .Some((24000.0 * std.f64.pow(0.1, depth)).round())
-        let space = -6.0 + 30.0 * depth.log10() - level
-        if space > -60.0 { clip.space_db = .Some((space * 100.0).round() / 100.0) }
-    }
-}
-
+/// Reads the requested paint. Piece will turn the whole arrangement into operations.
 fn changed(mut clip: town.score.Clip, args: std.json.Value, score: town.score.Score, snap: bool, z: u64) fails { Refusal } {
     let p = paint(clip)
     let next = fields(p)
@@ -104,7 +89,6 @@ fn changed(mut clip: town.score.Clip, args: std.json.Value, score: town.score.Sc
     if z != 0 { next.insert("z", std.json.Value.from_u64(z)) }
     let gain = (number(args, "gainDb", number(p, "gain", 0.0)) * 10.0).round() / 10.0
     if z != 0 || args.get_view("row") is .Some || args.get_view("rows") is .Some || args.get_view("gainDb") is .Some {
-        place(mut clip, row, rows, gain, number(field(score.meta ?? .Null, "depth"), "amount", 1.0))
         if gain != 0.0 { next.insert("gain", std.json.Value.from_f64(gain)) } else { let _ = next.remove("gain") }
     }
     if field(args, "muted").as_bool() is .Some(muted) {
@@ -136,20 +120,8 @@ fn changed(mut clip: town.score.Clip, args: std.json.Value, score: town.score.Sc
     clip.meta = .Some(json(std.json.encode(meta)))
 }
 
-fn update(track: str, before: town.score.Clip, after: town.score.Clip) -> town.score.Operation {
-    let old = json(std.json.encode(before))
-    let patch = std.json.object()
-    let fresh = json(std.json.encode(after))
-    if fresh is .Object { keys, values } {
-        for i in 0..keys.len() { if field(old, keys[i]) != values[i] { patch.push(keys[i], values[i]) } }
-    }
-    for key in ["pan", "lowpassHz", "spaceDb"] {
-        if old.get_view(key) is .Some && fresh.get_view(key) is .None { patch.push(key, .Null) }
-    }
-    .UpdateClip { track: track.clone(), id: before.id.clone(), patch: patch.finish() }
-}
-
-fn stroke_edit(mut c: Call, score: town.score.Score, serial: u64, mut ops: Vec<town.score.Operation>) -> str fails { Refusal } {
+fn requested(mut c: Call, score: town.score.Score, serial: u64) -> Vec<town.score.Clip> fails { Refusal } {
+    let clips_wanted: Vec<town.score.Clip> = []
     let snap = field(c.args, "snap").as_bool() ?? true
     let top: u64 = 0
     let all: Map<str, str> = Map.new()
@@ -174,9 +146,9 @@ fn stroke_edit(mut c: Call, score: town.score.Score, serial: u64, mut ops: Vec<t
             let clip = town.score.Clip { id: "$prefix-$i", source_id: source, start_sec: 0.0, duration_sec: sec, offset_sec: 0.0, gain_db: 0.0, fade_in_sec: 0.0, fade_out_sec: 0.0, fade_curve: "linear" }
             changed(mut clip, items[i], score, snap, top + i + 1)?
             c.ids.push(clip.id.clone())
-            ops.push(.AddClip { track, clip })
+            clips_wanted.push(move clip)
         }
-        return "Paint strokes"
+        return clips_wanted
     }
     let named = field(c.args, "strokeIds")
     let updates = field(c.args, "updates")
@@ -189,7 +161,7 @@ fn stroke_edit(mut c: Call, score: town.score.Score, serial: u64, mut ops: Vec<t
         let .Some(track) = all.get_cloned(id) else { fail Refusal { why: "No stroke with that strokeId is in the piece." } }
         if c.args.get_view("soundId") is .Some(sound) && track != "brush-${sound.encode()}" { continue }
         if c.name == "remove_strokes" || c.name == "clear_strokes" {
-            if !c.ids.contains(id) { ops.push(.RemoveClip { track, id: id.clone() }); c.ids.push(id.clone()) }
+            if !c.ids.contains(id) { c.ids.push(id.clone()) }
             continue
         }
         for tr in score.tracks {
@@ -201,7 +173,7 @@ fn stroke_edit(mut c: Call, score: town.score.Score, serial: u64, mut ops: Vec<t
                 if c.name == "update_strokes" {
                     if c.ids.contains(id) { fail Refusal { why: "Give each strokeId once." } }
                     changed(mut next, updates.at(i) ?? .Null, score, snap, 0)?
-                    ops.push(update(track, before, next))
+                    clips_wanted.push(move next)
                     c.ids.push(id.clone())
                     continue
                 }
@@ -214,7 +186,7 @@ fn stroke_edit(mut c: Call, score: town.score.Score, serial: u64, mut ops: Vec<t
                     if (before.looped ?? false) || (before.reversed ?? false) || paint(before).get_view("auto") is .Some { fail Refusal { why: MISSING } }
                     let first = before.clone()
                     changed(mut first, json("{\"durationSec\":$left,\"fadeOutSec\":0}"), score, false, 0)?
-                    ops.push(update(track, before, first))
+                    clips_wanted.push(move first)
                     c.ids.push(id.clone())
                     changed(mut next, json("{\"startSec\":$at,\"durationSec\":$right,\"offsetSec\":${before.offset_sec + left},\"fadeInSec\":0}"), score, false, 0)?
                 } else {
@@ -226,10 +198,10 @@ fn stroke_edit(mut c: Call, score: town.score.Score, serial: u64, mut ops: Vec<t
                     changed(mut next, json("{\"row\":$row}"), score, false, 0)?
                 }
                 c.ids.push(next.id.clone())
-                ops.push(.AddClip { track: track.clone(), clip: move next })
+                clips_wanted.push(move next)
             }
         }
     }
-    if c.name == "split_strokes" && ops.is_empty() { fail Refusal { why: "Nothing was split. No stroke can be cut there." } }
-    match c.name { "update_strokes" => "Edit strokes", "duplicate_strokes" => "Duplicate strokes", "split_strokes" => "Split strokes", "clear_strokes" => "Clear strokes", _ => "Remove strokes" }
+    if c.name == "split_strokes" && clips_wanted.is_empty() { fail Refusal { why: "Nothing was split. No stroke can be cut there." } }
+    clips_wanted
 }

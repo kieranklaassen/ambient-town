@@ -33,11 +33,18 @@ fn transport(desk: town.desk.Town, more: str) -> str {
     "{\"state\":\"$state\",\"positionSec\":$at,\"loop\":${score.transport.brace.enabled},\"bpm\":$bpm,\"bars\":${(sec * bpm / 240.0).round()},\"loopLengthSec\":$sec,\"beatSec\":${60.0 / bpm}$more}"
 }
 
-fn prepare(mut c: Call, desk: town.desk.Town, serial: u64) -> Option<town.desk.Ask> fails { Refusal } {
+fn prepare(c: Call, desk: town.desk.Town) -> Option<town.desk.Ask> fails { Refusal } {
     let score = desk.piece.session.score
     let ops: Vec<town.score.Operation> = []
     let label = match c.name {
         "get_state" | "get_mix" | "list_strokes" | "list_sounds" | "get_sound" => return .None
+        "set_theme" => return .Some(.Dress(scheme(text(c.args, "theme"))?))
+        "new_session" => return .Some(.New)
+        // Save writes the file, not the browser's recovery copy (save_now).
+        "save_session_file" => {
+            if desk.file is .None || flag(c.args, "saveAs") || c.args.get_view("account") is .Some { fail Refusal { why: MISSING } }
+            return .Some(.Save)
+        }
         "undo" | "redo" => {
             if number(c.args, "steps", 1.0) != 1.0 { fail Refusal { why: "The new Mac app can only ask for one step at a time." } }
             if c.name == "undo" { return .Some(.Undo) }
@@ -59,31 +66,16 @@ fn prepare(mut c: Call, desk: town.desk.Town, serial: u64) -> Option<town.desk.A
             ops.push(.SetLoop { enabled: .Some(flag(c.args, "enabled")), length_sec: sec })
             "Loop"
         }
-        "set_length" | "set_tempo" => {
-            if flag(c.args, "duplicate") || score.tempo.len() > 1 { fail Refusal { why: MISSING } }
-            if c.name == "set_length" && field(c.args, "bars").is_null() { return .None }
-            let bpm = number(c.args, "bpm", tempo(score))
-            let bars = number(c.args, "bars", length(score) * tempo(score) / 240.0)
-            let end = bars * 240.0 / bpm
-            if bars > 256.0 || end > 1536.0 { fail Refusal { why: "That length is too long at this tempo." } }
-            if c.name == "set_length" { ops.push(.SetMeta { patch: json("{\"length\":{\"bars\":$bars}}") }) }
-            else { ops.push(.SetTempo { segments: [town.score.Tempo { at_sec: 0.0, bpm }] }) }
-            ops.push(.SetLoop { enabled: .None, length_sec: .Set { value: end } })
-            for tr in score.tracks {
-                if tr is .Audio { id, clips, .. } && id.starts_with("brush-") {
-                    for clip in clips {
-                        let start = clip.start_sec * tempo(score) / bpm
-                        if start + 0.05 > end { ops.push(.RemoveClip { track: id.clone(), id: clip.id.clone() }); continue }
-                        if start != clip.start_sec { ops.push(.MoveClip { track: id.clone(), id: clip.id.clone(), start_sec: start }) }
-                        if start + clip.duration_sec > end { ops.push(.TrimClip { track: id.clone(), id: clip.id.clone(), start_sec: .None, offset_sec: .None, duration_sec: .Some(end - start) }) }
-                    }
+        "set_sound_mix" | "set_channel_mix" | "set_control" => mix_edit(c, score, mut ops)?
+        _ => {
+            if std.text.split(WAITING, " ").contains(c.name) { fail Refusal { why: "This tool is waiting for the part that edits strokes." } }
+            for (part, names) in errands() {
+                if std.text.split(names, " ").contains(c.name) {
+                    return .Some(.Have { part, tool: c.name.clone(), with: c.args.clone() })
                 }
             }
-            if c.name == "set_length" { "Length" } else { "Tempo" }
+            fail Refusal { why: MISSING }
         }
-        "set_sound_mix" | "set_channel_mix" | "set_control" => mix_edit(c, score, mut ops)?
-        "add_strokes" | "update_strokes" | "remove_strokes" | "clear_strokes" | "duplicate_strokes" | "split_strokes" => stroke_edit(mut c, score, serial, mut ops)?
-        _ => fail Refusal { why: MISSING }
     }
     if ops.is_empty() { return .None }
     .Some(.Edit(town.score.Edit { operations: move ops, label }))
@@ -112,10 +104,12 @@ fn result(c: Call, desk: town.desk.Town) -> str {
         }
         "undo" => "{\"undone\":1,\"strokes\":${count(score)}}"
         "redo" => "{\"redone\":1,\"strokes\":${count(score)}}"
-        "set_tempo" | "set_length" => transport(desk, ",\"strokes\":${count(score)}")
+        "new_session" => "{\"name\":${quote(score.name)}}"
+        "set_theme" => "{\"theme\":${field(c.args, "theme").encode()}}"
         "set_transport" | "seek" | "set_loop" => transport(desk, "")
         "get_mix" | "set_sound_mix" | "set_channel_mix" | "set_control" => mix_result(c, score)
-        _ => stroke_result(c, score)
+        "list_strokes" => stroke_result(c, score)
+        _ => "Done."
     }
     outcome(body, false)
 }

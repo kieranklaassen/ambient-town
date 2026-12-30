@@ -23,7 +23,8 @@ fn exchange(state: std.json.Value, line: str, mut session: str) -> Option<str> n
     let chunk: [u8; 8192] = [0; 8192]
     while buf.len() < 16_777_216 {
         let poll = std.os.poll_batch(socket.borrow().raw_fd(), std.os.POLLIN)
-        if (std.os.Libc.poll(mut poll, std.ffi.CNfds.from_u64(1), if line.is_empty() { 1000 } else { 65000 }) ?? 0) <= 0 { return .Some("") }
+        // Each space from the door starts the wait again. A batch can take several renders.
+        if (std.os.Libc.poll(mut poll, std.ffi.CNfds.from_u64(1), if line.is_empty() { 1000 } else { 915000 }) ?? 0) <= 0 { return .Some("") }
         let n = std.os.recv(socket, mut chunk) ?? 0
         if n == 0 { break }
         buf.push_bytes(chunk[0..n])

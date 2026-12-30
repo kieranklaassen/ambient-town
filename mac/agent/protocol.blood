@@ -20,13 +20,20 @@ fn wrong(schema: std.json.Value, v: std.json.Value, path: str) -> str {
                     if v.get_view(key) is .None { return "$path.$key is required." }
                 }
             }
+            let extra = field(schema, "additionalProperties")
+            let seen: Map<str, bool> = Map.new()
             for i in 0..keys.len() {
                 let key = keys[i]
-                for j in 0..i { if keys[j] == key { return "$path.$key was given twice." } }
+                if seen.contains(key) { return "$path.$key was given twice." }
+                seen.insert(key.clone(), true)
                 if props.get_view(key) is .Some(child) {
                     let why = wrong(child, values[i], "$path.$key")
                     if !why.is_empty() { return why }
-                } else if field(schema, "additionalProperties").as_bool() == .Some(false) { return "$path.$key is not a field of this tool." }
+                } else if extra.as_bool() == .Some(false) { return "$path.$key is not a field of this tool." }
+                else if extra.is_object() {
+                    let why = wrong(extra, values[i], "$path.$key")
+                    if !why.is_empty() { return why }
+                }
             }
         }
         "array" => {
@@ -84,6 +91,7 @@ struct Batch {
     id: str = "null"
     initialize: bool = false
     agent: str = ""
+    version: str = ""
 }
 
 fn Batch.read(move body: std.json.Value) -> Batch {
@@ -129,6 +137,7 @@ fn Batch.next(mut b: Batch, tools: std.json.Value, offline: bool) -> Option<std.
             "initialize" => {
                 b.initialize = true
                 b.agent = text(field(params, "clientInfo"), "name")
+                b.version = text(field(params, "clientInfo"), "version")
                 let version = match text(params, "protocolVersion") {
                     "2025-11-25" => "2025-11-25"
                     "2025-03-26" => "2025-03-26"
