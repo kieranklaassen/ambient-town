@@ -1,7 +1,7 @@
 /// Both agents see the same suggestions. Only keeping them touches the piece.
 namespace town.agent
 
-struct Proposal { stroke: town.piece.Stroke, note: str, by: str }
+struct Proposal { stroke: town.piece.Stroke, source: town.score.Source, note: str, by: str }
 struct Wait { to: u64, ids: Vec<str>, armed: bool = false }
 struct Keep { piece: u64, call: Call }
 struct Offers {
@@ -10,6 +10,7 @@ struct Offers {
     bpm: f64 = 120.0
     serial: u64 = 0
     waiting: Vec<Proposal> = []
+    publishing: Option<u64> = .None
     answered: Vec<str> = []
     keeping: Option<Keep> = .None
     waits: Vec<Wait> = []
@@ -41,6 +42,27 @@ fn Offers.sync(mut o: Offers, desk: town.desk.Town) {
         o.waiting[i].stroke = move x
     }
     o.bpm = bpm
+}
+
+/// While the desk is taking a list, let its answer trigger the next comparison.
+fn Offers.publish(mut o: Offers, desk: town.desk.Town, mut out: town.desk.Asks) {
+    if o.publishing.is_some() || (o.waiting.is_empty() && desk.proposals.is_empty()) { return }
+    o.sync(desk)
+    let sources = desk.piece.session.score.sources
+    let list: Vec<town.desk.Proposal> = []
+    for p in o.waiting {
+        let x = p.stroke
+        // If the sound was removed, the suggestion still waits for a drop or an undo.
+        let source = if sources.find_index({ s => s.id == x.source }) is .Some(i) { sources[i].clone() } else { p.source.clone() }
+        list.push(town.desk.Proposal {
+            id: x.id.clone(), source: move source, variant: x.variant.clone(),
+            at: x.start_sec, sec: x.duration_sec, row: x.row, rows: x.rows,
+            offset: x.offset_sec, phase: if x.looping() { .Some(x.phase_sec ?? 0.0) } else { .None },
+            fade_in: x.fade_in_sec, fade_out: x.fade_out_sec, gain_db: x.gain_db,
+            reversed: x.reversed, note: p.note.clone(), by: p.by.clone()
+        })
+    }
+    if list != desk.proposals { o.publishing = .Some(out.ask(.Proposals(move list))) }
 }
 
 fn Proposal.describe_offer(p: Proposal, score: town.score.Score) -> str {

@@ -550,6 +550,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
         s.town.undo = label(s.history.back)
         s.town.redo = label(s.history.forth)
         cmds.send(Msg.Library(.Changed))
+        if !s.town.proposals.is_empty() { cmds.send(Msg.Agent(.Changed)) }
     }
 }
 

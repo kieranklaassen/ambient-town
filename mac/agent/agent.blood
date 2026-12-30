@@ -5,6 +5,8 @@ namespace town.agent
 pub enum Msg {
     /// Comes once, when the window opens.
     Begin
+    /// The piece changed while proposals were waiting.
+    Changed
     Check
     Wake
     Poll
@@ -145,8 +147,19 @@ fn disconnect(mut s: State) needs { std.os.Libc } {
 }
 
 pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { std.os.Libc, std.sys.Clock, System } {
+    // A door read or a model turn can answer several calls. Show only the final list.
+    handle(mut s, desk, move msg, mut out, mut cmds)
+    s.chat.offers.publish(desk, mut out)
+}
+
+priv fn handle(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { std.os.Libc, std.sys.Clock, System } {
     let tick = msg is .Check
     match move msg {
+        .Changed => {
+            s.chat.offers.sync(desk)
+            s.chat.offers.wake(desk, mut out, .None)
+            return
+        }
         .Begin => {
             s.chat.offers.draw = std.rand.seeded(std.sys.Clock.now())
             s.chat.wire.raw = spawn_worker(System.talk().raw())
@@ -174,6 +187,10 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         }
         .Answer(answer) => {
             let id = answer.id
+            if s.chat.offers.publishing == .Some(id) {
+                s.chat.offers.publishing = .None
+                return
+            }
             let answer = match move answer.outcome {
                 .Rendered(audio) => { s.begin_preview(id, move audio, desk, mut cmds); return }
                 other => town.desk.Answer { id, outcome: move other }
