@@ -1,0 +1,116 @@
+namespace town.takes
+
+// live-mix detectOnsets, with Sing's 70 ms minimum gap. Look for a sharp
+// rise in the sound or its first difference, against their local median.
+priv struct HitBand { levels: Vec<f32> = [], compressed: Vec<f32> = [], peak: f64 = 0.0 }
+
+priv fn hit_band(energy: Vec<f32>) -> HitBand {
+    let band = HitBand {}
+    for i in 0..energy.len() {
+        let before = energy[back(i, 1)].to_f64()
+        let after = energy[std.num.min(i+1, energy.len()-1)].to_f64()
+        let level = std.f64.sqrt((before + 2.0 * energy[i].to_f64() + after) / 4.0).to_f32()
+        band.levels.push(level)
+        band.peak = std.f64.max(band.peak, level.to_f64())
+    }
+    for x in band.levels {
+        band.compressed.push(if band.peak > 0.0 { std.f64.ln(1.0 + 20.0 * x.to_f64() / band.peak).to_f32() } else { 0.0 })
+    }
+    band
+}
+
+priv fn HitBand.rise(b: HitBand, i: u64) -> f64 {
+    let low: f32 = if i == 0 { 0.0 } else { b.compressed[i-1] }
+    for j in back(i, 3)..i { low = std.f32.min(low, b.compressed[j]) }
+    std.f64.max(0.0, b.compressed[i].to_f64() - low.to_f64())
+}
+
+priv fn HitBand.attack(b: HitBand, opening: u64, hop: f64) -> bool {
+    let n = b.levels.len()
+    if n <= 2 * opening { return true }
+    let from = (0.5 / hop).round().to_u64()
+    let to = (1.0 / hop).round().to_u64()
+    if to > n { from = n / 2; to = n }
+    let start = 0.0f64; let later = 0.0f64
+    for i in 0..opening { start += b.levels[i].to_f64() }
+    for i in from..to { later += b.levels[i].to_f64() }
+    to <= from || later / (to-from).to_f64() <= 0.85 * start / opening.to_f64()
+}
+
+priv fn hit_step(samples: [f32], i: u64) -> f64 {
+    std.f64.abs(samples[i].to_f64() - if i == 0 { 0.0 } else { samples[i-1].to_f64() })
+}
+
+priv fn hit_starts(samples: [f32], rate: f64) -> Vec<u64> {
+    let size = std.num.max(1u64, (0.01 * rate).round().to_u64())
+    let n = samples.len() / size
+    let wide: Vec<f32> = []; let bright: Vec<f32> = []
+    for i in 0..n {
+        let sum = 0.0f64; let change = 0.0f64
+        for j in (i*size)..((i+1)*size) {
+            let x = samples[j].to_f64(); let d = hit_step(samples, j)
+            sum += x*x; change += d*d
+        }
+        wide.push((sum / size.to_f64()).to_f32()); bright.push((change / size.to_f64()).to_f32())
+    }
+    let full = hit_band(wide)
+    if full.peak <= 1e-5 { return [] }
+    let high = hit_band(bright)
+    let flux: Vec<f32> = []; let upper: Vec<bool> = []
+    for i in 0..n {
+        let a = full.rise(i); let b = high.rise(i)
+        flux.push(((a/2.0).to_f32().to_f64() + b/2.0).to_f32())
+        upper.push(b > a)
+    }
+    let hop = size.to_f64() / rate
+    let half = std.num.max(1u64, (0.1 / hop).round().to_u64())
+    let sharp = std.num.max(1u64, (0.08 / hop).round().to_u64())
+    let attack = full.attack(half, hop) || high.attack(half, hop)
+    let starts: Vec<u64> = []
+    for i in 0..n {
+        let rise = flux[i].to_f64()
+        if rise <= 0.3 || (i > 0 && flux[i] <= flux[i-1]) || (i+1 < n && flux[i] < flux[i+1]) { continue }
+        let local = flux.slice(back(i, half), std.num.min(n, i+half+1))
+        local.sort()
+        let median = (local[local.len()/2].to_f64() + local[(local.len()-1)/2].to_f64()) / 2.0
+        if rise <= 0.3 + 2.5 * median { continue }
+        let level = if upper[i] { high.levels.view_of() } else { full.levels.view_of() }
+        let swell = for j in i..std.num.min(n, i+sharp+1) { if level[i] < level[j] * 0.5 { break true } } else { false }
+        if swell { continue }
+        let start = i
+        while start > 0 && i-start < 3 && flux[start-1].to_f64() > rise * 0.5 { start -= 1 }
+        if start.to_f64() * hop < 0.05 && !attack { continue }
+        let from = start * size; let to = std.num.min(samples.len(), (start+4) * size)
+        let peak = 0.0f64
+        for j in from..to { peak = std.f64.max(peak, hit_step(samples, j)) }
+        let at = for j in from..to { if hit_step(samples, j) >= 0.3 * peak { break j } } else { from }
+        if !starts.is_empty() && at.to_f64()/rate - starts[starts.len()-1].to_f64()/rate < 0.07 { continue }
+        starts.push(at)
+    }
+    starts
+}
+
+fn find_hits(samples: [f32], rate: f64) -> Vec<Hit> {
+    let found: Vec<(Hit, f64)> = []
+    let loudest = 0.0f64
+    for at in hit_starts(samples, rate) {
+        let to = std.num.min(samples.len(), at + (0.08 * rate).round().to_u64())
+        let peak = 0.0f64; let energy = 0.0f64; let change = 0.0f64
+        for i in at..to {
+            let x = samples[i].to_f64()
+            peak = std.f64.max(peak, std.f64.abs(x))
+            if i == at { continue }
+            let d = hit_step(samples, i)
+            energy += x*x; change += d*d
+        }
+        if peak < 0.01 { continue }
+        // A tone at f has change / energy = 4 sin²(πf / rate).
+        let hz = if energy > 0.0 { rate / std.f64.PI * std.f64.asin(std.f64.sqrt(std.f64.min(4.0, change / energy)) / 2.0) } else { 0.0 }
+        let kind = if hz < 800.0 { "low" } else if hz < 3200.0 { "mid" } else { "high" }
+        found.push((Hit { at, kind }, peak))
+        loudest = std.f64.max(loudest, peak)
+    }
+    let hits: Vec<Hit> = []
+    for (hit, peak) in move found { if peak >= 0.1 * loudest { hits.push(move hit) } }
+    hits
+}

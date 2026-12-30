@@ -3,6 +3,7 @@ namespace town.takes
 
 pub enum Msg {
     Ways
+    VoicePage(bool)
     VoiceAmount(str, town.pro.NumberEvent)
     Wave(WaveMsg)
     Say(town.pro.Info)
@@ -78,6 +79,12 @@ fn channels(source: str, input: bool, tap: town.desk.From) -> Vec<town.desk.From
     if source == "mix" { taps.push(.Master) }
     if input && (source == "input" || source == "played") { taps.push(tap.clone()) }
     taps
+}
+
+fn sung_channels(voice: VoiceSettings, tap: town.desk.From) -> Vec<town.desk.From> {
+    if !voice.on || voice.mode != "voice" { return [] }
+    if voice.keep_voice { return [.Keys, tap.clone()] }
+    [.Keys]
 }
 
 fn keep_channels(source: str, input: bool, tap: town.desk.From, voice: VoiceSettings) -> Vec<town.desk.From> {
@@ -163,8 +170,12 @@ priv fn errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out:
             s.reports.push(id)
             return .Report(id)
         }
-        "keep_played" | "keep_sung" => {
-            if e.tool == "keep_sung" && s.source != "played" && s.source != "keys" { refuse(mut out, id, "Choose the keys or everything played in Keep before singing."); return .Sync }
+        "keep_sung" => {
+            if s.keeping.is_some() { refuse(mut out, id, "A section is already being kept.") }
+            else if !s.sing.settings.on { refuse(mut out, id, "Start listening before keeping what you sing.") }
+            else { s.keeping = .Some(id); return .Sung(id) }
+        }
+        "keep_played" => {
             let value = member(e.with, "at")
             let at = value.as_f64()
             if s.keeping.is_some() { refuse(mut out, id, "A section is already being kept.") }
@@ -229,6 +240,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     let files: Option<Vec<str>> = .None
     match move msg {
         .Ways => s.sing.view = false
+        .VoicePage(feel) => s.sing.feel_page = feel
         .VoiceAmount(key, event) => voice_amount(mut s.sing, key, move event, mut cmds)
         .Wave(m) => wave_on(mut s.wave, move m, mut out, mut cmds)
         .Say(info) => { let _ = out.ask(.Say { title: info.title, text: info.text }) }
@@ -322,6 +334,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     if was_keys != voice.keys_only() && action is .Sync { action = .Repatch }
     let tap: town.desk.From = if voice.keys_only() { .Keys } else if s.input.record_wet { .Input } else { .DryInput }
     let taps = keep_channels(s.source, input, tap, voice)
+    for extra in sung_channels(voice, tap) { if !taps.contains(extra) { taps.push(extra.clone()) } }
     if voice.on && input && !taps.contains(.DryInput) { taps.push(.DryInput) }
     if (s.recording || (s.finishing && input)) && !taps.contains(tap) { taps.push(tap.clone()) }
     let listen = taps != s.listening
@@ -352,6 +365,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         s.sent -= 1
         if update.number != desk.piece.number { continue }
         if update.generation == s.sing.generation && s.sing.settings.on {
+            if update.hits is .Some(hits) { s.sing.hits = move hits }
             for edge in update.edges { s.sing.play(edge, mut out) }
             if update.voice_clock is .Some((now, rate)) {
                 while !s.sing.heard.is_empty() {
