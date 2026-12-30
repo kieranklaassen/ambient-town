@@ -594,6 +594,35 @@ pub fn ts_device_spec(id: str) -> Option<DeviceSpec> {
                 mk_preset("Blurred wash", [("felt", 1.0), ("hardness", 0.0), ("detune", 0.7), ("thump", 0.1), ("action", 0.0), ("resonance", 1.0), ("reverbMix", 0.65), ("reverbSize", 1.0), ("width", 0.8), ("outputDb", -1.0), ("sustain", 1.0), ("soft", 1.0), ("polyphony", 16.0)])
             ]
         })
+        "ether-reverb" => .Some(ether_spec())
+        "plate-reverb" => .Some(DeviceSpec {
+            id: id.clone(), name: "Plate Reverb", kind: "wasm", category: "reverb"
+            description: "A plate reverb: the input is summed to mono, diffused and sent round a modulated figure-of-eight tank, for a smooth stereo tail on a bus or the master."
+            params: [
+                DeviceParam { key: "mix", name: "Mix", least: 0.0, most: 1.0, start: 0.35 }
+                DeviceParam { key: "decay", name: "Decay", least: 0.0, most: 1.0, start: 0.7 }
+                DeviceParam { key: "damping", name: "Damping", least: 0.0, most: 1.0, start: 0.3 }
+                DeviceParam { key: "predelayMs", name: "Pre-delay", least: 0.0, most: 250.0, start: 20.0, unit: "ms" }
+            ]
+            presets: [
+                mk_preset("Medium plate", [("mix", 0.35), ("decay", 0.7), ("damping", 0.3), ("predelayMs", 20.0)])
+                mk_preset("Small plate", [("mix", 0.25), ("decay", 0.45), ("damping", 0.5), ("predelayMs", 10.0)])
+                mk_preset("Long plate", [("mix", 0.4), ("decay", 0.9), ("damping", 0.2), ("predelayMs", 40.0)])
+                mk_preset("Tight room", [("mix", 0.18), ("decay", 0.2), ("damping", 0.6), ("predelayMs", 0.0)])
+                mk_preset("Dark plate", [("mix", 0.4), ("decay", 0.75), ("damping", 0.85), ("predelayMs", 15.0)])
+                mk_preset("Bright plate", [("mix", 0.35), ("decay", 0.6), ("damping", 0.0), ("predelayMs", 5.0)])
+                mk_preset("Faint sheen", [("mix", 0.12), ("decay", 0.8), ("damping", 0.1), ("predelayMs", 90.0)])
+                mk_preset("Endless wash", [("mix", 0.36), ("decay", 0.97), ("damping", 0.4), ("predelayMs", 60.0)])
+                mk_preset("Distant haze", [("mix", 0.75), ("decay", 0.85), ("damping", 0.65), ("predelayMs", 0.0)])
+                mk_preset("Full wet send", [("mix", 1.0), ("decay", 0.6), ("damping", 0.2), ("predelayMs", 0.0)])
+            ]
+        })
+        "convolver-reverb" => .Some(DeviceSpec {
+            id: id.clone(), name: "Convolver reverb", kind: "node", category: "reverb"
+            description: "Convolution reverb with a generated hall or an impulse response you supply, putting out the reverb only: made for a return track fed by sends."
+            params: [DeviceParam { key: "wet", name: "Wet", least: 0.0, most: 1.0, start: 0.26 }]
+            presets: [mk_preset("Hall", [("wet", 0.26)]), mk_preset("Whisper", [("wet", 0.12)]), mk_preset("Wash", [("wet", 0.5)])]
+        })
         "hall-reverb" => .Some(DeviceSpec {
             id: "hall-reverb"
             name: "Hall Reverb"
@@ -662,12 +691,12 @@ pub fn ts_device_spec(id: str) -> Option<DeviceSpec> {
     }
 }
 
-/// The 12 Milestone 1 devices needed by Engine and Library.
+/// The sounds available to Engine and Library.
 /// Later milestones append the rest of the 209 `cpp/devices/*` devices plus
 /// `src/dsp/registry.ts` and `src/core/devices/native/*`, marking `*` winds `terms: "personal"`
 /// and unported devices with a `missing` reason.
 pub fn sound_entries() -> Vec<SoundEntry> {
-    [
+    let entries: Vec<SoundEntry> = [
         SoundEntry {
             id: "sine"
             kkf_path: "keys/sine.kkf"
@@ -747,6 +776,18 @@ pub fn sound_entries() -> Vec<SoundEntry> {
             diff_note: "seeded PRNG streams differ (hammer/velvet/grit noise)"
         }
         SoundEntry {
+            id: "plate-reverb"
+            kkf_path: "effects/reverbs/plate.kkf"
+            knob_maps: [KnobMap { key: "mix", kkf: "amount" }, KnobMap { key: "predelayMs", kkf: "predelay" }]
+            cpp_sources: [
+                "cpp/devices/plate-reverb/plate_reverb.cpp"
+                "cpp/devices/plate-reverb/plate_reverb_device.cpp"
+                "cpp/devices/plate-reverb/device_api.cpp"
+            ]
+            diff_note: "tank modulation: KKF sin takes turns, C++ std::sin takes radians"
+        }
+        SoundEntry { id: "convolver-reverb", kkf_path: "effects/reverbs/room.kkf", no_orig: true }
+        SoundEntry {
             id: "hall-reverb"
             kkf_path: "effects/reverbs/hall.kkf"
             knob_maps: [
@@ -778,6 +819,8 @@ pub fn sound_entries() -> Vec<SoundEntry> {
             ]
         }
     ]
+    for entry in move reverbs() { entries.push(move entry) }
+    entries
 }
 
 pub fn find_entry(entries: [SoundEntry], id: str) -> Option<SoundEntry> {

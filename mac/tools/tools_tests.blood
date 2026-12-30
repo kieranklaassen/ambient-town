@@ -3,6 +3,37 @@ namespace town.tools
 
 priv fn eq_near(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol }
 
+test "engine recording names preserve the guarded mono and interleaved stereo frame counts" {
+    let mono: Vec<u8> = Vec.filled(36, 0)
+    mono[19] = 63
+    let stereo: Vec<u8> = Vec.filled(72, 0)
+    stereo[39] = 63
+    let a = KkfSample { name: "m0.f32" }
+    let b = KkfSample { name: "m1.f32", channels: 2 }
+    let init = "m0_file + 4, 1, 48000.0f); m1_file + 8, 1, 48000.0f);"
+    assert recording_name("room", a, mono, init)? == "room-m0.f32"
+    assert recording_name("room", b, stereo, init)? == "room-m1.stereo.f32"
+    let wrong_rate = try { let _ = recording_name("room", a, mono, "m0_file + 4, 1, 44100.0f);")?; false } catch { Problem { .. } => true }
+    assert wrong_rate
+    stereo[40] = 1
+    let bad_guard = try { let _ = recording_name("room", b, stereo, init)?; false } catch { Problem { .. } => true }
+    assert bad_guard
+}
+
+test "reverb choices use the original pitch ratios and string count" {
+    let all = sound_entries()
+    let plate = ts_device_spec("plate-reverb") ?? DeviceSpec { id: "", name: "", kind: "", category: "" }
+    assert plate.presets.len() == 10
+    assert plate.params[3].key == "predelayMs"
+    let shimmer = find_entry(all, "shimmer") ?? SoundEntry { id: "" }
+    let ratios: Vec<f64> = [2.0, 1.5, 3.0, 0.5, 4.0]
+    let values = shimmer.knob_maps[1].values
+    assert values.len() == ratios.len()
+    for i in 0..ratios.len() { assert eq_near(std.f64.pow(2.0, values[i] / 12.0), ratios[i], 1e-9) }
+    let sym = find_entry(all, "sympathetic") ?? SoundEntry { id: "" }
+    for i in 0..13 { assert sym.knob_maps[0].values[i] == 4.0 + i.to_f64() }
+}
+
 test "knob scaling: ms, %, and Hz-vs-kHz base units match live-mix endpoints" {
     // ambient-eq: highCut is Hz in live-mix and Hz base in KKF even though KKF prints kHz (scale 1000).
     let eq_params: Vec<DeviceParam> = [
