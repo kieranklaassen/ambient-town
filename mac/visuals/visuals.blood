@@ -5,18 +5,174 @@ namespace town.visuals
 pub enum Msg {
     /// Comes once, when the window opens.
     Begin
+    Tick
     /// Comes once for each `out.ask(..)`, with the number that gave.
     Answer(town.desk.Answer)
 }
 
-pub struct State { pub ready: bool = false }
+// The compiler can take longer than a frame. Hand it an empty place for the
+// pipelines, then check the dispatch group with a deadline of now.
+pub extern service Work {
+    fn alloc(n: u64, size: u64) -> u64 = "calloc"
+    fn free(p: u64) = "free"
+    fn group() -> u64 = "dispatch_group_create"
+    fn queue(priority: i64, flags: u64) -> u64 = "dispatch_get_global_queue"
+    fn start(group: u64, queue: u64, context: u64, task: u64) = "dispatch_group_async_f"
+    fn busy(group: u64, deadline: u64) -> i64 = "dispatch_group_wait"
+    fn release(group: u64) = "dispatch_release"
+    @c_symbol("town_compile_dusk") fn task() -> std.ffi.CFn<fn(u64) -> ()>
+}
 
-/// Draws the picture, behind the strokes of the field. It draws nothing until this part is built.
-pub fn draw(_s: town.visuals.State, _desk: town.desk.Town, mut _v: ui.View<town.visuals.Msg>) {}
+@c_fn("town_compile_dusk")
+pub fn prepare(context: u64) {
+    provide { std.Unsafe } { provide { Metal } {
+        std.ffi.MutPtr.from_raw<Rig>(context).write(compile())
+    } }
+}
 
-pub fn on(mut s: town.visuals.State, _desk: town.desk.Town, move msg: town.visuals.Msg, mut _out: town.desk.Asks, mut _cmds: ui.Cmds<town.visuals.Msg>) needs { std.sys.Fs, std.sys.Env } {
+@derive(Copy)
+struct Target { image: Object = NIL, readers: Object = NIL }
+
+pub struct State {
+    follower: town.paint.Follower = town.paint.Follower {}
+    due: bool = false, failed: bool = false, shown: bool = false
+    group: u64 = 0, result: u64 = 0, last: u64 = 0
+    rig: Rig = Rig {}
+    w: u64 = 0, h: u64 = 0
+    ring: [Target; 3] = [Target {}; 3]
+    current: u64 = 0, buffer: Object = NIL, scratch: Object = NIL
+}
+
+pub fn draw(s: State, _desk: town.desk.Town, mut v: ui.View<Msg>) {
+    v.stack("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(town.pro.Look.own().sunken), clip_children: true }) }) { mut v =>
+        if s.shown {
+            if ui.ExternalSlot.new(1) is .Some(slot) {
+                // Like image_styled, but fill the field without asking it for space.
+                let node = v.node_count().to_u32()
+                v.spacer_styled("sky", .Fill, .Fill, v.style(ui.Style { opacity: 0.7 }))
+                v.decl.images.push(ui.engine.ImageAt { node, image: ui.ImageId.external(slot) })
+            }
+        }
+    }
+}
+
+pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut _out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
     match move msg {
-        .Begin => s.ready = true
+        .Begin | .Tick => {
+            if s.failed || !town.paint.has_picture(desk.piece.session.score.meta) { s.shown = false; return }
+            s.due = true
+            cmds.after(std.time.millis(33), .Tick)
+        }
         .Answer(_) => {}
     }
+}
+
+priv fn stop(mut s: State, why: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("No picture: $why")
+    s.failed = true
+    s.shown = false
+}
+
+priv fn ready(mut s: State) -> bool needs { Metal, Work, std.Unsafe, std.sys.Stdio } {
+    if !s.rig.queue.empty() { return true }
+    if s.group == 0 {
+        s.result = Work.alloc(1, std.mem.size_of<Rig>())
+        if s.result == 0 { stop(mut s, "no memory for the Dusk compiler"); return false }
+        s.group = Work.group()
+        Work.start(s.group, Work.queue(0, 0), s.result, Work.task().raw())
+        return false
+    }
+    if Work.busy(s.group, 0) != 0 { return false }
+    s.rig = std.ffi.Ptr.from_raw<Rig>(s.result).read()
+    Work.release(s.group); Work.free(s.result)
+    s.group = 0
+    if s.rig.queue.empty() {
+        let why = s.rig.reason.message()
+        stop(mut s, why)
+        return false
+    }
+    true
+}
+
+priv fn release_targets(s: State) needs { Metal } {
+    for target in s.ring { target.image.release(); target.readers.release() }
+    s.scratch.release()
+}
+
+pub fn close(s: State) needs { Metal, Work, std.Unsafe } {
+    if s.group != 0 {
+        // On quit the compiler may still own its result. Never join it here.
+        if Work.busy(s.group, 0) == 0 {
+            std.ffi.Ptr.from_raw<Rig>(s.result).read().close()
+            Work.free(s.result)
+        }
+        Work.release(s.group)
+    }
+    s.buffer.release()
+    release_targets(s)
+    s.rig.close()
+}
+
+pub fn show<Parent>(mut s: State, desk: town.desk.Town, scene: ui.Scene<Parent>, mut sh: ui.Window) needs { Metal, Work, std.Unsafe, ui.WindowHost, ui.MacUnsafeHost, std.sys.Clock, std.sys.Stdio } {
+    if !s.due || s.failed { return }
+    s.due = false
+    let paper = ui.Id.root().child("window").child("town").child("middle").child("paper")
+    let .Some(area) = scene.rect_of(paper) else { return }
+    if area.w < 1.0 || area.h < 1.0 { return }
+    let .Some(slot) = ui.ExternalSlot.new(1) else { return }
+    let now = std.sys.Clock.now()
+    let elapsed = if s.last == 0 { 0.0 } else { (now - s.last).to_f64() / 1e9 }
+    s.last = now
+    let frame = s.follower.step(desk, elapsed)
+    if frame.layers.is_empty() {
+        if s.shown { sh.clear_external(slot); s.shown = false }
+        return
+    }
+    if !ready(mut s) { return }
+    let pool = Metal.pool()
+    defer Metal.drain(pool)
+    if !s.buffer.empty() {
+        let status = Metal.status(s.buffer)
+        if status < 4 { return }
+        if status == 5 {
+            let why = match Metal.error(s.buffer) {
+                .Some(e) => Metal.description(e).message()
+                .None => "the Metal command failed"
+            }
+            stop(mut s, why); return
+        }
+        Metal.drop(s.buffer); s.buffer = NIL
+        // The window retains this view, and so do its in-flight command buffers.
+        // A weak reference tells us when the storage is ours to write again.
+        let finished = texture_view(s.ring[s.current].image)
+        defer finished.release()
+        if finished.empty() || !sh.bind_external(slot, .MetalTexture, finished.handle(), false) {
+            stop(mut s, "the window refused the Metal texture"); return
+        }
+        Metal.watch(s.ring[s.current].readers, finished)
+        s.shown = true
+    }
+    let scale = std.f32.min(1.0, 960.0 / area.w)
+    let w = std.f32.round(area.w * scale).to_u64()
+    let h = std.num.max(1u64, std.f32.round(area.h * scale).to_u64())
+    if w != s.w || h != s.h {
+        release_targets(s)
+        s.ring = [Target {}; 3]; s.scratch = NIL
+        s.w = w; s.h = h
+    }
+    let next = (s.current + 1) % 3
+    let target = s.ring[next]
+    if target.image.empty() {
+        target.image = texture(s.rig, w, h)
+        target.readers = Metal.keep(Metal.weak(Metal.table()))
+        s.ring[next] = target
+    }
+    if Metal.reader(target.readers) is .Some(_) { return }
+    if frame.folds > 0 && s.scratch.empty() { s.scratch = texture(s.rig, w, h) }
+    if target.image.empty() || target.readers.empty() || (frame.folds > 0 && s.scratch.empty()) {
+        stop(mut s, "could not make a Metal target"); return
+    }
+    s.current = next
+    s.buffer = submit(s.rig, frame, w, h, target.image, s.scratch)
+    if s.buffer.empty() { stop(mut s, "could not encode the picture") }
 }

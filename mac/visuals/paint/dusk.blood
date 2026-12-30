@@ -1,0 +1,171 @@
+namespace town.paint
+
+// live-mix's common.glsl, dusk.glsl and footer.glsl with no world. All uOwn are zero,
+// so none of the preset branches (including the one that reads uMap) run.
+pub const DUSK: str = "
+struct Params {
+  travel: f32, level: f32, low: f32, cue: f32,
+  drone: f32, pad: f32, texture: f32, phrase: f32,
+  hits: f32, variation: f32, size: f32, hue: f32,
+  teal: vec3f, violet: vec3f, amber: vec3f, hit: vec3f,
+  grade: vec4f, strength: f32,
+}
+
+fn hash21(point: vec2f) -> f32 {
+  var p = fract(point * vec2f(105.354, 406.228));
+  p += vec2f(dot(p, p + 47.04));
+  return fract(p.x * p.y);
+}
+fn noise(p: vec2f) -> f32 {
+  let i = floor(p);
+  let t = fract(p);
+  let f = t * t * (3.0 - 2.0 * t);
+  return mix(mix(hash21(i), hash21(i + vec2f(1.0, 0.0)), f.x),
+             mix(hash21(i + vec2f(0.0, 1.0)), hash21(i + 1.0), f.x), f.y);
+}
+fn clouds(point: vec2f) -> f32 {
+  var p = point;
+  var a = 0.5;
+  var total = 0.0;
+  for (var i = 0; i < 5; i++) {
+    total += a * noise(p);
+    p = vec2f(cos(0.5)*p.x + sin(0.5)*p.y, -sin(0.5)*p.x + cos(0.5)*p.y) * 2.02 + 7.1;
+    a *= 0.5;
+  }
+  return total;
+}
+fn shiftHue(c: vec3f, turn: f32) -> vec3f {
+  let k = vec3f(0.57735);
+  let a = turn * TAU;
+  return c * cos(a) + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - cos(a));
+}
+fn dye(c: vec3f, weight: f32, turn: f32) -> vec3f {
+  return max(shiftHue(max(mix(vec3f(dot(c, vec3f(0.333))), c, weight), vec3f(0.0)), turn), vec3f(0.0));
+}
+fn air(dx: f32, e: f32, amber: vec3f) -> vec3f {
+  let ee = e + 0.06 * dx * dx;
+  var col = vec3f(0.0);
+  var center = 0.0;
+  var before = 0.0;
+  for (var k = 0; k < 4; k++) {
+    var lv = params.texture;
+    var colour = amber;
+    if (k == 1) { lv = params.phrase; colour = vec3f(1.0, 0.2, 0.34); }
+    if (k == 2) { lv = params.pad; colour = dye(params.violet, 1.9, 0.025) * vec3f(0.85, 0.7, 0.95); }
+    if (k == 3) { lv = params.drone; colour = dye(params.teal, 2.0, 0.045) * 0.8; }
+    let w = 0.02 + (0.07 + 0.018 * f32(k)) * lv;
+    center += (before + w) * 0.8;
+    before = w;
+    let d = (ee - center) / w;
+    let side = exp(-dx * dx * (1.1 - 0.25 * f32(k)));
+    let hue = max(shiftHue(colour, -0.055 * clamp(d, -1.6, 1.6)), vec3f(0.0));
+    col += hue * (exp(-d*d) + 0.22 * exp(-d*d*0.2)) * (0.006 + 1.05*lv*lv + 0.2*lv) * side * exp(-center*2.4);
+  }
+  col += vec3f(0.55, 0.15, 0.04) * exp(-e/0.03) * (0.04 + 0.22*params.low) * exp(-dx*dx*0.8);
+  col += vec3f(0.002, 0.005, 0.016) * smoothstep(0.7, 0.0, e) * (0.4 + 0.6*params.level);
+  return col;
+}
+fn bell(x: f32) -> f32 { return exp(-x*x); }
+fn sun(dx: f32, dy: f32) -> vec3f {
+  let d = vec2f(dx*0.62, dy);
+  let dd = dot(d,d);
+  let r = 0.05 + 0.1*params.low;
+  var col = vec3f(1.0, 0.55, 0.16) * exp(-dd/(r*r)) * (0.35 + 2.2*params.low);
+  col += vec3f(1.0, 0.2, 0.12) * exp(-sqrt(dd)/(r*1.25)) * (0.06 + 0.5*params.low);
+  let disc = length(vec2f(dx, dy));
+  let radius = 0.085 + 0.03*params.low;
+  col += mix(vec3f(1.0, 0.16, 0.1), vec3f(1.0, 0.82, 0.4), saturate(0.5 + dy/(2.0*radius))) * smoothstep(radius, radius-0.012, disc) * 1.6 * params.variation;
+  let ring = 0.08 + 0.75*(1.0 - params.cue);
+  col += vec3f(1.0, 0.55, 0.35) * params.cue * 0.6 * bell((disc-ring)/0.035) * smoothstep(0.0, 0.05, 1.0-params.cue);
+  return col;
+}
+fn stars(x: f32, y: f32) -> f32 {
+  let g = vec2f(x*cos(0.2)-y*sin(0.2), x*sin(0.2)+y*cos(0.2)) * 46.0;
+  let id = floor(g);
+  let n = hash21(id);
+  let h = vec2f(n, hash21(id+n+17.3));
+  return pow(n, 18.0) * smoothstep(0.1, 0.0, length(fract(g)-0.5-(h-0.5)*0.7)) * (0.7 + 0.3*sin(frame.time*(0.6+h.y)+h.y*30.0));
+}
+fn view(p: vec2f, horizon: f32) -> vec3f {
+  let t = frame.time;
+  let x = p.x;
+  let e = p.y - horizon;
+  let wet = step(e, 0.0);
+  let d = abs(e);
+  let pz = 1.0/(d+0.03);
+  let lane = noise(vec2f(x*0.7*pz*0.2+3.0, pz*1.9+t*0.03))*0.65 + 0.35*noise(vec2f(x*2.0*pz*0.2, pz*6.0-t*0.05));
+  let glass = smoothstep(0.3, 0.66, lane);
+  let up = mix(d, d*mix(1.7, 1.03, glass), wet);
+  let dx = x - (select(0.16, -0.1, params.variation > 0.5) + 0.1*sin(t*0.021));
+  let amber = dye(params.amber, 1.9, -0.03) * vec3f(1.25, 0.9, 0.7);
+  var col = air(dx, up, amber) + sun(dx, up-select(-0.03, 0.13, params.variation > 0.5));
+  let fd = x - (0.6*sin(t*0.13+1.0)-0.1);
+  let flare = params.hits * exp(-fd*fd/0.09);
+  let core = params.hits * exp(-(fd*fd+up*up*3.0)/0.007);
+  let fire = mix(params.hit, vec3f(1.0, 0.22, 0.12), 0.6);
+  col += fire*flare*(1.3*exp(-up/0.035)+0.3*exp(-up/0.12)) + (fire+vec3f(0.5,0.35,0.2))*core*2.2;
+
+  let cz = 1.0/(up+0.045);
+  let cq = vec2f(x*cz*0.42+t*0.006, cz*0.62) + vec2f(0.0, params.travel*0.004);
+  let cl = clouds(cq);
+  let under = clouds(cq + vec2f(-clamp(dx*3.0,-1.0,1.0)*0.05, 0.11));
+  let show = smoothstep(0.0,0.03,up) * smoothstep(0.62,0.22,up);
+  let body = smoothstep(0.52,0.76,cl)*show;
+  let edge = saturate((cl-under)*7.0+0.2)*smoothstep(0.44,0.6,cl)*show;
+  let lit = exp(-dx*dx*1.3)*exp(-up*5.5);
+  col *= 1.0-0.8*body;
+  col += (vec3f(1.0,0.33,0.2)*(0.1+1.6*params.low)*lit + fire*flare*exp(-up*14.0)*1.2)*edge;
+  col += vec3f(0.7,0.8,1.0)*stars(x,up)*smoothstep(0.3,0.6,up)*(1.0-body)*(1.0-wet)*0.8;
+
+  let road = bell(dx/(0.05+0.5*d))*wet;
+  let dash = smoothstep(0.62,0.8,noise(vec2f(x*14.0*pz*0.12+5.0,pz*9.0-t*0.2)));
+  col += vec3f(1.0,0.55,0.25)*road*dash*(0.1+1.2*params.low)*exp(-d*5.0)*(1.0+2.0*params.variation);
+  col *= mix(1.0, (0.78-d)*mix(0.5,1.0,glass), wet);
+  let hill = 0.004 + 0.016*noise(vec2f(x*2.3+4.0,0.5))*noise(vec2f(x*7.0+1.0,3.5)) + 0.006*noise(vec2f(x*31.0,7.5));
+  col *= mix(1.0,0.04,smoothstep(hill+0.002,hill-0.002,e)*smoothstep(-hill*0.5-0.004,-hill*0.5,e)*step(0.0,hill));
+  col += amber*(0.02+0.25*params.texture)*bell((e+0.012)/0.006)*bell(dx*1.2);
+  return col;
+}
+fn dusk(p: vec2f) -> vec3f {
+  var col = vec3f(0.0);
+  if (params.variation < 0.5) {
+    col = view(p, -0.2);
+  } else {
+    let dir = vec2f(cos(0.3),sin(0.3));
+    let u = dot(p,dir)*15.0 + frame.time*0.02;
+    let id = floor(u);
+    let f = fract(u)-0.5;
+    let bend = f*(2.4+0.6*sin(id*1.7)) + 0.35*sin(id*2.4+frame.time*0.11);
+    col = view((p-dir*bend/15.0)*0.92, -0.17);
+    col *= 0.62 + 0.5*sqrt(max(1.0-4.0*f*f,0.0));
+    col += col*1.4*smoothstep(0.1,0.0,abs(f-0.3))*0.35;
+    col += vec3f(0.02,0.025,0.035)*smoothstep(0.06,0.0,abs(f+0.36))*(0.3+params.level);
+  }
+  let light = max(col*(1.0-0.3*dot(p,p)),vec3f(0.0));
+  let screen = pow(light*(1.0+light*0.18)/(1.0+light),vec3f(0.4545));
+  let c = saturate(mix(vec3f(dot(screen,vec3f(0.3,0.5,0.2))),screen,1.3));
+  return mix(c,c*c*(3.0-2.0*c),0.6);
+}
+fn grade(c: vec3f) -> vec3f {
+  let a = params.grade;
+  if (a.x <= 0.0 && a.y <= 0.0) { return c; }
+  let k = vec4f(0.0,-1.0/3.0,2.0/3.0,-1.0);
+  let q = mix(vec4f(c.bg,k.wz),vec4f(c.gb,k.xy),step(c.b,c.g));
+  let r = mix(vec4f(q.xyw,c.r),vec4f(c.r,q.yzx),step(q.x,c.r));
+  let d = r.x-min(r.w,r.y);
+  let h = abs(r.z+(r.w-r.y)/(6.0*d+1e-6));
+  let hue = fract(a.z+a.w*sin(TAU*(h-0.32)));
+  let rgb = abs(fract(hue+vec3f(1.0,2.0/3.0,1.0/3.0))*6.0-3.0);
+  let pulled = r.x*mix(vec3f(1.0),saturate(rgb-1.0),d/(r.x+1e-6)*0.9);
+  let b = mix(c,pulled,a.y);
+  let soft = min(a.x,0.5);
+  return mix(b,vec3f(dot(b,vec3f(0.299,0.587,0.114))),a.x)*(1.0-0.2*soft)+0.024*soft;
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  let frag = vec2f(px.x,frame.resolution.y-px.y);
+  let p = (frag-0.5*frame.resolution)/frame.resolution.y;
+  let c = grade(shiftHue(max(dusk(p/(0.5+params.size)),vec3f(0.0)),params.hue));
+  let grain = (hash21(frag+fract(frame.time)*91.7)-0.5)/255.0;
+  return vec4f(saturate(c+grain)*params.strength,1.0);
+}
+"

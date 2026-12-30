@@ -167,11 +167,11 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let sounds = std.sys.Env.var("TOWN_SOUNDS") ?? "sounds"
     let piece = std.sys.Env.var("TOWN_PIECE") ?? "town.ambient"
     provide { std.Unsafe } { provide {
-        ui.WindowHost
+        ui.WindowHost, ui.MacUnsafeHost, town.visuals.Metal, town.visuals.Work
         // engine
         town.sound.Library, town.sound.Dsp, town.engine.Core, town.engine.CoreCallback, town.engine.Symbols
     } {
@@ -197,10 +197,18 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             }
             let windows = ui.app.Runner.open<ui.app.Main, Msg>()
             defer windows.close()
+            defer town.visuals.close(s.visuals)
             while windows.next(mut s, { s, mut sh =>
                 sh.window(ui.app.MAIN, "Ambient Town", 1280.0, 720.0)
                 if !s.began { sh.at("begin", 0, .Begin) }
-            }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {}
+            }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {
+                if windows.find_slot(ui.app.MAIN) is .Some(i) {
+                    if windows.take_slot(i) is .Some(window) {
+                        town.visuals.show(mut s.visuals, s.town, window.session.scene, mut window.sh)
+                        windows.restore_slot(i, move window)
+                    }
+                }
+            }
             0
         } catch {
             std.sys.IoError { .. } => { std.sys.Stdio.eprintln("There is no piece at $piece"); 2 }

@@ -13,7 +13,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Measure how far the picture is behind the sound, and see the two drawn against each other | show_visuals, get_visual_sync | no |  |
 | Have the picture follow the performance, or draw it as its visuals alone make it | show_visuals, get_visuals | no |  |
 | Show the Visuals section of the timeline, and put it away | show_visuals | no |  |
-| See the picture behind the strokes of the field, and how strong it is, and keep it there | show_visuals | no |  |
+| See the picture behind the strokes of the field, and how strong it is, and keep it there | show_visuals | part | Only dusk and mirror are drawn. No switch, no Stay, no Strength. |
 | Show the styles as tiles with their stills or as rows | list_visual_styles | no |  |
 | See what the music does now, as the visuals follow it, what a knob is moved by and how much of a visual shows | get_visuals | no |  |
 | Switch the Visuals tab between the visuals of the piece, the styles to draw with and the pedals | get_visuals, list_visual_styles | no |  |

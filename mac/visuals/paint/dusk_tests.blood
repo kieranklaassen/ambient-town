@@ -1,0 +1,58 @@
+namespace town.paint
+
+test "both ways of drawing Dusk can read its shader" {
+    let sh = shader.load_source("dusk", DUSK)?
+    assert sh.msl()?.len() > 0
+    let pixels: Vec<u8> = []
+    for i in 0..2 {
+        let layer = values(Signals {}, i.to_f64(), 0.5, 0.7, 0.0, shader.vf(4, 0.35, 0.0, 0.0, 0.0), 1.0)
+        assert packed(layer).len() == 144
+        sh.render_cpu(layer, 4, 4, 0.0, mut pixels)?
+        assert pixels.len() == 64 && pixels[3] == 255
+    }
+}
+
+test "a pad halfway through its attack after a long frame" {
+    let score = std.json.decode<town.score.Score>(r#"{
+      "id":"piece","name":"test","transport":{"loop":{"enabled":true,"lengthSec":32},"quantize":"off"},
+      "tempo":[],"master":{"level":1,"inserts":[]},"sources":[{"id":"s","meta":{"colour":1}}],
+      "tracks":[{"kind":"audio","id":"a","name":"track","destination":{"kind":"master"},
+        "strip":{"inserts":[],"sends":[]},"clips":[{"id":"one","sourceId":"s","startSec":0,"offsetSec":0,
+        "durationSec":4,"fadeInSec":0,"fadeOutSec":0,"fadeCurve":"linear","gainDb":-9,
+        "meta":{"paint":{"rows":2,"fadeIn":2}}}]}],
+      "elementTracks":[],"groups":[],"returns":[],"lanes":[],"modulators":[],"routes":[],"scenes":[],"slots":[]}"#)?
+    let s = Signals {}
+    let hit: f64 = -1000.0
+    let levels = follow(mut s, mut hit, score, 1.0, town.desk.Perform { levels: Map.new() }, 0.2)
+    // VisualFollower.step in live-mix, with heard: null.
+    assert levels.get("one")? == 0.4 && s.time == 0.1 && s.place == 0.03125
+    assert s.energy == 1.0 && s.space == 0.5 && s.tone == 0.5
+    assert std.f64.abs(s.travel - 0.08327480185073348) < 1e-9
+    assert std.f64.abs(s.mix - 0.17977092591575886) < 1e-9
+    assert std.f64.abs(s.pad - 0.3994909464794641) < 1e-9
+    assert std.f64.abs(s.low - 0.3574801981449127) < 1e-7
+    assert std.f64.abs(s.high - 0.0073169320821762085) < 1e-7
+    assert s.kind_colours[3] == 0.37254903f32
+}
+
+test "the sky comes in in an eighth of a beat, the fold in a beat" {
+    assert presence(0.0, 0.0, 4.0, true) == 0.0
+    assert presence(0.0625, 0.0, 4.0, true) == 0.5
+    assert presence(0.125, 0.0, 4.0, true) == 1.0
+    assert presence(0.125, 0.0, 4.0, false) == 0.125
+    assert presence(3.75, 0.0, 4.0, true) == 0.25
+    assert presence(4.0, 0.0, 4.0, false) == 0.0
+    assert folds(0.15) == 0 && folds(0.151) == 1
+    assert folds(0.6) == 1 && folds(0.601) == 2
+}
+
+test "an unknown kind stays in the file and off the screen" {
+    let raw = r#"{"list":[{"kind":"later","extra":1.20},{"kind":"mirror"},{"kind":"dusk","lane":2,"variation":1},{"kind":"dusk","knobs":{"size":{"value":0.8,"follows":"place"}}}]}"#
+    let set = std.json.Value.parse(raw)?
+    let f = frame(set, Signals { place: 0.25 }, 0.0, Map.new())
+    assert f.layers.len() == 2 && f.folds == 1
+    assert f.layers[0][10].f0 == 0.2f32 && f.layers[1][9].f0 == 1.0f32
+    assert set.encode() == raw
+    assert !has_picture(.None)
+    assert !has_picture(.Some(std.json.Value.parse(r#"{"visuals":{"list":[{"kind":"later"}]}}"#)?))
+}
