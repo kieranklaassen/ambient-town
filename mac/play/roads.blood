@@ -1,0 +1,406 @@
+namespace town.play
+
+struct Roads {
+    up: Vec<i32> = [], down: Vec<i32> = [], passing: Vec<i32> = []
+    strong: i32 = 7, partner: i32 = 0, drone: i32 = 7, home: i32 = 0
+}
+
+priv fn road_map(i: i32) -> Roads {
+    match i {
+        0 => Roads { up: [0,2,3,5,7,9,11], down: [0,2,3,5,7,8,10], home: 9 }
+        1 => Roads { up: [0,3,5,7,10], down: [0,2,3,5,7,9,10], passing: [2,9], strong: 5, drone: 5, home: 2 }
+        2 => Roads { up: [0,3,5,9,10], down: [0,2,3,5,7,9,10], passing: [7], strong: 5, drone: 5, home: 2 }
+        3 => Roads { up: [0,2,4,6,9,11], down: [0,2,4,6,7,9,11], strong: 4, partner: 11, home: 5 }
+        4 => Roads { up: [0,4,5,7,11], down: [0,2,4,5,7,9,11], passing: [2,9], strong: 4, partner: 11 }
+        5 => Roads { up: [0,1,3,7,8], down: [0,1,3,5,8,10], strong: 8, partner: 3, drone: 8, home: 4 }
+        6 => Roads { up: [0,4,5,9,10], down: [0,2,4,5,9,10], passing: [2], strong: 4, partner: 10, drone: 5, home: 7 }
+        7 => Roads { up: [0,2,5,7,8], down: [0,2,3,5,7,8,10], home: 9 }
+        8 => Roads { up: [0,2,4,5,7,9,11], down: [0,2,4,5,7,9,10] }
+        9 => Roads { up: [0,2,3,5,7,9,10], down: [0,1,3,5,7,8,10], strong: 5, drone: 5, home: 2 }
+        10 => Roads { up: [0,1,4,5,7,9,10], down: [0,1,4,5,7,8,10], strong: 5, home: 4 }
+        11 => Roads { up: [0,2,3,5,7,8,11], down: [0,2,3,5,7,8,10], home: 9 }
+        12 => Roads { up: [0,2,4,7,9], down: [0,2,4,5,7,9], passing: [5] }
+        13 => Roads { up: [0,2,5,7,10], down: [0,2,5,7,9,10], passing: [9], strong: 5, partner: 10, drone: 5, home: 2 }
+        14 => Roads { up: [0,2,5,7,9], down: [0,2,4,5,7,9], passing: [4], strong: 5, drone: 5, home: 7 }
+        _ => Roads { up: [0,3,5,7,10], down: [0,2,3,5,7,10], passing: [2], home: 9 }
+    }
+}
+
+priv fn Roads.tonic(r: Roads, k: MakerKey) -> i32 {
+    let best = k.root
+    let most: i32 = -1
+    for step in k.steps {
+        let n = step + k.root
+        let score: i32 = if step == r.home { 50 } else { 0 }
+        for s in r.up { if k.inside(n + s) { score += 100 } }
+        for s in r.down { if k.inside(n + s) { score += 101 } }
+        if score > most { most = score; best = n }
+    }
+    best
+}
+
+priv fn keep_road(notes: Vec<i32>, k: MakerKey, rest: i32) -> Vec<i32> {
+    let inside: Vec<i32> = []
+    for n in notes { if n == 0 || k.inside(n + rest) { inside.push(n) } }
+    if inside.len() >= 4 { return inside }
+    let steps: Vec<i32> = [0]
+    for n in notes {
+        let pc = wrap_step(k.snap((rest + n).to_f64()) - rest, 12)
+        if !steps.contains(pc) { steps.push(pc) }
+    }
+    steps.sort()
+    steps
+}
+
+priv fn Roads.near(r: Roads, wanted: i32) -> i32 {
+    let best: i32 = 0
+    for n in 0i32..12 {
+        if (r.up.contains(n) || r.down.contains(n)) && std.i32.abs(n - wanted) < std.i32.abs(best - wanted) { best = n }
+    }
+    best
+}
+
+@derive(Eq, Copy)
+enum RoadPhase { Idle, Gather, Sing, Silent }
+enum RoadWork { Begin, Step, Finish, Settle, Strike }
+struct Road {
+    phase: RoadPhase = .Idle, map: Roads = Roads {}, rest: i32 = 57, low: i32 = 57, gain: f64 = 0.8
+    began: f64 = 0.0, released: Option<f64> = .None, stop: u64 = 0, settle: u64 = 0, strike: u64 = 0
+    asked: bool = false, upcoming: u64 = 0, next: f64 = 0.0, voice: u64 = 0, drones: Vec<u64> = []
+    position: i32 = -1, path: Vec<i32> = [], homeward: bool = false, written: i32 = 0, until: f64 = 0.0
+    silent: f64 = 0.0, share: f64 = 1.0, cell: Vec<f64> = [1.0,1.0], beat: u64 = 0
+    total: f64 = 0.0, strong: f64 = 0.0, partner: f64 = 0.0
+}
+
+priv fn Maker.road_place(mut m: Maker) {
+    let r = road_map(m.int("map"))
+    let tonic = m.int("tonic")
+    let keep = tonic % 2 == 1
+    let low = m.road.low
+    let rest = match tonic / 2 {
+        0 => near_class(r.tonic(m.key), low)
+        1 => near_class(m.key.root, low)
+        _ => if keep { m.key.snap(low.to_f64()) } else { low }
+    }
+    rest = folded(rest, 36, 84)
+    if keep { r.up = keep_road(r.up, m.key, rest); r.down = keep_road(r.down, m.key, rest) }
+    r.strong = r.near(r.strong)
+    r.partner = r.near(r.partner)
+    r.drone = r.near(r.drone)
+    let passing: Vec<i32> = []
+    for pc in r.passing { if r.down.contains(pc) && pc != r.strong && pc != r.partner { passing.push(pc) } }
+    r.passing = passing
+    m.road.map = r
+    m.road.rest = rest
+}
+
+priv fn Road.pc(r: Road, n: i32) -> i32 { wrap_step(n - r.rest, 12) }
+priv fn Road.turns(r: Road, n: i32) -> bool {
+    let pc = r.pc(n)
+    r.map.up.contains(pc) && r.map.down.contains(pc) && !r.map.passing.contains(pc)
+}
+
+priv fn Road.next_on(r: Road, from: i32, way: i32) -> i32 {
+    for i in 1i32..13 {
+        let n = from + i * way
+        if (way > 0 && r.map.up.contains(r.pc(n))) || (way < 0 && r.map.down.contains(r.pc(n))) { return n }
+    }
+    from + way * 12
+}
+
+priv fn Maker.road_walk(mut m: Maker, from: i32, to: i32, zig: f64) -> Vec<i32> {
+    let path: Vec<i32> = []
+    let way: i32 = if to > from { 1 } else { -1 }
+    let at = from
+    let top = from
+    while at != to {
+        let next = m.road.next_on(at, way)
+        if (to - next) * way < 0 { next = to }
+        if way < 0 && top - next >= 5 {
+            let back = top
+            while back > at && !m.road.turns(back) { back -= 1 }
+            if back > at && back - next != 6 && zig > 0.0 && m.rng.next() < zig { path.push(back) }
+            top = next
+        }
+        path.push(next)
+        at = next
+    }
+    path
+}
+
+priv fn Maker.within(m: Maker) -> Vec<i32> {
+    let r = m.road
+    let steps = if r.map.up.len() > r.map.down.len() { r.map.up.clone() } else { r.map.down.clone() }
+    let below: i32 = 0
+    for s in steps { if s < r.map.strong { below += 1 } }
+    let reach = m.int("range")
+    let first = smaller(reach, larger(3, below))
+    let span = reach - first
+    if m.p("grow") > 0.0 && span > 0 {
+        let step = std.f64.floor((m.now - r.began) / m.p("grow")).to_i32() % (2 * span)
+        reach = first + smaller(step, 2 * span - step)
+    }
+    let scale = MakerKey { root: r.rest, steps }
+    let high = smaller(119, scale.note(reach))
+    let low = scale.note(-(reach / 2))
+    if 12 - r.map.strong <= 7 { low = smaller(low, r.rest + r.map.strong - 12) }
+    let notes: Vec<i32> = []
+    for n in larger(12, low)..(high + 1) { if r.map.up.contains(r.pc(n)) || r.map.down.contains(r.pc(n)) { notes.push(n) } }
+    notes
+}
+
+@derive(Copy)
+priv struct Goal { note: i32, weight: f64 }
+priv fn RandomSource.goal(mut rng: RandomSource, choices: Vec<Goal>) -> i32 {
+    let total: f64 = 0.0
+    for c in choices { total += c.weight }
+    let at = rng.next() * total
+    for c in choices { at -= c.weight; if at < 0.0 { return c.note } }
+    choices[choices.len() - 1].note
+}
+
+priv fn Maker.first_road_note(mut m: Maker) -> i32 {
+    let r = m.road
+    let choices: Vec<Goal> = [Goal { note: r.rest, weight: 2.0 }]
+    for note in m.within() {
+        if note == r.rest { continue }
+        let pc = r.pc(note)
+        if pc == r.map.strong { choices.push(Goal { note, weight: 2.0 }) }
+        else if pc == r.map.partner { choices.push(Goal { note, weight: 1.5 }) }
+        else if note < r.rest && r.next_on(note, 1) == r.rest && r.map.up.contains(pc) { choices.push(Goal { note, weight: 2.0 }) }
+    }
+    m.rng.goal(choices)
+}
+
+priv fn Maker.road_out(mut m: Maker, pos: i32) -> Vec<i32> {
+    let notes = m.within()
+    let choices: Vec<Goal> = []
+    let behind = m.p("dwell")
+    if m.road.total > 0.0 { behind -= m.road.strong / m.road.total }
+    for note in notes {
+        let pc = m.road.pc(note)
+        if note == pos || m.road.map.passing.contains(pc) { continue }
+        if note > pos && !m.road.map.up.contains(pc) { continue }
+        if note < pos && !m.road.map.down.contains(pc) { continue }
+        let weight: f64 = if note == notes[notes.len() - 1] { 1.2 } else { 0.6 }
+        if pc == m.road.map.strong { weight = std.f64.max(0.2, 2.0 + 14.0 * behind) }
+        else if pc == m.road.map.partner { weight = 1.6 }
+        else if !m.road.turns(note) { continue }
+        else if pc == 0 { weight = 1.0 }
+        let far = std.i32.abs(note - pos)
+        if far <= 2 || far > 9 { weight *= 0.5 }
+        choices.push(Goal { note, weight })
+    }
+    let zig = m.p("zigzag")
+    if choices.is_empty() { return m.road_walk(pos, m.road.rest, zig) }
+    let goal = m.rng.goal(choices)
+    m.road.cell = match m.rng.below(5) {
+        0 => [1.0,1.0], 1 => [1.3,0.7], 2 => [0.75,0.75,1.4], 3 => [1.3,0.85,0.85], _ => [1.4,0.6,0.6,1.4]
+    }
+    m.road.beat = 0
+    let pc = m.road.pc(goal)
+    let far = std.i32.abs(goal - pos)
+    let firm = pc == 0 || pc == m.road.map.strong || pc == m.road.map.partner
+    let straight = goal > pos || far < 5 || m.rng.next() >= zig
+    if m.rng.next() < 0.2 && firm && far >= 3 && far <= 7 && far != 6 && straight { return [goal] }
+    m.road_walk(pos, goal, zig)
+}
+
+priv fn Maker.road_later(mut m: Maker, at: f64) {
+    m.cancel(m.road.upcoming)
+    m.road.next = at
+    m.road.upcoming = m.at(at, .Road(if m.road.phase == .Sing { .Step } else { .Begin }))
+}
+
+priv fn Maker.owed(m: Maker, share: f64, had: f64, longest: f64) -> f64 {
+    if m.road.total == 0.0 { return m.p("pace") }
+    std.f64.min(longest, std.f64.max(0.6 * m.p("pace"), (share * m.road.total - had) / (1.0 - share)))
+}
+
+priv fn Maker.road_sing(mut m: Maker, note: i32) {
+    let pace = m.p("pace")
+    let dwell = m.p("dwell")
+    let pc = m.road.pc(note)
+    let closing = m.road.homeward && m.road.path.is_empty()
+    let hurried = m.road.homeward && m.road.released != .None
+    let longest = std.f64.max(4.0 * pace, (0.25 + 0.7 * dwell) * m.p("phrase"))
+    let dur = pace * m.road.cell[m.road.beat % m.road.cell.len()]
+    let level: f64 = 0.85
+    if note < m.road.position && m.road.map.passing.contains(pc) && note != m.road.rest {
+        dur = std.f64.max(0.1, pace * 0.4)
+        level = 0.6
+    } else {
+        m.road.beat += 1
+        if pc == m.road.map.strong {
+            if !hurried { dur = m.owed(dwell, m.road.strong, longest) }
+            level = 1.0
+        } else if pc == m.road.map.partner {
+            if !hurried { dur = m.owed(dwell / 2.0, m.road.partner, longest) }
+            level = 0.92
+        }
+    }
+    if closing { dur = std.f64.max(dur, 2.0 * pace); level = 0.78 }
+    if m.road.released is .Some(at) {
+        let left = at + m.p("tail") - m.now
+        dur = std.f64.min(dur, std.f64.max(0.02, if closing { left } else { left / 2.0 }))
+    }
+    m.end(m.road.voice)
+    m.road.voice = m.start(note, m.road.gain * level)
+    m.road.position = note
+    m.road.written += 1
+    m.road.total += dur
+    if pc == m.road.map.strong { m.road.strong += dur } else if pc == m.road.map.partner { m.road.partner += dur }
+    m.road_later(m.now + dur)
+}
+
+priv fn Maker.road_step(mut m: Maker) {
+    let pos = m.road.position
+    let steps = m.road_walk(pos, m.road.rest, 0.0).len().to_f64()
+    let zig = m.p("zigzag")
+    let turns = if pos > m.road.rest { 1.0 + zig * 0.3 } else { 1.0 }
+    let home = (steps * turns + 1.0) * m.p("pace")
+    if !m.road.homeward && (m.road.written >= 2 || m.road.released != .None) && (m.road.path.is_empty() || m.road.turns(pos)) && m.now + home >= m.road.until {
+        m.road.homeward = true
+        if m.road.path != [m.road.rest] { m.road.path = m.road_walk(pos, m.road.rest, zig) }
+    }
+    if m.road.homeward && m.road.path.len() > 1 && m.road.released is .Some(at) && at + m.p("tail") - m.now < home { m.road.path = [m.road.rest] }
+    if !m.road.homeward && m.road.path.is_empty() { m.road.path = m.road_out(pos) }
+    if m.road.path.is_empty() {
+        m.end(m.road.voice)
+        m.road.voice = 0
+        m.road.position = m.road.rest
+        if m.road.released != .None { m.road_finish(); return }
+        m.road.phase = .Silent
+        m.road.silent = m.now
+        m.road.share = 0.7 + 0.7 * m.rng.next()
+        let wait = m.p("rest") * m.road.share
+        m.road_later(m.now + (if m.road.asked { std.f64.min(0.5, wait) } else { wait }))
+    } else {
+        let note = m.road.path[0]
+        let rest: Vec<i32> = []
+        for i in 1u64..m.road.path.len() { rest.push(m.road.path[i]) }
+        m.road.path = rest
+        m.road_sing(note)
+    }
+}
+
+priv fn Maker.road_drone(mut m: Maker, play: bool) {
+    m.cancel(m.road.strike)
+    for id in m.road.drones.clone() { m.end(id) }
+    m.road.drones.clear()
+    let level = m.road.gain * m.p("drone")
+    if !play || level <= 0.0 { return }
+    let low = m.road.rest - 12
+    let first = m.start(low, level, "drone")
+    m.road.drones.push(first)
+    if m.road.map.drone > 0 {
+        let second = m.start(low + m.road.map.drone, level * 0.8, "drone")
+        m.road.drones.push(second)
+    }
+}
+
+priv fn Maker.road_finish(mut m: Maker) {
+    m.road.phase = .Idle
+    m.cancel(m.road.upcoming)
+    m.cancel(m.road.stop)
+    m.cancel(m.road.settle)
+    m.road.released = .None
+    m.road.asked = false
+    m.end(m.road.voice)
+    m.road.voice = 0
+    m.road_drone(false)
+    m.road.path.clear()
+    m.road.position = -1
+}
+
+priv fn Maker.road_hurry(mut m: Maker, at: f64) {
+    let stop = at + m.p("tail")
+    m.cancel(m.road.stop)
+    m.road.stop = m.at(stop, .Road(.Finish))
+    m.road.until = std.f64.min(m.road.until, stop)
+    let soon = m.now + (stop - m.now) / 2.0
+    if m.road.phase == .Sing && !(m.road.homeward && m.road.path.is_empty()) && m.road.next > soon { m.road_later(soon) }
+}
+
+priv fn Road.forget(mut r: Road) { r.total = 0.0; r.strong = 0.0; r.partner = 0.0 }
+
+fn Maker.road_down(mut m: Maker, h: Held) {
+    let old = m.road.low
+    if m.lowest() is .Some(low) { m.road.low = js_round(low.note).to_i32() }
+    m.road.gain = h.gain
+    if m.road.released != .None { m.road.released = .None; m.cancel(m.road.stop) }
+    match m.road.phase {
+        .Idle => { m.road.phase = .Gather; m.road.began = m.now; m.road.forget(); m.road.position = -1; m.road_later(m.now + 0.03) }
+        .Gather => {}
+        .Silent => m.road_later(std.f64.min(m.road.next, m.now + 0.03))
+        .Sing => {
+            if m.road.homeward { m.road.asked = true }
+            if m.road.low != old { m.cancel(m.road.settle); m.road.settle = m.at(m.now + 0.03, .Road(.Settle)) }
+        }
+    }
+}
+
+fn Maker.road_up(mut m: Maker) {
+    if m.road.phase == .Idle { return }
+    if !m.held.is_empty() { m.cancel(m.road.settle); m.road.settle = m.at(m.now + 0.08, .Road(.Settle)); return }
+    m.road.released = .Some(m.now)
+    if m.p("tail") <= 0.0 || m.road.phase == .Silent { m.road_finish() } else { m.road_hurry(m.now) }
+}
+
+priv fn Maker.road_settle(mut m: Maker, keys: bool) {
+    if keys && m.lowest() is .Some(low) { m.road.low = js_round(low.note).to_i32() }
+    if m.road.phase == .Gather || m.road.phase == .Idle { return }
+    let rest = m.road.rest
+    let drone = m.road.map.drone
+    m.road_place()
+    if keys && rest == m.road.rest { return }
+    m.road.path.clear()
+    if m.road.homeward && m.road.position != -1 { m.road.path = m.road_walk(m.road.position, m.road.rest, 0.0) }
+    if m.road.phase == .Silent { m.road.position = m.road.rest }
+    else { m.road_later(std.f64.min(m.road.next, m.now + m.p("pace"))) }
+    if rest != m.road.rest || drone != m.road.map.drone { m.cancel(m.road.strike); m.road.strike = m.at(m.now + 0.03, .Road(.Strike)) }
+    if keys && std.i32.abs(rest - m.road.rest) > 12 { m.road.path = [m.road.rest] }
+}
+
+fn Maker.road_change(mut m: Maker, name: str) {
+    if name == "seed" { m.rng = RandomSource { state: m.int("seed").to_u32() } }
+    if m.road.phase == .Idle { return }
+    match name {
+        "key" | "map" | "tonic" => m.road_settle(false)
+        "dwell" => m.road.forget()
+        "drone" => if m.p("drone") <= 0.0 { m.road_drone(false) } else {
+            m.cancel(m.road.strike)
+            m.road.strike = m.at(m.now + (if m.road.drones.is_empty() { 0.03 } else { 0.2 }), .Road(.Strike))
+        }
+        "pace" => if m.road.phase == .Sing { m.road_later(std.f64.min(m.road.next, m.now + 2.0 * m.p("pace"))) }
+        "phrase" => if m.road.phase == .Sing { m.road.until = std.f64.min(m.road.until, m.now + m.p("phrase")) }
+        "rest" => if m.road.phase == .Silent { m.road_later(m.road.silent + m.p("rest") * m.road.share) }
+        "tail" => if m.road.released is .Some(at) { if m.now >= at + m.p("tail") { m.road_finish() } else { m.road_hurry(at) } }
+        _ => {}
+    }
+}
+
+fn Maker.road_work(mut m: Maker, work: RoadWork) {
+    match work {
+        .Begin => {
+            m.road_place()
+            m.road.phase = .Sing
+            m.road.homeward = false
+            m.road.asked = false
+            m.road.written = 0
+            m.road.path.clear()
+            m.road.beat = 0
+            m.road.until = m.now + m.p("phrase") * (0.75 + 0.55 * m.rng.next())
+            if m.road.released is .Some(at) { m.road.until = std.f64.min(m.road.until, at + m.p("tail")) }
+            m.road_drone(true)
+            let first = m.road.position == -1
+            m.road.position = -1
+            let note = if first { m.road.rest } else { m.first_road_note() }
+            m.road_sing(note)
+        }
+        .Finish => m.road_finish()
+        .Settle => m.road_settle(true)
+        .Step => m.road_step()
+        .Strike => if m.road.phase == .Sing || m.road.phase == .Silent { m.road_drone(true) }
+    }
+}

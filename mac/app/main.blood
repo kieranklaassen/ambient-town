@@ -121,6 +121,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
         v.scope("panels menus", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.menus(s.panels, s.town, mut v) }
         v.scope("field menus", { move m: town.field.Msg => Msg.Field(move m) }) { mut v => town.field.menus(s.field, s.town, mut v) }
         v.scope("library menus", { move m: town.library.Msg => Msg.Library(move m) }) { mut v => town.library.menus(s.library, s.town, mut v) }
+        v.scope("play menus", { move m: town.play.Msg => Msg.Play(move m) }) { mut v => town.play.menus(s.play, s.town, mut v) }
     }
 }
 
