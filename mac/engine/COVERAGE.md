@@ -60,7 +60,7 @@ the mix before the first active limiter with auto gain, or after the last
 insert otherwise. Each tap reports the delay in speaker frames and subtracts
 it at the current tape speed. On macOS 27, `Master` and
 `Painted` came without a gap for half a minute, through a seek and changes of
-device. No take has been recorded in the app yet.
+device. The Takes team also checked recording with BlackHole in the app.
 
 ## Mixer
 
@@ -100,7 +100,7 @@ sound libraries and about 2 % with its effects, against 13 % for both before
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Export the piece to a file, of one pass of the loop or many | export_audio | part | A worker renders frames, including the requested lead and tail. On macOS 27 its file had the same bits as a bounce alone while the piece played and was edited. The last limiter can take a lower ceiling. Whole-file auto gain still needs to use the new lift meter. |
+| Export the piece to a file, of one pass of the loop or many | export_audio | part | A worker renders frames, including the requested lead and tail. The last limiter can take a lower ceiling. With auto gain and `kk_shown`, the lowest lift from one listen sets the gain from the first sample. Older libraries keep live gain. Checked on macOS 27 with a quiet opening and a loud ending. Live keys and Perform are not in the bounce. |
 | See how far an export is, and how loud the file came out | get_state, export_audio | part | Progress and cancellation were checked with a worker on Linux and macOS 27. Not loudness. |
 
 ## Painting
