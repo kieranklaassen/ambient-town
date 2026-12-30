@@ -12,21 +12,236 @@ pub enum Msg {
     Midi { port: str, bytes: Vec<u8> }
     /// A port was unplugged.
     MidiGone { port: str }
+    /// Computer keyboard events forwarded by `hears`.
+    ComputerKeyDown { letter: u32 }
+    ComputerKeyUp { letter: u32 }
+    ComputerKeysBlur
+    /// On-screen keyboard pointer press and release (index into `COMPUTER_KEYS`).
+    PointerKeyDown { index: u64 }
+    PointerKeyUp { index: u64 }
+    /// Octave shift from Z/X or the keyboard's `-`/`+` buttons.
+    OctaveStep { delta: i32 }
+    /// Play block toggles and inline pickers.
+    ToggleLatch
+    ToggleScaleLock
+    ToggleComputerKeys
+    ToggleMenu { menu: town.play.KeysMenu }
+    SetKeyRoot { root: i32 }
+    SetScale { scale: town.play.ScaleId }
+    SetTuning { tuning: town.play.TuningId }
+    SetTuningRoot { root: Option<i32> }
+    /// Hover info for the info view.
+    Say { title: str, text: str }
 }
 
-pub struct State { pub ready: bool = false }
+pub struct State {
+    pub ready: bool = false
+    pub router: town.play.NoteRouter = town.play.NoteRouter.new()
+    pub keys: town.play.KeysState = town.play.KeysState {}
+    /// Current tuned bend in semitones and press per active voice, paired for `Ask.Bend`.
+    bend_semitones: Map<u32, f64> = Map.new()
+    voice_press: Map<u32, f64> = Map.new()
+}
 
-/// Draws the tabs `Keys` and `Perform` and the sheet `Mapping`. It draws nothing until this part is built.
-pub fn draw(_s: town.play.State, _desk: town.desk.Town, mut _v: ui.View<town.play.Msg>) {}
+/// Draws the tabs `Keys` and `Perform` and the sheet `Mapping`.
+pub fn draw(s: town.play.State, desk: town.desk.Town, mut v: ui.View<town.play.Msg>) {
+    if desk.sheet == .Mapping { return }
+    match desk.tab {
+        .Keys => draw_keys_tab(s, desk, mut v)
+        _ => {}
+    }
+}
 
-pub fn on(mut s: town.play.State, _desk: town.desk.Town, move msg: town.play.Msg, mut out: town.desk.Asks, mut _cmds: ui.Cmds<town.play.Msg>) needs { std.sys.Fs, std.sys.Env } {
+priv fn sync_router(mut s: town.play.State, desk: town.desk.Town) {
+    let score = desk.piece.session.score
+    let inst = instrument_id_of(score)
+    let scale = key_of(score)
+    let unlocked = is_kit_instrument(inst)
+    s.router.lock = if s.keys.scale_on && !unlocked { .Some(scale) } else { .None }
+    let tunings = tunings_of(score)
+    let as_keys = tuned_as(tunings, KEYS_TUNED)
+    s.router.tuning = keys_tuning(
+        inst,
+        town.play.KeyTuning { tuning: as_keys.tuning, root: as_keys.root, chord_root: .None },
+        .None,
+    )
+    s.router.instrument = .Some(inst)
+}
+
+/// Turns `NoteRouter`'s `Sound` list into `town.desk.Ask`s on `SYNTH_TRACK`.
+pub fn emit_sounds(
+    mut s: town.play.State,
+    desk: town.desk.Town,
+    move sounds: Vec<town.play.Sound>,
+    mut out: town.desk.Asks,
+) {
+    let kg = key_gain_of(desk.piece.session.score)
+    for sound in move sounds {
+        match sound {
+            .On { id, hz: freq, gain, share } => {
+                let _ = s.bend_semitones.shift_remove(id)
+                let _ = s.voice_press.shift_remove(id)
+                let force = match gain {
+                    .Some(g) => g
+                    .None => kg * share
+                }
+                let _ = out.ask(.NoteOn {
+                    track: SYNTH_TRACK
+                    note: town.desk.Note { id, hz: freq.to_f32(), force: force.to_f32() }
+                })
+            }
+            .Off { id } => {
+                let _ = s.bend_semitones.shift_remove(id)
+                let _ = s.voice_press.shift_remove(id)
+                let _ = out.ask(.NoteOff { track: SYNTH_TRACK, id })
+            }
+            .Finger { id, axis, value } => {
+                let base_pitch = s.router.pitch_started(id) ?? id.to_f64()
+                match axis {
+                    .Bend => {
+                        let _ = s.bend_semitones.insert(id, value)
+                        let bent_hz = hz(base_pitch + value).to_f32()
+                        let press = (s.voice_press.get_cloned(id) ?? 0.0).to_f32()
+                        let _ = out.ask(.Bend { track: SYNTH_TRACK, id, hz: bent_hz, press })
+                    }
+                    .Press => {
+                        let _ = s.voice_press.insert(id, value)
+                        let bend = s.bend_semitones.get_cloned(id) ?? 0.0
+                        let bent_hz = hz(base_pitch + bend).to_f32()
+                        let _ = out.ask(.Bend { track: SYNTH_TRACK, id, hz: bent_hz, press: value.to_f32() })
+                    }
+                    // `town.desk.Ask.Bend` carries `hz` and `press`, not `slide` yet.
+                    .Slide => {}
+                }
+            }
+        }
+    }
+}
+
+priv fn release_all_computer_keys(mut s: town.play.State, desk: town.desk.Town, mut out: town.desk.Asks) {
+    if s.keys.held_keys.is_empty() { return }
+    let notes = s.keys.held_keys.values()
+    s.keys.held_keys.clear()
+    sync_router(mut s, desk)
+    let sounds: Vec<town.play.Sound> = []
+    for note in notes {
+        s.router.release("keys", note, mut sounds)
+    }
+    emit_sounds(mut s, desk, move sounds, mut out)
+}
+
+pub fn on(
+    mut s: town.play.State,
+    desk: town.desk.Town,
+    move msg: town.play.Msg,
+    mut out: town.desk.Asks,
+    mut _cmds: ui.Cmds<town.play.Msg>,
+) needs { std.sys.Fs, std.sys.Env } {
     match move msg {
         .Begin => s.ready = true
         .Answer(_) => {}
-        .Do(errand) => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } }) }
+        .Do(errand) => {
+            let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } })
+        }
         .Midi { .. } | .MidiGone { .. } => {}
+        .ComputerKeyDown { letter } => {
+            let lo = lower_ascii(letter)
+            if s.keys.held_keys.contains(lo) { return }
+            let .Some(base) = computer_key_base_note(lo) else { return }
+            let note = apply_keyboard_octave(base, s.keys.effective_octave(desk))
+            let _ = s.keys.held_keys.insert(lo, note)
+            sync_router(mut s, desk)
+            let sounds: Vec<town.play.Sound> = []
+            let _ = s.router.press_key("keys", note, .None, mut sounds)
+            emit_sounds(mut s, desk, move sounds, mut out)
+        }
+        .ComputerKeyUp { letter } => {
+            let lo = lower_ascii(letter)
+            let .Some(note) = s.keys.held_keys.shift_remove(lo) else { return }
+            sync_router(mut s, desk)
+            let sounds: Vec<town.play.Sound> = []
+            s.router.release("keys", note, mut sounds)
+            emit_sounds(mut s, desk, move sounds, mut out)
+        }
+        .ComputerKeysBlur => {
+            release_all_computer_keys(mut s, desk, mut out)
+        }
+        .PointerKeyDown { index } => {
+            if index >= 16u64 || s.keys.held_pointer.contains(index) { return }
+            let note = apply_keyboard_octave(COMPUTER_KEYS[index].note, s.keys.effective_octave(desk))
+            let _ = s.keys.held_pointer.insert(index, note)
+            sync_router(mut s, desk)
+            let sounds: Vec<town.play.Sound> = []
+            let _ = s.router.press_key("pointer", note, .None, mut sounds)
+            emit_sounds(mut s, desk, move sounds, mut out)
+        }
+        .PointerKeyUp { index } => {
+            let .Some(note) = s.keys.held_pointer.shift_remove(index) else { return }
+            sync_router(mut s, desk)
+            let sounds: Vec<town.play.Sound> = []
+            s.router.release("pointer", note, mut sounds)
+            emit_sounds(mut s, desk, move sounds, mut out)
+        }
+        .OctaveStep { delta } => {
+            s.keys.octave_offset = shift_keyboard_octave(s.keys.octave_offset, delta)
+        }
+        .ToggleLatch => {
+            sync_router(mut s, desk)
+            let sounds: Vec<town.play.Sound> = []
+            s.router.set_latch(!s.router.latch, mut sounds)
+            emit_sounds(mut s, desk, move sounds, mut out)
+        }
+        .ToggleScaleLock => {
+            s.keys.scale_on = !s.keys.scale_on
+            sync_router(mut s, desk)
+        }
+        .ToggleComputerKeys => {
+            s.keys.computer_keys = !s.keys.computer_keys
+            if !s.keys.computer_keys {
+                release_all_computer_keys(mut s, desk, mut out)
+            }
+        }
+        .ToggleMenu { menu } => {
+            s.keys.menu = if s.keys.menu == menu { .None } else { menu }
+        }
+        .SetKeyRoot { root } => {
+            s.keys.menu = .None
+            let score = desk.piece.session.score
+            let cur = key_of(score)
+            if set_key_edit(score, town.play.ScaleLock { root: mod12(root.to_i64()), scale: cur.scale }) is .Some(edit) {
+                let _ = out.ask(.Edit(move edit))
+            }
+        }
+        .SetScale { scale } => {
+            s.keys.menu = .None
+            let score = desk.piece.session.score
+            let cur = key_of(score)
+            if set_key_edit(score, town.play.ScaleLock { root: cur.root, scale }) is .Some(edit) {
+                let _ = out.ask(.Edit(move edit))
+            }
+        }
+        .SetTuning { tuning } => {
+            s.keys.menu = .None
+            let score = desk.piece.session.score
+            if set_tuning_edit(score, tuning, .None) is .Some(edit) {
+                let _ = out.ask(.Edit(move edit))
+            }
+        }
+        .SetTuningRoot { root } => {
+            s.keys.menu = .None
+            let score = desk.piece.session.score
+            let cur_tuning = tunings_of(score).piece.tuning
+            if set_tuning_edit(score, cur_tuning, .Some(root)) is .Some(edit) {
+                let _ = out.ask(.Edit(move edit))
+            }
+        }
+        .Say { title, text } => {
+            let _ = out.ask(.Say { title: move title, text: move text })
+        }
     }
 }
 
 /// Hears the keys of the whole window, unless a text field has them. It answers at once: `.Pass` leaves the key to the shortcuts.
-pub fn hears(_s: town.play.State, _desk: town.desk.Town, move _event: ui.InputEvent) -> ui.Reply<town.play.Msg> { .Pass }
+pub fn hears(s: town.play.State, desk: town.desk.Town, move event: ui.InputEvent) -> ui.Reply<town.play.Msg> {
+    hears_keys(s, desk, move event)
+}

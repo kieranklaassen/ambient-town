@@ -4,7 +4,7 @@ namespace town.takes
 @derive(Copy)
 struct Pin { first: u64, at: f64, brace: Brace }
 
-struct Block { heard: Heard, loud: bool, jump: bool, pin: Pin }
+struct Block { heard: town.desk.Heard, loud: bool, jump: bool, pin: Pin, low: f32, high: f32 }
 
 @derive(Copy)
 struct Range { first: u64, end: u64 }
@@ -12,7 +12,7 @@ struct Range { first: u64, end: u64 }
 /// One window per channel. The caller supplies the Keys notes in onset order
 /// (including held keys) on the same frame clock, even while stopped.
 pub struct Window {
-    from: From
+    from: town.desk.From
     rate: f64
     /// Update before feeding the first block under a changed loop.
     pub brace: Brace
@@ -25,7 +25,7 @@ pub struct Window {
     held: bool = false
 }
 
-pub fn Window.new(from: From, rate: f64, brace: Brace) -> Window {
+pub fn Window.new(from: town.desk.From, rate: f64, brace: Brace) -> Window {
     Window { from: from.clone(), rate, brace, blocks: std.VecDeque.new(), taken: [], pending: [] }
 }
 
@@ -68,7 +68,7 @@ priv fn trim(mut w: Window) {
     while !w.taken.is_empty() && w.taken[0].end <= first { let _ = w.taken.try_remove(0) }
 }
 
-pub fn Window.hear(mut w: Window, move block: Heard) {
+pub fn Window.hear(mut w: Window, move block: town.desk.Heard) {
     if w.held || block.from != w.from || block.frames.left.is_empty() { return }
     if block.frames.rate != w.rate || (!w.blocks.is_empty() && block.first != w.end) {
         w.hold(true)
@@ -86,7 +86,7 @@ pub fn Window.hear(mut w: Window, move block: Heard) {
         append(mut audio, block.frames, lo, hi)
         let pin = block.at
         if block.at is .Some(at) { pin = .Some(at + lo.to_f64() * block.speed / w.rate) }
-        listen(mut w, Heard {
+        listen(mut w, town.desk.Heard {
             from: block.from.clone(), first: block.first + lo, at: pin, speed: block.speed
             turn: block.turn, seek: lo == 0 && block.seek, frames: audio
         })
@@ -94,7 +94,7 @@ pub fn Window.hear(mut w: Window, move block: Heard) {
     }
 }
 
-priv fn listen(mut w: Window, move block: Heard) {
+priv fn listen(mut w: Window, move block: town.desk.Heard) {
     let jump = false
     let pin = Pin { first: block.first, at: block.at ?? 0.0, brace: w.brace }
     if w.blocks.back() is .Some(last) && block.at is .Some(at) {
@@ -104,19 +104,20 @@ priv fn listen(mut w: Window, move block: Heard) {
             let step = last.heard.speed / w.rate
             let to = previous + last.heard.frames.left.len().to_f64() * step
             let wrap = w.brace.looping && std.f64.abs(to - w.brace.end) <= step && std.f64.abs(at - w.brace.start) <= step
-            jump = !wrap && std.f64.abs(to - at) > 0.000000001
+            jump = !wrap && std.f64.abs(to - at) > 0.5 / w.rate
             renew = renew || !wrap
         }
         if !jump && !renew { pin = last.pin }
     }
     let count = block.frames.left.len()
-    let high = peak(block.frames)
+    let (low, top) = bucket(block.frames)
+    let high = std.f32.max(-low, top).to_f64()
     if mic(w) && high > 0.0000001 {
         w.floor = std.f64.min(high, w.floor * std.f64.exp2(count.to_f64() / w.rate / 5.0))
     }
     let loud = high >= threshold(w)
     w.end = block.first + count
-    w.blocks.push_back(Block { heard: move block, loud, jump, pin })
+    w.blocks.push_back(Block { heard: move block, loud, jump, pin, low, high: top })
     trim(mut w)
 }
 

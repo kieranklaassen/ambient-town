@@ -1,0 +1,285 @@
+/// One thread owns the listener, the clients and the file. Each turn gives each client a chance.
+namespace town.agent
+
+struct Client {
+    wire: Wire
+    request: Request = Request {}
+    start: u64 = 0
+    session: str = ""
+    batch: Batch = Batch {}
+    waiting: u64 = 0
+    ping: u64 = 0
+    began: bool = false
+    deadline: u64
+}
+
+struct Door {
+    dir: str
+    port: u16
+    token: str
+    tools: std.json.Value
+    window: Wire
+    sessions: Map<str, str>
+    next: u64 = 1
+    on: bool = true
+    listener: i32 = -1
+    connect: str = ""
+    search: Option<Search> = .None
+}
+
+fn Door.setting(mut d: Door, args: std.json.Value) -> str needs { std.os.Libc, std.sys.Fs } fails { Refusal } {
+    let on = field(args, "on").as_bool() ?? d.on
+    if on && !d.on {
+        let fd = std.os.tcp_listen(0x7f000001, d.port, 32) catch { _ => fail Refusal { why: "The outside agent port is unavailable." } }
+        let port = std.os.port_of(fd) ?? 0
+        let ok = try { std.os.set_nonblocking(fd)?; true } catch { _ => false }
+        if port == 0 || !ok || !keep(d.dir, port, d.token, true) {
+            let _ = try std.os.close(move fd)
+            fail Refusal { why: "The door could not open." }
+        }
+        d.port = port
+        d.listener = std.os.into_raw(move fd)
+        d.on = true
+        d.window.output.push_str("{\"port\":$port}\n")
+    } else if !on && d.on {
+        if !keep(d.dir, d.port, d.token, false) { fail Refusal { why: "The setting could not be saved." } }
+        close(d.listener)
+        d.listener = -1
+        d.on = false
+        d.sessions = Map.new()
+        d.window.output.push_str("{\"off\":true}\n")
+    }
+    let status = if d.on { "connected" } else { "off" }
+    "{\"on\":${d.on},\"bridge\":\"$status\",\"agents\":${array(d.sessions.values())}${d.connect}}"
+}
+
+fn identity(value: str, token: str) -> str {
+    if value.is_empty() || value.len() > 256 || value.contains(token) { return "null" }
+    quote(value)
+}
+
+fn Client.finish(mut c: Client, status: u16, body: str) {
+    if c.began { c.wire.output.push_str(body) }
+    else { c.wire.output.push_str(response(status, c.session, body)) }
+}
+
+fn Client.advance(mut c: Client, mut d: Door, now: u64) needs { std.sys.Fs, std.sys.Random, std.os.Libc } {
+    loop {
+        let call = c.batch.next(d.tools, false)
+        if c.batch.initialize || (call is .Some && !c.request.agent.is_empty() && !d.sessions.contains(c.request.session)) {
+            let _ = d.sessions.remove(c.request.session)
+            if d.sessions.len() >= 128 { let _ = d.sessions.remove(d.sessions.keys()[0]) }
+            c.session = secret()
+            if c.session.is_empty() { c.finish(503, ""); return }
+            let name = if c.batch.agent.is_empty() { c.request.agent.clone() } else { c.batch.agent.clone() }
+            let agent = "{\"name\":${identity(name, d.token)},\"version\":${identity(c.batch.version, d.token)}}"
+            d.sessions.insert(c.session.clone(), move agent)
+            c.request.session = c.session.clone()
+            c.batch.initialize = false
+        }
+        let .Some(params) = call else {
+            c.deadline = now + 10_000_000_000
+            let body = c.batch.body()
+            c.finish(if body.is_empty() { 202 } else { 200 }, body)
+            return
+        }
+        if !d.on { c.batch.reply(outcome("The door has closed.", true)); continue }
+        match text(params, "name") {
+            "get_guide" => { c.batch.reply(outcome("{\"guide\":${quote(GUIDE)}}", false)); continue }
+            "get_notes" => { c.batch.reply(notes(arguments(params))); continue }
+            "find_tools" => {
+                if d.search is .None { d.search = .Some(Search.build(d.tools)) }
+                if d.search is .Some(index) { c.batch.reply(index.find(d.tools, arguments(params))) }
+                continue
+            }
+            _ => {}
+        }
+        if text(params, "name") == "set_outside_agent" {
+            let state = d.setting(arguments(params)) catch { Refusal { why } => { c.batch.reply(outcome(why, true)); continue } }
+            c.batch.reply(outcome(state, false))
+            continue
+        }
+        if d.window.output.len() > 8_388_608 { c.batch.reply(outcome("The queue is full.", true)); continue }
+        c.waiting = d.next
+        d.next += 1
+        c.deadline = now + 900_000_000_000
+        if c.ping == 0 { c.ping = now + 15_000_000_000 }
+        d.window.output.push_str("{\"call\":${c.waiting},\"params\":${params.encode()},\"until\":${c.deadline}}\n")
+        return
+    }
+}
+
+fn Client.step(mut c: Client, mut d: Door, now: u64) -> bool needs { std.os.Libc, std.sys.Fs, std.sys.Random } {
+    if c.waiting != 0 {
+        if !c.wire.read() || !c.wire.input.is_empty() { return false }
+        if now < c.deadline && d.on {
+            if now >= c.ping {
+                if !c.began {
+                    // The connection closes after the JSON, so the size need not be known yet.
+                    c.wire.output.push_str(std.text.replace(response(200, c.session, ""), "Content-Length: 0\r\n", ""))
+                    c.began = true
+                }
+                c.wire.output.push_str(" ")
+                c.ping = now + 15_000_000_000
+            }
+            return c.wire.flush()
+        }
+        d.window.output.push_str("{\"forget\":${c.waiting}}\n")
+        c.waiting = 0
+        c.deadline = now + 5_000_000_000
+        c.batch.reply(outcome("Ambient Town did not answer. The outcome is unknown.", true))
+        c.advance(mut d, now)
+        return true
+    }
+    if !c.wire.output.is_empty() { return now < c.deadline && c.wire.flush() && !c.wire.output.is_empty() }
+    if !d.on || now >= c.deadline || !c.wire.read() { return false }
+    let n = c.wire.input.len()
+    if c.start == 0 {
+        let end = std.bytes.find(c.wire.input, 0, n, "\r\n\r\n")
+        if end > 16384 { c.finish(400, ""); return true }
+        if end == n { return true }
+        let head = c.wire.input.to_str_range(0, end) ?? ""
+        c.request = headers(head, d.port, d.token)
+        if c.request.status == 204 { let _ = d.sessions.remove(c.request.session) }
+        if c.request.status != 0 { let status = c.request.status; c.finish(status, ""); return true }
+        c.start = end + 4
+        c.deadline = now + 10_000_000_000
+    }
+    if n < c.start + c.request.length { return true }
+    let parsed = std.json.Value.parse_bytes(c.wire.input[c.start..c.start + c.request.length]) catch { _ => { c.finish(400, rpc_error("null", -32700, "Parse error")); return true } }
+    c.wire.input.clear()
+    c.batch = Batch.read(move parsed)
+    c.advance(mut d, now)
+    true
+}
+
+fn Wire.watch(w: Wire) -> Watch {
+    Watch { fd: w.raw, events: if w.output.is_empty() { std.os.POLLIN } else { std.os.POLLIN | std.os.POLLOUT } }
+}
+
+/// An unfinished header gets two seconds, and never more than half the seats.
+fn admit(mut clients: Vec<Client>, raw: i32, now: u64) needs { std.os.Libc } {
+    let silent: u64 = 0
+    let oldest: u64 = 0
+    for i in 0..clients.len() {
+        if clients[i].start != 0 { continue }
+        if silent == 0 || clients[i].deadline < clients[oldest].deadline { oldest = i }
+        silent += 1
+    }
+    if silent >= 8 || (silent > 0 && clients.len() == 16) {
+        close(clients[oldest].wire.raw)
+        let _ = try clients.swap_remove(oldest)
+    }
+    if clients.len() == 16 { close(raw); return }
+    clients.push(Client { wire: Wire { raw }, deadline: now + 2_000_000_000 })
+}
+
+fn Door.control(mut d: Door, id: u64, args: std.json.Value) needs { std.os.Libc, std.sys.Fs } {
+    let state = d.setting(args) catch { Refusal { why } => {
+        d.window.output.push_str("{\"to\":$id,\"why\":${quote(why)}}\n")
+        return
+    } }
+    d.window.output.push_str("{\"to\":$id,\"state\":$state}\n")
+}
+
+fn serve(mut d: Door) needs { std.os.Libc, std.sys.Fs, std.sys.Random, std.sys.Clock, System } {
+    let clients: Vec<Client> = []
+    loop {
+        let quit = !d.window.flush() || !d.window.read()
+        if quit { d.on = false; if d.listener >= 0 { close(d.listener) } }
+        let now = std.sys.Clock.now()
+        while !quit && d.window.line() is .Some(reply) {
+            if field(reply, "setting").as_u64() is .Some(to) {
+                d.control(to, field(reply, "args"))
+                if !d.on { break }
+                continue
+            }
+            let id = field(reply, "call").as_u64() ?? 0
+            for i in 0..clients.len() {
+                if id == 0 || clients[i].waiting != id || now >= clients[i].deadline { continue }
+                clients[i].waiting = 0
+                clients[i].batch.reply(field(reply, "result").encode())
+                clients[i].advance(mut d, now)
+            }
+        }
+        let i = clients.len()
+        while i > 0 {
+            i -= 1
+            if !clients[i].step(mut d, now) {
+                if clients[i].waiting != 0 { d.window.output.push_str("{\"forget\":${clients[i].waiting}}\n") }
+                close(clients[i].wire.raw)
+                let _ = try clients.swap_remove(i)
+            }
+        }
+        if !d.on {
+            for j in 0..clients.len() {
+                if clients[j].waiting != 0 { let _ = clients[j].step(mut d, now) }
+                let _ = clients[j].wire.flush()
+                close(clients[j].wire.raw)
+            }
+            clients.clear()
+            if quit { return }
+            if std.bytes.find_byte_opt(d.window.input, 10) is .Some { continue }
+        }
+        let watches = Watches { items: [Watch { fd: -1 }; 18] }
+        watches.items[0] = Watch { fd: d.listener }
+        watches.items[1] = d.window.watch()
+        let until = std.u64.MAX
+        for j in 0..clients.len() {
+            let c = clients[j]
+            watches.items[j + 2] = c.wire.watch()
+            until = std.num.min(until, c.deadline)
+            if c.waiting != 0 { until = std.num.min(until, c.ping) }
+        }
+        let ms: i32 = if clients.is_empty() { -1 } else if until <= now { 0 } else { ((until - now + 999999) / 1000000).to_i32() }
+        if System.wait(mut watches, std.ffi.CNfds.from_u64(clients.len() + 2), ms) > 0 && watches.items[0].revents != 0 && d.on {
+            let listener = std.os.from_raw(d.listener)
+            defer { let _ = std.os.into_raw(move listener) }
+            let socket = std.os.accept_nonblocking(listener) catch { _ => continue }
+            admit(mut clients, std.os.into_raw(move socket), std.sys.Clock.now())
+        }
+    }
+}
+
+fn listen(raw: i32, dir: str, port: u16) needs { std.os.Libc, std.sys.Fs, std.sys.Random, std.sys.Clock, System, std.mem.Arena } {
+    defer close(raw)
+    if !private_folder(dir) { return }
+    let state = kept(dir)
+    let token = text(state, "token")
+    if !valid_key(token) { token = secret() }
+    if token.is_empty() { return }
+    let tools = std.json.Value.parse(TOOLS) catch { _ => return }
+    let d = Door { dir: dir.clone(), port, token, tools, sessions: Map.new(), window: Wire { raw }, on: false, connect: connections() }
+    if field(state, "on").as_bool() == .Some(false) { d.window.output.push_str("{\"off\":true}\n") }
+    else { let _ = d.setting(json(r#"{"on":true}"#)) catch { _ => { d.window.output.push_str("{\"unavailable\":true}\n"); "" } } }
+    serve(mut d)
+}
+
+@c_fn("town_door")
+pub fn worker(context: u64) -> u64 {
+    provide { std.Unsafe } { provide { std.os.Libc, System, std.mem.Arena, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Random.Live, std.sys.Clock.Live } {
+        let requested = std.text.parse_u64(std.sys.Env.var("AMBIENT_LIVE_BRIDGE_PORT") ?? "") ?? 0
+        let port: u16 = if requested > 0 && requested <= 65535 { requested.to_u16() } else { 47447 }
+        listen(context.to_i32(), directory(), port)
+    } }
+    0
+}
+
+fn start() -> i32 needs { System, std.os.Libc } {
+    let ends = Ends {}
+    if System.pair(1, 1, 0, mut ends) != 0 { return -1 }
+    for raw in [ends.window, ends.worker] {
+        let socket = std.os.from_raw(raw)
+        let ok = try {
+            std.os.set_nonblocking(socket)?
+            if std.os.macos() { std.os.set_option(socket, std.os.SOL_SOCKET, std.os.SO_NOSIGPIPE, 1)? }
+            true
+        } catch { _ => false }
+        let _ = std.os.into_raw(move socket)
+        if !ok { close(ends.window); close(ends.worker); return -1 }
+    }
+    let thread: u64 = 0
+    if System.start(mut thread, 0, System.door().raw(), ends.worker.to_u64()) != 0 { close(ends.window); close(ends.worker); return -1 }
+    let _ = System.detach(thread)
+    ends.window
+}

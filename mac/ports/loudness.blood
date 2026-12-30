@@ -1,0 +1,127 @@
+/// BS.1770, measured before the WAV clips any samples.
+namespace town.ports
+
+pub struct Level { pub peak: f64, pub true_peak: f64, pub integrated_lufs: f64 }
+
+@derive(Copy)
+priv struct Filter { b0: f64, b1: f64, b2: f64, a1: f64, a2: f64, s1: f64 = 0.0, s2: f64 = 0.0 }
+
+priv fn Filter.next(mut f: Filter, x: f64) -> f64 {
+    let y = f.b0 * x + f.s1
+    f.s1 = f.b1 * x - f.a1 * y + f.s2
+    f.s2 = f.b2 * x - f.a2 * y
+    y
+}
+
+// K weighting at the file's own rate, after libebur128 (as in live-mix).
+// Copyright (c) 2011 Jan Kokemüller
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+// and associated documentation files (the "Software"), to deal in the Software without
+// restriction, including without limitation the rights to use, copy, modify, merge, publish,
+// distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+// Software is furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all copies or
+// substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+// BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+priv fn weighting(rate: f64) -> (Filter, Filter) {
+    let k = std.f64.tan(std.f64.PI * 1681.974450955533 / rate)
+    let q = 0.7071752369554196
+    let gain = std.f64.pow(10.0, 3.999843853973347 / 20.0)
+    let mid = std.f64.pow(gain, 0.4996667741545416) * k / q
+    let a = 1.0 + k / q + k * k
+    let shelf = Filter {
+        b0: (gain + mid + k * k) / a, b1: 2.0 * (k * k - gain) / a, b2: (gain - mid + k * k) / a
+        a1: 2.0 * (k * k - 1.0) / a, a2: (1.0 - k / q + k * k) / a
+    }
+    let h = std.f64.tan(std.f64.PI * 38.13547087602444 / rate)
+    let width = h / 0.5003270373238773
+    let d = 1.0 + width + h * h
+    (shelf, Filter { b0: 1.0, b1: -2.0, b2: 1.0, a1: 2.0 * (h * h - 1.0) / d, a2: (1.0 - width + h * h) / d })
+}
+
+// Annex 2. The other two phases are these in reverse.
+priv const OUTER: [f64; 12] = [0.001708984375, 0.010986328125, -0.0196533203125, 0.033203125, -0.0594482421875, 0.1373291015625, 0.97216796875, -0.102294921875, 0.047607421875, -0.026611328125, 0.014892578125, -0.00830078125]
+priv const INNER: [f64; 12] = [-0.0291748046875, 0.029296875, -0.0517578125, 0.089111328125, -0.16650390625, 0.465087890625, 0.77978515625, -0.2003173828125, 0.1015625, -0.0582275390625, 0.0330810546875, -0.0189208984375]
+
+priv fn between(side: [f32], i: u64, rate: f64, peak: f64) -> f64 {
+    if rate >= 128000.0 { return peak }
+    let a = 0.0
+    let b = 0.0
+    let c = 0.0
+    let d = 0.0
+    for j in 0..std.num.min(i + 1, 12) {
+        let x = side[i - j].to_f64()
+        a += x * OUTER[j]
+        c += x * INNER[11 - j]
+        if rate < 64000.0 {
+            b += x * INNER[j]
+            d += x * OUTER[11 - j]
+        }
+    }
+    let top = peak
+    for x in [a, b, c, d] { if std.f64.abs(x) > top { top = std.f64.abs(x) } }
+    top
+}
+
+@derive(Copy)
+priv struct Bin { power: f64 = 0.0, count: u64 = 0 }
+
+priv fn lufs(power: f64) -> f64 { if power > 0.0 { -0.691 + 10.0 * std.f64.log10(power) } else { std.f64.NEG_INFINITY } }
+
+/// One bin per hundredth of a LU. The relative gate is known only at the end.
+pub fn measure(sound: town.sound.Frames) -> Level {
+    let (ls, lh) = weighting(sound.rate)
+    let rs = ls
+    let rh = lh
+    let bins = std.Vec.filled(8000, Bin {})
+    let all = Bin {}
+    let hop = std.num.max(1u64, (sound.rate * 0.1).round().to_u64())
+    let recent: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let sum = 0.0
+    let peak = 0.0
+    let top = 0.0
+    for i in 0..std.num.min(sound.left.len(), sound.right.len()) {
+        let l = sound.left[i].to_f64()
+        let r = sound.right[i].to_f64()
+        if std.f64.abs(l) > peak { peak = std.f64.abs(l) }
+        if std.f64.abs(r) > peak { peak = std.f64.abs(r) }
+        top = between(sound.left, i, sound.rate, top)
+        top = between(sound.right, i, sound.rate, top)
+        let left = lh.next(ls.next(l))
+        let right = rh.next(rs.next(r))
+        sum += left * left + right * right
+        if (i + 1) % hop != 0 { continue }
+        let n = i / hop
+        recent[n % 4] = sum / hop.to_f64()
+        sum = 0.0
+        if n < 3 { continue }
+        let block = 0.0
+        for j in 0..4u64 { block += recent[(n - j) % 4] }
+        block /= 4.0
+        let level = lufs(block)
+        if level <= -70.0 { continue }
+        let bin = std.num.min(7999u64, ((level + 70.0) / 0.01).floor().to_u64())
+        bins[bin].power += block
+        bins[bin].count += 1
+        all.power += block
+        all.count += 1
+    }
+    let kept = Bin {}
+    if all.count > 0 {
+        let gate = lufs(all.power / all.count.to_f64()) - 10.0
+        let first = ((gate + 70.0) / 0.01).ceil().to_u64()
+        for i in first..bins.len() {
+            kept.count += bins[i].count
+            kept.power += bins[i].power
+        }
+    }
+    let integrated_lufs = if kept.count > 0 { lufs(kept.power / kept.count.to_f64()) } else { std.f64.NEG_INFINITY }
+    Level { peak, true_peak: std.f64.max(peak, top), integrated_lufs }
+}

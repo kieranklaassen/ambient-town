@@ -3,6 +3,12 @@ namespace town.pro
 
 pub fn ink(hex: u32) -> ui.Color { ui.Color.srgb((hex >> 16).to_u8(), ((hex >> 8) & 255).to_u8(), (hex & 255).to_u8(), 1.0) }
 
+/// The slots the app puts Jost and JetBrains Mono in, one for each weight. Text without a face is set in the Mac's own.
+pub const JOST: u8 = ui.FACE_USER
+pub const MONO: u8 = ui.FACE_USER + 1u8
+pub const JOST_LIGHT: u8 = ui.FACE_USER + 2u8
+pub const JOST_MEDIUM: u8 = ui.FACE_USER + 3u8
+
 @derive(Copy)
 pub struct Look {
     pub ground: ui.Color, pub panel: ui.Color, pub raised: ui.Color, pub sunken: ui.Color, pub field: ui.Color
@@ -23,4 +29,4 @@ pub fn Look.own() -> town.pro.Look {
     }
 }
 
-pub fn Look.words(l: town.pro.Look, color: ui.Color, size: f32) -> ui.Style { ui.Style { color: .Some(color), font: ui.Font { scale: size } } }
+pub fn Look.words(l: town.pro.Look, color: ui.Color, size: f32) -> ui.Style { ui.Style { color: .Some(color), font: ui.Font { scale: size, face: town.pro.JOST } } }

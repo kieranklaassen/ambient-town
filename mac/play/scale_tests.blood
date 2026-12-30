@@ -1,0 +1,66 @@
+namespace town.play
+
+test "snap_to_scale passes every note through with no lock" {
+    for note in 0i32..128i32 {
+        assert snap_to_scale(note, .None) == note
+    }
+}
+
+test "snap_to_scale leaves scale notes alone and moves others to nearest, down on a tie" {
+    let c_major = town.play.ScaleLock { root: 0, scale: .Major }
+    let want: [i32; 13] = [48, 48, 50, 50, 52, 53, 53, 55, 55, 57, 57, 59, 60]
+    for i in 0u64..13u64 {
+        let note = 48i32 + i.to_i32()
+        assert snap_to_scale(note, .Some(c_major)) == want[i]
+    }
+    let a_min_pent = town.play.ScaleLock { root: 9, scale: .MinorPentatonic }
+    assert snap_to_scale(59, .Some(a_min_pent)) == 60
+    assert snap_to_scale(54, .Some(a_min_pent)) == 55
+    assert snap_to_scale(53, .Some(a_min_pent)) == 52
+}
+
+test "snap_to_scale lands in scale and inside MIDI range for every note, root and scale" {
+    for s_ix in 0u64..10u64 {
+        let id = ALL_SCALES[s_ix]
+        let steps = id.steps()
+        assert steps[0] == 0
+        for i in 1u64..steps.len() {
+            assert steps[i] > steps[i - 1]
+        }
+        for root in 0i32..12i32 {
+            let lock = town.play.ScaleLock { root, scale: id }
+            let previous: i32 = -1
+            for note in 0i32..128i32 {
+                let snapped = snap_to_scale(note, .Some(lock))
+                assert in_scale(snapped, lock)
+                assert snapped >= 0 && snapped <= 127
+                let diff = if snapped >= note { snapped - note } else { note - snapped }
+                let max_diff = if note < 3 || note > 124 { 3i32 } else { 2i32 }
+                assert diff <= max_diff
+                assert snapped >= previous
+                previous = snapped
+            }
+        }
+    }
+}
+
+test "scale_lock_from reads a saved key and takes default for anything else" {
+    let ok1 = std.json.Value.parse(r#"{"root":9,"scale":"minor-pentatonic"}"#)?
+    assert scale_lock_from(.Some(ok1)) == town.play.ScaleLock { root: 9, scale: .MinorPentatonic }
+    let ok2 = std.json.Value.parse(r#"{"root":11,"scale":"whole-tone","extra":true}"#)?
+    assert scale_lock_from(.Some(ok2)) == town.play.ScaleLock { root: 11, scale: .WholeTone }
+    assert scale_lock_from(.None) == DEFAULT_SCALE_LOCK
+    let broken: [str; 7] = [
+        "null",
+        r#""C major""#,
+        "{}",
+        r#"{"root":12,"scale":"major"}"#,
+        r#"{"root":-1,"scale":"major"}"#,
+        r#"{"root":1.5,"scale":"major"}"#,
+        r#"{"root":0,"scale":"blues"}"#
+    ]
+    for i in 0u64..7u64 {
+        let v = std.json.Value.parse(broken[i])?
+        assert scale_lock_from(.Some(v)) == DEFAULT_SCALE_LOCK
+    }
+}
