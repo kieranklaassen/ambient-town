@@ -144,7 +144,7 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
             let .Some(file) = place(mut s, name, []) else { return .Refused { why: "" } }
             std.sys.Fs.write(file, bytes) catch { _ => { return .Refused { why: "The file could not be written." } } }
         }
-        .Replace(piece) => put(mut s, move piece, .None)
+        .Replace(piece) => return put(mut s, move piece, .None)
         .Give { source, frames } => s.engine.give(source, move frames)
         .Listen { from } => {
             s.engine.listen(from)
@@ -232,7 +232,16 @@ priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs
 }
 
 // Puts a piece in place of this one, stopped and at its start.
-priv fn put(mut s: State, move piece: town.score.Document, move file: Option<str>) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+// An older piece gets the devices, desks and channels of today before anything plays it. That is no step to undo.
+priv fn amended(mut piece: town.score.Document) -> town.piece.History fails { town.piece.Refused } {
+    let history = town.piece.History.new()
+    let old = town.piece.opening(piece.session.score)?
+    history.amends(mut piece.session.score, old)?
+    move history
+}
+
+priv fn put(mut s: State, move piece: town.score.Document, move file: Option<str>) -> town.desk.Outcome needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    let history = amended(mut piece) catch { _ => { return .Refused { why: "That piece could not be brought up to date." } } }
     piece.number = s.town.piece.number + 1
     s.engine.stop()
     for source in s.town.piece.session.score.sources { s.engine.forget(source.id) }
@@ -245,8 +254,9 @@ priv fn put(mut s: State, move piece: town.score.Document, move file: Option<str
     s.town.shapes = Map.new()
     s.town.file = move file
     s.town.unsaved = false
-    s.history = town.piece.History.new()
+    s.history = move history
     s.changed = true
+    .Done
 }
 
 // Puts the piece in a file in place of this one.
@@ -264,10 +274,13 @@ priv fn open(mut s: State, move path: Option<str>) -> town.desk.Outcome needs { 
     try {
         let piece = town.score.Document.read(std.sys.Fs.read(file)?)?
         put(mut s, move piece, .Some(move file))
-        .Done
     } catch {
         std.sys.IoError { .. } => .Refused { why: "That file could not be read." }
-        town.score.Unreadable.NotASession => .Refused { why: "That file holds no piece of Ambient Town." }
+        town.score.Unreadable.NotASession { reason } => .Refused { why: match reason {
+            .NotFound => "That file holds no piece of Ambient Town."
+            .Damaged { why } => "That file is damaged. $why"
+            .SeveralSessions => "That file holds more than one piece."
+        } }
         town.score.Unreadable.TooNew { .. } => .Refused { why: "That piece was made with a newer Ambient Town." }
     }
 }
@@ -409,9 +422,9 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
             for slot in 0..2u64 { s.town.inputs[slot] = s.engine.input_state(slot.to_u32()) }
             let quiet = s.town.inputs[0] is .Off && s.town.inputs[1] is .Off
             s.town.bounce = mixer.progress()
-            if mixer.ended() is .Some((id, by, whole)) {
+            if mixer.ended() is .Some((id, by, outcome)) {
                 s.town.bounce = .None
-                tell(mut cmds, by, town.desk.Answer { id, outcome: if whole { .Done } else { .Refused { why: "The file could not be made." } } })
+                tell(mut cmds, by, town.desk.Answer { id, outcome: move outcome })
             }
             if s.town.playing is .Stopped && !s.listening && quiet && s.town.bounce is .None { s.looking = false; return }
             let blocks = s.engine.heard()
@@ -456,7 +469,14 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
             .Made { instrument, edit } => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Made { instrument: move instrument, edit: move edit }) })
             .Bounce { path, from, to, pass } => {
                 if mixer.busy() { tell(mut cmds, by, town.desk.Answer { id, outcome: .Refused { why: "Another file is still being made." } }) } else {
-                    mixer.start(s.engine.job(s.town.piece.session.score, [], from, to, pass, Map.new()), path, id, by)
+                    mixer.start(s.engine.job(s.town.piece.session.score, [], from, to, pass, Map.new()), .Some(move path), id, by)
+                    s.town.bounce = .Some(0.0)
+                    look(mut s, mut cmds)
+                }
+            }
+            .Render { clips, from, to } => {
+                if mixer.busy() { tell(mut cmds, by, town.desk.Answer { id, outcome: .Refused { why: "Another file is still being made." } }) } else {
+                    mixer.start(s.engine.job(s.town.piece.session.score, clips, from, to, town.desk.Pass {}, Map.new()), .None, id, by)
                     s.town.bounce = .Some(0.0)
                     look(mut s, mut cmds)
                 }
@@ -506,6 +526,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
     } {
         try {
             let document = town.score.Document.read(std.sys.Fs.read(piece)?)?
+            let history = amended(mut document)?
             let catalog = sounds_in(sounds)
             let engine = town.engine.Engine.new(sounds)?
             engine.show(document.session.score, catalog)
@@ -513,7 +534,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 town: town.desk.Town { piece: document, catalog, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
                 engine
                 waiting: Map.new()
-                history: town.piece.History.new()
+                history
                 field: town.field.State {}
                 panels: town.panels.State {}
                 library: town.library.State.new()
@@ -591,6 +612,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         } catch {
             std.sys.IoError { .. } => { std.sys.Stdio.eprintln("There is no piece at $piece"); 2 }
             town.score.Unreadable.NotASession | town.score.Unreadable.TooNew { .. } => { std.sys.Stdio.eprintln("$piece is no piece this app can read"); 2 }
+            town.piece.Refused.NothingToUndo | town.piece.Refused.NothingToRedo | town.piece.Refused.DoesNotFit { .. } => { std.sys.Stdio.eprintln("$piece could not be brought up to date"); 2 }
             town.engine.Failed.NoSound => { std.sys.Stdio.eprintln("A sound is missing from $sounds"); 3 }
             town.engine.Failed.NoOutput { code } => { std.sys.Stdio.eprintln("The Mac gave no way to play sound ($code)"); 4 }
         }

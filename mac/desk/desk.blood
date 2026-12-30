@@ -239,8 +239,8 @@ pub enum Ask {
     MidiIn { port: str, bytes: Vec<u8> }, MidiOut { port: str, bytes: Vec<u8> }
     /// A port was unplugged. `play` lets go of all it held.
     MidiGone { port: str }
-    /// Plays a stretch into the source `source`: these strokes alone, or everything when none is named.
-    Render { source: str, clips: Vec<str>, from: f64, to: f64 }
+    /// Plays a stretch without the room hearing it, these strokes alone or everything when none is named, and answers with the sound as `Rendered`.
+    Render { clips: Vec<str>, from: f64, to: f64 }
     /// Everything, into a WAV of 32-bit floats on disk. The answer comes when the file is whole.
     Bounce { path: str, from: f64, to: f64, pass: town.desk.Pass }
     /// Calls off the bounce that runs.
