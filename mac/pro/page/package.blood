@@ -1,0 +1,13 @@
+/// Visual check page for `town.pro`. Kept as a nested package so `town.pro` needs no `.Env` cap or `ui.app`.
+Package {
+    name: "town.pro.page"
+    entry: "town.pro.page.main"
+    caps: [.Env]
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "town.pro" }
+        Dep { name: "town.desk" }
+    ]
+    ffi: Ffi { symbols: ["@indirect"] }
+}
