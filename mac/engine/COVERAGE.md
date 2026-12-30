@@ -6,7 +6,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Play, pause, stop | set_transport | part | Audio clips play, and Stop lets the tails ring (checked live on macOS 27). The app still has to supply the sources. No notes yet. |
+| Play, pause, stop | set_transport | part | Audio clips play, and Stop lets the tails ring (checked live on macOS 27). Live keys also sound while stopped (Linux callback test). The app still has to supply the sources. |
 | Put the playhead somewhere, and it stays there | seek | part | Audio clips only. |
 | Jump back to the start of the piece | seek | part | Audio clips only. |
 | Push and pull the tape: play a little faster or slower, by hand | set_tape_speed | no |  |
@@ -18,7 +18,21 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 |---|---|---|---|
 | Read the mixer and the output meter | get_mix | part | The last block's stereo peaks, after each gate and after the master inserts. Peak hold belongs to the desk. |
 | Level, pan, mute and solo a sound | set_sound_mix | part | Audio strips, nested groups and returns work in the Linux tests. Sends leave after mute. Delay compensation includes sends on acyclic routes. No feedback routing. |
-| Take solo off every strip | set_sound_mix, set_channel_mix | part | The engine follows the score's solo and solo-safe flags. No keys or mic audio yet. |
+| Take solo off every strip | set_sound_mix, set_channel_mix | part | The engine follows the score's solo and solo-safe flags. No mic audio yet. |
+
+## Keys
+
+| What a person does | Agent's tools | Works | What is missing |
+|---|---|---|---|
+| Play notes | note_on, note_off, play_notes | part | Live notes by track and finger, checked with three compiled instruments on Linux. Not scheduled performances. |
+| Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | Pitch and pressure by note id. No separate slide value in the desk request. |
+
+## Export
+
+| What a person does | Agent's tools | Works | What is missing |
+|---|---|---|---|
+| Export the piece to a file, of one pass of the loop or many | export_audio | part | A worker renders frames, including the requested lead and tail. The last limiter can take a lower ceiling. KKF does not expose the lift meter for whole-file auto gain. The app and Ports still have to run the job and write the file. |
+| See how far an export is, and how loud the file came out | get_state, export_audio | part | Progress and cancellation were checked with a worker on Linux. Not loudness. |
 
 ## Painting
 
