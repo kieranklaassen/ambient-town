@@ -1,5 +1,35 @@
 namespace town.agent
 
+priv fn ready(raw: i32, events: i16) needs { std.os.Libc, std.r#test.Asserts } fails { std.os.Errno } {
+    let poll = std.os.poll_batch(raw, events)
+    assert std.os.Libc.poll(mut poll, std.ffi.CNfds.from_u64(1), 1000)? > 0
+}
+
+priv fn accept_peer(listener: std.os.Fd) -> i32 needs { std.os.Libc, std.r#test.Asserts } fails { std.os.Errno } {
+    ready(listener.borrow().raw_fd(), std.os.POLLIN)?
+    std.os.into_raw(std.os.accept_nonblocking(listener)?)
+}
+
+/// Readiness promises some bytes, not a whole request or reply.
+priv fn read_request(mut c: Client, mut d: Door, now: u64) needs { std.os.Libc, std.sys.Fs, std.sys.Random, std.r#test.Asserts } fails { std.os.Errno } {
+    while c.waiting == 0 && c.wire.output.is_empty() {
+        ready(c.wire.raw, std.os.POLLIN)?
+        assert c.step(mut d, now)
+    }
+}
+
+priv fn read_to(peer: std.os.Fd, ending: str) -> str needs { std.os.Libc, std.r#test.Asserts } fails { std.os.Errno, std.Malformed } {
+    let buf: [u8; 1024] = [0; 1024]
+    let bytes = std.bytes.Bytes.new()
+    while !bytes.to_str()?.ends_with(ending) {
+        ready(peer.borrow().raw_fd(), std.os.POLLIN)?
+        let n = std.os.recv(peer, mut buf)?
+        assert n > 0
+        bytes.push_bytes(buf[0..n])
+    }
+    bytes.into_str()?
+}
+
 test "a long answer starts once and a departing client stops waiting" {
     provide { std.Unsafe } { provide { std.os.Libc, std.sys.SystemFs, std.sys.Random.Live } {
         let listener = std.os.tcp_listen(0x7f000001, 0, 32)?
@@ -10,42 +40,35 @@ test "a long answer starts once and a departing client stops waiting" {
         let peers: Vec<i32> = []
         for i in 0..20u64 {
             peers.push(std.os.into_raw(std.os.tcp_connect(0x7f000001, port, .None)?))
-            admit(mut clients, std.os.into_raw(std.os.accept_nonblocking(listener)?), i)
+            admit(mut clients, accept_peer(listener)?, i)
         }
         assert clients.len() == 8
         let peer = std.os.tcp_connect(0x7f000001, port, .None)?
         defer { let _ = try std.os.close(move peer) }
         let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_plugins"}}"#
         std.os.send_all(peer, "POST /mcp HTTP/1.1\r\nHost: localhost:$port\r\nAuthorization: Bearer ${d.token}\r\nContent-Length: ${body.len()}\r\n\r\n$body")?
-        admit(mut clients, std.os.into_raw(std.os.accept_nonblocking(listener)?), 100)
+        admit(mut clients, accept_peer(listener)?, 100)
         let c = clients.pop() ?? Client { wire: Wire {}, deadline: 0 }
         defer close(c.wire.raw)
-        assert c.step(mut d, 101) && c.waiting == 1 && c.deadline == 900_000_000_101
+        read_request(mut c, mut d, 101)?
+        assert c.waiting == 1 && c.deadline == 900_000_000_101
         for raw in peers { close(raw) }
         for client in clients { close(client.wire.raw) }
         assert c.step(mut d, 15_000_000_101)
         assert c.step(mut d, 31_000_000_000) && c.waiting == 1
-        let buf: [u8; 1024] = [0; 1024]
-        let bytes = std.bytes.Bytes.new()
-        while !bytes.to_str()?.ends_with("\r\n\r\n  ") {
-            let n = std.os.recv(peer, mut buf)?
-            assert n > 0
-            bytes.push_bytes(buf[0..n])
-        }
-        let head = bytes.into_str()?
+        let head = read_to(peer, "\r\n\r\n  ")?
         assert head.starts_with("HTTP/1.1 200") && !head.contains("Content-Length")
         c.waiting = 0
         c.batch.reply(outcome("Finished.", false))
         c.advance(mut d, 32_000_000_000)
+        ready(c.wire.raw, std.os.POLLOUT)?
         assert !c.step(mut d, 32_000_000_001)
-        let size = std.os.recv(peer, mut buf)?
-        assert std.bytes.to_str(buf[0..size])?.contains("Finished.")
+        assert read_to(peer, c.batch.body())?.contains("Finished.")
         let gone = std.os.into_raw(std.os.tcp_connect(0x7f000001, port, .None)?)
-        let other = Client { wire: Wire { raw: std.os.into_raw(std.os.accept_nonblocking(listener)?) }, waiting: 2, deadline: 900_000_000_000 }
+        let other = Client { wire: Wire { raw: accept_peer(listener)? }, waiting: 2, deadline: 900_000_000_000 }
         defer close(other.wire.raw)
         close(gone)
-        let poll = std.os.poll_batch(other.wire.raw, std.os.POLLIN)
-        assert std.os.Libc.poll(mut poll, std.ffi.CNfds.from_u64(1), 1000)? > 0
+        ready(other.wire.raw, std.os.POLLIN)?
         assert !other.step(mut d, 1)
     } }
 }
@@ -137,18 +160,16 @@ test "a real socket refuses strangers before asking the window or reading the bo
         for (headers, expected) in cases {
             let peer = std.os.tcp_connect(0x7f000001, port, .None)?
             defer { let _ = try std.os.close(move peer) }
-            let socket = std.os.accept_nonblocking(listener)?
-            let client = Client { wire: Wire { raw: std.os.into_raw(move socket) }, deadline: 100 }
+            let client = Client { wire: Wire { raw: accept_peer(listener)? }, deadline: 100 }
             defer close(client.wire.raw)
             let data = if expected == 200 { body.clone() } else { "" }
             std.os.send_all(peer, "POST /mcp HTTP/1.1\r\n${headers}Content-Length: ${body.len()}\r\n\r\n$data")?
-            assert client.step(mut d, 0)
+            read_request(mut client, mut d, 0)?
             if expected == 200 { assert d.next == 2 && client.waiting == 1; continue }
             assert d.next == 1 && d.window.output.is_empty()
+            ready(client.wire.raw, std.os.POLLOUT)?
             assert !client.step(mut d, 1)
-            let bytes: [u8; 512] = [0; 512]
-            let n = std.os.recv(peer, mut bytes)?
-            let reply = std.bytes.to_str(bytes[0..n])?
+            let reply = read_to(peer, "\r\n\r\n")?
             assert reply.starts_with("HTTP/1.1 $expected ") && !reply.contains(key) && !reply.contains("get_state")
         }
     } }
