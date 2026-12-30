@@ -25,6 +25,7 @@ pub shareable extern service Dsp {
     @indirect fn note_set(fp: u64, state: u64, id: i32, knob: i32, value: f32)
     @indirect fn pedal(fp: u64, state: u64, down: i32)
     @indirect fn active(fp: u64, state: u64) -> i32
+    @indirect fn shown(fp: u64, state: u64, index: u32) -> f32
     @indirect fn load(fp: u64, state: u64, slot: u32, data: u64, frames: i32, rate: f32)
     @indirect fn tempo(fp: u64, state: u64, bpm: f32)
     @indirect fn song(fp: u64, state: u64, beat: f64)
@@ -43,6 +44,7 @@ pub struct Frames { pub rate: f64, pub left: Vec<f32>, pub right: Vec<f32> }
 pub struct Sound {
     pub library: u64, pub state: u64, pub init: u64, pub set: u64, pub run: u64
     pub on: u64, pub off: u64, pub bend: u64, pub note_bend: u64, pub note_set: u64
+    pub shown: u64
     pub pedal: u64, pub active: u64, pub load: u64, pub tempo: u64, pub song: u64, pub expect: u64
 }
 
@@ -77,6 +79,7 @@ pub fn load(path: str, floats: u64, rate: f32) -> Sound needs { Library, Dsp, st
             note_set: Library.find(library, c"kk_note_set")
             pedal: Library.find(library, c"kk_pedal")
             active: Library.find(library, c"kk_active")
+            shown: Library.find(library, c"kk_shown")
             load: Library.find(library, c"kk_load")
             tempo: Library.find(library, c"kk_tempo")
             song: Library.find(library, c"kk_song")

@@ -87,7 +87,7 @@ priv fn insert(mut h: Heap, mut old: Heap, mut strip: Strip, d: town.score.Devic
                 for i in 0..a.samples.len() {
                     let name = "sample:$key:$i"
                     if fresh {
-                        let data = recording(s, i.to_u32(), "$folder/${a.samples[i]}", catalog.rate)
+                        let data = town.sound.recording(s, i.to_u32(), "$folder/${a.samples[i]}", catalog.rate)
                         if data != 0 { h.states.insert(name, data) }
                     } else if old.states.remove(name) is .Some(data) { h.states.insert(name, data) }
                 }
@@ -97,7 +97,7 @@ priv fn insert(mut h: Heap, mut old: Heap, mut strip: Strip, d: town.score.Devic
             if !a.song { s.song = 0 }
             let settings = h.space(a.knobs.len(), 8)
             for i in 0..a.knobs.len() {
-                let value = (d.params.get_cloned(a.knobs[i].key) ?? a.knobs[i].start) * a.knobs[i].scale
+                let value = a.knobs[i].real(d.params.get_cloned(a.knobs[i].key) ?? a.knobs[i].start)
                 put(settings, i, (a.knobs[i].index.to_u64() << 32) | std.f32.to_bits(value.to_f32()).to_u64())
             }
             node.sound = .Some(s); node.settings = settings; node.count = a.knobs.len()
@@ -114,7 +114,7 @@ priv fn insert(mut h: Heap, mut old: Heap, mut strip: Strip, d: town.score.Devic
 priv fn strip_for(mut h: Heap, mut old: Heap, id: str, strip: town.score.Strip, destination: town.score.Destination, buses: Map<str, u64>, folder: str, catalog: town.sound.Catalog) -> Strip needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     let target = match destination { .Master => "master", .Group { id: name } => name.clone() }
     let audio = match buses.get_cloned(id) { .Some(p) => p, .None => h.space(BLOCK, 8) }
-    let state = h.keep(mut old, "strip:$id", 48)
+    let state = h.keep(mut old, "strip:$id", 56)
     h.meters.insert(id.clone(), state + 16)
     let row = Strip { audio, state, destination: buses.get_cloned(target) ?? buses.get_cloned("master") ?? 0, level: strip.level.to_f32(), input: strip.input_gain.to_f32(), pan: pan(strip.pan), gate: if strip.mute { 0.0 } else { 1.0 }, solo: strip.solo, safe: strip.solo_safe }
     row.owner = h.space(1, name_size(id))
@@ -280,7 +280,7 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
             row.clips = link(mut h, addr, state + std.mem.size_of<History>() + JOIN * 8, row.clips, 0)
         }
         std.ffi.MutPtr.from_raw<Strip>(strips).write_at(i, row)
-        head = link(mut h, strips + i * std.mem.size_of<Strip>(), row.state + 48, head, 0)
+        head = link(mut h, strips + i * std.mem.size_of<Strip>(), row.state + 56, head, 0)
     }
     let length = if score.transport.brace.enabled { frame(score.transport.brace.length_sec ?? 0.0) } else { 0 }
     let scratch = h.space(BLOCK, 16)
@@ -493,6 +493,7 @@ priv fn slice(mut g: Graph, mut here: Place, l: u64, r: u64, n: u64, motion: Mot
         if tap != 0 && row.destination == 0 { capture(tap, MASTER, row.owner, p, n, row.delay, 0) }
         let left: f32 = 0.0
         let right: f32 = 0.0
+        let energy: f32 = 0.0
         for k in 0..n {
             let x = read(p, k)
             let y = read(p, BLOCK + k)
@@ -500,6 +501,7 @@ priv fn slice(mut g: Graph, mut here: Place, l: u64, r: u64, n: u64, motion: Mot
             let b = y
             if row.destination == 0 {
                 write(l, k, x); write(r, k, y)
+                energy += x * x + y * y
             } else {
                 a = (x * balance.ll + y * balance.rl) * gain
                 b = (x * balance.lr + y * balance.rr) * gain
@@ -526,6 +528,18 @@ priv fn slice(mut g: Graph, mut here: Place, l: u64, r: u64, n: u64, motion: Mot
                 let path = cell(row.paths)
                 if path.next != 0 || path.latency != 0 || std.ffi.MutPtr.from_raw<Way>(path.item).read().delay != 0 { g.resting = false }
             }
+        }
+        if row.destination == 0 {
+            // The high half is zero for no reading, one for an idle limiter at 0 dB.
+            let reduction: u64 = 0
+            if row.limiter != 0 {
+                let limiter = std.ffi.MutPtr.from_raw<Insert>(row.limiter).read()
+                if !limiter.bypass && limiter.sound is .Some(s) && s.shown != 0 {
+                    reduction = 1 + std.f32.to_bits(town.sound.Dsp.shown(s.shown, s.state, 0)).to_u64()
+                }
+            }
+            let rms = std.f32.sqrt(energy / (2 * n).to_f32())
+            tell(row.state, 6, (reduction << 32) | std.f32.to_bits(rms).to_u64())
         }
         tell(row.state, 2, std.f32.to_bits(left).to_u64() | (std.f32.to_bits(right).to_u64() << 32))
         write(row.state, 0, gain)

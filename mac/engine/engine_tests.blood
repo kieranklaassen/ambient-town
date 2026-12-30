@@ -241,6 +241,7 @@ test "levels replace stale readings with stereo peaks after the strip and master
         let main = meters.get("master")?
         assert meters.len() == 2 && one.left == 0.125 && one.right == 0.25
         assert main.left == 0.0625 && main.right == 0.125
+        assert main.rms == 0.0087890625 && main.reduction_db is .None
         town.sound.Library.free(p)
         e.finish()
     } }
@@ -553,6 +554,11 @@ test "an impulse arrives on the same sample on, bypassed, and switched in flight
             for i in 0..BLOCK {
                 if i == 49 { assert read(p, i) > 0.1 } else { assert std.f32.abs(read(p, i)) < 0.01 }
             }
+            let meters: Map<str, town.desk.Level> = Map.new()
+            e.levels(mut meters)
+            let master = meters.get("master")?
+            if score.master.inserts[0].bypass || folder == "" { assert master.reduction_db is .None }
+            else if e.graph.sounds.values_view()[0].shown != 0 { assert master.reduction_db == .Some(0.0) }
             e.finish()
         }
         town.sound.Library.free(p)
