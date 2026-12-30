@@ -1,0 +1,245 @@
+namespace town.engine
+
+priv fn ready(p: u64, rate: f64) needs { std.Unsafe } {
+    put(p, HERTZ, std.f64.to_bits(rate)); put(p, PERIOD, BLOCK); put(p, HARDWARE, 48)
+    put(p, WANTED, 9); put(p, ANSWER, 9)
+}
+
+test "channel selection copies a single channel, averages a pair and stays inside a short device" {
+    provide { std.Unsafe } { provide { town.sound.Library } {
+        let p = town.sound.Library.zeroed(PORT_WORDS, 8)
+        ready(p, RATE)
+        let data = town.sound.Library.zeroed(3 * JOIN, 4)
+        for i in 0..JOIN { write(data, 3 * i, 0.25); write(data, 3 * i + 1, 0.5); write(data, 3 * i + 2, 1.0) }
+        put(p, CHANNELS, selection(.Stereo { first: 1 })); supply(p, data, 1, 3)
+        put(p, CHANNELS, selection(.Mono { first: 1 })); supply(p, data, JOIN, 3)
+        put(p, CHANNELS, selection(.One { index: 1 })); supply(p, data, JOIN, 3)
+        put(p, START, word(p, WRITTEN))
+        put(p, CHANNELS, selection(.Stereo { first: 9 })); supply(p, data, 1, 1)
+        let ring = p + 512
+        assert read(ring, 0) == 0.5 && read(ring, 1) == 1.0
+        assert read(ring, 240) == 0.625 && read(ring, 241) == 0.875
+        assert read(ring, 480) == 0.75 && read(ring, 481) == 0.75
+        assert read(ring, 960) == 0.5 && read(ring, 961) == 0.5
+        assert read(ring, 962) == 0.25 && read(ring, 963) == 0.25
+        town.sound.Library.free(data); town.sound.Library.free(p)
+    } }
+}
+
+priv fn clocks(rate: f64, ppm: f64) needs { std.Unsafe, town.sound.Library, std.sys.Stdio } {
+    let p = town.sound.Library.zeroed(PORT_WORDS, 8)
+    let data = town.sound.Library.zeroed(BLOCK, 4)
+    let mix = town.sound.Library.zeroed(BLOCK, 16)
+    ready(p, rate)
+    let actual = rate * (1.0 + ppm / 1000000.0)
+    let low = RING; let high: u64 = 0
+    let prior: f32 = 0.0; let step: f32 = 0.0
+    let first: u64 = 0
+    for block in 0..67500u64 {
+        let due = 512 + (block.to_f64() * actual / RATE).floor().to_u64() * BLOCK
+        while word(p, WRITTEN) < due {
+            let at = word(p, WRITTEN)
+            for i in 0..BLOCK { write(data, i, std.f64.sin(std.f64.TAU * 440.0 * (at + i).to_f64() / actual).to_f32()) }
+            supply(p, data, BLOCK, 1)
+        }
+        let fill = due - word(p, USED)
+        low = std.num.min(low, fill); high = std.num.max(high, fill)
+        assert fill > 200 && fill < 800
+        if block == 22500 { first = word(p, USED) }
+        for i in 0..BLOCK { write(mix, i, 0.0); write(mix, BLOCK + i, 0.0) }
+        let _ = receive(p, mix, BLOCK, BLOCK)
+        for i in 0..BLOCK {
+            let x = read(mix, i)
+            step = std.f32.max(step, std.f32.abs(x - prior)); prior = x
+        }
+    }
+    let pitch = 1000000.0 * ((word(p, USED) - first).to_f64() / (120.0 * actual) - 1.0)
+    std.sys.Stdio.eprintln("$rate Hz $ppm ppm: fill $low..$high, step $step, pitch error $pitch ppm")
+    assert std.f64.abs(pitch) < 5.0 && step > 0.057 && step < 0.0582
+    assert word(p, LOST) == 0 && word(p, STARVED) == 0
+    town.sound.Library.free(data); town.sound.Library.free(mix); town.sound.Library.free(p)
+}
+
+test "a 44.1 kHz input with a fast clock holds its fill for three minutes" {
+    provide { std.Unsafe } { provide { town.sound.Library, std.sys.Host } { clocks(44100.0, 200.0) } }
+}
+test "a 44.1 kHz input with a slow clock holds its fill for three minutes" {
+    provide { std.Unsafe } { provide { town.sound.Library, std.sys.Host } { clocks(44100.0, -200.0) } }
+}
+test "a 48 kHz input with a fast clock holds its fill for three minutes" {
+    provide { std.Unsafe } { provide { town.sound.Library, std.sys.Host } { clocks(48000.0, 200.0) } }
+}
+test "a 48 kHz input with a slow clock holds its fill for three minutes" {
+    provide { std.Unsafe } { provide { town.sound.Library, std.sys.Host } { clocks(48000.0, -200.0) } }
+}
+
+layer TestInput: Capture needs { std.Unsafe } {
+    fn open(p: u64, node: u64) -> bool {
+        let id = word(node, 2)
+        if id == 1 {
+            tell(p, DEVICE, 1)
+            while heard(p, WANTED) == word(node, 3) {}
+        }
+        if id == 3 { return false }
+        put(p, UNIT, id + 1); put(p, DEVICE, id)
+        put(p, HERTZ, std.f64.to_bits(if id == 2 { 44100.0 } else { RATE }))
+        true
+    }
+    fn close(p: u64) { put(p, UNIT, 0) }
+    fn alive(p: u64) -> bool { heard(p, DEVICE) != 99 }
+}
+
+test "a held input open cannot win over a swap, a refusal or a disconnect" {
+    provide { std.Unsafe } { provide { town.sound.Library, std.tasks.PoolTasks } {
+        let e = Engine.offline("", town.sound.Catalog { sounds: [] })
+        let clock = e.clock
+        e.last_input = clock + IN_QUEUE * 8
+        let mic = port(clock, 0); let other = port(clock, 1)
+        assert e.input_state(0) is .Off
+        let mode = town.desk.Channels.Stereo { first: 0 }
+        e.input(0, .Some("x"), mode)
+        scope {
+            let worker = fork {
+                provide { TestInput } {
+                    let head = clock + IN_QUEUE * 8
+                    while heard(clock, QUIT) == 0 { check_inputs(clock, mut head) }
+                    check_inputs(clock, mut head)
+                    assert word(port(clock, 0), UNIT) == 0 && word(port(clock, 1), UNIT) == 0
+                    town.sound.Library.free(head)
+                }
+            }
+            while heard(mic, DEVICE) != 1 {}
+            assert e.input_state(0) is .Opening
+            e.input(1, .Some(""), mode); e.input(0, .Some("ab"), mode)
+            while e.input_state(0) is .Opening {}
+            assert e.input_state(0) is .On { rate, .. } && rate == 44100.0
+            assert e.input_state(1) is .On
+            let order = word(mic, WANTED)
+            e.input(0, .Some("ab"), .One { index: 1 })
+            assert word(mic, WANTED) == order && word(mic, CHANNELS) == selection(.One { index: 1 })
+            e.input(1, .None, mode); e.input(0, .Some(""), mode); e.input(1, .Some("ab"), mode)
+            while e.input_state(1) is .Opening {}
+            assert e.input_state(0) is .On { rate, .. } && rate == RATE
+            assert e.input_state(1) is .On { rate, .. } && rate == 44100.0
+            tell(other, DEVICE, 99)
+            while e.input_state(1) is .On {}
+            assert e.input_state(1) is .Refused { why } && !why.is_empty()
+            e.input(0, .Some("bad"), mode)
+            while e.input_state(0) is .Opening {}
+            assert e.input_state(0) is .Refused { why } && !why.is_empty()
+            e.input(0, .None, mode); assert e.input_state(0) is .Off
+            tell(clock, QUIT, 1)
+            std.tasks.Task.join_ok(move worker)
+        }
+        e.last_input = 0; e.finish()
+    } }
+}
+
+priv fn monitor(mute: bool) -> town.score.Score {
+    let s = piece(0, false, false)
+    let strip = plain(); strip.mute = mute; strip.level = 0.5
+    s.tracks = [town.score.Track.Live { id: "mic", name: "Mic", destination: .Master, strip }]
+    s.transport.brace.enabled = false
+    move s
+}
+
+priv fn feed(p: u64, x: f32, n: u64) needs { std.Unsafe, town.sound.Library } {
+    let data = town.sound.Library.zeroed(n, 4)
+    for i in 0..n { write(data, i, x) }
+    supply(p, data, n, 1)
+    town.sound.Library.free(data)
+}
+
+test "a muted monitor still records both taps with input latency while stopped and playing" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        e.show(monitor(true), town.sound.Catalog { sounds: [] })
+        for _ in 0..5 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        let mic = port(e.clock, 0); ready(mic, RATE); feed(mic, 0.5, 512)
+        e.listen([.DryInput, .Input, .Master])
+        for _ in 0..3 { live(e.clock, p, p + BLOCK * 4, BLOCK); feed(mic, 0.5, BLOCK) }
+        let blocks = e.heard()
+        assert blocks[6].at is .None && blocks[6].frames.left[0] == 0.5
+        assert blocks[7].frames.right[0] == 0.25 && blocks[8].frames.left[0] == 0.0
+        e.play(1.0); live(e.clock, p, p + BLOCK * 4, BLOCK)
+        let heard = e.heard()
+        assert e.input_state(0) is .On { latency_sec, level, .. } && level == 0.5 && latency_sec == 560.0 / RATE
+        assert heard[0].at == .Some(47440.0 / RATE) && heard[1].at == heard[0].at && heard[2].at == .Some(1.0)
+        assert read(p, 0) == 0.0
+        town.sound.Library.free(p); e.finish()
+    } }
+}
+
+test "a wet take also subtracts the strip delay, but a named strip does not subtract the microphone" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        let s = monitor(false)
+        let strip = plain(); strip.inserts = [town.score.Device { id: "a", device_id: "late", params: Map.new() }]
+        s.tracks = [town.score.Track.Live { id: "mic", name: "Mic", destination: .Master, strip }]
+        e.show(s, town.sound.Catalog { sounds: [fixture("late", 17)] })
+        let mic = port(e.clock, 0); ready(mic, RATE); feed(mic, 0.5, 512)
+        e.listen([.DryInput, .Input, .Strip { owner: "mic" }]); e.play(1.0)
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        let h = e.heard()
+        assert h[0].at == .Some(47440.0 / RATE) && h[1].at == .Some(47423.0 / RATE)
+        assert h[2].at == .Some(47983.0 / RATE) && h[1].frames.left[77] == h[0].frames.left[60]
+        town.sound.Library.free(p); e.finish()
+    } }
+}
+
+test "both microphones join before the fader but neither gets into a bounce" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        let s = monitor(false); e.show(s, town.sound.Catalog { sounds: [] })
+        for i in 0..2u64 { let mic = port(e.clock, i); ready(mic, RATE); feed(mic, 0.25, 512) }
+        e.input_set(1, 2.0, false)
+        for _ in 0..3 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        assert read(p, 100) == 0.375 && e.input_state(1) is .On { level, .. } && level == 0.5
+        let out = e.bounce(s, [], 0.0, 0.02, town.desk.Pass {}, Map.new())
+        for x in out.left { assert x == 0.0 }
+        town.sound.Library.free(p); e.finish()
+    } }
+}
+
+test "voice over bypasses monitor and master level, enters only the last limiter and glides" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        for limit in [true, false] {
+            let e = tone(); let p = town.sound.Library.zeroed(BLOCK, 8)
+            let s = monitor(true); s.master.level = 0.0
+            let d = town.score.Device { id: "a", device_id: "ambient-limiter", params: Map.new() }
+            let b = d.clone(); b.id = "b"
+            if limit { s.master.inserts = [d, b] }
+            e.show(s, town.sound.Catalog { sounds: [fixture("ambient-limiter", 17)] })
+            let mic = port(e.clock, 1); ready(mic, RATE); feed(mic, 0.5, 512)
+            e.input_set(1, 1.0, true); e.listen([.DryInput, .Input])
+            for _ in 0..3 { live(e.clock, p, p + BLOCK * 4, BLOCK); feed(mic, 0.5, BLOCK) }
+            let blocks = e.heard()
+            assert blocks[4].frames.left[100] == 0.0 && blocks[5].frames.right[100] == 0.0
+            assert read(p, 100) == 0.5
+            e.input_set(1, 1.0, false)
+            live(e.clock, p, p + BLOCK * 4, BLOCK)
+            let delay: u64 = if limit { 17 } else { 0 }
+            assert std.f32.abs(read(p, delay + 59) - 0.375) < 0.00001
+            for i in 1..BLOCK { assert std.f32.abs(read(p, i) - read(p, i - 1)) < 0.0021 }
+            town.sound.Library.free(p); e.finish()
+        }
+    } }
+}
+
+test "an empty ring and an overflowing ring both count loss and fade a loud signal" {
+    provide { std.Unsafe } { provide { town.sound.Library } {
+        for full in [true, false] {
+            let e = Engine.offline("", town.sound.Catalog { sounds: [] })
+            let mic = port(e.clock, 0); ready(mic, RATE); feed(mic, 0.5, 512)
+            for _ in 0..3 { let _ = microphones(e.clock, BLOCK) }
+            if full { feed(mic, 0.5, RING) }
+            let prior: f32 = 0.5
+            for _ in 0..4 {
+                let mix = microphones(e.clock, BLOCK)
+                for i in 0..BLOCK { let x = read(mix, i); assert std.f32.abs(x - prior) < 0.0021; prior = x }
+            }
+            assert prior == 0.0 && e.input_state(0) is .On { dropped, .. } && dropped > 0
+            e.finish()
+        }
+    } }
+}

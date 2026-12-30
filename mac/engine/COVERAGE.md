@@ -27,9 +27,17 @@ pass on macOS 27.
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Pick the output device and buffer | set_audio_output, get_audio_output | part | The device worker has a Linux test with a blocked open, two more choices, a failed start and a disappearing device. On macOS 27 with a virtual device, no frame was lost through two buffer sizes, a change of device and the loss of that device. No other hardware was tried. When a chosen device cannot be opened and the buffer differs too, the message names only the buffer. While macOS asks for the microphone this thread waits, not the window's, but the app's own list of devices still holds the window then. The app has to poll `output_state` and show `output_error`. |
+| Pick the output device and buffer | set_audio_output, get_audio_output | part | The device worker has a Linux test with a blocked open, two more choices, a failed start and a disappearing device. On macOS 27 with a virtual device, no frame was lost through two buffer sizes, a change of device and the loss of that device. No other hardware was tried. A missing device takes priority over a buffer mismatch (Linux stand-in only). While macOS asks for the microphone this thread waits, not the window's, but the app's own list of devices still holds the window then. The app has to poll `output_state` and show `output_error`. |
 | See how much of its time the sound thread uses | get_performance | part | `load` measures the callback as a fraction of its period. Tested with a 2,048-frame call on Linux, and read on macOS 27: about 0.025 with the town playing. The app has to read it. |
-| Record the live input | set_recording | no | No input unit or clock correction yet. The two input taps get silence. |
+| Record the live input | set_recording | part | Two inputs feed the live strip. Dry and fader taps hear it with monitoring off. Voice over goes to the last master limiter or the end, outside both taps. Tested with simulated devices on Linux, not with a Mac input yet. |
+
+The input worker is separate from the output worker. The window reads
+their answers without calling CoreAudio. Each input has a 32,768-frame
+ring. Its reader aims for at least 512 source frames and adjusts the rate
+slowly. The input taps subtract the first device's latency and ring target,
+or the second's if it alone feeds the strip. The output buffer is not added.
+Linux tests run three minutes of sound at 44.1 and 48 kHz, each clock both
+200 ppm fast and 200 ppm slow. A bounce never reads either input.
 
 On Linux, `listen` and `heard` carry ten seconds per source. When full,
 the ring keeps the oldest unread sound. The next `first` shows the gap.
@@ -74,7 +82,7 @@ sound libraries and about 2 % with its effects, against 13 % for both before
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
 | Play notes | note_on, note_off, play_notes | part | Live notes by track and finger. Three compiled instruments pass the callback test on Linux and macOS 27, and one was played live on macOS 27. Not scheduled performances. |
-| Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | Pitch and pressure by note id. The engine does not use the desk's slide value yet. |
+| Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | Pitch and pressure by note id. A knob named `slide` gets the finger's travel through `kk_note_set`. Only the queued value was checked on Linux, not a compiled instrument with that knob. |
 
 ## Export
 
