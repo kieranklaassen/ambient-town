@@ -14,6 +14,7 @@ pub struct Rack {
     pub target: str = ""
     pub param: str = ""
     pub search: str = ""
+    pub pages: Map<str, u64> = Map.new()
 }
 
 pub enum RackMsg {
@@ -21,6 +22,8 @@ pub enum RackMsg {
     Over(str)
     Turn { id: str, param: str, turn: town.pro.Turned }
     Typed { id: str, param: str, text: str }
+    Editor { id: str, open: bool }
+    Page { id: str, page: u64 }
     Bypass(str)
     Remove(str)
     Carry { id: str, x: f32 }
@@ -73,7 +76,8 @@ fn rack_owner(desk: town.desk.Town) -> str {
 }
 
 fn silent(desk: town.desk.Town, about: town.sound.About) -> str {
-    if !about.library.is_empty() {
+    if about.id.starts_with("native:") && !about.missing.is_empty() { return about.missing.clone() }
+    if !about.library.is_empty() || about.id.starts_with("native:") {
         for id in desk.silent { if id == about.id { return "The audio engine could not load ${about.name}." } }
         return ""
     }
@@ -173,6 +177,7 @@ priv fn choose(mut s: State, desk: town.desk.Town, choice: str, mut out: town.de
         return
     }
     let .Some(a) = desk.catalog.find(choice) else { return }
+    if a.id.starts_with("native:") && (!a.missing.is_empty() || (a.kind == "instrument") != (s.rack.list is .Instrument)) { return }
     let device = town.score.Device { id: fresh_device_id(score, choice), device_id: choice.clone(), params: Map.new() }
     if s.rack.list is .Add {
         let n = score.master.inserts.len()
@@ -259,8 +264,21 @@ fn rack_on(mut s: State, desk: town.desk.Town, move event: RackMsg, mut out: tow
             for k in a.knobs {
                 if k.key != param { continue }
                 let n = std.num.parse_f64(text.trim()) catch { std.Malformed { .. } => return }
+                if d.device_id.starts_with("native:") && k.choices.is_empty() && (!n.is_finite() || n < 0.0 || n > 1.0) {
+                    let _ = out.ask(.Say { title: k.name.clone(), text: "This plug-in uses normalized values. Type a number from 0 to 1." })
+                    return
+                }
                 if reading(d, k) != n { set_param(mut s, mut out, d, k, n) }
             }
+        }
+        .Page { id, page } => s.rack.pages.insert(id.clone(), page)
+        .Editor { id, open } => {
+            let .Some(d) = device_at(desk.piece.session.score, id) else { return }
+            if !d.device_id.starts_with("native:") { return }
+            let args = std.json.object()
+            args.push("device", .Str { value: id.clone() })
+            if !open { args.push("open", .Bool { value: false }) }
+            ask_named(mut s, mut out, if open { "Edit" } else { "Close editor" }, .Have { part: .Plugins, tool: "open_device_window", with: args.finish() })
         }
         .Bypass(id) => {
             let .Some(d) = device_at(desk.piece.session.score, id) else { return }

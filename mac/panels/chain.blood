@@ -1,6 +1,7 @@
 namespace town.panels
 
 priv fn columns(a: town.sound.About) -> u64 {
+    if a.id.starts_with("native:") { return 4 }
     std.num.max(if a.knobs.len() > 6 { 4u64 } else { 3u64 }, (a.knobs.len() + 2) / 3)
 }
 
@@ -45,8 +46,13 @@ priv fn trigger(mut v: ui.View<Msg>, s: State, list: ListKind, target: str, para
 priv fn parameter(mut v: ui.View<Msg>, s: State, d: town.score.Device, k: town.sound.Knob, l: town.pro.Look) {
     let n = reading(d, k)
     let key = "${d.id}:${k.key}"
-    let suffix = if k.unit == "" { "" } else { " ${k.unit}" }
-    let info = Info { key: key.clone(), title: k.name.clone(), text: if k.choices.is_empty() { "${k.least} to ${k.most}$suffix." } else { "Choose ${k.name}: ${std.text.join(k.choices, ", ")}." } }
+    let native = d.device_id.starts_with("native:")
+    let units = if native { "" } else { k.unit.clone() }
+    let suffix = if units == "" { "" } else { " $units" }
+    let text = if !k.choices.is_empty() { "Choose ${k.name}: ${std.text.join(k.choices, ", ")}." }
+        else if native { "Normalized value, 0–1. Type a number from 0 to 1. Open Edit for the plug-in’s own units." }
+        else { "${k.least} to ${k.most}$suffix." }
+    let info = Info { key: key.clone(), title: k.name.clone(), text }
     v.col(k.key, ui.Box { w: .Fixed(52.0), h: .Fixed(66.0), align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         v.text_box("label", k.name, .Fill, .Fixed(13.0), v.style(ui.Style { font: l.font(0.74, .Regular, .Center), color: .Some(l.text) }))
         if !k.choices.is_empty() {
@@ -56,7 +62,7 @@ priv fn parameter(mut v: ui.View<Msg>, s: State, d: town.score.Device, k: town.s
             trigger(mut v, s, .Choice, d.id, k.key, info)
         } else {
             let range = range_of(k)
-            town.pro.knob(mut v, key, town.pro.Knob { label: k.name.clone(), value: n.to_f32(), range, unit: k.unit.clone(), size: 28.0, hide_label: true, hide_value: true }, s.rack.grip,
+            town.pro.knob(mut v, key, town.pro.Knob { label: k.name.clone(), value: n.to_f32(), range, unit: units.clone(), size: 28.0, hide_label: true, hide_value: true }, s.rack.grip,
                 words_for(k.name, "${info.text} Shift makes a fine change. Double-click to reset. Click the value to type it."), l,
                 { move i => Msg.HoverInfo { key: key.clone(), title: i.title, text: i.text } },
                 { turn => Msg.Rack(.Turn { id: d.id.clone(), param: k.key.clone(), turn }) })
@@ -66,7 +72,7 @@ priv fn parameter(mut v: ui.View<Msg>, s: State, d: town.score.Device, k: town.s
                 v.on_key(.Escape, ui.Mods {}, .CancelEdit)
                 v.on_input { move e => if e.kind is .Blur { .Send(.CommitEdit) } else { hover_reply(s.hovered_info, info, e.kind) } }
             } else {
-                let (num, unit) = town.pro.format_number(n.to_f32(), range, k.unit)
+                let (num, unit) = town.pro.format_number(n.to_f32(), range, units)
                 let field = v.scope_id().child("number")
                 let label = if unit == "" || unit == ":1" { "$num$unit" } else { "$num $unit" }
                 v.button_box("value", label, .Fixed(52.0), .Fixed(16.0), v.style(ui.Style { font: l.font(0.74, .Regular, .Center), color: .Some(l.text), bg: .Some(ui.Color.clear()), hover_bg: .Some(l.press_over), pad: ui.Insets.zero() }), .StartEdit { target: .Parameter { id: d.id.clone(), param: k.key.clone() }, field })
@@ -113,10 +119,34 @@ priv fn face(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, d: town.score.
             v.text_box("reason", why, .Fill, .Fill, v.style(l.words(l.text, l.label_size)))
         } else if about is .Some(a) {
             let cols = columns(a)
+            let native = a.id.starts_with("native:")
+            let last = if a.knobs.is_empty() { 0u64 } else { (a.knobs.len()-1) / (cols*3) }
+            let page = std.num.min(last, s.rack.pages.get(d.id) ?? 0)
+            let first = page * cols * 3
+            let end = std.num.min(a.knobs.len(), first + cols*3)
+            if native {
+                v.row("editor", ui.Box { h: .Fixed(28.0), gap: 4.0, align: .Center }) { mut v =>
+                    for (label, open) in [("Edit", true), ("Close", false)] {
+                        cell(mut v, label, label, .Fixed(44.0), l, l.text)
+                        v.on_click(.Rack(.Editor { id: d.id.clone(), open }))
+                        attach_info(mut v, s.hovered_info, Info { key: "${d.id}:$label", title: label.clone(), text: if open { "Open the plug-in window for $name." } else { "Close the window for $name without removing it." } })
+                    }
+                    if last > 0 {
+                        v.spacer("gap", .Fill, .Fixed(1.0))
+                        cell(mut v, "prev", "‹", .Fixed(20.0), l, if page == 0 { l.off } else { l.text })
+                        if page > 0 { v.on_click(.Rack(.Page { id: d.id.clone(), page: page-1 })) }
+                        attach_info(mut v, s.hovered_info, Info { key: "${d.id}:prev", title: "Previous parameters", text: "Show the previous controls of $name." })
+                        v.text("page", "${page+1}/${last+1}", v.style(l.words(l.text, l.hint_size)))
+                        cell(mut v, "next", "›", .Fixed(20.0), l, if page == last { l.off } else { l.text })
+                        if page < last { v.on_click(.Rack(.Page { id: d.id.clone(), page: page+1 })) }
+                        attach_info(mut v, s.hovered_info, Info { key: "${d.id}:next", title: "Next parameters", text: "Show more controls of $name." })
+                    }
+                }
+            }
             v.col("body", ui.Box { h: .Fill, justify: .Center, style: v.style(ui.Style { opacity: if d.bypass { 0.55 } else { 1.0 } }) }) { mut v =>
-                for row in 0u64..((a.knobs.len() + cols - 1) / cols) {
+                for row in (first / cols)..((end + cols - 1) / cols) {
                     v.row("row$row", ui.Box { h: .Fixed(66.0), justify: .Center }) { mut v =>
-                        for i in (row * cols)..std.num.min((row + 1) * cols, a.knobs.len()) { parameter(mut v, s, d, a.knobs[i], l) }
+                        for i in (row * cols)..std.num.min((row + 1) * cols, end) { parameter(mut v, s, d, a.knobs[i], l) }
                     }
                 }
             }
@@ -358,7 +388,9 @@ fn rack_menu(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.Lo
                 let query = std.text.ascii_lower_str(s.rack.search.trim())
                 v.scroll("results:$query", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
                     for a in desk.catalog.sounds {
-                        if a.notes != (list is .Instrument) { continue }
+                        if a.id.starts_with("native:") {
+                            if !a.missing.is_empty() || a.kind != (if list is .Instrument { "instrument" } else { "effect" }) { continue }
+                        } else if a.notes != (list is .Instrument) { continue }
                         if query != "" && !std.text.ascii_lower_str("${a.name} ${a.category} ${a.description}").contains(query) { continue }
                         let why = silent(desk, a)
                         let label = if why == "" { a.name.clone() } else { "${a.name} · No sound" }

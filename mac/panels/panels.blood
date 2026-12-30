@@ -66,6 +66,7 @@ pub enum Msg {
     NewPiece
     ConfirmNew
     OpenPiece
+    Recent(str)
     SavePiece
     SaveAs
     TurnTab(town.desk.Tab)
@@ -930,6 +931,10 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
         .OpenPiece => {
             s.menu = .None
             ask_named(mut s, mut out, "Open", .Open { path: .None })
+        }
+        .Recent(path) => {
+            s.menu = .None
+            if desk.recent.contains(path) { ask_named(mut s, mut out, "Open recent", .Open { path: .Some(move path) }) }
         }
         .SavePiece => {
             s.menu = .None
