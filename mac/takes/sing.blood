@@ -3,7 +3,7 @@ namespace town.takes
 @std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
 struct VoiceSettings {
     on: bool = false, mode: str = "voice", pitch: str = "key", pull: f64 = 1.0
-    grid: u64 = 0, tight: f64 = 1.0, feel: str = "even", dynamics: f64 = 0.5
+    grid: u64 = 0, hit_grid: u64 = 4, tight: f64 = 1.0, feel: str = "even", dynamics: f64 = 0.5
     play_notes: bool = true, keep_voice: bool = false
 }
 
@@ -15,7 +15,8 @@ struct Sing {
     view: bool = false, settings: VoiceSettings = VoiceSettings {}
     opening: Option<(u64, u64, VoiceSettings)> = .None
     generation: u64 = 0, sounding: bool = false
-    heard: Vec<Sung> = []
+    heard: Vec<Sung> = [], hits: Vec<Hit> = []
+    feel_page: bool = false
 }
 
 @derive(std.Json)
@@ -25,9 +26,10 @@ fn voice_reply(v: Sing, id: u64, mut out: town.desk.Asks) {
     let report = fields(value(v.settings))
     report.insert("playsKeys", value(v.settings.plays()))
     report.insert("microphone", value(if v.settings.keys_only() { "keys" } else { "voice" }))
-    report.insert("snap", value(v.settings.pitch == "key"))
-    let heard: Map<str, Vec<Sung>> = Map.new()
-    heard.insert("notes", v.heard.clone())
+    report.insert("snap", value(if v.settings.mode == "hits" { v.settings.hit_grid > 0 } else { v.settings.pitch == "key" }))
+    let heard: Map<str, std.json.Value> = Map.new()
+    heard.insert("notes", value(v.heard))
+    heard.insert("hits", value(v.hits))
     report.insert("heard", value(heard))
     tell(mut out, id, report)
 }
@@ -45,6 +47,7 @@ fn Sing.change(mut v: Sing, move settings: VoiceSettings, mut out: town.desk.Ask
         v.release(mut out)
         v.generation += 1
         v.heard.clear()
+        v.hits.clear()
     }
     v.settings = move settings
 }
@@ -70,18 +73,21 @@ fn sing_order(mut v: Sing, desk: town.desk.Town, e: town.desk.Errand, mut out: t
     let args = fields(e.with)
     if args.len() == 0 { voice_reply(v, e.id, mut out); return }
     let next = fields(value(v.settings))
-    if member(e.with, "snap").as_bool() is .Some(snap) { next.insert("pitch", value(if snap { "key" } else { "keys" })) }
+    if member(e.with, "snap").as_bool() is .Some(snap) {
+        if (member(e.with, "mode").as_str() ?? v.settings.mode) == "hits" { next.insert("hitGrid", value(if snap { 4u64 } else { 0 })) }
+        else { next.insert("pitch", value(if snap { "key" } else { "keys" })) }
+    }
     for (key, arg) in args.entries() {
         if key == "snap" { continue }
         if next.get_view(key).is_none() { refuse(mut out, e.id, "Sing cannot set $key on this Mac yet."); return }
         next.insert(key.clone(), arg.clone())
     }
     let settings = std.json.decode<VoiceSettings>(std.json.encode(next)) catch { _ => { refuse(mut out, e.id, "Check the Sing settings."); return } }
-    if settings.mode != "voice" { refuse(mut out, e.id, "Sing listens for notes only on this Mac yet."); return }
+    if settings.mode != "voice" && settings.mode != "hits" { refuse(mut out, e.id, "Choose voice or hits."); return }
     let pitches: Vec<str> = ["key", "keys", "free"]
     let feels: Vec<str> = ["quick", "even", "steady"]
     let grids: Vec<u64> = [0, 1, 2, 4]
-    if !pitches.contains(settings.pitch) || !feels.contains(settings.feel) || !grids.contains(settings.grid) {
+    if !pitches.contains(settings.pitch) || !feels.contains(settings.feel) || !grids.contains(settings.grid) || !grids.contains(settings.hit_grid) || settings.hit_grid == 1 {
         refuse(mut out, e.id, "Choose a pitch, feel and grid from Sing."); return
     }
     for amount in [settings.dynamics, settings.tight, settings.pull] {
@@ -121,6 +127,7 @@ fn Sing.play(mut v: Sing, edge: VoiceEdge, mut out: town.desk.Asks) {
 }
 
 struct Listener {
+    mouth: Mouth = Mouth {}
     generation: u64 = 0, ear: VoiceEar = VoiceEar {}
     waiting: Option<VoiceEdge> = .None, next: u64 = 0
 }

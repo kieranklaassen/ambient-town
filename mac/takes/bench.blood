@@ -27,6 +27,7 @@ enum Action {
     Sync
     Repatch
     Audio(Vec<town.desk.Heard>)
+    Sung(u64)
     Press { id: u64, at: Option<f64>, from: str }
     Report(u64)
 }
@@ -44,6 +45,7 @@ struct Job {
 struct Batch { press: u64, keeping: bool, items: Vec<Ready> }
 
 struct Update {
+    hits: Option<Vec<Hit>> = .None
     generation: u64 = 0, edges: Vec<VoiceEdge> = [], voice_clock: Option<(u64, f64)> = .None
     prepared: bool = false, sheet: Option<Sheet> = .None
     merged: Option<Ready> = .None
@@ -56,6 +58,7 @@ struct Update {
 }
 
 struct Deck {
+    visible: Vec<town.desk.From> = []
     listener: Listener = Listener {}
     files: Files = Files {}
     wav: Vec<u8> = []
@@ -102,6 +105,7 @@ fn channel(from: town.desk.From) -> str {
 priv fn ghosts(d: Deck, playhead: f64) -> Vec<Ghost> {
     let out: Vec<Ghost> = []
     for w in d.windows {
+        if !d.visible.contains(w.from) { continue }
         let sections = w.sections(w.played, playhead)
         for s in sections {
             let cut = division(w, s)
@@ -141,6 +145,7 @@ priv fn press_keep(mut d: Deck, id: u64, at: Option<f64>, from: str, playhead: f
     }
     d.waiting = .Some(id)
     for w in mut d.windows {
+        if !d.visible.contains(w.from) { continue }
         if chosen == "" || chosen == channel(w.from) { w.press(w.played.clone(), playhead, only) }
     }
 }
@@ -210,7 +215,10 @@ priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.s
     if j.voice.on && j.action is .Audio(_) {
         let .Audio(blocks) = std.mem.replace(mut j.action, .Sync) else { return result }
         for b in mut blocks {
-            if b.from == .DryInput { d.listener.listen(b, j.voice, j.bpm, mut result) }
+            if b.from == .DryInput {
+                if j.voice.mode == "hits" { d.listener.mouth.hear(b, j.brace) }
+                else { d.listener.listen(b, j.voice, j.bpm, mut result) }
+            }
             if b.from == .Keys && j.voice.plays() && b.at is .Some(at) {
                 let rate = b.frames.rate
                 let lag = ((voice_delay(j.voice.feel, rate) + j.delay)*rate).round().to_u64()
@@ -218,6 +226,7 @@ priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.s
                 b.lag_frames += lag
             }
         }
+        if j.voice.mode == "hits" { result.hits = .Some(d.listener.mouth.recent()) }
         j.action = .Audio(move blocks)
     }
     if j.part is .Some(p) {
@@ -273,6 +282,8 @@ priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.s
     }
     // Keep a shared channel when switching between played and a single tap.
     let taps = keep_channels(j.source, j.input, j.tap, j.voice)
+    d.visible = taps.clone()
+    for extra in sung_channels(j.voice, j.tap) { if !taps.contains(extra) { taps.push(extra.clone()) } }
     let windows: Vec<Window> = []
     for tap in taps {
         let index = for i in 0..d.windows.len() { if d.windows[i].from == tap { break i } } else { d.windows.len() }
@@ -293,6 +304,18 @@ priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.s
             result.merged = .Some(Ready { phrase: Phrase { audio, label: "Merged", spans: [], notes: [] }, uid: uid.text(), created_at: std.time.wall_ns().to_u64()/1000000, colour: 0, encoded: .Some(move encoded) })
         }
         .Report(id) => result.report = .Some(id)
+        .Sung(id) => {
+            if j.voice.mode == "hits" {
+                let hits = d.listener.mouth.keep(j.playhead, j.brace, j.bpm, j.voice.hit_grid, j.voice.tight)
+                if hits.is_empty() { result.fault = .Some((.Some(id), "No mouth sounds were heard in the last pass.")) }
+                else { bake(mut result, id, true, move hits) }
+            } else {
+                let chosen = sung_channels(j.voice, j.tap)
+                d.under.clear()
+                d.waiting = .Some(id)
+                for w in mut d.windows { if chosen.contains(w.from) { w.press(w.played.clone(), j.playhead, .None) } }
+            }
+        }
         .Press { id, at, from } => press_keep(mut d, id, at, from, j.playhead, mut result)
         .Audio(blocks) => {
             refresh = false

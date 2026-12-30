@@ -1,0 +1,104 @@
+namespace town.takes
+
+/// A mouth sound on the capture clock, before any pull to the grid.
+@derive(std.Json, Eq)
+pub struct Hit { pub at: u64, pub kind: str }
+
+pub struct Mouth {
+    input: Window = Window.new(.DryInput, 48000.0, Brace { end: 32.0 })
+    heard: Vec<Hit> = [], recent_audio: Vec<f32> = [], since: u64 = 0
+}
+
+pub fn Mouth.recent(m: Mouth) -> Vec<Hit> { m.heard.clone() }
+
+// The display listens to the first channel, like SingListener. Keep analyses
+// the complete cut anew: the quietest hit counts against the whole phrase.
+pub fn Mouth.hear(mut m: Mouth, b: town.desk.Heard, brace: Brace) {
+    let rate = b.frames.rate
+    if !(b.from is .DryInput) || b.frames.left.is_empty() || !std.f64.is_finite(rate) || rate <= 0.0 { return }
+    if b.first != m.input.end || rate != m.input.rate {
+        m.recent_audio.clear(); m.heard.clear(); m.since = 0
+    }
+    m.input.brace = brace
+    m.input.hear(b.clone())
+    let length = (1.5 * rate).round().to_u64()
+    let settle = 0.1 * rate
+    for i in 0..b.frames.left.len() {
+        m.recent_audio.push(b.frames.left[i])
+        m.since += 1
+        if m.since.to_f64() < 0.045 * rate { continue }
+        m.since = 0
+        let n = m.recent_audio.len()
+        if n > length { m.recent_audio = m.recent_audio.slice(n-length, n) }
+        let held = m.recent_audio.len()
+        let first = b.first + i + 1 - held
+        for hit in move find_hits(m.recent_audio.view_of(), rate) {
+            if hit.at.to_f64() + settle > held.to_f64() || (held == length && hit.at.to_f64() < settle) { continue }
+            hit.at += first
+            if !m.heard.is_empty() && hit.at.to_f64() <= m.heard[m.heard.len()-1].at.to_f64() + settle / 2.0 { continue }
+            m.heard.push(move hit)
+        }
+    }
+    let oldest = back(m.input.end, frames(m.input, 12.0))
+    while !m.heard.is_empty() && m.heard[0].at < oldest { let _ = m.heard.try_remove(0) }
+}
+
+/// A synchronous press cuts through the last frame already heard. Window
+/// owns placement, loop splits, the rolling horizon and what was taken.
+pub fn Mouth.keep(mut m: Mouth, playhead: f64, brace: Brace, bpm: f64, grid: u64, tight: f64) -> Vec<Phrase> {
+    m.input.brace = brace
+    m.input.press([], playhead, .None)
+    for section in mut m.input.pending { section.ringing = false }
+    let cuts = m.input.collect([]) ?? []
+    let phrases: Vec<Phrase> = []
+    let step = if grid > 0 && bpm > 0.0 && tight > 0.0 { 60.0 / (bpm * grid.to_f64()) } else { 0.0 }
+    for phrase in move cuts {
+        let mono = std.Vec.with_capacity<f32>(phrase.audio.left.len())
+        for i in 0..phrase.audio.left.len() { mono.push((phrase.audio.left[i] + phrase.audio.right[i]) * 0.5) }
+        let hits = find_hits(mono.view_of(), phrase.audio.rate)
+        if hits.is_empty() || phrase.spans.is_empty() { continue }
+        chop_hits(mut phrase, hits, step, std.num.clamp(tight, 0.0, 1.0))
+        phrases.push(move phrase)
+    }
+    phrases
+}
+
+priv fn chop_hits(mut p: Phrase, hits: Vec<Hit>, step: f64, tight: f64) {
+    let rate = p.audio.rate
+    let duration = p.audio.left.len().to_f64() / rate
+    let origin = p.spans[0].at - p.spans[0].offset
+    let lead = std.f64.min(step / 2.0, p.spans[0].at)
+    let audio = town.sound.Frames { rate, left: [], right: [] }
+    let length = p.audio.left.len() + (lead * rate).round().to_u64()
+    for i in 0..hits.len() {
+        let at = hits[i].at.to_f64() / rate
+        let from = std.f64.max(0.0, at - 0.004)
+        let next = if i+1 < hits.len() { hits[i+1].at.to_f64() / rate - 0.004 } else { duration }
+        let limit: f64 = match hits[i].kind { "low" => 0.18, "mid" => 0.11, _ => 0.06 }
+        let seconds = std.f64.min(duration - from, std.f64.max(0.02, std.f64.min(limit, next - from)))
+        let target = from + lead
+        if step > 0.0 { target += (((origin + at) / step).round() * step - origin - at) * tight }
+        target = std.f64.max(0.0, target)
+        length = std.num.max(length, ((target + seconds) * rate).ceil().to_u64())
+        while audio.left.len() < length { audio.left.push(0.0); audio.right.push(0.0) }
+        let src = (from * rate).round().to_u64()
+        let dst = (target * rate).round().to_u64()
+        let n = std.num.min((seconds * rate).round().to_u64(), std.num.min(length - dst, p.audio.left.len() - src))
+        let attack = std.num.min((0.002 * rate).round().to_u64(), n / 2)
+        let release = std.num.max(1u64, (0.35 * n.to_f64()).round().to_u64())
+        for j in 0..n {
+            let rise = if j < attack { (j+1).to_f64() / attack.to_f64() } else { 1.0 }
+            let gain = std.f64.min(rise, (n-j).to_f64() / release.to_f64())
+            audio.left[dst+j] = (audio.left[dst+j].to_f64() + p.audio.left[src+j].to_f64() * gain).to_f32()
+            audio.right[dst+j] = (audio.right[dst+j].to_f64() + p.audio.right[src+j].to_f64() * gain).to_f32()
+        }
+    }
+    p.label = "Hits"
+    p.audio = move audio
+    for i in 0..p.spans.len() {
+        p.spans[i].fade_in = 0.0; p.spans[i].fade_out = 0.0
+        if i == 0 { p.spans[i].at -= lead; p.spans[i].duration += lead }
+        else { p.spans[i].offset += lead }
+        if i+1 == p.spans.len() { p.spans[i].duration += length.to_f64() / rate - lead - duration }
+    }
+}
