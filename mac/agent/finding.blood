@@ -1,0 +1,174 @@
+/// The guide and notes need no window. A search knows the words of the controls too.
+namespace town.agent
+
+fn notes(args: std.json.Value) -> str {
+    let topic = std.text.trim(text(args, "topic"))
+    let list: Vec<str> = []
+    let names: Vec<str> = []
+    if json(NOTES) is .List { items } {
+        for i in 0..items.len() {
+            let page = items[i]
+            let id = text(page, "id")
+            if id == topic { return outcome(page.encode(), false) }
+            let title = text(page, "title")
+            names.push("$id ($title)")
+            list.push("{\"id\":${quote(id)},\"title\":${quote(title)},\"when\":${field(page, "when").encode()}}")
+        }
+    }
+    if topic.is_empty() { return outcome("{\"topics\":${array(list)}}", false) }
+    outcome("There are no notes on \"$topic\". The topics are: ${std.text.join(names, ", ")}. get_notes with no topic lists them with when to read each.", true)
+}
+
+fn stem(word: str) -> str {
+    let w = match word {
+        "color" | "colors" => "colour", "mic" => "microphone", "bpm" | "slower" | "faster" => "tempo",
+        "volume" | "loudness" | "louder" | "quieter" | "gain" => "level", "erase" | "remove" => "delete",
+        "fx" => "effect", "plugin" | "plugins" | "vst" | "vst3" => "plug", "keyboard" => "key",
+        "unshare" | "collaborate" => "share", _ => word.clone()
+    }
+    let n = w.len()
+    if n > 5 && w.ends_with("ing") { n -= 3 }
+    else if n > 4 && (w.ends_with("ed") || w.ends_with("ches") || w.ends_with("shes") || w.ends_with("sses") || w.ends_with("xes")) { n -= 2 }
+    else if n > 3 && w.ends_with("s") && !w.ends_with("ss") { n -= 1 }
+    if n != w.len() && w.byte(n - 1) == w.byte(n - 2) && !"aeiouls".contains(w[n - 1..n]) { n -= 1 }
+    if n > 3 && w.byte(n - 1) == 101 { n -= 1 }
+    w[0..n].clone()
+}
+
+fn words(mut weights: Map<str, f64>, source: str, weight: f64) {
+    let noise = " a an and are as at be by can do for from have how i in into is it its of on one or so that the their them then there this to up what when which who with you your "
+    let line = std.text.lower(source)
+    let start: u64 = 0
+    for i in 0..=line.len() {
+        if i < line.len() && std.text.is_ascii_alnum(line.byte(i)) { continue }
+        if start < i {
+            let word = line[start..i].clone()
+            if !noise.contains(" $word ") {
+                let root = stem(word)
+                if !weights.contains(root) { weights.insert(move root, weight) }
+            }
+        }
+        start = i + 1
+    }
+}
+
+struct Search {
+    data: std.json.Value
+    entries: Vec<Map<str, f64>> = []
+    frequency: Map<str, f64>
+}
+
+fn Search.build(tools: std.json.Value) -> Search {
+    let s = Search { data: json(INDEX), frequency: Map.new() }
+    for i in 0..tools.len() {
+        let tool = tools.at(i) ?? .Null
+        let info = s.data.at(i) ?? .Null
+        let weights: Map<str, f64> = Map.new()
+        let name = text(tool, "name")
+        words(mut weights, name, 6.0)
+        words(mut weights, text(tool, "title"), 5.0)
+        words(mut weights, text(info, "action"), 4.0)
+        if name != "find_tools" { words(mut weights, text(tool, "description"), 2.0) }
+        words(mut weights, text(info, "place"), 1.0)
+        for key in weights.keys_view() {
+            let count = s.frequency.get_cloned(key) ?? 0.0
+            s.frequency.insert(key.clone(), count + 1.0)
+        }
+        s.entries.push(move weights)
+    }
+    s
+}
+
+fn Search.rank(s: Search, query: str, area: str) -> Vec<u64> {
+    let asked: Map<str, f64> = Map.new()
+    words(mut asked, query, 1.0)
+    let named = std.text.lower(std.text.trim(query))
+    let scores: Vec<(f64, u64)> = []
+    for i in 0..s.entries.len() {
+        let info = s.data.at(i) ?? .Null
+        if !area.is_empty() && text(info, "area") != area { continue }
+        if text(info, "name") == named { scores.push((1e30, i)); continue }
+        let entry = s.entries[i]
+        let score: f64 = 0.0
+        let matched: f64 = 0.0
+        for word in asked.keys_view() {
+            let weight = entry.get_cloned(word) ?? 0.0
+            if weight == 0.0 && word.len() >= 4 {
+                for key in entry.keys_view() { if key.starts_with(word) { weight = weight.max((entry.get_cloned(key) ?? 0.0) / 2.0) } }
+            }
+            if weight == 0.0 { continue }
+            matched += 1.0
+            score += weight * (1.0 + s.entries.len().to_f64() / (s.frequency.get_cloned(word) ?? 1.0)).ln()
+        }
+        if matched > 0.0 { scores.push((score * matched * matched, i)) }
+    }
+    scores.sort_by { a, b => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { a.1.cmp(b.1) } }
+    let found: Vec<u64> = []
+    for (_, i) in scores { found.push(i) }
+    found
+}
+
+fn by_name(tool: std.json.Value) -> str { "${text(tool, "name")}: ${text(tool, "title")}" }
+
+fn Search.full(s: Search, tools: std.json.Value, i: u64) -> str {
+    let tool = tools.at(i) ?? .Null
+    let info = s.data.at(i) ?? .Null
+    let o = std.json.object()
+    for key in ["name", "title", "description"] { o.push(key, field(tool, key)) }
+    o.push("arguments", field(tool, "inputSchema"))
+    for key in ["area", "readOnly", "needsAudio", "cannotBeUndone"] { if info.get_view(key) is .Some(v) { o.push(key, v) } }
+    o.finish().encode()
+}
+
+fn Search.find(s: Search, tools: std.json.Value, args: std.json.Value) -> str {
+    let query = std.text.trim(text(args, "query"))
+    let area = text(args, "area")
+    let rows: Vec<str> = []
+    if field(args, "names") is .List { items } && items.len() > 0 {
+        let missing: Vec<str> = []
+        let near: Vec<str> = []
+        for j in 0..items.len() {
+            let name = items[j].as_str() ?? ""
+            let found = false
+            for i in 0..tools.len() {
+                if text(s.data.at(i) ?? .Null, "name") == name { rows.push(s.full(tools, i)); found = true; break }
+            }
+            if found { continue }
+            missing.push("\"$name\"")
+            let matches = s.rank(std.text.replace(name, "_", " "), "")
+            for k in 0..std.num.min(3u64, matches.len()) {
+                let close = text(s.data.at(matches[k]) ?? .Null, "name")
+                if !near.contains(close) { near.push(move close) }
+            }
+        }
+        if !missing.is_empty() {
+            let hint = if near.is_empty() { "" } else { " Close to that: ${std.text.join(near, ", ")}." }
+            return outcome("There is no tool ${std.text.join(missing, " or ")}.$hint find_tools with a query searches by what a tool does.", true)
+        }
+        return outcome("{\"tools\":${array(rows)}}", false)
+    }
+    if !query.is_empty() {
+        let found = s.rank(query, area)
+        if found.is_empty() { return outcome(r#"{"tools":[],"note":"No tool was found by those words. Use the app's own words for it (the guide has them), or call find_tools with no query to read every tool by area."}"#, false) }
+        let limit = field(args, "limit").as_u64() ?? 5
+        let more: Vec<str> = []
+        for i in 0..std.num.min(limit + 10, found.len()) {
+            if i < limit { rows.push(s.full(tools, found[i])) }
+            else { more.push(by_name(tools.at(found[i]) ?? .Null)) }
+        }
+        let extra = if more.is_empty() { "" } else { ",\"more\":${std.json.encode(more)}" }
+        return outcome("{\"tools\":${array(rows)}$extra}", false)
+    }
+    let count: u64 = 0
+    let areas = json(AREAS)
+    for j in 0..areas.len() {
+        let group = areas.at(j) ?? .Null
+        let id = text(group, "id")
+        if !area.is_empty() && id != area { continue }
+        let names: Vec<str> = []
+        for i in 0..tools.len() { if text(s.data.at(i) ?? .Null, "area") == id { names.push(by_name(tools.at(i) ?? .Null)) } }
+        count += names.len()
+        rows.push("{\"area\":${quote(id)},\"label\":${field(group, "label").encode()},\"tools\":${std.json.encode(names)}}")
+    }
+    outcome("{\"count\":$count,\"areas\":${array(rows)}}", false)
+}

@@ -5,7 +5,7 @@ priv fn piece(start: u64, muted: bool, wet: bool) -> town.score.Score {
     let strip = town.score.Strip { mute: muted, inserts: [], sends: [] }
     let track = town.score.Track.Audio { id: "one", name: "One", destination: .Master, strip, clips: [clip], lookahead_sec: .None, preload_sec: .None, stretch: .None, loop_length_sec: .None }
     town.score.Score {
-        id: "test", name: "Test", transport: town.score.Transport { brace: town.score.Loop { enabled: true, length_sec: .Some(0.01) }, quantize: "bar" }
+        id: "test", name: "Test", transport: town.score.Transport { brace: town.score.Loop { enabled: true, length_sec: .Some(0.01) }, quantize: .Str { value: "bar" } }
         tempo: [], master: town.score.Master { level: 1.0, inserts: [] }, sources: [town.score.Source { id: "tone" }], tracks: [track]
         element_tracks: [], groups: [], returns: [], lanes: [], modulators: [], routes: [], scenes: [], slots: []
     }
@@ -270,5 +270,261 @@ test "latency through a send delays the dry impulse across a block boundary" {
         send(ret, 8)
         for i in 0..8 { assert read(master, i) == (if i == 3 { 1.5 } else { 0.0 }) }
         h.release(); old.release()
+    } }
+}
+
+test "a worker keeps the original audio while the window replaces and retires it" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.tasks.PoolTasks } {
+        let e = tone()
+        let score = piece(0, false, true)
+        let pass = town.desk.Pass {}
+        let expected = e.bounce(score, [], 0.0, 0.5, pass, Map.new())
+        let job = e.job(score, [], 0.0, 0.5, pass, Map.new())
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        let result = scope {
+            let worker = fork { job.run() }
+            while job.progress() == 0.0 {}
+            assert job.progress() < 1.0
+            let live_score = piece(0, false, false)
+            e.play(0.0)
+            for _ in 0..4 {
+                e.give("tone", town.sound.Frames { rate: RATE, left: [-0.25], right: [] })
+                e.forget("tone")
+                e.show(live_score, town.sound.Catalog { sounds: [] })
+                live(e.clock, p, p + BLOCK * 4, BLOCK)
+            }
+            std.tasks.Task.join_ok(move worker)
+        }
+        assert job.progress() == 1.0 && result.left.len() == expected.left.len()
+        for i in 0..expected.left.len() {
+            assert std.f32.to_bits(result.left[i]) == std.f32.to_bits(expected.left[i])
+            assert std.f32.to_bits(result.right[i]) == std.f32.to_bits(expected.right[i])
+        }
+        job.finish()
+        town.sound.Library.free(p)
+        e.finish()
+    } }
+}
+
+test "cancelling on the window discards a worker's partial file" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.tasks.PoolTasks } {
+        let e = tone()
+        let j = e.job(piece(0, false, false), [], 0.0, 10.0, town.desk.Pass {}, Map.new())
+        assert j.progress() == 0.0
+        let out = scope {
+            let worker = fork { j.run() }
+            while j.progress() == 0.0 {}
+            j.cancel()
+            std.tasks.Task.join_ok(move worker)
+        }
+        assert j.progress() < 1.0 && out.left.is_empty() && out.right.is_empty()
+        j.finish()
+        e.finish()
+    } }
+}
+
+test "a pass keeps the lead, continues a sounding clip and starts none in the tail" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let score = piece(0, false, false)
+        score.transport.brace.enabled = false
+        let samples: Vec<f32> = []
+        for i in 0..600 { samples.push(i.to_f32() / 1024.0) }
+        e.give("tone", town.sound.Frames { rate: RATE, left: samples, right: [] })
+        let pass = town.desk.Pass { lead: 33.0 / RATE, tail: 300.0 / RATE }
+        let out = e.bounce(score, [], 17.0 / RATE, 201.0 / RATE, pass, Map.new())
+        assert out.left.len() == 517
+        for i in 0..33 { assert out.left[i] == (168 + i).to_f32() / 1024.0 }
+        for i in 0..484 { assert out.left[33 + i] == (17 + i).to_f32() / 1024.0 }
+        let later = e.bounce(piece(201, false, false), [], 17.0 / RATE, 201.0 / RATE, pass, Map.new())
+        for x in later.left { assert x == 0.0 }
+        e.finish()
+    } }
+}
+
+test "the export ceiling only lowers the last limiter and never changes the piece" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let score = piece(0, false, false)
+        let params: Map<str, f64> = Map.new()
+        params.insert("ceiling", -2.0)
+        score.master.inserts = [town.score.Device { id: "end", device_id: "ambient-limiter", params }]
+        for db in [-3.0f64, -1.0] {
+            let j = e.job(score, [], 0.0, 0.01, town.desk.Pass { ceiling: .Some(db) }, Map.new())
+            assert j.score.master.inserts[0].params.get_cloned("ceiling") == .Some(std.f64.min(db, -2.0))
+            j.finish()
+        }
+        assert score.master.inserts[0].params.get_cloned("ceiling") == .Some(-2.0)
+        e.finish()
+    } }
+}
+
+test "two fingers at the same pitch bend independently and a flood of bends cannot lose their releases" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let old = Heap.new()
+        let q = keys(mut e.graph, mut old, "a", "piano")
+        let other = keys(mut e.graph, mut old, "b", "organ")
+        e.note_on("a", town.desk.Note { id: 7, hz: 220.0, force: 0.5 })
+        e.note_on("a", town.desk.Note { id: 9, hz: 220.0, force: 0.75 })
+        e.bend("a", 9, 440.0, 0.25, 0.0)
+        e.bend("a", 9, 110.0, 0.625, 0.0)
+        let list = std.ffi.MutPtr.from_raw<Event>(q + 16)
+        assert word(q, 0) == 4 && word(other, 0) == 0
+        assert list.read_at(2).id == 9 && list.read_at(2).value == 12.0 && list.read_at(2).force == 0.25
+        assert list.read_at(3).value == -12.0
+        for _ in 0..EVENTS { e.bend("a", 7, 220.0, 1.0, 0.0) }
+        e.note_off("a", 9); e.note_off("a", 7)
+        assert word(q, 0) == EVENTS
+        assert list.read_at(EVENTS - 2).touch is .Up && list.read_at(EVENTS - 2).id == 9
+        assert list.read_at(EVENTS - 1).touch is .Up && list.read_at(EVENTS - 1).id == 7
+        old.release(); e.finish()
+    } }
+}
+
+test "the beat at a seek integrates all earlier tempo changes" {
+    provide { std.Unsafe } { provide { town.sound.Library } {
+        let h = Heap.new()
+        let p = tempos(mut h, [town.score.Tempo { at_sec: 0.0, bpm: 90.0 }, town.score.Tempo { at_sec: 2.0, bpm: 60.0 }])
+        let t = std.ffi.MutPtr.from_raw<Tempo>(p).read_at(2)
+        assert t.beat_at(frame(3.5)) == 4.5
+        h.release()
+    } }
+}
+
+priv fn instrument(id: str, sound: str) -> town.score.Track {
+    let device = town.score.Device { id: id.clone(), device_id: sound.clone(), params: Map.new() }
+    town.score.Track.Instrument { id: id.clone(), name: id.clone(), destination: .Master, strip: plain(), device }
+}
+
+test "live keys play while stopped through a compiled instrument or stay silent without it" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+        let folder = std.sys.Env.var("TOWN_KEYS") ?? ""
+        let catalog = town.sound.Catalog { sounds: [] }
+        if folder != "" { catalog = std.json.decode_bytes<town.sound.Catalog>(std.sys.Fs.read("$folder/notes.json")?)? }
+        let e = Engine.offline(folder, catalog)
+        let score = piece(0, false, false)
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        let r = p + 4 * BLOCK
+        for name in ["tine", "one_shot", "wagner_tuba"] {
+            score.tracks = [instrument("keys", name), instrument("other", name)]
+            e.show(score, catalog)
+            live(e.clock, p, r, BLOCK)
+            for i in 0..BLOCK { assert read(p, i) == 0.0 }
+            e.note_on("keys", town.desk.Note { id: 4294967295, hz: 440.0, force: 0.8 })
+            let peak: f32 = 0.0
+            let crossings: u64 = 0
+            let last: f32 = 0.0
+            for k in 0..150 {
+                if k == 75 { e.show(score, catalog); e.bend("keys", 4294967295, 880.0, 0.6, 0.0) }
+                live(e.clock, p, r, BLOCK)
+                for i in 0..BLOCK {
+                    let x = read(p, i)
+                    assert std.f32.is_finite(x)
+                    if last <= 0.0 && x > 0.0 { crossings += 1 }
+                    last = x
+                    peak = std.f32.max(peak, std.f32.abs(x))
+                }
+                if k == 74 {
+                    // The replacement recording is 330 Hz rather than the embedded 440 Hz.
+                    if folder != "" && name == "one_shot" { assert crossings >= 65 && crossings <= 67 }
+                    crossings = 0
+                }
+            }
+            assert e.at() == 0.0
+            let meters: Map<str, town.desk.Level> = Map.new()
+            e.levels(mut meters)
+            assert meters.get("other")?.left == 0.0
+            if folder == "" { assert peak == 0.0 } else {
+                assert peak > 0.00001
+                if name == "one_shot" { assert crossings >= 129 && crossings <= 133 }
+                std.sys.Stdio.eprintln("$name peak $peak")
+            }
+            e.note_off("keys", 4294967295)
+            for _ in 0..100 { live(e.clock, p, r, BLOCK) }
+            if name == "one_shot" { assert std.f32.abs(read(p, 0)) < 0.000001 }
+        }
+        score.tracks = []
+        score.transport.brace.enabled = false
+        score.tempo = [town.score.Tempo { at_sec: 1.0, bpm: 60.0 }]
+        score.master.inserts = [town.score.Device { id: "clock", device_id: "song_place", params: Map.new() }]
+        let out = e.bounce(score, [], 1.5, 1.51, town.desk.Pass {}, Map.new())
+        if folder != "" {
+            assert out.left[0] == 2.5 / 16.0
+            assert std.f32.abs(out.left[100] - (2.5 + 100.0 / 48000.0) / 16.0) < 0.000001
+        } else { assert out.left[0] == 0.0 }
+        town.sound.Library.free(p)
+        e.finish()
+    } }
+}
+
+/// Without libraries, the dry delay lines are the two devices' persistent states.
+priv fn fixture(id: str, delay: u32) -> town.sound.About {
+    town.sound.About { id: id.clone(), name: id.clone(), kind: "effect", category: "test", notes: false, floats: 0, latency: delay, knobs: [], presets: [], samples: [] }
+}
+
+priv fn plates(h: Heap) -> (u64, u64) needs { std.Unsafe } {
+    let g = std.ffi.MutPtr.from_raw<Graph>(h.root).read()
+    let master = std.ffi.MutPtr.from_raw<Strip>(g.strips).read_at(g.count - 1)
+    assert master.first != 0
+    let a = std.ffi.MutPtr.from_raw<Insert>(master.first).read()
+    let first = match a.sound { .Some(s) => s.state, .None => a.line }
+    if a.next == 0 { return (first, 0) }
+    let b = std.ffi.MutPtr.from_raw<Insert>(a.next).read()
+    let second = match b.sound { .Some(s) => s.state, .None => b.line }
+    (first, second)
+}
+
+test "the carried plate cannot take the state of a piece device called reverb" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+        let folder = std.sys.Env.var("TOWN_SOUNDS") ?? ""
+        let catalog = town.sound.Catalog { sounds: [fixture("plate-reverb", 1)] }
+        if folder != "" { catalog = std.json.decode_bytes<town.sound.Catalog>(std.sys.Fs.read("$folder/catalog.json")?)? }
+        let e = Engine.offline(folder, catalog)
+        let score = piece(0, false, false)
+        score.master.inserts = [town.score.Device { id: "reverb", device_id: "plate-reverb", params: Map.new() }]
+        score.meta = .Some(std.json.decode<std.json.Value>("{\"reverb\":{\"mix\":0.5}}")?)
+        e.show(score, catalog)
+        let (a, b) = plates(e.graph)
+        assert a != 0 && b != 0 && a != b
+        if folder != "" { assert e.graph.sounds.len() == 2 }
+        e.show(score, catalog)
+        let (c, d) = plates(e.graph)
+        assert a == c && b == d
+        for meta in ["{\"reverb\":{\"mix\":0}}", "{\"reverb\":{}}", "{}"] {
+            score.meta = .Some(std.json.decode<std.json.Value>(meta)?)
+            e.show(score, catalog)
+            let (only, next) = plates(e.graph)
+            assert only == b && next == 0
+        }
+        e.finish()
+    } }
+}
+
+test "an impulse arrives on the same sample on, bypassed, and switched in flight" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+        let folder = std.sys.Env.var("TOWN_SOUNDS") ?? ""
+        let catalog = town.sound.Catalog { sounds: [fixture("ambient-limiter", 77)] }
+        if folder != "" { catalog = std.json.decode_bytes<town.sound.Catalog>(std.sys.Fs.read("$folder/catalog.json")?)? }
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        for mode in 0..4 {
+            let e = Engine.offline(folder, catalog)
+            let score = piece(100, false, false)
+            score.master.inserts = [town.score.Device { id: "end", device_id: "ambient-limiter", bypass: mode % 2 == 1, params: Map.new() }]
+            e.give("tone", town.sound.Frames { rate: RATE, left: [0.125, 0.0], right: [] })
+            e.show(score, catalog)
+            assert e.graph.delay == 77
+            if folder != "" { assert e.graph.sounds.len() == 1 }
+            e.play(0.0)
+            live(e.clock, p, p + BLOCK * 4, BLOCK)
+            for i in 0..BLOCK { assert read(p, i) == 0.0 }
+            if mode >= 2 { score.master.inserts[0].bypass = mode == 2; e.show(score, catalog) }
+            live(e.clock, p, p + BLOCK * 4, BLOCK)
+            for i in 0..BLOCK {
+                if i == 49 { assert read(p, i) > 0.1 } else { assert std.f32.abs(read(p, i)) < 0.01 }
+            }
+            e.finish()
+        }
+        town.sound.Library.free(p)
     } }
 }

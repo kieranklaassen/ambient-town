@@ -1,0 +1,88 @@
+namespace town.ports
+
+@derive(Eq)
+pub enum Input { All, Named(str), None }
+@derive(Eq)
+pub struct Source { pub id: i32, pub name: str, endpoint: u32 = 0 }
+
+struct Port {
+    source: Source
+    status: u8 = 0
+    bytes: Vec<u8> = []
+    connection: u64 = 0
+    lost: u64 = 0
+}
+
+fn Port.release(mut p: Port, mut out: town.desk.Asks) {
+    p.status = 0
+    p.bytes.clear()
+    let _ = out.ask(.MidiGone { port: p.source.name.clone() })
+}
+
+fn Port.byte(mut p: Port, byte: u8, mut out: town.desk.Asks) {
+    // A clock tick is a message in its own right, even inside sysex.
+    if byte >= 0xf8 {
+        let _ = out.ask(.MidiIn { port: p.source.name.clone(), bytes: [byte] })
+        return
+    }
+    if byte >= 0x80 && !(byte == 0xf7 && p.status == 0xf0) {
+        p.bytes.clear()
+        if byte == 0xf7 { p.status = 0; return }
+        p.status = byte
+    } else {
+        if p.status == 0 { return }
+        if p.bytes.is_empty() { p.bytes.push(p.status) }
+    }
+    p.bytes.push(byte)
+    if p.status == 0xf0 {
+        if byte != 0xf7 {
+            // Leave room for the terminator in one packet's 16-bit length.
+            if p.bytes.len() >= 65535 { p.status = 0; p.bytes.clear() }
+            return
+        }
+    } else {
+        let n: u64 = match p.status {
+            0xf1 | 0xf3 => 2
+            0xf2 => 3
+            _ if p.status >= 0xf0 => 1
+            _ if (p.status & 0xe0) == 0xc0 => 2
+            _ => 3
+        }
+        if p.bytes.len() < n { return }
+    }
+    if p.status >= 0xf0 { p.status = 0 }
+    let bytes: Vec<u8> = []
+    std.mem.swap(mut bytes, mut p.bytes)
+    let _ = out.ask(.MidiIn { port: p.source.name.clone(), bytes: move bytes })
+}
+
+pub fn State.receive(mut s: State, id: i32, bytes: [u8], mut out: town.desk.Asks) {
+    for p in mut s.ports {
+        if p.source.id == id { for byte in bytes { p.byte(byte, mut out) } }
+    }
+}
+
+pub fn State.choose(mut s: State, move input: Input, mut out: town.desk.Asks) {
+    s.input = move input
+    s.list(s.sources.clone(), mut out)
+}
+
+/// Keep partial messages on the ports still heard. A missing name stays picked.
+pub fn State.list(mut s: State, sources: [Source], mut out: town.desk.Asks) {
+    let next: Vec<Port> = []
+    s.sources.clear()
+    for source in sources {
+        s.sources.push(source.clone())
+        if s.input is .None { continue }
+        if s.input is .Named(name) { if source.name != name || !next.is_empty() { continue } }
+        let port = if s.ports.find_index({ p => p.source == source }) is .Some(i) {
+            s.ports.remove(i) catch { _ => { continue } }
+        } else { Port { source: source.clone() } }
+        next.push(move port)
+    }
+    for p in mut s.ports {
+        p.release(mut out)
+        if p.connection != 0 { s.disconnect.push(p.source.endpoint) }
+    }
+    s.ports = move next
+}

@@ -1,0 +1,176 @@
+namespace town.piece
+
+test "only rhythmic factory sounds follow tempo and only fills and lifts stop at the end" {
+    let score = sample()?
+    let edges: Vec<u64> = [233, 234, 268, 269, 436, 437, 442, 443, 470, 471, 479, 480, 481, 482, 491, 502, 503, 1001]
+    for n in edges {
+        let sound = town.score.Source { id: "${1000000000 + n}", duration_sec: .Some(1.0) }
+        let stroke = Stroke.new("a", sound, 0.0, .Some(2.0), 0, 2)
+        let e = paint(score, [stroke], [sound], "Paint")?
+        let timed = n == 234 || n == 268 || n == 436 || n == 491 || n == 502
+        let once = n == 437 || n == 442 || n == 471 || n == 479
+        assert e.operations[3] is .AddClip { clip, .. } && clip.duration_sec == (if once { 1.0 } else { 2.0 })
+        assert e.operations[3] is .AddClip { clip, .. } && (figure(entry(clip.meta, "paint"), "bpm", 0.0) == 100.0) == (timed || once)
+    }
+}
+
+test "a way without an address keeps its place while another stroke moves" {
+    provide { std.sys.Host } {
+        let s = town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?.score
+        let h = History.new()
+        let sound = town.score.Source { id: "1000090000", duration_sec: .Some(1.0) }
+        let added = paint(s, [Stroke.new("lost", sound, 1.0, .None, 0, 2)], [sound], "Paint")?
+        h.does(mut s, move added)?
+        h.does(mut s, edit(r#"{"type":"clip.update","track":"brush-1000090000","id":"lost","patch":{"meta":{"paint":{"row":0,"rows":2,"z":11,"stay":2,"way":{"id":"rising","order":"unknown","takes":2,"holds":2.5,"far":30.2,"round":[0,9]}}}}}"#)?)?
+        let moved = strokes(s)[2].move_rows(1, 24)
+        let e = change(s, [moved.clone()], [], "Move")?
+        h.does(mut s, move e)?
+        let all = strokes(s)
+        assert all[2] == moved && all[10].stay == .Some(2)
+        assert all[10].way == .Some(Way { id: "rising", order: .InTurn, takes: 2, holds: 3, far: 30, seed: 0, round: [0, 1] })
+        assert s.tracks[6] is .Audio { clips, .. } && clips[0].source_id == "1000090000" && clips[0].turns.is_none()
+    }
+}
+
+test "moving one of two thousand strokes only writes its clip and the beats" {
+    provide { std.sys.Host } {
+        let s = sample()?
+        let clips: Vec<town.score.Clip> = []
+        let all: Vec<Stroke> = []
+        let paint = std.json.Value.parse(r#"{"paint":{"pending":true,"row":0,"rows":2,"z":1}}"#)?
+        for i in 0..2000 {
+            let id = "stroke-$i"
+            let at = i.to_f64() / 8.0
+            clips.push(town.score.Clip { id: id.clone(), source_id: "s", start_sec: at, duration_sec: 0.1, offset_sec: 0.0,
+                gain_db: 0.0, pan: .Some(0.0), fade_in_sec: 0.0, fade_out_sec: 0.0, fade_curve: "linear", meta: .Some(paint.clone()) })
+            all.push(Stroke { id, source: "s", start_sec: at, duration_sec: 0.1 })
+        }
+        s.tracks.push(.Audio { id: "brush-s", name: "Rain", clips: move clips, destination: .Master, strip: town.score.Strip { sends: [], inserts: [] },
+            lookahead_sec: .None, preload_sec: .None, stretch: .None, loop_length_sec: .None })
+        s.lanes[0].id = "brush-s-level"
+        s.lanes[0].breakpoints.clear()
+        all[0].start_sec = 251.0
+        let e = arrange(s, all, [], "Move")?
+        assert e.operations.len() == 2
+        assert e.operations[0] is .UpdateClip { id: "stroke-0", .. }
+    }
+}
+
+test "the stroke's first surviving part takes the picture and the edit clears aged clips" {
+    provide { std.sys.Host } {
+        let s = town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?.score
+        let h = History.new()
+        let old = strokes(s)[0]
+        let picture = member("visuals", std.json.Value.parse("{\"list\":[{\"id\":\"sky\",\"stroke\":\"${old.id}\"}]}")?)
+        let gone = edit(r#"{"type":"clip.add","track":"brush-1000000101","clip":{"id":"gone","sourceId":"1000000101","startSec":0,"durationSec":1,"offsetSec":0,"gainDb":0,"fadeInSec":0,"fadeOutSec":0,"fadeCurve":"linear","muted":true,"meta":{"paint":{"gone":true}}}}"#)?
+        h.amends(mut s, gone.operations)?
+        h.amends(mut s, [.SetMeta { patch: move picture }])?
+        let ops = settle(s)?
+        h.amends(mut s, ops)?
+        assert strokes(s).len() == 10 && arrange(s, strokes(s), [], "Still")?.operations.is_empty()
+        let all = strokes(s)
+        all[0] = old.repeat(0.0, "first")
+        let e = arrange(s, all, [], "Replace")?
+        h.does(mut s, move e)?
+        assert entry(s.meta, "visuals").encode().contains("\"stroke\":\"first\"")
+        assert !entry(s.meta, "beats").encode().contains("gone")
+        h.undo(mut s)?
+        assert entry(s.meta, "beats").encode().contains("gone")
+    }
+}
+
+test "the first chord and the turns of a way keep the stroke's own words" {
+    provide { std.sys.Host } {
+        let s = town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?.score
+        let a = Stroke.new("chords", s.sources[0], 0.0, .Some(1.0), 0, 2)
+        a.chords = .Some(Chords { steps: [-1, 0, 1], every: 2 })
+        let b = Stroke.new("way", s.sources[0], 1.0, .Some(1.0), 0, 2)
+        b.way = .Some(Way { id: "rising", seed: 3, far: 50, order: .Dealt, holds: 2, takes: 3, round: [0, 1, 2, 1] })
+        assert std.json.encode(b.way).contains("\"order\":\"dealt\"")
+        let e = paint(s, [a.clone(), b.clone()], [], "Turns")?
+        let h = History.new()
+        h.does(mut s, move e)?
+        let all = strokes(s)
+        assert all[10] == a && all[11] == b
+        assert arrange(s, all, [], "Still")?.operations.is_empty()
+    }
+}
+
+test "reading and putting back the shipped strokes changes nothing" {
+    provide { std.sys.Host } {
+        let session = town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
+        let all = strokes(session.score)
+        assert all.len() == 10
+        assert all[0].row == 18 && all[0].duration_sec == 16.0
+        assert arrange(session.score, all, [], "Still")?.operations.is_empty()
+        assert settle(session.score)?.is_empty()
+    }
+}
+
+test "a cut keeps the pass under the scissors and the two parts keep their levels" {
+    let s = Stroke { id: "a", source: "1", start_sec: 1.0, duration_sec: 5.0, source_duration_sec: .Some(2.0) }
+    assert s.repeats() == 2.5
+    let parts = s.split(2.5, "b")
+    assert parts.len() == 2 && parts[0].duration_sec == 1.5
+    assert parts[1].phase_sec == .Some(1.5) && parts[1].duration_sec == 3.5
+    assert parts[1].reverse().phase_sec == .Some(1.0)
+    assert s.crop(1.5, 2.0) is .Some(c) && c.offset_sec == 0.5 && c.duration_sec == 0.5
+    assert s.erase_span(2.0, 4.0, "b")[1].offset_sec == 1.0
+    assert s.trim_start(1.0).offset_sec == 1.0 && s.trim_end(5.0, 8.0).duration_sec == 7.0
+    assert s.move_rows(40, 24).row == 22 && s.move_time(-2.0, 8.0).start_sec == 0.0
+    assert s.resize(22, 4).row == 20 && s.gain(-50.0).gain_db == -36.0
+    assert s.fade_in(2.0).fade_out(4.0).fade_out_sec == 3.0
+    assert s.duplicate(10.0, "d").start_sec == 0.0 && s.quantize(2.0, 8.0).start_sec == 2.0
+    let (a, _) = s.add_point(Point { t: 0.0, value: 0.0 })
+    let (b, i) = a.add_point(Point { t: 1.0, value: 1.0 })
+    assert i == 1 && b.automation_at(0.5) == 0.5 && b.remove_point(i) == a
+    assert b.move_point(i, Point { t: 0.5, value: 2.0 }).automation_at(0.25) == 0.5
+    assert free_row([s.clone()], 2.0, 3.0, 2, 22) == 2
+}
+
+test "painting creates a sound once and its strokes play with the overlap and level line" {
+    let score = sample()?
+    let group = score.groups[0].clone()
+    group.id = "clips"
+    score.groups.push(move group)
+    let sound = town.score.Source { id: "7", duration_sec: .Some(2.0), url: .Some("rain.wav"), meta: .Some(std.json.Value.parse(r#"{"name":"Rain"}"#)?) }
+    let a = Stroke.new("one", sound, 1.0, .Some(4.0), 0, 2)
+    a.automation = [Point { t: 0.5, value: 0.5 }]
+    a.fade_in_sec = 0.25
+    a.gain_db = -1.0
+    let b = Stroke.new("two", sound, 4.0, .Some(3.0), 1, 2)
+    b.reversed = true; b.phase_sec = .Some(0.5); b.stay = .Some(3); b.chance = 0.5
+    let next: Vec<Stroke> = [a.clone(), b.clone()]
+    assert try { let _ = paint(score, next, [], "Rain")?; false } catch { _ => true }
+    let e = paint(score, next, [sound], "Rain")?
+    assert e.operations.len() == 7
+    assert e.operations[3] is .AddClip { clip, .. } && clip.fade_out_sec == 1.0 && clip.gain_db == -1.0
+    assert e.operations[4] is .AddClip { clip, .. } && clip.fade_in_sec == 1.0 && clip.offset_sec == 0.5 && clip.chance.is_none()
+    let h = History.new()
+    h.does(mut score, move e)?
+    assert score.lanes[1].breakpoints[1].value == -20.0
+    assert score.lanes[1].breakpoints[4].time_sec == 5.02
+    assert strokes(score) == next
+    assert arrange(score, next, [], "Still")?.operations.is_empty()
+    let remove = erase(score, ["two"], "Erase")?
+    h.does(mut score, move remove)?
+    assert strokes(score) == [a.clone()]
+    h.undo(mut score)?
+    assert strokes(score) == next
+}
+
+test "a pending stroke learns the length and keeps paint written by another instrument" {
+    let s = sample()?
+    let h = History.new()
+    h.does(mut s, edit(r#"{"type":"track.add","track":{"kind":"audio","id":"brush-3","name":"Rain","destination":{"kind":"master"},"strip":{"inserts":[{"id":"brush-3-trim","deviceId":"utility","params":{},"bypass":false}],"sends":[]},"clips":[]}}"#)?)?
+    h.does(mut s, edit(r#"{"type":"source.add","source":{"id":"3"}}"#)?)?
+    h.does(mut s, edit(r#"{"type":"clip.add","track":"brush-3","clip":{"id":"c","sourceId":"3","startSec":1,"durationSec":2,"offsetSec":0,"gainDb":0,"fadeInSec":0,"fadeOutSec":0,"fadeCurve":"linear","meta":{"ink":7,"paint":{"other":true,"pending":true,"z":1}}}}"#)?)?
+    let ops = source_loaded(s, "3", 5.0)?
+    h.amends(mut s, ops)?
+    assert strokes(s)[0].duration_sec == 5.0
+    let e = change(s, [strokes(s)[0].move_rows(1, 24)], [], "Lower")?
+    h.does(mut s, move e)?
+    assert std.json.encode(s.tracks[1]).contains("\"ink\":7")
+    assert std.json.encode(s.tracks[1]).contains("\"other\":true")
+    assert settle(s)?.is_empty()
+}

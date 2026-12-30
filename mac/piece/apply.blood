@@ -1,0 +1,169 @@
+namespace town.piece
+
+priv fn apply(mut s: town.score.Score, mut log: Vec<Change>, op: town.score.Operation) fails { Refused } {
+    match op {
+        .UpdateModulator { patch, .. } | .UpdateSource { patch, .. } | .UpdateClip { patch, .. } | .UpdateSlot { patch, .. } => numbers(patch)?
+        .AddModulator { modulator, .. } => numbers(modulator)?
+        .AddSlot { slot, .. } => numbers(slot)?
+        .AddElementTrack { track, .. } => numbers(track)?
+        .AddClip { .. } | .ReplaceClips { .. } | .AddTrack { .. } | .Replace { .. } | .SetElementClips { .. } | .AddSource { .. } => numbers(json(op)?)?
+        _ => {}
+    }
+    match op {
+        .Batch { ops, .. } => {
+            for x in ops { apply(mut s, mut log, read<town.score.Operation>(x)?)? }
+        }
+        .Rename { name } => record(mut s, mut log, .Name(name.clone()))?
+        .SetMeta { patch } => {
+            numbers(patch)?
+            let next = patch_meta(s, patch)?
+            record(mut s, mut log, move next)?
+        }
+        .RemoveTrack { id } | .RemoveReturn { id } | .RemoveGroup { id } => {
+            let changes = remove_host(s, id, op)?
+            for c in move changes { record(mut s, mut log, move c)? }
+        }
+        .MoveClip { track, .. } | .TrimClip { track, .. } | .AddClip { track, .. } | .RemoveClip { track, .. } | .ReplaceClips { track, .. } | .UpdateClip { track, .. } => {
+            let changes = clip_changes(s, track, op)?
+            for c in move changes { record(mut s, mut log, move c)? }
+        }
+        .RemoveDevice { id } | .MoveDevice { id, .. } | .ReplaceDevice { id, .. } | .SetParam { device: id, .. } | .SetParams { device: id, .. } | .LoadPreset { device: id, .. } | .Bypass { device: id, .. } | .SetState { device: id, .. } => {
+            let changes = device_changes(s, id, op)?
+            for c in move changes { record(mut s, mut log, move c)? }
+        }
+        .RemoveScene { id } => {
+            let at = index(s.scenes.find_index({ x => x.id == id }), id)?
+            let changes: Vec<Change> = []
+            clear_slots(s, mut changes, "scene", id)
+            for c in move changes { record(mut s, mut log, move c)? }
+            record(mut s, mut log, .Scene(.Drop { at }))?
+        }
+        .RemoveModulator { id } => {
+            let at = dynamic(s.modulators, id)?
+            let i = s.routes.len()
+            while i > 0 {
+                i -= 1
+                if s.routes[i].source == id { record(mut s, mut log, .Route(.Drop { at: i }))? }
+            }
+            record(mut s, mut log, .Modulator(.Drop { at }))?
+        }
+        _ => {
+            let change = single(s, op)?
+            record(mut s, mut log, move change)?
+        }
+    }
+}
+
+priv fn single(s: town.score.Score, op: town.score.Operation) -> Change fails { Refused } {
+    match op {
+        .SetLoop { enabled, length_sec } => {
+            let t = s.transport.clone()
+            t.brace.enabled = enabled ?? t.brace.enabled
+            match length_sec {
+                .Clear => t.brace.length_sec = .None
+                .Set { value } => { length(value)?; t.brace.length_sec = .Some(value) }
+                .Unchanged => {}
+            }
+            .Transport(move t)
+        }
+        .SetSeed { seed } => {
+            let t = s.transport.clone()
+            t.seed = seed_value(seed)?
+            .Transport(move t)
+        }
+        .SetQuantize { quantize } => {
+            grid(quantize)?
+            let t = s.transport.clone()
+            t.quantize = quantize.clone()
+            .Transport(move t)
+        }
+        .SetTempo { segments } => {
+            let tempo = segments.clone()
+            tempo.sort_by { a, b => compare(a.at_sec, b.at_sec) }
+            check_tempo(tempo)?
+            .Tempo(move tempo)
+        }
+        .AddSource { source: x, index } => {
+            if s.sources.find_index({ a => a.id == x.id }).is_some() { fail refused("That source is already here.") }
+            .Source(.Add { at: index ?? s.sources.len(), item: source(x.clone(), true)? })
+        }
+        .RemoveSource { id } => { unused(s, id, false)?; .Source(.Drop { at: source_at(s, id)? }) }
+        .UpdateSource { id, patch } => update_source(s, id, patch)?
+        .MoveTrack { id, index: to } => .Track(.Move { from: track_index(s, id)?, to })
+        .MoveGroup { id, index: to } => .Group(.Move { from: index(s.groups.find_index({ g => g.id == id }), id)?, to })
+        .MoveReturn { id, index: to } => .Return(.Move { from: index(s.returns.find_index({ r => r.id == id }), id)?, to })
+        .LoopTrack { id, length_sec } => {
+            let .Audio { stretch, .. } = s.tracks[track_index(s, id)?] else { fail refused("Only audio tracks can loop.") }
+            if length_sec is .Some(n) {
+                length(n)?
+                if stretch == .Some(true) { fail refused("A stretched track follows the piece's loop.") }
+            }
+            on_strip(id, .Length(length_sec))
+        }
+        .RenameStrip { id, name } => on_strip(id, .Name(name.clone()))
+        .RouteStrip { id, destination: d } => { destination(s, d, id)?; on_strip(id, .Destination(d.clone())) }
+        .SetStrip { owner, param, value } => {
+            finite(value)?
+            let n = std.num.max(0.0, value)
+            match param {
+                "level" => if owner == "master" { .Master(n) } else { on_strip(owner, .Level(n)) }
+                "pan" => on_strip(owner, .Pan(std.num.clamp(value, -1.0, 1.0)))
+                "inputGain" => on_strip(owner, .Gain(n))
+                _ => fail refused("A strip has level, pan and input gain.")
+            }
+        }
+        .Mute { owner, mute } => on_strip(owner, .Mute(mute))
+        .Solo { owner, solo } => on_strip(owner, .Solo(solo))
+        .SoloSafe { owner, solo_safe } => on_strip(owner, .Safe(solo_safe))
+        .AddDevice { owner, device, index } => {
+            fresh_device(s, device.id)?
+            params(device.params)?
+            let n = if owner == "master" { s.master.inserts.len() } else { strip(s, owner)?.inserts.len() }
+            chain(owner, .Add { at: index ?? n, item: device.clone() })
+        }
+        .AddSend { owner, target, .. } | .RemoveSend { owner, target } | .SetSend { owner, target, .. } => send(s, owner, target, op)?
+        .RemoveElementTrack { id } => .Element(.Drop { at: dynamic(s.element_tracks, id)? })
+        .RouteElementTrack { id, destination: d } => {
+            destination(s, d, id)?
+            let at = dynamic(s.element_tracks, id)?
+            .ElementField { at, field: "destination", item: json(d)? }
+        }
+        .SetElementClips { id, clips } => {
+            let at = dynamic(s.element_tracks, id)?
+            .ElementField { at, field: "clips", item: json(clip_list(s, clips, true, false, true)?)? }
+        }
+        .AddTrack { .. } | .AddGroup { .. } | .AddReturn { .. } | .AddElementTrack { .. } => add_host(s, op)?
+        .AddScene { .. } | .MoveScene { .. } | .RenameScene { .. } | .AddSlot { .. } | .RemoveSlot { .. } | .UpdateSlot { .. } => grid_change(s, op)?
+        .Replace { score, .. } => .Whole(replacement(score)?)
+        _ => automation(s, op)?
+    }
+}
+
+priv fn length(n: f64) fails { Refused } {
+    if !n.is_finite() || n <= 0.0 { fail refused("A loop needs a positive length.") }
+}
+
+priv fn seed_value(n: f64) -> Option<f64> fails { Refused } {
+    if !n.is_finite() || n < 0.0 || n > 4294967295.0 || n.floor() != n { fail refused("Use a whole seed from 0 to 4294967295.") }
+    if n == 0.0 { .None } else { .Some(n) }
+}
+
+priv fn grid(q: std.json.Value) fails { Refused } {
+    numbers(q)?
+    if q is .Str { value } && (value == "bar" || value == "beat" || value == "none") { return }
+    if (q.as_f64() ?? 0.0) > 0.0 { return }
+    if q.is_object() && number(q, "seconds")? > 0.0 { return }
+    fail refused("Choose none, bar, beat or a positive number of bars or seconds.")
+}
+
+priv fn check_tempo(list: Vec<town.score.Tempo>) fails { Refused } {
+    if list.is_empty() || list[0].at_sec != 0.0 { fail refused("The tempo map must begin at zero.") }
+    let previous = -1.0f64
+    for t in list {
+        finite(t.at_sec)?
+        finite(t.bpm)?
+        if t.at_sec <= previous || t.bpm <= 0.0 { fail refused("Use increasing times and positive tempos.") }
+        previous = t.at_sec
+        if t.beats_per_bar is .Some(n) && (!n.is_finite() || n < 1.0 || n.floor() != n) { fail refused("A bar needs a whole number of beats.") }
+    }
+}

@@ -1,0 +1,103 @@
+namespace town.ports
+
+pub struct Job {
+    pub path: str
+    pub folder: str
+    pub settings: Settings
+    pub length: f64
+    pub lead: f64
+    pub started: u64
+}
+
+pub struct File {
+    pub path: str
+    pub name: str
+    pub length: f64
+    pub bytes: u64
+    pub level: Level
+    pub fade_in_sec: f64
+    pub warning: Option<str>
+    pub took_ms: u64
+    pub wave: Vec<u8>
+}
+
+pub enum Export { Saved(File), Failed(str) }
+
+pub struct Bench {
+    pub jobs: std.sync.Channel<Job>
+    pub results: std.sync.Channel<Export>
+}
+
+pub fn Bench.new() -> Bench {
+    Bench { jobs: std.sync.Channel.new<Job>(1), results: std.sync.Channel.new<Export>(1) }
+}
+
+pub fn Bench.release(move b: Bench) {
+    let Bench { jobs, results } = move b
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move results)
+}
+
+pub fn work(bench: Bench) needs { std.sys.Fs, std.sys.Clock } {
+    loop {
+        let job = bench.jobs.recv() catch { _ => { return } }
+        let _ = bench.results.send(finish(job))
+    }
+}
+
+priv fn envelope(sound: town.sound.Frames, peak: f64) -> Vec<u8> {
+    let n = sound.left.len()
+    let wave: Vec<u8> = []
+    for i in 0u64..120 {
+        let start = i * n / 120
+        let end = std.num.max(start + 1, (i + 1) * n / 120)
+        let high: f32 = 0.0
+        for j in start..end {
+            high = std.f32.max(high, std.f32.max(std.f32.abs(sound.left[j]), std.f32.abs(sound.right[j])))
+        }
+        wave.push((high.to_f64() / peak * 100.0).round().to_u8())
+    }
+    move wave
+}
+
+fn discard_render(path: str) needs { std.sys.Fs } { std.sys.Fs.remove(path) catch { _ => {} } }
+
+/// Claim the name in the same operation that opens it. Another export can finish in the same minute.
+priv fn save(folder: str, sound: town.sound.Frames) -> Option<(str, str)> needs { std.sys.Fs, std.sys.Clock } {
+    let at = std.time.local(std.sys.Clock.wall()) catch { _ => { return .None } }
+    let file = export_file_name(at.date.year.to_u64(), at.date.month.to_u64(), at.date.day.to_u64(), at.time.hour.to_u64(), at.time.minute.to_u64())
+    let stem = std.text.strip_suffix(file, ".wav") catch { _ => { return .None } }
+    let i: u64 = 1
+    loop {
+        let name = if i == 1 { file.clone() } else { "$stem-$i.wav" }
+        let path = "$folder/$name"
+        let fd = std.sys.Fs.open(path, .CreateNew) catch {
+            std.sys.IoError { kind, .. } => { if kind is .Exists { i += 1; continue }; return .None }
+        }
+        if !write_frames(move fd, sound, false) { discard_render(path); return .None }
+        return .Some((move path, move name))
+    }
+}
+
+pub fn finish(job: Job) -> Export needs { std.sys.Fs, std.sys.Clock } {
+    defer discard_render(job.path)
+    let .Some(sound) = read_render(job.path) else { return .Failed("The rendered WAV could not be read.") }
+    let settings = job.settings
+    match settings.shape {
+        "loop" => keep_loop(mut sound, job.lead, job.length)
+        "fade-out" => fade_out(mut sound, job.length + settings.fade_sec, settings.fade_sec)
+        _ => trim_to_sound(mut sound)
+    }
+    let fade_in_sec = if settings.shape != "loop" && settings.fade_in == "whole" { std.f64.min(job.length, settings.fade_in_sec) } else { 0.0 }
+    if fade_in_sec > 0.0 { fade_into(mut sound, fade_in_sec) }
+    let level = measure(sound)
+    if sound.left.is_empty() || (settings.shape != "one-shot" && level.peak <= SILENCE_FLOOR) {
+        return .Failed("Nothing to export: every sound is silent or muted.")
+    }
+    let wave = envelope(sound, level.peak)
+    let .Some((path, name)) = save(job.folder, sound) else { return .Failed("The WAV could not be written to Downloads.") }
+    .Saved(File {
+        path, name, length: sound.left.len().to_f64() / sound.rate, bytes: 44 + 6 * sound.left.len()
+        warning: level_warning(level.peak), level, wave, fade_in_sec, took_ms: (std.sys.Clock.now() - job.started) / 1000000
+    })
+}

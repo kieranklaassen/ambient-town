@@ -1,0 +1,85 @@
+/// The engine has played the whole stretch. Cut and fade it where it lies.
+namespace town.ports
+
+pub const TAIL_MAX_SEC: f64 = 30.0
+pub const SILENCE_FLOOR: f64 = 0.0001
+
+pub fn max_export_passes(loop_sec: f64) -> u64 {
+    if !(loop_sec > 0.0) { return 40 }
+    std.num.clamp((3840.0 / loop_sec + 1e-9).floor().to_u64(), 1, 40)
+}
+
+pub fn clamp_export_passes(passes: f64, most: u64) -> u64 {
+    if !passes.is_finite() { return 1 }
+    std.num.clamp(passes.round().to_u64(), 1, most)
+}
+
+pub fn clamp_fade_sec(sec: f64) -> f64 { if sec.is_finite() { std.f64.max(1.0, std.f64.min(120.0, sec.round())) } else { 20.0 } }
+pub fn clamp_fade_in_sec(sec: f64) -> f64 { if sec.is_finite() { clamp_fade_sec(sec) } else { 30.0 } }
+
+priv fn length(sound: town.sound.Frames) -> u64 { std.num.min(sound.left.len(), sound.right.len()) }
+
+priv fn cut(mut sound: town.sound.Frames, end: u64) {
+    sound.left.truncate(end)
+    sound.right.truncate(end)
+}
+
+priv fn scale(mut sound: town.sound.Frames, i: u64, gain: f64) {
+    sound.left[i] = (sound.left[i].to_f64() * gain).to_f32()
+    sound.right[i] = (sound.right[i].to_f64() * gain).to_f32()
+}
+
+pub fn trim_to_sound(mut sound: town.sound.Frames) {
+    let n = length(sound)
+    let end = n
+    while end > 0 {
+        if std.f32.abs(sound.left[end - 1]).to_f64() > SILENCE_FLOOR || std.f32.abs(sound.right[end - 1]).to_f64() > SILENCE_FLOOR { break }
+        end -= 1
+    }
+    if end > 0 && end == n {
+        // The tail ran out of room. Ease it down over the last two seconds.
+        let fade = std.num.min(n, (2.0 * sound.rate).round().to_u64())
+        for i in 0..fade { scale(mut sound, n - fade + i, std.f64.cos((i + 1).to_f64() / fade.to_f64() * (std.f64.PI / 2.0))) }
+    } else if end > 0 {
+        end += std.num.min(n - end, (0.25 * sound.rate).round().to_u64())
+    }
+    cut(mut sound, end)
+}
+
+priv fn join_side(mut side: Vec<f32>, start: u64, count: u64, join: u64) {
+    // Cross onto the lead-in before shifting the kept frames over it.
+    for i in 0..join {
+        let at = start + count - join + i
+        let gain = fade_gain(i + 1, join)
+        side[at] = (side[at].to_f64() * gain + side[start - join + i].to_f64() * (1.0 - gain)).to_f32()
+    }
+    if start > 0 { side.copy_within(0, start, count) }
+    side.truncate(count)
+}
+
+pub fn keep_loop(mut sound: town.sound.Frames, lead_sec: f64, length_sec: f64) {
+    let start = std.num.min(length(sound), (lead_sec * sound.rate).round().to_u64())
+    let count = std.num.min(length(sound) - start, (length_sec * sound.rate).round().to_u64())
+    let join = std.num.min(std.num.min(start, count), (0.02 * sound.rate).round().to_u64())
+    join_side(mut sound.left, start, count, join)
+    join_side(mut sound.right, start, count, join)
+}
+
+priv fn fade_gain(i: u64, n: u64) -> f64 { 0.5 * (1.0 + std.f64.cos(std.f64.PI * (i.to_f64() / n.to_f64()))) }
+
+/// Length includes the fade after the passes.
+pub fn fade_out(mut sound: town.sound.Frames, length_sec: f64, fade_sec: f64) {
+    let end = std.num.min(length(sound), (length_sec * sound.rate).round().to_u64())
+    let fade = std.num.min(end, (fade_sec * sound.rate).round().to_u64())
+    cut(mut sound, end)
+    for i in 0..fade { scale(mut sound, end - fade + i, fade_gain(i + 1, fade)) }
+}
+
+/// A whole-piece fade, never applied to a loop.
+pub fn fade_into(mut sound: town.sound.Frames, fade_sec: f64) {
+    let fade = std.num.min(length(sound), (fade_sec * sound.rate).round().to_u64())
+    for i in 0..fade {
+        let gain = 0.5 * (1.0 - std.f64.cos(std.f64.PI * (i.to_f64() / fade.to_f64())))
+        scale(mut sound, i, gain)
+    }
+}

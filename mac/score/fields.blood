@@ -1,0 +1,45 @@
+namespace town.score
+
+/// Take the named fields out as we read. What remains goes back on the same object.
+priv fn fields(b: [u8], mut at: u64, depth: u64) -> Extra fails { std.json.Bad } {
+    Extra { fields: std.Json.from_json_at(b, mut at, depth)? }
+}
+
+priv fn bad(at: u64, move expected: str) -> std.json.Bad {
+    std.json.Bad { at, expected, found: .Missing }
+}
+
+priv fn maybe<T: std.Json>(mut f: Extra, key: str) -> Option<T> fails { std.json.Bad } {
+    let .Some(value) = f.fields.shift_remove(key) else { return .None }
+    .Some(std.json.decode<T>(value.encode())?)
+}
+
+priv fn need<T: std.Json>(mut f: Extra, key: str) -> T fails { std.json.Bad } {
+    let .Some(value) = maybe<T>(mut f, key)? else { fail bad(0, key.clone()) }
+    move value
+}
+
+priv fn first<T: std.Json>(mut out: [u8], mut at: u64, key: str, value: T) {
+    std.json.put(mut out, mut at, "{")
+    std.json.put_str(mut out, mut at, key)
+    std.json.put(mut out, mut at, ":")
+    std.Json.to_json(value, mut out, mut at)
+}
+
+priv fn member<T: std.Json>(mut out: [u8], mut at: u64, key: str, value: T) {
+    std.json.put(mut out, mut at, ",")
+    std.json.put_str(mut out, mut at, key)
+    std.json.put(mut out, mut at, ":")
+    std.Json.to_json(value, mut out, mut at)
+}
+
+priv fn optional<T: std.Json>(mut out: [u8], mut at: u64, key: str, value: Option<T>) {
+    if value is .Some(x) { member(mut out, mut at, key, x) }
+}
+
+priv fn finish(mut out: [u8], mut at: u64, extra: Extra) {
+    for key in extra.fields.keys_view() {
+        if extra.fields.get_view(key) is .Some(value) { member(mut out, mut at, key, value) }
+    }
+    std.json.put(mut out, mut at, "}")
+}
