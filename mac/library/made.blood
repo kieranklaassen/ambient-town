@@ -1,0 +1,191 @@
+namespace town.library
+
+// A made sound has at most one input. Follow it without recursion and keep the
+// actual recipes as the cache key: editing a nested sound changes its parents.
+@derive(Eq)
+pub struct MadePlan {
+    layers: Vec<std.json.Value> = []
+    take: Option<str> = .None
+    file: str = ""
+    factory: Option<u64> = .None
+    shift: i64 = 0
+    bpm: Option<f64> = .None
+    tuning: town.play.TunedAs = town.play.TunedAs {}
+    why: Option<str> = .None
+}
+
+fn is_made(id: u64) -> bool { id >= 2_000_000_000 && id < 3_000_000_000 }
+
+fn saved_sound(list: std.json.Value, id: u64) -> Option<std.json.Value> {
+    if list is .List { items } {
+        for i in 0..items.len() {
+            if items[i].get_view("sampleId") is .Some(v) && v.as_u64() == .Some(id) { return .Some(items[i].clone()) }
+        }
+    }
+    .None
+}
+
+fn made_plan(piece: town.score.Document, url: str, holder: str) -> MadePlan {
+    let plan = MadePlan {}
+    let id = std.num.parse_u64(url[5..]) catch { _ => 0 }
+    if !is_made(id) || url != "made:$id" { return MadePlan { why: .Some("The Mac cannot play this made sound or variation.") } }
+    let seen: Set<u64> = Set.new()
+    let tunings = town.play.tunings_of(piece.session.score)
+    while is_made(id) {
+        if seen.contains(id) { plan.why = .Some("This sound uses itself as an input."); break }
+        if seen.len() >= 64 { plan.why = .Some("Too many sounds feed into this sound."); break }
+        let _ = seen.insert(id)
+        let .Some(item) = saved_sound(piece.session.made, id) else { plan.why = .Some("The piece is missing a made sound."); break }
+        plan.layers.push(move item)
+        let item = plan.layers[plan.layers.len() - 1]
+        let .Some(patch) = item.get_view("patch") else { plan.why = .Some("This sound has no patch."); break }
+        if patch.get_view("maker") is .Some(m) && !m.is_null() { plan.why = .Some("The Mac cannot render a note maker here yet."); break }
+        if patch.get_view("instrument") is .Some(inst) && !inst.is_null() {
+            let device = arg(inst, "deviceId")
+            if device == "sampler" || device == "zone-sampler" || device == "grain-synth" || (item.get_view("source") is .Some(v) && !v.is_null()) {
+                plan.why = .Some("The Mac cannot render made sounds that play a sample as an instrument yet.")
+                break
+            }
+            let key = if plan.layers.len() == 1 { holder.clone() } else { "$id" }
+            plan.tuning = town.play.tuned_as(tunings, "brush-$key")
+            if !plan.tuning.own && patch.get_view("tuning") is .Some(t) && t.as_str() is .Some(name) {
+                let .Some(tuning) = town.play.TuningId.from_id(name) else { plan.why = .Some("The saved tuning is unknown."); break }
+                plan.tuning.tuning = tuning
+            }
+            if town.play.is_kit_instrument(device) || plan.tuning.tuning == .Equal { plan.tuning = town.play.TunedAs {} }
+            if item.get_view("generated") is .Some(g) && !g.is_null() {
+                if g.get_view("pitched") is .Some(v) && v.as_bool() == .Some(false) { plan.tuning = town.play.TunedAs {}; break }
+                if g.get_view("key") is .Some(original) && piece.session.score.meta is .Some(meta) && meta.get_view("key") is .Some(current) {
+                    let mode = arg(current, "mode")
+                    if (original.get("root") ?? .Null) != (current.get("root") ?? .Null) || arg(original, "mode") != (if mode.is_empty() { arg(current, "scale") } else { mode }) {
+                        plan.why = .Some("The Mac cannot regenerate this sound in another key yet.")
+                    }
+                }
+                if plan.tuning.tuning != .Equal { plan.why = .Some("The Mac cannot retune a generated sound yet.") }
+            }
+            break
+        }
+        let .Some(src) = item.get_view("source") else { plan.why = .Some("These effects need an input sound."); break }
+        id = src.as_u64() ?? 0
+        if is_made(id) { continue }
+        if id >= 1_000_000_000 && id < 2_000_000_000 {
+            plan.factory = .Some(id - 1_000_000_000)
+            plan.shift = piece_transpose(piece)
+            plan.bpm = piece_bpm(piece)
+            plan.tuning = town.play.tuned_as(tunings, "brush-$id")
+        } else if id > 3_000_000_000 && id < 4_000_000_000 {
+            if saved_sound(piece.session.takes, id) is .Some(take) { plan.file = arg(take, "file") }
+            if plan.file.is_empty() || piece.assets.get_view_str(plan.file).is_none() { plan.why = .Some("The input recording is missing from this piece.") }
+            else { plan.take = .Some("take:${id - 3_000_000_000}") }
+        } else { plan.why = .Some("The input sound is missing or not available on the Mac.") }
+        break
+    }
+    plan
+}
+
+fn refresh_made(mut b: BrowserState, desk: town.desk.Town) {
+    let rows: Vec<SoundEntry> = []
+    if desk.piece.session.made is .List { items } {
+        for i in 0..items.len() {
+            let item = items[i]
+            let .Some(v) = item.get_view("sampleId") else { continue }
+            let id = v.as_u64() ?? 0
+            if !is_made(id) { continue }
+            let name = arg(item, "name")
+            let kind = arg(item, "kind")
+            let description = arg(item, "description")
+            let url = "made:$id"
+            let duration = 0.0
+            if item.get_view("durationSec") is .Some(sec) && sec.as_f64() is .Some(n) && n > 0.0 && n <= 60.0 { duration = n }
+            let loops = item.get_view("loopCrossfadeSec") is .Some(c) && (c.as_f64() ?? 0.0) > 0.0
+            let plan = made_plan(desk.piece, url, "$id")
+            let why = plan.why.clone()
+            for layer in plan.layers {
+                if why.is_some() { break }
+                let .Some(patch) = layer.get_view("patch") else { continue }
+                if patch.get_view("instrument") is .Some(inst) && !inst.is_null() { why = unavailable(inst, desk.catalog, "instrument") }
+                if patch.get_view("effects") is .Some(.List { items: effects }) {
+                    for j in 0..effects.len() {
+                        if why.is_some() { break }
+                        why = unavailable(effects[j], desk.catalog, "effect")
+                    }
+                }
+            }
+            let more_lower = "${sound_kind_label(kind)} $description".lower()
+            let name_lower = name.lower()
+            let name_words = join_words(query_words(name))
+            rows.push(SoundEntry { id: url.clone(), sample_id: "$id", number: id, url, name, group: kind.clone(), kind, description,
+                family: .None, pack: .None, pack_name: "", duration_sec: duration, bpm: .None, loops, why_silent: move why, name_lower, name_words, more_lower })
+        }
+    }
+    session_rows(mut b, desk, move rows)
+}
+
+priv fn unavailable(device: std.json.Value, cat: town.sound.Catalog, role: str) -> Option<str> {
+    if device.get_view("bypass") is .Some(b) && b.as_bool() == .Some(true) { return .None }
+    let d = PatchDevice { device_id: arg(device, "deviceId") }
+    if device.get_view("preset") is .Some(v) { d.preset = v.as_str() }
+    missing(d, cat, role, Map.new())
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+priv struct SavedSound {
+    sample_id: u64, name: str, kind: str, patch: Patch, notes: Vec<PhraseNote>
+    duration_sec: f64, skip_sec: f64, loop_crossfade_sec: f64, fade_out_sec: f64, peak_db: f64
+}
+
+// Only the worker (or the offline sound entry) decodes the patch and the WAV.
+fn render_made(plan: MadePlan, take: Option<Result<Vec<u8>, RenderError>>, bank: Result<Map<str, FactorySound>, RenderError>, cat: town.sound.Catalog, dir: str) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { RenderError } {
+    if plan.why is .Some(why) { fail .InvalidVariation { why: why.clone() } }
+    let input: Option<town.sound.Frames> = .None
+    if plan.take is .Some(url) {
+        let .Some(.Ok(bytes)) = take else { fail .Unreadable { what: "the input recording" } }
+        input = .Some(read_take(bytes, url)?)
+    }
+    if plan.factory is .Some(n) {
+        let .Ok(sounds) = bank else { fail .Unreadable { what: "the factory sound bank" } }
+        for key in sounds.keys_view() {
+            if sounds.get_view_str(key) is .Some(base) && base.number == n {
+                validate_recipe(base)?
+                input = .Some(render_recipe_with(base, plan.shift, plan.bpm, cat, dir, "factory:$key", plan.tuning.key_tuning())?)
+                break
+            }
+        }
+        if input.is_none() { fail .Unreadable { what: "the input factory sound" } }
+    }
+    let i = plan.layers.len()
+    while i > 0 {
+        i -= 1
+        let saved = std.json.decode<SavedSound>(plan.layers[i].encode()) catch { _ => { fail .Unreadable { what: "the saved recipe" } } }
+        if !(saved.duration_sec > 0.0 && saved.duration_sec <= 60.0 && saved.skip_sec >= 0.0 && saved.skip_sec <= 60.0
+            && saved.loop_crossfade_sec >= 0.0 && saved.loop_crossfade_sec <= saved.duration_sec && saved.fade_out_sec >= 0.0 && saved.fade_out_sec <= 60.0
+            && saved.peak_db >= -160.0 && saved.peak_db <= 0.0) || saved.notes.len() > 256 {
+            fail .Unreadable { what: "the saved sound's length or level" }
+        }
+        let keys = plan.tuning.key_tuning()
+        saved.patch.tuning = .None
+        for fx in saved.patch.effects {
+            if !fx.bypass && cat.find(fx.device_id) is .Some(about) && (about.category == "instrument" || about.kind == "instrument" || about.keyed) {
+                fail .NotYet { why: "instruments or sidechain devices in the saved effects" }
+            }
+        }
+        if saved.patch.instrument is .Some(inst) {
+            if input.is_some() || inst.bypass { fail .NotYet { why: "sample or bypassed instruments" } }
+            if cat.find(inst.device_id) is .Some(about) && !about.notes { fail .Unreadable { what: "the saved instrument" } }
+            for j in 0..saved.notes.len() {
+                let note = saved.notes[j]
+                if !(note.at_sec >= 0.0 && note.at_sec <= 180.0 && note.dur_sec > 0.0 && note.dur_sec <= 180.0 && note.note >= 0.0 && note.note <= 127.0) { fail .Unreadable { what: "the saved notes" } }
+                if note.fingers.is_some() || note.part.is_some() { fail .NotYet { why: "notes with parts, bends or pressure" } }
+                if inst.device_id == "sine" { saved.notes[j].gain = .Some((note.gain ?? 0.8) * 0.5) }
+            }
+        } else if input.is_none() { fail .Unreadable { what: "the input sound" } }
+        let url = "made:${saved.sample_id}"
+        let recipe = FactorySound { id: url.clone(), name: saved.name, kind: saved.kind, patch: move saved.patch,
+            phrase: Phrase { notes: move saved.notes }, duration_sec: saved.duration_sec, skip_sec: .Some(saved.skip_sec),
+            loop_crossfade_sec: .Some(saved.loop_crossfade_sec), fade_out_sec: .Some(saved.fade_out_sec) }
+        let rendered = render_recipe_with(recipe, 0, .None, cat, dir, url, keys, input, true, saved.peak_db)?
+        input = .Some(move rendered)
+    }
+    let .Some(frames) = move input else { fail .Unreadable { what: "the saved sound" } }
+    move frames
+}

@@ -43,7 +43,7 @@ priv fn trigger(mut v: ui.View<Msg>, s: State, list: ListKind, target: str, para
     } }
 }
 
-priv fn parameter(mut v: ui.View<Msg>, s: State, d: town.score.Device, k: town.sound.Knob, l: town.pro.Look) {
+priv fn parameter(mut v: ui.View<Msg>, s: State, d: town.score.Device, k: town.sound.Knob, l: town.pro.Look, effect: bool, lfo: Option<town.piece.KnobLfo>) {
     let n = reading(d, k)
     let key = "${d.id}:${k.key}"
     let native = d.device_id.starts_with("native:")
@@ -52,8 +52,16 @@ priv fn parameter(mut v: ui.View<Msg>, s: State, d: town.score.Device, k: town.s
         else if native { "Normalized value, 0–1. Type a number from 0 to 1. Open Edit for the plug-in’s own units." }
         else { "${k.least} to ${k.most}$suffix." }
     let info = Info { key: key.clone(), title: k.name.clone(), text }
+    let eligible = effect && !native && k.choices.is_empty()
+    if eligible { info.text = "${info.text} Click the name or Control-click the knob for its LFO." }
     v.col(k.key, ui.Box { w: .Fixed(52.0), h: .Fixed(66.0), align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         v.text_box("label", k.name, .Fill, .Fixed(13.0), v.style(ui.Style { font: l.font(0.74, .Regular, .Center), color: .Some(l.text) }))
+        if eligible {
+            v.on_input { move e => match e.kind {
+                .Down { .. } => .Send(.Lfo(.Open { id: d.id.clone(), param: k.key.clone(), x: e.rect.x+e.x, y: e.rect.y+e.y }))
+                _ => hover_reply(s.hovered_info, info, e.kind)
+            } }
+        }
         if !k.choices.is_empty() {
             let i = std.f64.clamp(n.round(), 0.0, (k.choices.len() - 1).to_f64()).to_u64()
             v.spacer("gap", .Fill, .Fixed(8.0))
@@ -61,10 +69,13 @@ priv fn parameter(mut v: ui.View<Msg>, s: State, d: town.score.Device, k: town.s
             trigger(mut v, s, .Choice, d.id, k.key, info)
         } else {
             let range = range_of(k)
-            town.pro.knob(mut v, key, town.pro.Knob { label: k.name.clone(), value: n.to_f32(), range, unit: k.unit.clone(), size: 28.0, hide_label: true, hide_value: true }, s.rack.grip,
-                words_for(k.name, "${info.text} Shift makes a fine change. Double-click to reset. Click the value to type it."), l,
-                { move i => Msg.HoverInfo { key: key.clone(), title: i.title, text: i.text } },
-                { turn => Msg.Rack(.Turn { id: d.id.clone(), param: k.key.clone(), turn }) })
+            v.stack("knob", ui.Box { w: .Fixed(52.0), h: .Fixed(36.0) }) { mut v =>
+                town.pro.knob(mut v, key, town.pro.Knob { label: k.name.clone(), value: n.to_f32(), range, unit: k.unit.clone(), size: 28.0, hide_label: true, hide_value: true }, s.rack.grip,
+                    words_for(k.name, "${info.text} Shift makes a fine change. Double-click to reset. Click the value to type it."), l,
+                    { move i => Msg.HoverInfo { key: key.clone(), title: i.title, text: i.text } },
+                    { turn => Msg.Rack(.Turn { id: d.id.clone(), param: k.key.clone(), turn }) })
+                if eligible { knob_input(mut v, s, d.id, k.key, info, range.place(n.to_f32()), lfo, l) }
+            }
             if s.editing is .Some(.Parameter { id, param }) && id == d.id && param == k.key {
                 v.field("number", k.name, s.edit_text, ui.FieldSpec { w: .Fixed(50.0), h: .Fixed(16.0), style: v.style(ui.Style { font: l.font(l.hint_size), color: .Some(l.text), bg: .Some(l.sunken), pad: ui.Insets.zero() }) }) { move text => Msg.EditChanged(move text) }
                 v.on_key(.Enter, ui.Mods {}, .CommitEdit)
@@ -145,7 +156,10 @@ priv fn face(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, d: town.score.
             v.col("body", ui.Box { h: .Fill, justify: .Center, style: v.style(ui.Style { opacity: if d.bypass { 0.55 } else { 1.0 } }) }) { mut v =>
                 for row in (first / cols)..((end + cols - 1) / cols) {
                     v.row("row$row", ui.Box { h: .Fixed(66.0), justify: .Center }) { mut v =>
-                        for i in (row * cols)..std.num.min((row + 1) * cols, end) { parameter(mut v, s, d, a.knobs[i], l) }
+                        for i in (row * cols)..std.num.min((row + 1) * cols, end) {
+                            let lfo = town.piece.knob_lfo_of(desk.piece.session.score, d.id, a.knobs[i].key)
+                            parameter(mut v, s, d, a.knobs[i], l, !instrument && d.device_id != "ambient-limiter", lfo)
+                        }
                     }
                 }
             }

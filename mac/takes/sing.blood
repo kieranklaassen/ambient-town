@@ -1,0 +1,154 @@
+namespace town.takes
+
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+struct VoiceSettings {
+    on: bool = false, mode: str = "voice", pitch: str = "key", pull: f64 = 1.0
+    grid: u64 = 0, tight: f64 = 1.0, feel: str = "even", dynamics: f64 = 0.5
+    play_notes: bool = true, keep_voice: bool = false
+}
+
+fn VoiceSettings.plays(v: VoiceSettings) -> bool { v.on && v.play_notes && v.mode == "voice" }
+fn VoiceSettings.keys_only(v: VoiceSettings) -> bool { v.plays() && !v.keep_voice }
+
+struct Sing {
+    grip: town.pro.Number = town.pro.Number.new()
+    view: bool = false, settings: VoiceSettings = VoiceSettings {}
+    opening: Option<(u64, u64, VoiceSettings)> = .None
+    generation: u64 = 0, sounding: bool = false
+    heard: Vec<Sung> = []
+}
+
+@derive(std.Json)
+struct Sung { pitch: f64, loud: f64, at: u64 }
+
+fn voice_reply(v: Sing, id: u64, mut out: town.desk.Asks) {
+    let report = fields(value(v.settings))
+    report.insert("playsKeys", value(v.settings.plays()))
+    report.insert("microphone", value(if v.settings.keys_only() { "keys" } else { "voice" }))
+    report.insert("snap", value(v.settings.pitch == "key"))
+    let heard: Map<str, Vec<Sung>> = Map.new()
+    heard.insert("notes", v.heard.clone())
+    report.insert("heard", value(heard))
+    tell(mut out, id, report)
+}
+
+fn Sing.release(mut v: Sing, mut out: town.desk.Asks) {
+    if !v.sounding { return }
+    let empty: Map<str, bool> = Map.new()
+    let _ = out.ask(.Have { part: .Play, tool: "sung_note", with: value(empty) })
+    v.sounding = false
+}
+
+fn Sing.change(mut v: Sing, move settings: VoiceSettings, mut out: town.desk.Asks) {
+    if v.settings == settings { return }
+    if v.settings.on != settings.on || v.settings.feel != settings.feel || v.settings.play_notes != settings.play_notes || v.settings.mode != settings.mode {
+        v.release(mut out)
+        v.generation += 1
+        v.heard.clear()
+    }
+    v.settings = move settings
+}
+
+fn sing_order(mut v: Sing, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) {
+    if e.tool == "set_record_mode" {
+        if e.with.get_view("mode").is_some() {
+            if member(e.with, "mode").as_str() != .Some("sing") { refuse(mut out, e.id, "Only Sing is available on this Mac yet."); return }
+            v.view = true
+            let _ = out.ask(.Turn(.Mic))
+        }
+        let report: Map<str, std.json.Value> = Map.new()
+        report.insert("view", value(if v.view { "way" } else { "list" }))
+        report.insert("mode", value("sing"))
+        let running: Vec<str> = []
+        if v.settings.on { running.push("sing") }
+        report.insert("running", value(running))
+        let ways: Vec<str> = ["sing"]
+        report.insert("ways", value(ways))
+        tell(mut out, e.id, report)
+        return
+    }
+    let args = fields(e.with)
+    if args.len() == 0 { voice_reply(v, e.id, mut out); return }
+    let next = fields(value(v.settings))
+    if member(e.with, "snap").as_bool() is .Some(snap) { next.insert("pitch", value(if snap { "key" } else { "keys" })) }
+    for (key, arg) in args.entries() {
+        if key == "snap" { continue }
+        if next.get_view(key).is_none() { refuse(mut out, e.id, "Sing cannot set $key on this Mac yet."); return }
+        next.insert(key.clone(), arg.clone())
+    }
+    let settings = std.json.decode<VoiceSettings>(std.json.encode(next)) catch { _ => { refuse(mut out, e.id, "Check the Sing settings."); return } }
+    if settings.mode != "voice" { refuse(mut out, e.id, "Sing listens for notes only on this Mac yet."); return }
+    let pitches: Vec<str> = ["key", "keys", "free"]
+    let feels: Vec<str> = ["quick", "even", "steady"]
+    let grids: Vec<u64> = [0, 1, 2, 4]
+    if !pitches.contains(settings.pitch) || !feels.contains(settings.feel) || !grids.contains(settings.grid) {
+        refuse(mut out, e.id, "Choose a pitch, feel and grid from Sing."); return
+    }
+    for amount in [settings.dynamics, settings.tight, settings.pull] {
+        if amount < 0.0 || amount > 1.0 { refuse(mut out, e.id, "Give a value from zero to one."); return }
+    }
+    if v.opening is .Some((_, old, _)) {
+        if settings.on { refuse(mut out, e.id, "Sing is opening the microphone."); return }
+        refuse(mut out, old, "Sing was stopped before the microphone opened.")
+        v.opening = .None
+    }
+    if settings.on && !(desk.inputs[0] is .On { .. }) {
+        let input: Map<str, bool> = Map.new()
+        input.insert("enabled", true)
+        let ask = out.ask(.Have { part: .Ports, tool: "set_live_input", with: value(input) })
+        v.opening = .Some((ask, e.id, move settings))
+        return
+    }
+    v.change(move settings, mut out)
+    voice_reply(v, e.id, mut out)
+}
+
+fn Sing.play(mut v: Sing, edge: VoiceEdge, mut out: town.desk.Asks) {
+    let .Some(pitch) = edge.pitch else { v.release(mut out); return }
+    let s = v.settings
+    v.heard.push(Sung { pitch, loud: edge.loud, at: edge.at })
+    if !s.plays() { return }
+    let floor = std.f64.pow(10.0, -0.6*s.dynamics)
+    let gain = floor + (1.0-floor)*edge.loud
+    let args: Map<str, std.json.Value> = Map.new()
+    let note = if s.pitch == "keys" { pitch + (pitch.round()-pitch)*s.pull } else { pitch }
+    args.insert("pitch", value(note))
+    args.insert("snap", value(s.pitch == "key"))
+    args.insert("pull", value(s.pull))
+    args.insert("force", value(gain*gain))
+    let _ = out.ask(.Have { part: .Play, tool: "sung_note", with: value(args) })
+    v.sounding = true
+}
+
+struct Listener {
+    generation: u64 = 0, ear: VoiceEar = VoiceEar {}
+    waiting: Option<VoiceEdge> = .None, next: u64 = 0
+}
+
+fn Listener.listen(mut l: Listener, b: town.desk.Heard, voice: VoiceSettings, bpm: f64, mut result: Update) {
+    let rate = b.frames.rate
+    if l.next != b.first || b.seek {
+        l.waiting = .None
+        l.ear = VoiceEar {}
+        result.edges.push(VoiceEdge { at: b.first, pitch: .None, loud: 0.0 })
+    }
+    l.next = b.first + b.frames.left.len()
+    result.voice_clock = .Some((l.next, rate))
+    let edges = l.ear.hear(b, voice.feel)
+    for edge in move edges {
+        if l.waiting is .Some(w) && w.at <= edge.at { result.edges.push(w.clone()); l.waiting = .None }
+        if edge.pitch.is_some() && voice.grid > 0 && b.at is .Some(at) && b.speed > 0.0 && bpm > 0.0 {
+            let step = 60.0 / (bpm * voice.grid.to_f64())
+            let sung = at + ((edge.at.to_f64()-b.first.to_f64())/rate - voice_delay(voice.feel, rate))*b.speed
+            let ahead = (sung/step).round()*step - sung
+            if ahead > 0.0 && voice.tight > 0.0 {
+                edge.at += (ahead*voice.tight*rate/b.speed).round().to_u64()
+                l.waiting = .Some(move edge)
+                continue
+            }
+        }
+        l.waiting = .None
+        result.edges.push(move edge)
+    }
+    if l.waiting is .Some(w) && w.at < l.next { result.edges.push(w.clone()); l.waiting = .None }
+}

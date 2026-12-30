@@ -11,6 +11,7 @@ pub struct Job {
     pub bpm: Option<f64>
     pub tuning: town.play.KeyTuning = town.play.EQUAL_TUNING
     pub take: Option<Result<Vec<u8>, town.library.RenderError>> = .None
+    pub made: Option<MadePlan> = .None
     pub preview: Option<u64> = .None
     pub cue: bool = false
     pub recipe: Option<FactorySound> = .None
@@ -35,6 +36,7 @@ pub struct Rendered {
     pub tuning: town.play.KeyTuning = town.play.EQUAL_TUNING
     pub has_bpm: bool
     pub moves_with_key: bool
+    pub made: Option<MadePlan> = .None
     pub preview: Option<u64> = .None
     pub cue: bool = false
     pub outcome: Result<town.library.Ready, town.library.RenderError>
@@ -91,7 +93,12 @@ priv fn run_job(
     let has_bpm = false
     let moves_with_key = false
     let outcome: Result<town.library.Ready, town.library.RenderError> = try {
-        let frames = if job.recipe is .Some(recipe) {
+        let frames = if job.made is .Some(plan) {
+            match catalog {
+                .Ok(cat) => render_made(plan, job.take, bank, cat, sounds_dir)?
+                .Err(_) => render_made(plan, job.take, bank, town.sound.Catalog { sounds: [] }, sounds_dir)?
+            }
+        } else if job.recipe is .Some(recipe) {
             let .Ok(cat) = catalog else { fail RenderError.Unreadable { what: "sound catalog" } }
             validate_recipe(recipe)?
             render_recipe_with(recipe, 0, .None, cat, sounds_dir, job.url, job.tuning, .None, job.through.is_none())?
@@ -129,6 +136,7 @@ priv fn run_job(
         shift: job.shift
         bpm: job.bpm
         tuning: job.tuning
+        made: job.made.clone()
         preview: job.preview
         cue: job.cue
         has_bpm
@@ -204,6 +212,7 @@ pub enum Msg {
 
 @derive(Eq)
 priv struct DoneRender {
+    made: Option<MadePlan> = .None
     piece: u64
     url: str
     shift: i64
@@ -215,6 +224,7 @@ priv struct DoneRender {
 
 @derive(Eq)
 priv struct Flight {
+    made: Option<MadePlan> = .None
     piece: u64
     url: str
     shift: i64
@@ -228,7 +238,8 @@ pub struct State {
     preview: Preview = Preview {}
     pub browser: BrowserState = BrowserState {}
     pub takes: BrowserState = BrowserState { source: .Takes }
-    priv take_piece: u64 = 0
+    pub made: BrowserState = BrowserState { source: .Made }
+    priv session_piece: u64 = 0
     pub presets: BrowserState = BrowserState { mode: .Presets }
     pub chains: BrowserState = BrowserState { mode: .Chains, scope: .InPiece }
     pub effects: BrowserState = BrowserState { mode: .Effects, scope: .InPiece }
@@ -302,14 +313,16 @@ priv fn sync_sources(mut s: town.library.State, desk: town.desk.Town, bench: tow
         let src = piece.session.score.sources[i]
         let .Some(url) = src.url else { continue }
         let recorded = url.starts_with("take:")
-        let shift = if recorded { 0i64 } else { key }
-        let bpm = if recorded { Option<f64>.None } else { tempo }
-        let tuning = if recorded { town.play.EQUAL_TUNING } else { source_tuning(tunings, src.id) }
+        let made: Option<MadePlan> = if url.starts_with("made:") { .Some(made_plan(piece, url, src.id)) } else { .None }
+        let saved = recorded || made.is_some()
+        let shift = if saved { 0i64 } else { key }
+        let bpm = if saved { Option<f64>.None } else { tempo }
+        let tuning = if saved { town.play.EQUAL_TUNING } else { source_tuning(tunings, src.id) }
         if s.done.get_view_str(src.id) is .Some(d) {
-            if done_matches(d, piece_num, url, shift, bpm, tuning) { continue }
-            if d.piece != piece_num || d.url != url { let _ = s.failed.remove(src.id) }
+            if d.made == made && done_matches(d, piece_num, url, shift, bpm, tuning) { continue }
+            if d.piece != piece_num || d.url != url || d.made != made { let _ = s.failed.remove(src.id) }
         }
-        let flight = Flight { piece: piece_num, url: url.clone(), shift, bpm, tuning }
+        let flight = Flight { piece: piece_num, url: url.clone(), shift, bpm, tuning, made: made.clone() }
         if s.in_flight.get_view_str(src.id) is .Some(f) {
             if f == flight { continue }
         }
@@ -320,7 +333,8 @@ priv fn sync_sources(mut s: town.library.State, desk: town.desk.Town, bench: tow
             shift
             bpm
             tuning
-            take: if recorded { .Some(try take_asset(piece, url)) } else { .None }
+            take: if recorded { .Some(try take_asset(piece, url)) } else if made is .Some(m) && m.take is .Some(input) { .Some(try take_asset(piece, input)) } else { .None }
+            made: move made
         }
         if bench.jobs.try_send(move job).is_ok() {
             let _ = s.in_flight.insert(src.id.clone(), move flight)
@@ -356,13 +370,16 @@ priv fn laid(mut b: BrowserState, answer: town.desk.Answer) -> bool {
     true
 }
 
-priv fn cue_url(desk: town.desk.Town, browser: BrowserState, id: str) -> Option<str> {
+priv fn cue_url(desk: town.desk.Town, s: State, id: str) -> Option<str> {
     for src in desk.piece.session.score.sources { if src.id == id { return .None } }
     if desk.brush is .Some(brush) && brush.id == id {
-        if brush.url is .Some(url) && url.starts_with("factory:") { return .Some(url.clone()) }
+        if brush.url is .Some(url) && (url.starts_with("factory:") || url.starts_with("made:")) { return .Some(url.clone()) }
         return .None
     }
-    if browser.index is .Some(idx) {
+    if s.made.index is .Some(idx) {
+        for e in idx.sounds { if e.sample_id == id && e.why_silent.is_none() { return .Some(e.url.clone()) } }
+    }
+    if s.browser.index is .Some(idx) {
         for e in idx.sounds { if e.sample_id == id && e.why_silent.is_none() { return .Some(e.url.clone()) } }
     }
     .None
@@ -419,7 +436,8 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
         .Say(info) => { let _ = out.ask(.Say { title: move info.title, text: move info.text }) }
         .Begin => {
             s.ready = true
-            s.take_piece = desk.piece.number
+            s.session_piece = desk.piece.number
+            refresh_made(mut s.made, desk)
             refresh_takes(mut s.takes, desk)
             cmds.send(.ReadIndex)
             cmds.send(.ReadPatches)
@@ -450,13 +468,18 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
             s.browser.source = src
             s.browser.pack_menu_open = false
             if src is .Takes { refresh_takes(mut s.takes, desk) }
+            else if src is .Made { refresh_made(mut s.made, desk) }
             else { rebuild_view(mut s.browser, desk, true) }
         }
         .LoadPicked => {
             s.clicked = .None
             stop(mut s.preview, mut out)
             match s.mode {
-                .Samples => if s.browser.source is .Takes { lay_across(mut s.takes, desk, mut out) } else { lay_across(mut s.browser, desk, mut out) }
+                .Samples => match s.browser.source {
+                    .Made => lay_across(mut s.made, desk, mut out)
+                    .Takes => lay_across(mut s.takes, desk, mut out)
+                    _ => lay_across(mut s.browser, desk, mut out)
+                }
                 .Presets => load_picked(mut s.presets, desk, s.devices, mut out)
                 .Chains => load_picked(mut s.chains, desk, s.devices, mut out)
                 .Effects => load_picked(mut s.effects, desk, s.devices, mut out)
@@ -487,14 +510,17 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
             }
         }
         .Cue(source) => {
-            let .Some(url) = cue_url(desk, s.browser, source) else { return }
+            let .Some(url) = cue_url(desk, s, source) else { return }
             let piece = desk.piece.number
             let shift = piece_transpose(desk.piece)
             let bpm = normalized_bpm(desk.piece)
             let tuning = source_tuning(town.play.tunings_of(desk.piece.session.score), source)
-            let flight = Flight { piece, url: url.clone(), shift, bpm, tuning }
+            let made: Option<MadePlan> = if url.starts_with("made:") { .Some(made_plan(desk.piece, url, source)) } else { .None }
+            let flight = Flight { piece, url: url.clone(), shift, bpm, tuning, made: made.clone() }
             if s.cues.get_view_str(source) is .Some(f) && f == flight { return }
-            if bench.jobs.try_send(Job { source: source.clone(), url, piece, shift, bpm, tuning, cue: true }).is_ok() {
+            let job = Job { source: source.clone(), url, piece, shift, bpm, tuning, cue: true, made: move made }
+            if job.made is .Some(plan) && plan.take is .Some(input) { job.take = .Some(try take_asset(desk.piece, input)) }
+            if bench.jobs.try_send(move job).is_ok() {
                 s.cues.insert(move source, move flight)
                 s.pending += 1
                 schedule_check(mut s, mut cmds)
@@ -503,11 +529,14 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
         .Changed => {
             sync_sources(mut s, desk, bench, mut cmds)
             // Two pieces can both have take:1 without sharing a recording.
-            if s.take_piece != desk.piece.number {
-                s.take_piece = desk.piece.number
+            if s.session_piece != desk.piece.number {
+                s.session_piece = desk.piece.number
+                s.made = BrowserState { source: .Made }
                 s.takes = BrowserState { source: .Takes }
-                if s.preview.take.is_some() { stop(mut s.preview, mut out) }
+                if s.preview.take.is_some() || s.preview.made.is_some() { stop(mut s.preview, mut out) }
             }
+            refresh_made(mut s.made, desk)
+            if s.preview.made is .Some((url, holder, plan)) && made_plan(desk.piece, url, holder) != plan { stop(mut s.preview, mut out) }
             refresh_takes(mut s.takes, desk)
             if s.preview.take is .Some(url) && s.takes.index is .Some(idx) && idx.sounds.find_index({ e => e.url == url }).is_none() {
                 stop(mut s.preview, mut out)
@@ -534,12 +563,13 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
                     finish_preview(mut s.preview, desk, move res, mut out)
                     continue
                 }
-                let flight = Flight { piece: res.piece, url: res.url.clone(), shift: res.shift, bpm: res.bpm, tuning: res.tuning }
+                let flight = Flight { piece: res.piece, url: res.url.clone(), shift: res.shift, bpm: res.bpm, tuning: res.tuning, made: res.made.clone() }
                 if res.cue {
                     if !(s.cues.get_view_str(res.source) is .Some(f) && f == flight) { continue }
                     let _ = s.cues.remove(res.source)
                     if res.piece != piece_num || res.shift != cur_shift || res.bpm != cur_bpm || res.tuning != source_tuning(tunings, res.source) { continue }
-                    if cue_url(desk, s.browser, res.source) != .Some(res.url.clone()) { continue }
+                    if cue_url(desk, s, res.source) != .Some(res.url.clone()) { continue }
+                    if res.made is .Some(plan) && made_plan(piece, res.url, res.source) != plan { continue }
                     match move res.outcome {
                         .Ok(ready) => {
                             let _ = out.ask(.Give { source: res.source.clone(), frames: move ready.frames })
@@ -554,13 +584,15 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
                 if res.piece != piece_num { continue }
                 let .Some(cur_url) = find_source_url(piece.session.score.sources, res.source) else { continue }
                 if cur_url != res.url { continue }
-                let cur_tuning = if cur_url.starts_with("take:") { town.play.EQUAL_TUNING } else { source_tuning(tunings, res.source) }
+                if cur_url.starts_with("made:") && res.made != .Some(made_plan(piece, cur_url, res.source)) { need_resync = true; continue }
+                let cur_tuning = if cur_url.starts_with("take:") || res.made.is_some() { town.play.EQUAL_TUNING } else { source_tuning(tunings, res.source) }
                 if res.tuning != cur_tuning || (res.moves_with_key && res.shift != cur_shift) || (res.has_bpm && res.bpm != cur_bpm) {
                     need_resync = true
                     continue
                 }
 
                 let done = DoneRender {
+                    made: move res.made
                     piece: res.piece
                     url: res.url.clone()
                     shift: res.shift
@@ -586,7 +618,7 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
             schedule_check(mut s, mut cmds)
         }
         .Answer(answer) => {
-            if laid(mut s.browser, answer) || laid(mut s.takes, answer) { return }
+            if laid(mut s.browser, answer) || laid(mut s.takes, answer) || laid(mut s.made, answer) { return }
             if loaded(mut s.presets, desk, answer) || loaded(mut s.chains, desk, answer) || loaded(mut s.effects, desk, answer) { return }
             if s.brush_requests.remove(answer.id) is .Some(to) {
                 let _ = out.ask(.Reply { to, outcome: move answer.outcome })
@@ -608,7 +640,9 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
             if errand.tool == "audition_sound" || errand.tool == "play_sample" || errand.tool == "audition_patch" {
                 s.clicked = .None
                 s.preview.notice = ""
-                let queued = if errand.tool == "audition_sound" && asks_take(errand.with) {
+                let queued = if (errand.tool == "audition_sound" && asks_made(errand.with)) || (errand.tool == "play_sample" && arg(errand.with, "url").starts_with("made:")) {
+                    audition_errand(mut s.preview, s.made, desk, bench, errand, mut out)
+                } else if errand.tool == "audition_sound" && asks_take(errand.with) {
                     audition_errand(mut s.preview, s.takes, desk, bench, errand, mut out)
                 } else if errand.tool != "audition_patch" {
                     audition_errand(mut s.preview, s.browser, desk, bench, errand, mut out)
@@ -642,6 +676,7 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
                 return
             }
             let refusal = if asks_take(errand.with) { prepare_brush(mut s.takes, desk, errand.with, mut out) }
+                else if asks_made(errand.with) { prepare_brush(mut s.made, desk, errand.with, mut out) }
                 else { prepare_brush(mut s.browser, desk, errand.with, mut out) }
             if refusal is .Some(why) {
                 let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why } })
@@ -655,6 +690,7 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
             if other is .Walk { .. } || other is .HearRow(_) || other is .ToggleHearBrush || other is .Expand(_) { s.clicked = .None }
             let queued = match s.mode {
                 .Samples => if s.browser.source is .Takes { on_samples(mut s.takes, mut s.preview, desk, bench, move other, mut out, mut cmds) }
+                    else if s.browser.source is .Made { on_samples(mut s.made, mut s.preview, desk, bench, move other, mut out, mut cmds) }
                     else { on_samples(mut s.browser, mut s.preview, desk, bench, move other, mut out, mut cmds) }
                 .Presets => on_samples(mut s.presets, mut s.preview, desk, bench, move other, mut out, mut cmds)
                 .Chains => on_samples(mut s.chains, mut s.preview, desk, bench, move other, mut out, mut cmds)

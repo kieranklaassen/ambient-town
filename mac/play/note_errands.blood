@@ -221,3 +221,35 @@ priv fn play_agent(mut s: State, desk: town.desk.Town, tool: str, args: std.json
 fn note_errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) -> town.desk.Outcome {
     try { .Told(play_agent(mut s, desk, e.tool, e.with, mut out)?) } catch { PlayingError.Bad(why) => .Refused { why: why.clone() } }
 }
+
+// Takes has already settled the voice. Keep one finger for its vibrato, separate
+// from a key at the same pitch, and don't snap the pitch a second time.
+fn sung_note(mut s: State, desk: town.desk.Town, args: std.json.Value, mut out: town.desk.Asks) -> town.desk.Outcome {
+    let sounds: Vec<Sound> = []
+    let .Object { keys, .. } = args else { return .Refused { why: "Give a sung pitch or {}." } }
+    if keys.len() == 0 {
+        if s.sung is .Some(n) { s.router.cut("voice",n,mut sounds); s.sung = .None }
+    } else {
+        let pitch = field_of(args,"pitch").as_f64() ?? -1.0
+        let force = field_of(args,"force").as_f64() ?? -1.0
+        let pull = if has(args,"pull") { field_of(args,"pull").as_f64() ?? -1.0 } else { 1.0f64 }
+        let .Some(snap) = field_of(args,"snap").as_bool() else { return .Refused { why: "Give snap as true or false." } }
+        if pitch < 0.0 || pitch > 127.0 || force < 0.0 || force > 1.0 || pull < 0.0 || pull > 1.0 { return .Refused { why: "Give MIDI pitch, force and pull in range." } }
+        let key = std.f64.floor(pitch+0.5).to_i32()
+        if snap { key = snap_to_scale(key,.Some(key_of(desk.piece.session.score))) }
+        let id = FINGER_NOTE_BASE + 300_000_000
+        if s.sung != .Some(key.to_u32()) {
+            if s.sung is .Some(n) { s.router.cut("voice",n,mut sounds) }
+            let lock = s.router.lock; let latch = s.router.latch
+            s.router.lock = .None; s.router.latch = false
+            let _ = s.router.press("voice",key.to_u32(),.Some(force),.Some(id),1.0,mut sounds)
+            s.router.lock = lock; s.router.latch = latch
+            s.sung = .Some(key.to_u32())
+        }
+        let to = if snap { std.f64.floor((pitch+(key.to_f64()-pitch)*pull)*100.0+0.5)/100.0 } else { pitch }
+        s.router.finger(id,.Bend,to-key.to_f64(),mut sounds)
+        s.router.finger(id,.Press,force,mut sounds)
+    }
+    emit_sounds(mut s,desk,move sounds,mut out)
+    .Done
+}

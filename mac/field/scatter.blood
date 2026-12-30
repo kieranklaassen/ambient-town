@@ -67,7 +67,7 @@ fn scatter_answer(mut s: State, desk: town.desk.Town, answer: town.desk.Answer, 
             s.scatter.last = .Some(desk.edits)
             s.part = .None; s.mark = ""
             let _ = out.ask(.Take(.Nothing))
-            if desk.playing is .Stopped { s.scatter.pending = .Some((out.ask(.Play), .Play)) }
+            if !(desk.playing is .Playing) { s.scatter.pending = .Some((out.ask(.PlayPlaced), .Play)) }
             else { finish_throw(mut s.scatter, desk, mut out) }
         }
         .Play => finish_throw(mut s.scatter, desk, mut out)
@@ -114,6 +114,6 @@ priv fn finish_throw(mut t: Scatter, desk: town.desk.Town, mut out: town.desk.As
     result.push("throw", .from_u64(t.nth)); result.push("tookBackTheLast", .Bool { value: t.again })
     result.push("total", .from_u64(all.len()))
     result.push("loopLengthSec", number(((score.transport.brace.length_sec ?? 32.0) * 10000.0).round() / 10000.0))
-    result.push("transport", .Str { value: if desk.playing is .Playing { "playing" } else { "stopped" } })
+    result.push("transport", .Str { value: transport_name(desk.playing) })
     let _ = out.ask(.Reply { to, outcome: .Told(result.finish()) })
 }

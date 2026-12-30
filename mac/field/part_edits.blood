@@ -150,7 +150,7 @@ fn part_action(mut s: State, desk: town.desk.Town, range: Span, action: Action, 
     if edit.operations.is_empty() { return }
     if name == "paste" || name == "duplicate" {
         after.part = .Some(Span { a: after.delta, b: after.until, ids: after.ids.clone() })
-        if desk.playing is .Stopped { after.seek = .Some(after.until) }
+        if !(desk.playing is .Playing) { after.seek = .Some(after.until) }
     } else if name == "move" || name == "copy" {
         after.part = .Some(Span { a: range.a + after.delta, b: range.b + after.delta, ids: after.ids.clone() })
     } else if name != "delete" {

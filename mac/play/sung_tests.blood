@@ -1,0 +1,19 @@
+namespace town.play
+
+test "A sung voice takes partial pull or exact pitch and releases even with latch on" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town("sine",.Some(r#"{"key":{"root":0,"scale":"major"}}"#))?
+        let s = State {}
+        let out = town.desk.Asks.new(.Play,1)
+        send_msg(mut s,desk,.ToggleScaleLock,mut out)
+        send_msg(mut s,desk,.ToggleLatch,mut out)
+        for (args,pitch) in [(r#"{"pitch":61.2,"force":0.4,"snap":true,"pull":0.25}"#,60.9f64),(r#"{"pitch":61.2,"force":0.4,"snap":false}"#,61.2)] {
+            let heard = town.desk.Asks.new(.Play,1)
+            send_msg(mut s,desk,errand("sung_note",args)?,mut heard)
+            assert heard.all[heard.all.len()-2].ask is .Bend { hz: f, .. } && f == hz(pitch).to_f32()
+            send_msg(mut s,desk,errand("sung_note","{}")?,mut heard)
+            assert heard.all[heard.all.len()-2].ask is .NoteOff { .. }
+        }
+        assert s.router.latch && s.router.lock.is_some()
+    }
+}

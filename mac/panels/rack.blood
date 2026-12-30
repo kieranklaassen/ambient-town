@@ -139,6 +139,11 @@ priv fn turn_knob(mut s: State, desk: town.desk.Town, id: str, param: str, turn:
     }
 }
 
+fn append_index(score: town.score.Score, owner: str) -> Option<u64> {
+    let n = score.master.inserts.len()
+    if owner == "master" && n > 0 && score.master.inserts[n - 1].device_id == "ambient-limiter" { .Some(n - 1) } else { .None }
+}
+
 priv fn choose(mut s: State, desk: town.desk.Town, choice: str, mut out: town.desk.Asks) {
     if !menu_open(s, desk) || !(s.menu is .Rack) { return }
     s.menu = .None
@@ -180,8 +185,7 @@ priv fn choose(mut s: State, desk: town.desk.Town, choice: str, mut out: town.de
     if a.id.starts_with("native:") && (!a.missing.is_empty() || (a.kind == "instrument") != (s.rack.list is .Instrument)) { return }
     let device = town.score.Device { id: fresh_device_id(score, choice), device_id: choice.clone(), params: Map.new() }
     if s.rack.list is .Add {
-        let n = score.master.inserts.len()
-        let index: Option<u64> = if target == "master" && n > 0 && score.master.inserts[n - 1].device_id == "ambient-limiter" { .Some(n - 1) } else { .None }
+        let index = append_index(score, target)
         edit(mut s, mut out, "Add effect", "Add $choice", .AddDevice { owner: target, device, index })
     } else {
         let .Some(old) = device_at(score, target) else { return }

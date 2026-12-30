@@ -1,7 +1,7 @@
 namespace town.takes
 
 // Source, take settings and instruments, with a hairline between blocks.
-pub fn mic_width() -> f32 { 232.0 + 200.0 + 160.0 + 2.0 }
+pub fn mic_width() -> f32 { 232.0 + 200.0 + 320.0 + 160.0 + 3.0 }
 
 priv fn press(tool: str, key: str, argument: std.json.Value) -> Msg {
     let args: Map<str, std.json.Value> = Map.new()
@@ -92,6 +92,9 @@ pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
                 .Finishing => ("Finishing…", "The last of the take is arriving. It lands on the field as a stroke in a moment.")
             }
             town.pro.record(mut v, "record", title, town.pro.Press { on: s.recording, off: s.finishing || s.arming.is_some() }, town.pro.Info { title: title.clone(), text }, l, { move i => Msg.Say(move i) }, press("set_recording", "recording", value(!s.recording)))
+        }
+        v.col("ways", ui.Box { w: .Fixed(320.0), gap: 4.0, ..column }) { mut v =>
+            sing_panel(s.sing, mut v, l)
         }
         v.col("made", ui.Box { w: .Fixed(160.0), ..column }) { mut v =>
             v.text("label", "Instruments", label)

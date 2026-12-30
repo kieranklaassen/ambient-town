@@ -305,7 +305,7 @@ test "unknown url, unsupported recipes and missing device each fail with their o
                 assert r_variant is .Err(.InvalidVariation { why }) && why.contains("seed")
 
                 let r_take = try town.library.sound("take:1", doc)
-                assert r_take is .Err(.NotYet { .. })
+                assert r_take is .Err(.Unreadable { what }) && what.contains("no file entry")
 
                 let r_made = try town.library.sound("made:1", doc)
                 assert r_made is .Err(.NotYet { .. })

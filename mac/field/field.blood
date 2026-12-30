@@ -104,7 +104,8 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
     }
     let plain = ui.Mods {}
     if standing(s, desk.piece.session.score).is_some() { return }
-    if s.menu.at(desk.turns).walk.open && desk.hand is .Clips { .. } { return }
+    let menu = s.menu.at(desk.turns)
+    if menu.walk.open && (menu.key == "vibe" || desk.hand is .Clips { .. }) { return }
     if s.entry.is_some() {
         v.key(.Escape, plain, .Escape)
         v.key(.Enter, plain, .Submit)
@@ -288,7 +289,7 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
         .Do(job) => {
             match job.tool {
                 "scatter_hand" => { scatter(mut s, desk, job.with, .Some(job.id), mut out); return }
-                "set_marker" | "remove_marker" | "set_loop_brace" | "set_time" | "erase_span" | "set_start" | "edit_span" | "answer_loop_offer" | "fill_sketch" | "lay_across" => {
+                "set_marker" | "remove_marker" | "set_loop_brace" | "set_time" | "set_vibe" | "erase_span" | "set_start" | "edit_span" | "answer_loop_offer" | "fill_sketch" | "lay_across" => {
                     try {
                         request_timeline(mut s, desk, job, mut out)?
                     } catch { e => {

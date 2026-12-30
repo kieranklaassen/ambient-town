@@ -660,6 +660,32 @@ test "a proposal beyond a shorter end can be dropped but not kept" {
     }
 }
 
+test "seed and stroke reports count the lane's passes, numbered from one" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        desk.pass = 6
+        desk.piece.session.score.transport.seed = .Some(7.0)
+        desk.piece.session.score.transport.brace.length_sec = .Some(32.0)
+        let clip = town.score.Clip { id: "a", source_id: "1", start_sec: 0.0, duration_sec: 1.0, offset_sec: 0.0, fade_in_sec: 0.0, fade_out_sec: 0.0, fade_curve: "linear", gain_db: 0.0, chance: .Some(0.5) }
+        let s = State {}
+        let out = town.desk.Asks.new(.Agent, 1)
+        // live-mix soundsOnPass: a sounds on pass 4 but sits out pass 7.
+        for sec in [64.0f64, 32.0] {
+            desk.piece.session.score.tracks = [.Audio { id: "brush-1", name: "1", destination: .Master, strip: town.score.Strip { inserts: [], sends: [] }, lookahead_sec: .None, preload_sec: .None, stretch: .None, loop_length_sec: .Some(sec), clips: [clip.clone()] }]
+            s.receive(desk, message(1, "list_strokes", "{}"), mut out, 0)
+            let x = read_answer(mut s).get("strokes")?.at(0)?
+            assert x.get("soundsThisPass")?.as_bool() == .Some(sec == 64.0)
+            assert x.get("soundsOnPasses")? == json("[1,3,4,5,6,8,9,10,12,15]")
+            s.receive(desk, message(2, "set_seed", "{}"), mut out, 0)
+            let report = read_answer(mut s)
+            assert number(report, "pass", 0.0) == 7.0 && number(report, "strokesLeftToChance", 0.0) == 1.0
+            let sitting = report.get("sittingOutThisPass")?
+            if sec == 64.0 { assert sitting.len() == 0 }
+            else { assert text(sitting.at(0)?, "strokeId") == "a" && text(sitting.at(0)?, "chance") == "1 in 2" }
+        }
+    }
+}
+
 test "depth, age and seed read back the edit and repeating it makes no step" {
     provide { std.sys.Host } {
         let desk = sample()?

@@ -54,7 +54,7 @@ fn instrument_name(desk: town.desk.Town) -> str {
     "Sine"
 }
 
-priv fn title_device_id(id: str) -> str {
+fn title_device_id(id: str) -> str {
     if id == "sine" { return "Sine" }
     if id == "string-machine" { return "String Machine" }
     if id == "fm-bell" { return "FM Bell" }

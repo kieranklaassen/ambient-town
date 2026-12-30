@@ -50,22 +50,22 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | See what is being played on the field, notes and sound, and press a section to keep it | set_keep_source, keep_played | part | On 30 December on a Mac, played keys were drawn with their notes as they sounded, and a press on the section kept it where it was drawn. The live input was not tried. |
 | Keep what was just played into the live input, with nothing recording | keep_played, set_keep_source | yes | On 30 December with the BlackHole monitor muted, Keep took 0.773 s of dry input at the stopped playhead, 4.608 s. |
 | Choose what Keep listens to: everything played, the keys, the mic, all painted sound, or the mix | set_keep_source | yes | Keep and the picker are in the top bar. All five choices were kept on the Mac on 30 December. |
-| Go into a way of recording in the Record panel, see which ways are at work, and go back to the list of them | set_record_mode | no |  |
-| Sing, hum or whistle a line in and have it play the instrument as notes | set_sing | no |  |
+| Go into a way of recording in the Record panel, see which ways are at work, and go back to the list of them | set_record_mode | part | Sing opens on the Mac without starting the microphone. Back keeps listening in Blood tests. Other ways are missing. |
+| Sing, hum or whistle a line in and have it play the instrument as notes | set_sing | part | A WAV through BlackHole on the Mac returned 57.001, 64.001 and 69.001 for A3, E4 and A4. The handoff to Play is tested in Blood, not yet with both parts on Mac. |
 | Play the Keys with the voice, from where the Keys are played | set_sing, set_record_mode | no |  |
 | Make mouth percussion: beatbox hits sorted into low, middle and high | set_sing | no |  |
-| Snap sung notes to the key of the piece, or sung hits to the grid | set_sing | no |  |
-| Set how much Sing quantizes: what a sung note is pulled to (the piece's key, the nearest key, or nothing) and how far | set_sing | no |  |
-| Have a sung note wait for its step of the grid, and move kept hits onto a grid, all the way or part of it | set_sing | no |  |
-| Choose how readily a turn of the voice is a new note: quick, even or steady | set_sing | no |  |
-| Have how loud the voice is set how loud each sung note plays | set_sing | no |  |
+| Snap sung notes to the key of the piece, or sung hits to the grid | set_sing | part | Play receives the pitch and pull. No hits yet. |
+| Set how much Sing quantizes: what a sung note is pulled to (the piece's key, the nearest key, or nothing) and how far | set_sing | part | Blood checks a half pull to the nearest key. No Mac pitch comparison yet. |
+| Have a sung note wait for its step of the grid, and move kept hits onto a grid, all the way or part of it | set_sing | part | Voice waits on the capture clock. No measurement yet. |
+| Choose how readily a turn of the voice is a new note: quick, even or steady | set_sing | part | Tests count frames to the first note for each choice and check a slow drift. No human singer tried. |
+| Have how loud the voice is set how loud each sung note plays | set_sing | part | Tested on synthetic audio in Blood, not on a singer. |
 | Give a knob or a fader to the vowel the voice shapes, or to how loud it is, so that singing moves it | map_voice, unmap_voice, set_sing | no |  |
 | Put a filter on the Keys that opens as the vowel opens | map_voice | no |  |
 | Choose the two vowels a knob goes between, or learn them from the voice | set_sing | no |  |
 | Shape the sound with the voice while the hands play: sung notes off, the knobs still moved | set_sing | no |  |
-| Keep the voice itself too when keeping sung notes | set_sing | no |  |
-| Keep what was sung: the notes as the instrument played them, or the hits as slices of the voice | keep_sung | no |  |
-| See the pitch and the notes or hits that Sing hears, and read why it did not switch on | set_sing | no |  |
+| Keep the voice itself too when keeping sung notes | set_sing | part | Choose everything played to keep both. No joined test yet. |
+| Keep what was sung: the notes as the instrument played them, or the hits as slices of the voice | keep_sung | part | Uses Keep on keys or everything played. No hits yet. |
+| See the pitch and the notes or hits that Sing hears, and read why it did not switch on | set_sing | part | Last note in Mic, six seconds of notes by agent. No pitch trace. |
 | Freeze a moment: the instant that sounds now goes on as an endless still sound | freeze_moment | no |  |
 | Hold Freeze from a sustain pedal, a pad or a key, so a foot freezes while the hands play | map_control, get_map, unmap_control | no |  |
 | Latch a frozen moment so it sounds on with the hands free | freeze_moment | no |  |

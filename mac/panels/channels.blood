@@ -1,0 +1,199 @@
+namespace town.panels
+
+pub struct NameDrag {
+    pub sample: str, pub x: f32, pub y: f32, pub over: str = "", pub moved: bool = false
+}
+
+pub enum ChannelMsg {
+    Press(NameDrag), Cancel
+    Point { index: u64, x: f32, y: f32, over: bool, up: bool }
+    List { sample: str, x: f32, y: f32 }, Choose(str)
+}
+
+// State capture can finish after another edit. Compare the membership and the
+// ordered instance ids, not the plug-in state we asked the host to refresh.
+@derive(Eq)
+struct Side {
+    sample: str, owner: str, members: Vec<str>, chain: Vec<(str, str)> = []
+}
+
+pub struct Joining {
+    number: u64, from: Side, into: Option<Side> = .None, choice: str = ""
+    pub waiting: Option<u64> = .None
+}
+
+priv fn side(score: town.score.Score, sample: str) -> Side {
+    let a = Side { sample: sample.clone(), owner: town.piece.sound_strip_owner(score, sample), members: town.piece.merged_into(score, sample) }
+    for d in town.piece.channel_effects(score, sample) { a.chain.push((d.id.clone(), d.device_id.clone())) }
+    a
+}
+
+priv fn current(desk: town.desk.Town, job: Joining) -> bool {
+    if job.number != desk.piece.number { return false }
+    let score = desk.piece.session.score
+    if side(score, job.from.sample) != job.from { return false }
+    if job.into is .Some(to) {
+        return side(score, to.sample) == to && town.piece.channel_choice(score, job.from.sample, to.sample).is_some()
+    }
+    !job.from.members.is_empty()
+}
+
+priv fn has_native(a: Side) -> bool {
+    for (_, id) in a.chain { if id.starts_with("native:") { return true } }
+    false
+}
+
+priv fn channel_edit(score: town.score.Score, job: Joining) -> town.score.Edit fails { town.piece.Refused } {
+    if job.into is .Some(to) {
+        let keep: Option<town.piece.KeptChain> = match job.choice { "from" => .Some(.From), "into" => .Some(.Into), _ => .None }
+        return town.piece.merge_channels(score, job.from.sample, to.sample, keep)?
+    }
+    town.piece.split_channel(score, job.choice)?
+}
+
+fn apply_channels(mut s: State, desk: town.desk.Town, job: Joining, mut out: town.desk.Asks) {
+    let title = if job.into.is_some() { "Merge channels" } else { "Split channel" }
+    if !current(desk, job) {
+        let _ = out.ask(.Say { title, text: "The channels changed. Nothing was moved." })
+        return
+    }
+    if job.waiting.is_none() && (has_native(job.from) || (job.into is .Some(to) && has_native(to))) {
+        let pending = job.clone()
+        pending.waiting = .Some(out.next)
+        s.joining = .Some(move pending)
+        ask_named(mut s, mut out, title, .Have { part: .Plugins, tool: "capture_states", with: std.json.object().finish() })
+        return
+    }
+    let edit = channel_edit(desk.piece.session.score, job) catch {
+        town.piece.Refused.DoesNotFit { why } => { let _ = out.ask(.Say { title, text: why }); return }
+        town.piece.Refused.NothingToUndo | town.piece.Refused.NothingToRedo => return
+    }
+    if !edit.operations.is_empty() { ask_named(mut s, mut out, title, .Edit(move edit)) }
+}
+
+fn sound_name(mut v: ui.View<Msg>, s: State, c: Channel, number: u64, move info: Info) {
+    let window = v.width()
+    info.text = "${info.text} Dragged onto the name of another sound it merges the two channels: this one goes into that one, and its strokes play through that strip from then on, at that strip's level and pan and not at its own. If both have effects you are asked which chain to keep."
+    v.on_input { move e =>
+        let x = e.rect.x + e.x
+        let y = e.rect.y + e.y
+        match e.kind {
+            .Down { button: .Left, clicks } => if clicks == 2 { .Send(.OpenChain { tab: .Sound, owner: c.track.clone() }) } else { .Send(.Channels(.Press(NameDrag { sample: c.sample.clone(), x, y }))) }
+            .Move | .Up { button: .Left } if s.name_drag is .Some(d) && d.sample == c.sample => {
+                let at = (number-1).to_f32()*120.0 + e.x
+                let over = at >= 0.0 && x < window-121.0 && e.y >= 0.0 && e.y < e.rect.h
+                .Send(.Channels(.Point { index: (std.f32.max(0.0,at)/120.0).to_u64(), x, y, over, up: e.kind is .Up { .. } }))
+            }
+            .Cancel => .Send(.Channels(.Cancel))
+            _ => hover_reply(s.hovered_info, info, e.kind)
+        }
+    }
+}
+
+priv fn open_channels(mut s: State, desk: town.desk.Town, move job: Joining, x: f32, y: f32) {
+    let first = if job.into.is_some() { "into" } else { job.from.members[0].clone() }
+    s.joining = .Some(move job)
+    s.menu = .Channels
+    s.popup.take(.Open { key: "channels", x, y }, desk.turns)
+    s.popup.mark = .Some(move first)
+    s.popup.ring = true
+}
+
+fn channel_on(mut s: State, desk: town.desk.Town, move event: ChannelMsg, mut out: town.desk.Asks) {
+    let score = desk.piece.session.score
+    if s.joining is .Some(job) && job.waiting.is_some() { return }
+    match move event {
+        .Cancel => s.name_drag = .None
+        .Press(drag) => s.name_drag = .Some(move drag)
+        .Point { index, x, y, over, up } => {
+            let .Some(drag) = std.mem.take(mut s.name_drag) else { return }
+            drag.moved = drag.moved || (x-drag.x).abs() >= 4.0 || (y-drag.y).abs() >= 4.0
+            if drag.moved { drag.x = x; drag.y = y }
+            let rows = channels(desk)
+            let left = if desk.browser { 280.0f32 } else { 0.0f32 }
+            drag.over = if over && x >= left && index < rows.len() && rows[index].sample != drag.sample { rows[index].sample.clone() } else { "" }
+            if !up { s.name_drag = .Some(move drag); return }
+            if !drag.moved {
+                let owner = "brush-${drag.sample}"
+                pick_sound(mut s, desk, owner, mut out)
+                ask_named(mut s, mut out, "Channel", .Take(.Strip { owner }))
+                return
+            }
+            if drag.over == "" { return }
+            let .Some(choice) = town.piece.channel_choice(score, drag.sample, drag.over) else { return }
+            let job = Joining { number: desk.piece.number, from: side(score, drag.sample), into: .Some(side(score, drag.over)) }
+            if choice.ask { open_channels(mut s, desk, move job, x, y-170.0) }
+            else { apply_channels(mut s, desk, job, mut out) }
+        }
+        .List { sample, x, y } => {
+            let job = Joining { number: desk.piece.number, from: side(score, sample) }
+            if job.from.members.is_empty() { return }
+            let h = 120.0 + job.from.members.len().to_f32()*26.0
+            open_channels(mut s, desk, move job, x, y-h)
+        }
+        .Choose(id) => {
+            if !menu_open(s, desk) || !(s.menu is .Channels) { return }
+            let .Some(job) = std.mem.take(mut s.joining) else { return }
+            s.menu = .None
+            if job.into.is_some() {
+                if id != "from" && id != "into" { return }
+            } else if !job.from.members.contains(id) && id != job.from.sample { return }
+            job.choice = move id
+            apply_channels(mut s, desk, job, mut out)
+        }
+    }
+}
+
+priv fn sound_label(score: town.score.Score, sample: str) -> str {
+    for t in score.tracks { if t is .Audio { id, name, .. } && id == "brush-$sample" { return name.clone() } }
+    sample.clone()
+}
+
+fn carried_name(mut v: ui.View<Msg>, desk: town.desk.Town, drag: NameDrag) {
+    let l = town.pro.Look.of(desk.scheme)
+    let score = desk.piece.session.score
+    let name = sound_label(score, drag.sample)
+    let label = if drag.over == "" { name } else { "$name into ${sound_label(score, drag.over)}" }
+    let font = l.font(l.label_size, .Medium)
+    let width = v.measure_text(label, font) + 32.0
+    let x = std.f32.max(0.0, std.f32.min(drag.x+8.0, v.width()-width))
+    v.col("carrying", ui.Box { h: .Fill, pad: ui.Insets { left: x, top: drag.y+8.0 }, style: v.style(ui.Style { overlay: true }) }) { mut v =>
+        v.row("tag", ui.Box { w: .Fixed(width), h: .Fixed(26.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0,0.0), style: v.style(ui.Style { bg: .Some(l.raised), border: .Some(l.edge), border_w: 1.0, radius: 6.0 }) }) { mut v =>
+            v.rect("dot", ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: v.style(ui.Style { bg: .Some(l.accent), radius: 4.0 }) })
+            v.text("name", label, v.style(ui.Style { font, color: .Some(l.text) }))
+        }
+    }
+}
+
+fn channel_menu(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, l: town.pro.Look) {
+    let .Some(job) = s.joining else { return }
+    let score = desk.piece.session.score
+    let name = sound_label(score, job.from.sample)
+    town.pro.menu(mut v, "channels", s.popup, "Channels", l, say_sheet, { move e => Msg.Menu(move e) }) { mut rows =>
+        if !current(desk, job) { rows.item("cancel", "Channels changed. Close", words_for("Close", "Leave the channels as they are.")); return }
+        if job.into is .Some(to) {
+            let dest = sound_label(score, to.sample)
+            rows.head("Merge $name into $dest", "esc")
+            rows.note("Both have effects. Keep which chain?", words_for("Merge channels", "Up and Down move between the chains. Return or a click takes one. Escape or a press outside leaves both channels as they are."))
+            for (key, a) in [("into", to.clone()), ("from", job.from.clone())] {
+                let label = sound_label(score, a.sample)
+                let effects: Vec<str> = []
+                for (_, id) in a.chain { effects.push(if desk.catalog.find(id) is .Some(device) { device.name.clone() } else { title_device_id(id) }) }
+                let list = std.text.join(effects, ", ")
+                let short = if effects.len() > 2 { "${effects[0]}, ${effects[1]} +${effects.len()-2}" } else { list.clone() }
+                rows.item(key, label, words_for("Keep the effects of $label", "Merges the two channels and keeps this chain: $list. The other effects are taken off. One step of undo puts both channels back as they were."), short)
+            }
+        } else {
+            let total = if job.from.members.len() == 1 { "1 sound" } else { "${job.from.members.len()} sounds" }
+            rows.head("$name also plays $total", "esc")
+            for sample in job.from.members {
+                let label = sound_label(score, sample)
+                let count: u64 = 0
+                for t in score.tracks { if t is .Audio { id, clips, .. } && id == "brush-$sample" { count = clips.len() } }
+                let note = if count == 1 { "1 stroke" } else { "$count strokes" }
+                rows.item(sample, label, words_for("Split $label off", "Gives $label a strip of its own again: its strokes leave the strip of $name and play through its own, which starts at the level and pan of $name, so it is as loud as it was. The effects stay with $name. One step of undo merges it back."), "$note    Split")
+            }
+            if job.from.members.len() > 1 { rows.item(job.from.sample, "Split all", words_for("Split all", "Gives every sound merged into $name a strip of its own again, each at the level and pan of $name, in one step of undo. The effects stay with $name.")) }
+        }
+    }
+}

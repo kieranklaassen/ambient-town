@@ -14,6 +14,12 @@ priv struct HandPool {
 fn hand_pool(s: State, desk: town.desk.Town) -> town.desk.Outcome {
     let .Some(index) = s.browser.index else { return .Refused { why: s.browser.load_error.clone() ?? "The sounds could not be read." } }
     let pool = HandPool {}
+    add_to_pool(mut pool, index, s, desk)
+    if s.made.index is .Some(made) { add_to_pool(mut pool, made, s, desk) }
+    .Told(as_json(pool))
+}
+
+priv fn add_to_pool(mut pool: HandPool, index: Index, s: State, desk: town.desk.Town) {
     for entry in index.sounds {
         if entry.why_silent.is_some() || entry.kind == "beat" { continue }
         let source = source_for_entry(entry, desk.piece)
@@ -36,7 +42,6 @@ fn hand_pool(s: State, desk: town.desk.Town) -> town.desk.Outcome {
             _ => {}
         }
     }
-    .Told(as_json(pool))
 }
 
 fn arg(a: std.json.Value, key: str) -> str {
@@ -48,6 +53,8 @@ priv fn number_arg(a: std.json.Value, key: str, fallback: u64) -> u64 {
     if a.get_view(key) is .Some(v) { return v.as_u64() ?? fallback }
     fallback
 }
+
+fn asks_made(a: std.json.Value) -> bool { is_made(number_arg(a, "soundId", 0)) }
 
 fn asks_take(a: std.json.Value) -> bool {
     let id = number_arg(a, "soundId", 0)
@@ -328,10 +335,10 @@ fn edit_errand(s: State, desk: town.desk.Town, tool: str, a: std.json.Value) -> 
 // Like the web tools, search name and description by whole query words, not
 // the browser's fuzzy ranking. Count strokes once before paging the results.
 priv fn sound_rows(s: State, desk: town.desk.Town, a: std.json.Value, one: bool) -> town.desk.Outcome {
-    let source = if one { if asks_take(a) { "take" } else { "factory" } } else { arg(a, "source") }
-    if !source.is_empty() && source != "factory" && source != "take" { return .Refused { why: "The Mac lists factory sounds and takes only." } }
+    let source = if one { if asks_take(a) { "take" } else if asks_made(a) { "made" } else { "factory" } } else { arg(a, "source") }
+    if !source.is_empty() && source != "factory" && source != "take" && source != "made" { return .Refused { why: "The Mac lists factory sounds, saved made sounds and takes only." } }
     if one && a.get_view("analyze") is .Some(v) && v.as_bool() == .Some(true) { return .Refused { why: "The Mac cannot analyze a sound on request yet." } }
-    if source != "take" && s.browser.index.is_none() { return .Refused { why: s.browser.load_error.clone() ?? "Still reading the sounds." } }
+    if (source == "factory" || source.is_empty()) && s.browser.index.is_none() { return .Refused { why: s.browser.load_error.clone() ?? "Still reading the sounds." } }
     let pack = arg(a, "pack")
     if !pack.is_empty() && pack != "factory" && !(s.browser.index is .Some(idx) && idx.packs.find_index({ p => p.id == pack }).is_some()) {
         return .Refused { why: "No such sound pack. Use list_packs for the names." }
@@ -359,14 +366,14 @@ priv fn sound_rows(s: State, desk: town.desk.Town, a: std.json.Value, one: bool)
     }
     let rows: Vec<std.json.Value> = []
     let total = 0u64
-    for from in ["factory", "take"] {
+    for from in ["factory", "made", "take"] {
         if !source.is_empty() && source != from { continue }
         if !arg(a, "tag").trim().is_empty() { continue }
         let take = from == "take"
-        let .Some(index) = (if take { s.takes.index } else { s.browser.index }) else { continue }
+        let .Some(index) = (if take { s.takes.index } else if from == "made" { s.made.index } else { s.browser.index }) else { continue }
         for e in index.sounds {
             if one && e.sample_id != "$asked" { continue }
-            if !pack.is_empty() && (take || (e.pack.clone() ?? "factory") != pack) { continue }
+            if !pack.is_empty() && (from != "factory" || (e.pack.clone() ?? "factory") != pack) { continue }
             if !family.is_empty() && e.family != .Some(family.clone()) { continue }
             if !words.is_empty() && !answers("${e.name_lower} ${e.description.lower()}", [], words) { continue }
             let holder = holders.get(e.url) ?? e.sample_id.clone()
@@ -402,6 +409,18 @@ priv fn sound_rows(s: State, desk: town.desk.Town, a: std.json.Value, one: bool)
             if e.why_silent is .Some(reason) { row.push("unreadable", as_json(reason)) }
             else if s.failed.contains_str(holder) { row.push("unreadable", as_json("This sound could not be played.")) }
             if one {
+                if from == "made" && saved_sound(desk.piece.session.made, id) is .Some(item) {
+                    let recipe = std.json.object()
+                    let patch = std.json.object()
+                    if item.get_view("patch") is .Some(p) {
+                        patch.push("instrument", p.get("instrument") ?? .Null)
+                        patch.push("effects", p.get("effects") ?? .Null)
+                    }
+                    recipe.push("patch", patch.finish())
+                    recipe.push("sourceSoundId", item.get("source") ?? .Null)
+                    for key in ["notes", "durationSec", "skipSec", "loopCrossfadeSec", "fadeOutSec", "peakDb"] { recipe.push(key.clone(), item.get(key) ?? .Null) }
+                    row.push("recipe", recipe.finish())
+                }
                 if take && desk.piece.session.takes is .List { items } {
                     for i in 0..items.len() {
                         let item = items[i]

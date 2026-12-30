@@ -127,8 +127,8 @@ fn tool_info(s: State, title: str, dx: f32, seconds: u64) -> (str, str) {
         "Double" => "Double the length of the piece, with every stroke painted again in its second half."
         "Repeats" => "How long before the piece repeats."
         "Vibe" => {
-            if dx >= 124.0 { return ("Vibe amount", "How much of the vibe there is, in percent. Not built yet.") }
-            "The sound of the whole piece: the room behind the strokes, and what the mix is put on after the reverb."
+            if dx >= 124.0 { return ("Vibe amount", "How much of the vibe there is, in percent. Clean has nothing to turn up. Double-click to return to 70 percent.") }
+            return ("Vibe", "The sound of the whole piece: the room behind the strokes, and what the mix is put on after the reverb.")
         }
         "Depth" => "How much a stroke's height on the field does to its sound, in percent. At 100 a stroke low on the field plays up to 12 dB quieter, duller, off to a side and further into the room. At 0 every row sounds the same."
         "Age" => return ("Age", "How far strokes sink each pass, in rows. Never keeps them where they are. The field saves the rate; the player must apply it on each pass.")

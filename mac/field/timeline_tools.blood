@@ -1,5 +1,9 @@
 namespace town.field
 
+fn transport_name(state: town.desk.Playing) -> str {
+    match state { .Playing => "playing", .Paused => "paused", .Stopped => "stopped" }
+}
+
 fn request_timeline(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: town.desk.Asks) fails { town.piece.Refused } {
     if s.after.is_some() || s.drag.is_some() || s.pull.is_some() || s.rub.is_some() { fail .DoesNotFit { why: "Finish the current edit first." } }
     let score = desk.piece.session.score
@@ -29,6 +33,13 @@ fn request_timeline(mut s: State, desk: town.desk.Town, job: town.desk.Errand, m
         }
         "set_start" => start_edit(score, a, mut after)?
         "set_time" => time_edit(score, a)?
+        "set_vibe" => {
+            only(a, ["id", "amount"])?
+            let id = argument(a, "id").as_str()
+            let amount = argument(a, "amount").as_f64()
+            if id.is_none() && amount.is_none() { fail .DoesNotFit { why: "Give id, amount or both." } }
+            town.piece.set_vibe(score, id, amount)?
+        }
         "erase_span" => erase_tool(desk, a, mut after)?
         "edit_span" => {
             only(a, ["action", "fromSec", "toSec", "strokeIds", "soundId", "shiftSec", "shiftRows"])?
@@ -106,6 +117,7 @@ fn timeline_reply(mut s: State, desk: town.desk.Town, job: town.desk.Errand, aft
     if tool == "fill_sketch" { return filled(mut s, score, after) }
     if tool == "set_start" { return start_reply(score, after) }
     if tool == "set_time" { return time_reply(mut s, desk, job.with) }
+    if tool == "set_vibe" { return vibe_reply(desk) }
     if tool == "erase_span" { return erase_reply(score, job.with, after) }
     if tool == "edit_span" { s.part = .None; return part_reply(score, job.with, after) }
     let ids = after.ids
@@ -139,9 +151,9 @@ fn timeline_reply(mut s: State, desk: town.desk.Town, job: town.desk.Errand, aft
     }
     let end = score.transport.brace.length_sec ?? 32.0
     let on = score.transport.brace.enabled
-    answer.push("state", .Str { value: if desk.playing is .Playing { "playing" } else { "stopped" } })
+    answer.push("state", .Str { value: transport_name(desk.playing) })
     answer.push("positionSec", number(hundredths(desk.at)))
-    if desk.playing is .Stopped { answer.push("placedSec", number(hundredths(desk.at))) }
+    answer.push("placedSec", number(hundredths(desk.placed_sec)))
     answer.push("loop", .Bool { value: on })
     answer.push("bars", number(std.f64.round(end / bar_sec(score))))
     answer.push("bpm", number(60.0 / beat(score))); answer.push("beatSec", number(beat(score)))

@@ -298,11 +298,21 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
             let (title, dx) = tool_at(e.rect.w, s, desk, e.x, e.y)
             match title {
                 "Keep all" | "Drop all" => resolve_proposals([], title == "Keep all", mut out)
-                "Depth" => {
+                "Depth" | "Vibe" => {
+                    let vibe = title == "Vibe"
+                    let left = if vibe { 124.0f32 } else { 38.0f32 }
                     for c in cells(e.rect.w, s, desk, []) {
-                        if c.title != "Depth" || dx < 38.0 || dx > c.w - 48.0 { continue }
-                        if e.kind is .Down { clicks: 2, .. } { timeline(mut s, desk, .Depth(1.0), mut out); return }
-                        s.pull = .Some(Pull { hold: .Depth, x: c.x + 42.0 - 40.0, last: x, second: c.w - 94.0, start: 0.0, free: false })
+                        if c.title != title { continue }
+                        if vibe && dx >= 32.0 && dx < 116.0 {
+                            s.more = false
+                            s.menu.take(.Open { key: "vibe", x: e.rect.x + c.x + 32.0, y: e.rect.y + c.y + 33.0 }, desk.turns)
+                            return
+                        }
+                        if dx < left || dx > c.w - 48.0 || (vibe && town.score.vibe(score).id == "clean") { continue }
+                        if e.kind is .Down { clicks: 2, .. } {
+                            timeline(mut s, desk, if vibe { .Vibe(.None, .Some(0.7)) } else { .Depth(1.0) }, mut out); return
+                        }
+                        s.pull = .Some(Pull { hold: if vibe { .Vibe } else { .Depth }, x: c.x + left + 4.0 - 40.0, last: x, second: c.w - left - 56.0, start: 0.0, free: false })
                         pull(mut s, desk, e, mut out)
                     }
                 }
