@@ -45,8 +45,9 @@ priv fn pass_report(desk: town.desk.Town) -> std.json.Value {
         sitting.push(row.finish())
     }
     let report = std.json.object()
-    report.push("state", .Str { value: if desk.playing is .Playing { "playing" } else { "stopped" } })
+    report.push("state", .Str { value: match desk.playing { .Playing => "playing", .Paused => "paused", .Stopped => "stopped" } })
     report.push("positionSec", std.json.Value.from_f64((desk.at*100.0).round()/100.0))
+    report.push("placedSec", std.json.Value.from_f64((desk.placed_sec*100.0).round()/100.0))
     report.push("loop", .Bool { value: score.transport.brace.enabled })
     report.push("loopBrace", .Null)
     report.push("bpm", std.json.Value.from_f64(bpm))
@@ -84,8 +85,14 @@ test "set_pass 7 asks for round 6 and reports the draws on each lane after the a
         on(mut s, desk, .Do(errand), mut out, mut cmds)
         assert out.all.len() == 1 && out.all[0].ask is .Round { pass: 6 }
         desk.pass = 6
+        desk.playing = .Paused
+        desk.at = 7.126
+        desk.placed_sec = 2.238
         on(mut s, desk, .Answer(town.desk.Answer { id: 41, outcome: .Done }), mut out, mut cmds)
         let .Reply { to: 24, outcome: .Told(report) } = out.all[1].ask else { assert false; return }
+        assert report.get_view("state") is .Some(state) && state.as_str() == .Some("paused")
+        assert report.get_view("positionSec") is .Some(at) && at.as_f64() == .Some(7.13)
+        assert report.get_view("placedSec") is .Some(placed) && placed.as_f64() == .Some(2.24)
         assert report.get_view("pass") is .Some(p) && p.as_u64() == .Some(7)
         assert report.get_view("strokesLeftToChance") is .Some(n) && n.as_u64() == .Some(2)
         let .Some(.List { items }) = report.get_view("sittingOutThisPass") else { assert false; return }

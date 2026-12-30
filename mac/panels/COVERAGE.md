@@ -33,7 +33,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Play, pause, stop | set_transport | part | Play, Pause, Stop and the clock (checked on macOS 27). No separate pause state or last ruler position in Town. |
+| Play, pause, stop | set_transport | yes | On macOS 27, Pause held at 9.97 s, Play resumed, Stop returned to the placed 8.53 s and a second Stop to zero. Shift+Space paused. Space played from the placed position and stopped there. set_pass reported both times. |
 | Loop on or off | set_loop | yes | Top bar edits the loop switch (checked on macOS 27). Agent handles set_loop. |
 | Record the input, keep a pass and choose what to keep | set_recording, keep_played, set_keep_source | part | Keep, ⇧⌘C and the source list reached Takes on macOS 27. Record was not checked: no microphone. |
 | Set the key of the piece | set_play_tools | part | One edit for the root or scale; a root and its undo were checked on macOS 27. |
@@ -53,7 +53,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Level, pan, mute and solo a sound | set_sound_mix | part | In Mix, including sounds sharing a strip. Agent handles set_sound_mix. Merged channels not checked. |
 | Mute and solo the keys and the mic | set_channel_mix | yes | In Mix. Agent handles set_channel_mix. |
 | Reset the highest peak a strip holds, or every strip's | reset_peaks, get_mix | part | Press the peak, the meter or Reset peaks, or call reset_peaks. Agent handles get_mix. Peak readback not checked. |
-| Merge two channels of the mix into one | merge_channels, get_mix | part | Dragging Hill wind onto Warm pad grouped them on macOS 27. Linux tests cover the choice of chain and waiting for native state. No merge tool yet. |
+| Merge two channels of the mix into one | merge_channels, get_mix | part | On macOS 27, dragging Hill wind onto Warm pad grouped them. Merging into Low drone let me choose Tape Echo over Chorus. Undo restored both chains. Linux tests cover waiting for native state. No merge tool yet. |
 | Split a merged sound off its channel again | split_channel, get_mix | part | The two-sound menu restored Hill wind to its own strip on macOS 27. No split tool yet. |
 | Put the mix on a desk or take it off, turn how much of the desk there is and its hiss, and hold it against the desk before | set_desk, get_mix | part | On macOS 27, Iron Desk kept 158% Amount and 20% Hiss through Compare with no desk and back. No tool here. |
 | Take one channel off the desk of the mix, and put it back | set_desk, remove_effect, get_channel | part | Press the desk name below the strip, or Put back for all. Low drone D left the desk and returned on macOS 27. No tool here. |

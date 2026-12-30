@@ -92,6 +92,7 @@ priv fn about(mut v: ui.View<Msg>, s: State, title: str, text: str) {
 
 priv fn transport(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, words: bool, l: town.pro.Look) {
     let playing = desk.playing is .Playing
+    let stop = "Stops playing and puts the playhead back where it was last put on the ruler or the field. A second Stop sends it to the start."
     let brace = desk.piece.session.score.transport.brace
     let taking = desk.takes.recording
     let recording = taking is .On || taking is .Finishing
@@ -99,9 +100,14 @@ priv fn transport(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, words: bo
     v.row("transport", ui.Box { w: .Hug, h: .Fixed(l.main_row), align: .Center, style: v.style(ui.Style { bg: .Some(l.press), radius: l.radius }) }) { mut v =>
         for i in 0u64..4 {
             let (title, text, action): (str, str, Msg) = match i {
-                0 => if playing { ("Pause", "Stops the sound and leaves the playhead where it is, so Play carries on from there.", .Play) }
+                0 => if playing { ("Pause", "Stops the sound and leaves the playhead where it is, so Play carries on from there.\nKey: Shift+Space.", .Play) }
+                    else if desk.playing is .Paused { ("Play", "Carries on from where it was paused. Space starts from where the playhead was last put instead.\nKey: Shift+Space.", .Play) }
                     else { ("Play", "Plays the field from the playhead. To start somewhere else, click the ruler or the open field first.\nKey: Space.", .Play) }
-                1 => ("Stop", if playing { "Stops playing. A second Stop sends it to the start.\nKey: Space." } else { "Stopped already: a press now sends the playhead back to the start of the loop." }, .Stop)
+                1 => ("Stop", match desk.playing {
+                    .Stopped => "Stopped already: a press now sends the playhead back to the start of the loop."
+                    .Playing => "$stop\nKey: Space."
+                    .Paused => stop.clone()
+                }, .Stop)
                 2 => ("Loop", "Starts the piece over each time playing reaches its end: the brace on the ruler is lit while it is on. Off, the piece plays once and stops there.", .ToggleLoop)
                 _ => ("Record", match taking {
                     .Off => "Records the live input onto the field: it opens the input if needed and starts the loop if it is not playing. Press it on and off as often as you like while the loop plays: the music never stops for it. Each time the loop comes round, what was played lands as a stroke and the next layer starts on the rows below. Played something with it off? Keep has it."
