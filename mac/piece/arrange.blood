@@ -18,15 +18,23 @@ pub enum Realign { Off, TenMinutes, OneHour, EightHours, Never }
 
 /// Keep this at the start of a length drag so stretching back out restores what was cut.
 @derive(Eq)
-pub struct LengthBase { pub bpm: f64, pub bars: u64, pub strokes: Vec<Stroke>, pub markers: Vec<Marker> }
+pub struct LengthBase {
+    pub bpm: f64, pub bars: u64, pub strokes: Vec<Stroke>, pub markers: Vec<Marker>
+    marker_data: std.json.Value = .Null
+}
 
 /// Take the length drag's starting strokes and markers at their current tempo.
-pub fn length_base(score: town.score.Score) -> LengthBase { LengthBase { bpm: 0.0, bars: 0, strokes: [], markers: [] } }
-
-priv fn unfinished() -> Refused { .DoesNotFit { why: "The piece cannot do this yet." } }
+pub fn length_base(score: town.score.Score) -> LengthBase {
+    LengthBase { bpm: bpm_of(score), bars: bars_of(score, bar_beats(signature_of(score))), strokes: strokes(score),
+        markers: markers_of(score), marker_data: entry(score.meta, "markers") }
+}
 
 /// Leave exactly these strokes in stacking order; supply any sounds new to the piece.
 pub fn arrange(score: town.score.Score, next: Vec<Stroke>, sources: [town.score.Source], label: str) -> town.score.Edit fails { Refused } {
+    commit(score, next, sources, label, [])?
+}
+
+priv fn commit(score: town.score.Score, next: Vec<Stroke>, sources: [town.score.Source], label: str, move also: Vec<town.score.Operation>) -> town.score.Edit fails { Refused } {
     let ready: Vec<Stroke> = []
     for s in next {
         let x = held(s.clone())
@@ -39,7 +47,7 @@ pub fn arrange(score: town.score.Score, next: Vec<Stroke>, sources: [town.score.
         if !moves_on_pass(x) { x.stay = .None }
         ready.push(move x)
     }
-    let operations = write_strokes(score, ready, sources, true)?
+    let operations = write_strokes(score, ready, sources, Writing { commit: true, also: move also })?
     town.score.Edit { operations, label: label.clone() }
 }
 
@@ -73,46 +81,187 @@ pub fn erase(score: town.score.Score, ids: [str], label: str) -> town.score.Edit
 }
 
 /// Change tempo, keeping the strokes and markers on their beats.
-pub fn tempo(score: town.score.Score, bpm: f64) -> town.score.Edit fails { Refused } { fail unfinished() }
+pub fn tempo(score: town.score.Score, bpm: f64) -> town.score.Edit fails { Refused } {
+    let from = bpm_of(score)
+    let next = if bpm.is_finite() { nearest(std.num.clamp(bpm, 40.0, 240.0) * 100.0) / 100.0 } else { 120.0 }
+    if next == from { return idle() }
+    let ops: Vec<town.score.Operation> = [.SetTempo { segments: [town.score.Tempo { at_sec: 0.0, bpm: next }] }]
+    let sec = field_beats(score) * 60.0 / next
+    set_seconds(mut ops, score, sec)
+    follow_clock(mut ops, score, from, next)?
+    for sound in score.sources {
+        if sound.duration_sec is .Some(n) && timed_sound(sound) {
+            ops.push(.UpdateSource { id: sound.id.clone(), patch: member("durationSec", json(n * (from / next))?) })
+        }
+    }
+    let moved = strokes(score)
+    move_beats(mut moved, from, next)
+    ops.append_move(write_strokes(score, moved, [], Writing { bpm: .Some(next) })?)
+    move_markers(mut ops, score, next)?
+    lane_lengths(mut ops, score, brush_order(score), every_of(score), sec)
+    town.score.Edit { label: "Change tempo", operations: move ops }
+}
 
 /// Set the length in bars; pass no base for a single edit.
-pub fn bars(score: town.score.Score, base: Option<LengthBase>, bars: u64) -> town.score.Edit fails { Refused } { fail unfinished() }
+pub fn bars(score: town.score.Score, base: Option<LengthBase>, bars: u64) -> town.score.Edit fails { Refused } {
+    let bar = bar_beats(signature_of(score))
+    let n = std.num.clamp(bars, 1, max_bars(bar))
+    if n == bars_of(score, bar) { return idle() }
+    let start = base.clone() ?? length_base(score)
+    let bpm = bpm_of(score)
+    if start.bpm != bpm {
+        move_beats(mut start.strokes, start.bpm, bpm)
+        for i in 0..start.markers.len() { start.markers[i].sec = round_beat(start.markers[i].sec / (60.0 / start.bpm)) * (60.0 / bpm) }
+    }
+    let end = n.to_f64() * bar * 60.0 / bpm
+    let ops: Vec<town.score.Operation> = []
+    set_length(mut ops, score, n, bar)?
+    let kept = within(start.markers, end)
+    if kept != markers_of(score) { ops.push(marker_op(score, kept, start.marker_data)?) }
+    lane_lengths(mut ops, score, brush_order(score), every_of(score), end)
+    commit(score, cut_field(start.strokes, end), [], "Change length", move ops)?
+}
 
 /// Double the loop with one new id per copied stroke in stacking order.
-pub fn duplicate_loop(score: town.score.Score, ids: [str]) -> town.score.Edit fails { Refused } { fail unfinished() }
+pub fn duplicate_loop(score: town.score.Score, ids: [str]) -> town.score.Edit fails { Refused } {
+    let bar = bar_beats(signature_of(score))
+    let n = bars_of(score, bar) * 2
+    if n > max_bars(bar) { return idle() }
+    let all = strokes(score)
+    if ids.len < all.len() { fail refused("Each copied stroke needs a new id.") }
+    let sec = field_sec(score)
+    let count = all.len()
+    for i in 0..count { let copy = all[i].repeat(sec, ids[i]); all.push(move copy) }
+    let ops: Vec<town.score.Operation> = []
+    set_length(mut ops, score, n, bar)?
+    lane_lengths(mut ops, score, brush_order(score), every_of(score), n.to_f64() * bar * 60.0 / bpm_of(score))
+    commit(score, all, [], "Duplicate loop", move ops)?
+}
 
 /// Extend the piece to the first whole bar that holds this stroke's sound.
-pub fn extend_to_hold(score: town.score.Score, id: str) -> town.score.Edit fails { Refused } { fail unfinished() }
+pub fn extend_to_hold(score: town.score.Score, id: str) -> town.score.Edit fails { Refused } {
+    let all = strokes(score)
+    let .Some(i) = all.find_index({ s => s.id == id }) else { return idle() }
+    let .Some(sound) = all[i].source_duration_sec else { return idle() }
+    let sec = field_sec(score)
+    if all[i].offset_sec != 0.0 || all[i].phase_sec.is_some() || all[i].reversed || sound <= sec + 1e-6 || (end_sec(all[i]) - sec).abs() > 1e-6 { return idle() }
+    let bar = bar_beats(signature_of(score))
+    let bpm = bpm_of(score)
+    let n = std.f64.min(max_bars(bar).to_f64(), ((all[i].start_sec + sound) / (bar * 60.0 / bpm) - 1e-6).ceil()).to_u64()
+    if n <= bars_of(score, bar) { return idle() }
+    let end = n.to_f64() * bar * 60.0 / bpm
+    all[i].duration_sec = std.f64.max(0.05, std.f64.min(sound, end - all[i].start_sec))
+    let ops: Vec<town.score.Operation> = []
+    set_length(mut ops, score, n, bar)?
+    lane_lengths(mut ops, score, brush_order(score), every_of(score), end)
+    commit(score, all, [], "Extend loop", move ops)?
+}
 
 /// Change the bar lines and optionally how the timeline is read.
-pub fn signature(score: town.score.Score, next: Signature, by: Option<TimeBase>) -> town.score.Edit fails { Refused } { fail unfinished() }
+pub fn signature(score: town.score.Score, next: Signature, by: Option<TimeBase>) -> town.score.Edit fails { Refused } {
+    if next.beats < 1 || next.beats > 32 || (next.unit != 2 && next.unit != 4 && next.unit != 8 && next.unit != 16) { return idle() }
+    let bar = bar_beats(next)
+    if bar < 1.0 || bar > 16.0 { return idle() }
+    let read = by ?? base_of(score)
+    let old = signature_of(score)
+    if old == next { return time_base(score, read)? }
+    let all = strokes(score)
+    let marks = markers_of(score)
+    let sec = field_sec(score)
+    let beat = 60.0 / bpm_of(score)
+    let need = bars_of(score, bar_beats(old)).to_f64()
+    for x in all { need = std.f64.max(need, (std.f64.min(sec, end_sec(x)) / beat / bar - 1e-6).ceil()) }
+    for m in marks { need = std.f64.max(need, (m.sec / beat / bar + 1e-6).floor() + 1.0) }
+    let n = std.f64.min(need, max_bars(bar).to_f64()).to_u64()
+    let end = n.to_f64() * bar * 60.0 / bpm_of(score)
+    let ops: Vec<town.score.Operation> = [time_op(score, next, read)?]
+    set_length(mut ops, score, n, bar)?
+    lane_lengths(mut ops, score, brush_order(score), every_of(score), end)
+    let kept = within(marks, end)
+    if kept.len() != marks.len() { ops.push(marker_op(score, kept, entry(score.meta, "markers"))?) }
+    if end < sec - 1e-6 { all = cut_field(all, end) }
+    commit(score, all, [], "Change time signature", move ops)?
+}
 
 /// Choose whether to read the piece in seconds or bars.
-pub fn time_base(score: town.score.Score, by: TimeBase) -> town.score.Edit fails { Refused } { fail unfinished() }
+pub fn time_base(score: town.score.Score, by: TimeBase) -> town.score.Edit fails { Refused } {
+    if base_of(score) == by { return idle() }
+    town.score.Edit { label: if by == .Bpm { "Read the piece in bars" } else { "Read the piece in seconds" }, operations: [time_op(score, signature_of(score), by)?] }
+}
 
 /// Replace the markers at the piece's current tempo.
-pub fn markers(score: town.score.Score, next: [Marker], label: str) -> town.score.Edit fails { Refused } { fail unfinished() }
+pub fn markers(score: town.score.Score, next: [Marker], label: str) -> town.score.Edit fails { Refused } {
+    let sorted: Vec<Marker> = []
+    for m in next { finite(m.sec)?; sorted.push(m.clone()) }
+    sorted.sort_by { a, b => compare(a.sec, b.sec) }
+    if sorted == markers_of(score) { return idle() }
+    town.score.Edit { label: label.clone(), operations: [marker_op(score, sorted, entry(score.meta, "markers"))?] }
+}
 
-/// Switch looping on or off without losing the brace.
-pub fn loop_on(score: town.score.Score, enabled: bool) -> town.score.Edit fails { Refused } { fail unfinished() }
+/// Switch looping without losing the brace; call settle afterwards for lane lengths.
+pub fn loop_on(score: town.score.Score, enabled: bool) -> town.score.Edit fails { Refused } {
+    if score.transport.brace.enabled == enabled { return idle() }
+    town.score.Edit { label: if enabled { "Loop on" } else { "Loop off" }, operations: [.SetLoop { enabled: .Some(enabled), length_sec: .Unchanged }] }
+}
 
-/// Loop between two timeline seconds.
-pub fn loop_around(score: town.score.Score, start_sec: f64, end_sec: f64) -> town.score.Edit fails { Refused } { fail unfinished() }
+/// Loop between two timeline seconds; call settle afterwards for lane lengths.
+pub fn loop_around(score: town.score.Score, start_sec: f64, end_sec: f64) -> town.score.Edit fails { Refused } {
+    let end = field_sec(score)
+    if !start_sec.is_finite() || !end_sec.is_finite() || std.f64.min(start_sec, end_sec) >= end || std.f64.max(start_sec, end_sec) <= 0.0 { return idle() }
+    let next = fit_brace(start_sec, end_sec, end)
+    let old = brace_of(score)
+    let ops: Vec<town.score.Operation> = []
+    if (next.start - old.start).abs() > 1e-6 || (next.end - old.end).abs() > 1e-6 {
+        if next.end == 0.0 { ops.push(.SetMeta { patch: member("brace", .Null) }) }
+        else {
+            let beat = 60.0 / bpm_of(score)
+            let m = fields(entry(score.meta, "brace"))
+            m.insert("from", json(round_beat(next.start / beat))?)
+            m.insert("to", json(round_beat(next.end / beat))?)
+            ops.push(.SetMeta { patch: member("brace", value(move m)) })
+        }
+    }
+    if !score.transport.brace.enabled { ops.push(.SetLoop { enabled: .Some(true), length_sec: .Unchanged }) }
+    town.score.Edit { label: if next.end == 0.0 { "Loop the whole piece" } else { "Loop selection" }, operations: move ops }
+}
 
 /// Remove the brace so the loop covers the whole piece.
-pub fn loop_whole(score: town.score.Score) -> town.score.Edit fails { Refused } { fail unfinished() }
+pub fn loop_whole(score: town.score.Score) -> town.score.Edit fails { Refused } {
+    if brace_of(score).end == 0.0 { return idle() }
+    town.score.Edit { label: "Loop the whole piece", operations: [.SetMeta { patch: member("brace", .Null) }] }
+}
 
 /// Set how much distance affects the sound, from zero to one.
-pub fn depth(score: town.score.Score, amount: f64) -> town.score.Edit fails { Refused } { fail unfinished() }
+pub fn depth(score: town.score.Score, amount: f64) -> town.score.Edit fails { Refused } {
+    let next = if amount.is_finite() { std.num.clamp(amount, 0.0, 1.0) } else { 1.0 }
+    if next == depth_of(score) { return idle() }
+    let ops: Vec<town.score.Operation> = [setting(score, "depth", "amount", json(next)?)]
+    ops.append_move(write_strokes(score, strokes(score), [], Writing { depth: .Some(next) })?)
+    town.score.Edit { label: "Change depth", operations: move ops }
+}
 
 /// Set how many rows strokes sink each pass, zero to keep them still.
-pub fn age_rows(score: town.score.Score, rows: u64) -> town.score.Edit fails { Refused } { fail unfinished() }
+pub fn age_rows(score: town.score.Score, rows: u64) -> town.score.Edit fails { Refused } {
+    let n = age_rate(rows.to_f64())
+    if n == age_of(score) { return idle() }
+    town.score.Edit { label: "Change age", operations: [setting(score, "age", "rows", json(n)?)] }
+}
 
 /// Set how often the lanes come round together.
-pub fn realign(score: town.score.Score, every: Realign) -> town.score.Edit fails { Refused } { fail unfinished() }
+pub fn realign(score: town.score.Score, every: Realign) -> town.score.Edit fails { Refused } {
+    let e = match every { .Off => "off", .TenMinutes => "10m", .OneHour => "1h", .EightHours => "8h", .Never => "never" }
+    if e == every_of(score) { return idle() }
+    let ops: Vec<town.score.Operation> = [setting(score, "realign", "every", json(e)?)]
+    lane_lengths(mut ops, score, brush_order(score), e, field_sec(score))
+    town.score.Edit { label: "Change realign", operations: move ops }
+}
 
 /// Set the seed that decides which passes sound.
-pub fn seed(score: town.score.Score, next: u32) -> town.score.Edit fails { Refused } { fail unfinished() }
+pub fn seed(score: town.score.Score, next: u32) -> town.score.Edit fails { Refused } {
+    let n = std.num.clamp(next, 1, 9999)
+    if n.to_f64() == (score.transport.seed ?? 0.0) { return idle() }
+    town.score.Edit { label: "Seed $n", operations: [.SetSeed { seed: n.to_f64() }] }
+}
 
 /// Amend the piece when a sound's decoded length arrives, by source id.
 pub fn source_loaded(score: town.score.Score, source: str, duration_sec: f64) -> Vec<town.score.Operation> fails { Refused } {
@@ -127,8 +276,28 @@ pub fn source_loaded(score: town.score.Score, source: str, duration_sec: f64) ->
     ops
 }
 
-/// Amend the strokes for this many completed passes.
-pub fn aged(score: town.score.Score, passes: u64) -> Vec<town.score.Operation> fails { Refused } { fail unfinished() }
+/// Sink strokes for completed passes; those touched sit out the first pass.
+pub fn aged(score: town.score.Score, passes: u64, touched: [str]) -> Vec<town.score.Operation> fails { Refused } {
+    let rate = age_of(score)
+    if rate == 0 || passes == 0 { return [] }
+    let sat: Map<str, bool> = Map.new()
+    for id in touched { sat.insert(id.clone(), true) }
+    let gone: Map<str, bool> = Map.new()
+    let next: Vec<Stroke> = []
+    for s in move strokes(score) {
+        let left = if sat.contains(s.id) { passes - 1 } else { passes }
+        while left > 0 {
+            let sunk = std.num.min(24 - s.rows - s.row, rate)
+            s.row += sunk
+            s.gain_db -= (rate - sunk).to_f64() * 3.0
+            if s.gain_db < -36.0 { break }
+            if sunk < rate { s.gain_db = brush_gain(s.gain_db) }
+            left -= 1
+        }
+        if left == 0 { next.push(move s) } else { gone.insert(s.id.clone(), true) }
+    }
+    write_strokes(score, next, [], Writing { gone: move gone })?
+}
 
 /// Amend what follows from the strokes, tempo and loop after a change.
 pub fn settle(score: town.score.Score) -> Vec<town.score.Operation> fails { Refused } { derived(score, strokes(score))? }

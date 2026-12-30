@@ -1,18 +1,31 @@
 namespace town.piece
 
-/// Length is stored in bars of four, but rounded in the piece's own bars.
-priv fn field_beats(score: town.score.Score) -> f64 {
+priv fn signature_of(score: town.score.Score) -> Signature {
     let time = entry(score.meta, "time")
     let count = figure(time, "beats", 4.0)
     let unit = figure(time, "unit", 4.0)
-    let bar = 4.0
     if count == count.floor() && count >= 1.0 && count <= 32.0 && (unit == 2.0 || unit == 4.0 || unit == 8.0 || unit == 16.0) {
         let b = count * 4.0 / unit
-        if b >= 1.0 && b <= 16.0 { bar = b }
+        if b >= 1.0 && b <= 16.0 { return Signature { beats: count.to_u64(), unit: unit.to_u64() } }
     }
-    let n = figure(entry(score.meta, "length"), "bars", 16.0)
-    std.num.clamp(nearest(n * 4.0 / bar), 1.0, (1024.0 / bar + 1e-9).floor()) * bar
+    Signature { beats: 4, unit: 4 }
 }
+
+priv fn bar_beats(sig: Signature) -> f64 { sig.beats.to_f64() * 4.0 / sig.unit.to_f64() }
+priv fn max_bars(bar: f64) -> u64 { (1024.0 / bar + 1e-9).floor().to_u64() }
+
+/// Length is stored in bars of four, but rounded in the piece's own bars.
+priv fn bars_of(score: town.score.Score, bar: f64) -> u64 {
+    let n = figure(entry(score.meta, "length"), "bars", 16.0)
+    std.num.clamp(nearest(n * 4.0 / bar), 1.0, max_bars(bar).to_f64()).to_u64()
+}
+
+priv fn field_beats(score: town.score.Score) -> f64 {
+    let bar = bar_beats(signature_of(score))
+    bars_of(score, bar).to_f64() * bar
+}
+
+priv fn field_sec(score: town.score.Score) -> f64 { field_beats(score) * 60.0 / bpm_of(score) }
 
 priv fn coprime(n: u64, other: Vec<u64>) -> bool {
     for m in other {
@@ -65,14 +78,24 @@ priv fn next_length(mut counts: Vec<u64>, every: str, sec: f64) -> f64 {
     if n == passes.to_u64() { sec } else { passes * sec / n.to_f64() }
 }
 
-priv fn lane_lengths(mut ops: Vec<town.score.Operation>, score: town.score.Score, order: Vec<str>) {
-    let every = if score.transport.brace.enabled { text(entry(score.meta, "realign"), "every") } else { "off" }
-    let sec = field_beats(score) * 60.0 / bpm_of(score)
+priv fn every_of(score: town.score.Score) -> str {
+    let e = text(entry(score.meta, "realign"), "every")
+    if e == "10m" || e == "1h" || e == "8h" || e == "never" { e } else { "off" }
+}
+
+priv fn brush_order(score: town.score.Score) -> Vec<str> {
+    let order: Vec<str> = []
+    for t in score.tracks { if t is .Audio { id, .. } && brush(id) is .Some(key) { order.push(move key) } }
+    order
+}
+
+priv fn lane_lengths(mut ops: Vec<town.score.Operation>, score: town.score.Score, order: Vec<str>, choice: str, sec: f64) {
+    let every = if score.transport.brace.enabled { choice.clone() } else { "off" }
     let counts: Vec<u64> = []
     for key in order {
         let id = "brush-$key"
         let sample = sample_number(key)
-        let n = if sample >= 3000000000 && sample < 4000000000 { sec } else { next_length(mut counts, every, sec) }
+        let n = if sample > 3000000000 && sample < 4000000000 { sec } else { next_length(mut counts, every, sec) }
         let old: Option<f64> = .None
         if score.tracks.find_index({ t => track_id(t) == id }) is .Some(i) && score.tracks[i] is .Audio { loop_length_sec, .. } { old = loop_length_sec }
         let length_sec: Option<f64> = if n == sec { .None } else { .Some(n) }
@@ -80,9 +103,7 @@ priv fn lane_lengths(mut ops: Vec<town.score.Operation>, score: town.score.Score
     }
 }
 
-priv fn derived(score: town.score.Score, next: Vec<Stroke>) -> Vec<town.score.Operation> fails { Refused } {
-    let ops = write_strokes(score, next, [], false)?
-    let bpm = bpm_of(score)
+priv fn move_markers(mut ops: Vec<town.score.Operation>, score: town.score.Score, bpm: f64) fails { Refused } {
     let markers = entry(score.meta, "markers")
     let from = nearest(std.num.clamp(figure(markers, "bpm", 120.0), 40.0, 240.0) * 100.0) / 100.0
     if from != bpm && markers.get_view("list") is .Some(.List { items }) {
@@ -99,16 +120,14 @@ priv fn derived(score: town.score.Score, next: Vec<Stroke>) -> Vec<town.score.Op
         m.insert("bpm", json(bpm)?)
         ops.push(.SetMeta { patch: member("markers", value(move m)) })
     }
-    let beats = field_beats(score)
-    let length = beats * 60.0 / bpm
-    let time = entry(score.meta, "time")
-    if figure(time, "beats", 4.0) != figure(time, "unit", 4.0) && figure(entry(score.meta, "length"), "bars", -1.0) != beats / 4.0 {
-        ops.push(.SetMeta { patch: member("length", member("bars", json(beats / 4.0)?)) })
-    }
-    if score.transport.brace.length_sec != .Some(length) { ops.push(.SetLoop { enabled: .None, length_sec: .Set { value: length } }) }
-    let order: Vec<str> = []
-    for t in score.tracks { if t is .Audio { id, .. } && brush(id) is .Some(key) { order.push(move key) } }
-    lane_lengths(mut ops, score, order)
+}
+
+priv fn derived(score: town.score.Score, next: Vec<Stroke>) -> Vec<town.score.Operation> fails { Refused } {
+    let ops = write_strokes(score, next, [], Writing {})?
+    move_markers(mut ops, score, bpm_of(score))?
+    let bar = bar_beats(signature_of(score))
+    set_length(mut ops, score, bars_of(score, bar), bar)?
+    lane_lengths(mut ops, score, brush_order(score), every_of(score), field_sec(score))
     ops
 }
 
