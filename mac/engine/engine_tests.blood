@@ -368,13 +368,17 @@ test "two fingers at the same pitch bend independently and a flood of bends cann
         let old = Heap.new()
         let q = keys(mut e.graph, mut old, "a", "piano")
         let other = keys(mut e.graph, mut old, "b", "organ")
+        let _ = e.graph.keys.modify("a") { mut k =>
+            k.slide = .Some(town.sound.Knob { key: "slide", index: 3, name: "Slide", least: 10.0, most: 30.0, start: 10.0, scale: 0.5, choices: [] })
+        }
         e.note_on("a", town.desk.Note { id: 7, hz: 220.0, force: 0.5 })
         e.note_on("a", town.desk.Note { id: 9, hz: 220.0, force: 0.75 })
-        e.bend("a", 9, 440.0, 0.25, 0.0)
+        e.bend("a", 9, 440.0, 0.25, 0.75)
         e.bend("a", 9, 110.0, 0.625, 0.0)
         let list = std.ffi.MutPtr.from_raw<Event>(q + 16)
         assert word(q, 0) == 4 && word(other, 0) == 0
         assert list.read_at(2).id == 9 && list.read_at(2).value == 12.0 && list.read_at(2).force == 0.25
+        assert list.read_at(2).knob == 3 && list.read_at(2).slide == 12.5
         assert list.read_at(3).value == -12.0
         for _ in 0..EVENTS { e.bend("a", 7, 220.0, 1.0, 0.0) }
         e.note_off("a", 9); e.note_off("a", 7)
@@ -398,6 +402,18 @@ test "the beat at a seek integrates all earlier tempo changes" {
 priv fn instrument(id: str, sound: str) -> town.score.Track {
     let device = town.score.Device { id: id.clone(), device_id: sound.clone(), params: Map.new() }
     town.score.Track.Instrument { id: id.clone(), name: id.clone(), destination: .Master, strip: plain(), device }
+}
+
+test "missing device kinds include failed libraries only once in piece order" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let bad = fixture("broken", 0); bad.library = "not-there.dylib"; bad.floats = 1
+        let e = Engine.offline("", town.sound.Catalog { sounds: [bad] })
+        let s = piece(0, false, false)
+        s.tracks = [instrument("one", "absent"), instrument("two", "broken"), instrument("three", "absent")]
+        s.master.inserts = [town.score.Device { id: "fx", device_id: "last", params: Map.new() }]
+        assert e.silent(s) == ["absent", "broken", "last"]
+        e.finish()
+    } }
 }
 
 test "live keys play while stopped through a compiled instrument or stay silent without it" {

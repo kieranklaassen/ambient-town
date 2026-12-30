@@ -1,0 +1,254 @@
+namespace town.play
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+priv struct ExpectedEngineSetup {
+    feel: i32
+    colours: Vec<i32>
+    rhythm: i32
+    length: i32
+    octave: i32
+    degrees: Vec<i32>
+    @std.Json(omit_empty) drift: Option<bool> = .None
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+priv struct ExpectedEngineLock {
+    root: i32
+    scale: str
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+priv struct ExpectedChordRun {
+    setup: ExpectedEngineSetup
+    lock: ExpectedEngineLock
+    hold: Option<u64>
+    bpm: f64
+    join: bool
+    size: f64
+    start: f64
+    length: f64
+    step: i32
+    root: Option<i32>
+    events: Vec<std.json.Value>
+}
+
+priv fn read_expected_chord_notes() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { std.sys.Fs.read("play/expected/chord_notes.json")? } catch {
+        std.sys.IoError { .. } => std.sys.Fs.read("expected/chord_notes.json")?
+    }
+}
+
+priv fn parse_expected_event(v: view std.json.Value) -> town.play.ChordEvent {
+    let beat = v.at_view(0u64).and_then { move x => x.as_f64() } ?? 0.0
+    let note = (v.at_view(1u64).and_then { move x => x.as_f64() } ?? 0.0).to_i32()
+    let velocity = (v.at_view(2u64).and_then { move x => x.as_f64() } ?? 0.0).to_i32()
+    let on = v.at_view(3u64).and_then { move x => x.as_bool() } ?? false
+    let again = v.at_view(4u64).and_then { move x => x.as_bool() } ?? false
+    town.play.ChordEvent { beat, note, velocity, on, again }
+}
+
+test "all 30 chord engine runs match expected/chord_notes.json" {
+    provide { std.sys.Host } {
+        let bytes = read_expected_chord_notes()?
+        let runs = std.json.decode_bytes<Vec<ExpectedChordRun>>(bytes)?
+        assert runs.len() == 30
+        for run in runs {
+            let setup = town.play.ChordSetup {
+                feel: run.setup.feel
+                colours: [run.setup.colours[0], run.setup.colours[1], run.setup.colours[2], run.setup.colours[3]]
+                rhythm: run.setup.rhythm
+                length: run.setup.length
+                octave: run.setup.octave
+                degrees: [run.setup.degrees[0], run.setup.degrees[1], run.setup.degrees[2], run.setup.degrees[3]]
+                drift: run.setup.drift ?? false
+            }
+            let .Some(sc) = town.play.ScaleId.from_id(run.lock.scale) else { assert false; return }
+            let lock = town.play.ScaleLock { root: run.lock.root, scale: sc }
+            let params = chord_parameters(setup, lock, run.hold)
+
+            let engine = town.play.ChordEngine.new(run.bpm, CHORD_BEATS_PER_BAR, run.join)
+            let got: Vec<town.play.ChordEvent> = []
+            let end_beat = run.start + run.length
+            let n: u64 = 0u64
+            while run.start + n.to_f64() * run.size < end_beat {
+                let from = run.start + n.to_f64() * run.size
+                let to = from + run.size
+                engine.process(params, from, to, mut got)
+                n += 1u64
+            }
+            assert engine.step() == run.step
+            assert engine.chord_root() == run.root
+            engine.stop(end_beat, mut got)
+
+            assert got.len() == run.events.len()
+            for i in 0u64..got.len() {
+                let want = parse_expected_event(run.events[i])
+                assert std.f64.abs(got[i].beat - want.beat) <= 1e-9
+                assert got[i].note == want.note
+                assert got[i].velocity == want.velocity
+                assert got[i].on == want.on
+                assert got[i].again == want.again
+            }
+        }
+    }
+}
+
+test "TimelineClock smooths 33 ms Look ticks with jitter and never causes a false ChordPlayer jump" {
+    let setup = town.play.ChordSetup { feel: 1, colours: [0, 0, 0, 0], rhythm: 0, length: 0, octave: 3, degrees: [0, 2, 5, 3], drift: false }
+    let lock = DEFAULT_SCALE_LOCK
+    let params = chord_parameters(setup, lock, .None)
+    let tc = town.play.TimelineClock {}
+    let player = town.play.ChordPlayer.new(params, 0.5)
+    player.start()
+
+    // Simulate 3 seconds at 5 ms ticks; `desk.at` only updates every 33 ms with +-12 ms jitter.
+    let desk_at: f64 = 0.0
+    let last_look_ms: u64 = 0u64
+    let on_count: u64 = 0u64
+    let off_count: u64 = 0u64
+    for step_ms in 0u64..600u64 {
+        let now_sec = (step_ms * 5u64).to_f64() / 1000.0
+        if step_ms * 5u64 >= last_look_ms + 33u64 {
+            last_look_ms = step_ms * 5u64
+            // Alternate +10 ms and -10 ms arrival jitter against true monotonic time.
+            let jitter = if (step_ms / 7u64) % 2u64 == 0u64 { 0.010 } else { -0.010 }
+            let raw = now_sec + jitter
+            desk_at = if raw < 0.0 { 0.0 } else { raw }
+        }
+        let tl = tc.sample(true, desk_at, 0, 32.0, now_sec, 0.5)
+        let evs: Vec<town.play.ChordEvent> = []
+        let _ = player.tick(now_sec, tl, 0.5, 1.0, { _ => params }, mut evs)
+        for ev in evs {
+            if ev.on { on_count += 1u64 } else { off_count += 1u64 }
+        }
+    }
+    // At 120 BPM, length 0 = 4 beats = 2.0 s per chord. Over 3.0 s we should hear exactly 2 chords
+    // (at 0.0 s and 2.0 s), each with 3 notes => 6 note-ons and 3 note-offs (first chord ended at 1.88 s gate).
+    // A false jump on `.Look` would have fired dozens of note-ons/offs.
+    assert on_count == 6u64
+    assert off_count == 3u64
+    assert player.step() == 1
+}
+
+test "TimelineClock handles loop wraps and detects real seeks" {
+    let tc = town.play.TimelineClock {}
+    // Start near the end of a 32 s loop.
+    let t0 = tc.sample(true, 31.95, 0, 32.0, 10.00, 0.5)
+    assert t0 == .Some(31.95)
+    // Interpolate 30 ms later before Look arrives.
+    let t1 = tc.sample(true, 31.95, 0, 32.0, 10.03, 0.5)
+    assert std.f64.abs((t1 ?? 0.0) - 31.98) < 1e-9
+    // Look arrives after wrapping past 32.0 s -> desk.at is 0.01.
+    let t2 = tc.sample(true, 0.01, 1, 32.0, 10.06, 0.5)
+    assert std.f64.abs((t2 ?? 0.0) - 32.01) < 1e-3
+
+    // Real seek back to 5.0 s triggers an immediate snap.
+    let t3 = tc.sample(true, 5.0, 1, 32.0, 10.10, 0.5)
+    assert std.f64.abs((t3 ?? 0.0) - 37.0) < 1e-6
+
+    // Stopping resets passes and returns None.
+    assert tc.sample(false, 5.0, 0, 32.0, 10.15, 0.5) is .None
+    assert tc.sample(true, 5.0, 4, 32.0, 10.20, 0.5, 1.5) == .Some(133.0)
+    assert std.f64.abs((tc.sample(true, 5.0, 4, 32.0, 10.22, 0.5, 1.5) ?? 0.0) - 133.03) < 1e-9
+}
+
+@derive(std.Json)
+priv struct PlayerRun {
+    lock: ExpectedEngineLock
+    seed: f64
+    setups: Vec<std.json.Value>
+    ticks: Vec<Vec<std.json.Value>>
+}
+
+test "all 12 chord player runs match every tick of expected/chord_player.json" {
+    provide { std.sys.Host } {
+        let bytes = try { std.sys.Fs.read("play/expected/chord_player.json")? } catch {
+            std.sys.IoError { .. } => std.sys.Fs.read("expected/chord_player.json")?
+        }
+        let runs = std.json.decode_bytes<Vec<PlayerRun>>(bytes)?
+        assert runs.len() == 12
+        for run in runs {
+            let .Some(scale) = town.play.ScaleId.from_id(run.lock.scale) else { assert false; return }
+            let lock = town.play.ScaleLock { root: run.lock.root, scale }
+            let player = town.play.ChordPlayer {}
+            for t in run.ticks {
+                let .Some(now) = t[0].as_f64() else { assert false; return }
+                let .Some(bpm) = t[2].as_f64() else { assert false; return }
+                let .Some(speed) = t[3].as_f64() else { assert false; return }
+                let .Some(index) = t[4].as_i64() else { assert false; return }
+                let setup = chords_from_json(.Some(run.setups[index.to_u64()]))
+                let hold: Option<u64> = match t[5].as_i64() { .None => .None, .Some(h) => .Some(h.to_u64()) }
+                let events: Vec<town.play.ChordEvent> = []
+                let drift = town.play.ChordDrift.new(setup, lock, run.seed)
+                player.parameters = chord_parameters(if setup.drift { drift.at(player.current_round()) } else { setup.clone() }, lock, hold)
+                if t[6].as_bool() == .Some(true) {
+                    if !player.playing { player.start() }
+                    let _ = player.tick(now, t[1].as_f64(), 60.0 / bpm, speed, { round =>
+                        let d = town.play.ChordDrift.new(setup, lock, run.seed)
+                        chord_parameters(if setup.drift { d.at(round) } else { setup.clone() }, lock, hold)
+                    }, mut events)
+                } else { let _ = player.stop(mut events) }
+                assert t[6].as_bool() == .Some(player.playing)
+                let .List { items } = t[7] else { assert false; return }
+                assert items.len() == events.len()
+                for i in 0u64..items.len() {
+                    let .List { items: row } = items[i] else { assert false; return }
+                    let ev = events[i]
+                    assert row[0].as_i64() == .Some(if ev.on { 1 } else { 0 })
+                    assert row[1].as_i64() == .Some(ev.note.to_i64())
+                    if ev.on {
+                        assert row[2].as_i64() == .Some(ev.velocity.to_i64())
+                        assert row[3].as_i64() == .Some(if ev.again { 1 } else { 0 })
+                    }
+                }
+                assert t[8].as_i64() == .Some(player.engine.step().to_i64())
+                assert t[9].as_i64() == .Some(player.round)
+                assert std.f64.abs((t[10].as_f64() ?? -1.0) - player.progress()) <= 1e-9
+                match player.chord_root() {
+                    .Some(root) => assert t[11].as_i64() == .Some(root.to_i64())
+                    .None => assert t[11] is .Null
+                }
+            }
+        }
+    }
+}
+
+test "ChordPlayer keeps playing smoothly when timeline stops and switches rounds" {
+    let setup = town.play.ChordSetup { feel: 0, colours: [0, 0, 0, 0], rhythm: 0, length: 0, octave: 3, degrees: [0, 2, 5, 3], drift: false }
+    let lock = DEFAULT_SCALE_LOCK
+    let p0 = chord_parameters(setup, lock, .None)
+    let p1 = chord_parameters(with_chord(setup, 0u64, 4), lock, .None)
+    let player = town.play.ChordPlayer.new(p0, 0.5)
+    player.start()
+
+    // Start on timeline at 0.0 s (beat 0).
+    let ev0: Vec<town.play.ChordEvent> = []
+    let r0 = player.tick(10.0, .Some(0.0), 0.5, 1.0, { r => if r == 0 { p0 } else { p1 } }, mut ev0)
+    assert r0.step_changed == .Some(0)
+    assert r0.round_changed == .Some(0)
+    assert ev0.len() == 3
+
+    // Pause timeline at clock 10.5 (beat 1.0): player continues seamlessly without re-striking chord 0.
+    let ev1: Vec<town.play.ChordEvent> = []
+    let r1 = player.tick(10.5, .None, 0.5, 1.0, { r => if r == 0 { p0 } else { p1 } }, mut ev1)
+    assert ev1.is_empty()
+    assert r1.step_changed is .None
+
+    // Advance past one full 16-beat round (8.0 s) on clock alone -> round 1 plays p1 (degree 4 = G).
+    let ev2: Vec<town.play.ChordEvent> = []
+    let clock: f64 = 10.5
+    while clock < 18.1 {
+        clock += 0.25
+        let _ = player.tick(clock, .None, 0.5, 1.0, { r => if r == 0 { p0 } else { p1 } }, mut ev2)
+    }
+    assert player.current_round() == 1
+    assert player.chord_root() == .Some(7)
+
+    // Stop emits note-offs and resets step/round/root.
+    let stop_evs: Vec<town.play.ChordEvent> = []
+    let rs = player.stop(mut stop_evs)
+    assert !stop_evs.is_empty()
+    assert rs.step_changed == .Some(-1)
+    assert rs.round_changed == .Some(-1)
+    assert player.chord_root() is .None
+}

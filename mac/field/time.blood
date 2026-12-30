@@ -1,0 +1,62 @@
+namespace town.field
+
+fn time_edit(score: town.score.Score, args: std.json.Value) -> town.score.Edit fails { town.piece.Refused } {
+    only(args, ["by", "signature", "grid", "triplets", "snap", "click"])?
+    if argument(args, "click").as_bool() ?? false { fail .DoesNotFit { why: "The metronome is not built yet." } }
+    let signature = argument(args, "signature").as_str()
+    let bpm = signature.is_some() || meter(score).bpm
+    if argument(args, "by").as_str() is .Some(by) {
+        if by != "time" && by != "bpm" { fail .DoesNotFit { why: "Give time or bpm." } }
+        bpm = by == "bpm"
+    }
+    if !bpm && (args.get_view("grid").is_some() || args.get_view("triplets").is_some() || args.get_view("snap").is_some()) {
+        fail .DoesNotFit { why: "The field has a grid only while the piece is read by bpm." }
+    }
+    if argument(args, "grid").as_str() is .Some(step) {
+        let known = false
+        for name in STEPS { if name == step { known = true } }
+        if !known { fail .DoesNotFit { why: "Give a grid from 8 bars to 1/32." } }
+    }
+    let base: town.piece.TimeBase = if bpm { .Bpm } else { .Time }
+    if signature is .Some(text) {
+        let parts: Vec<str> = []
+        for part in std.text.split(std.text.replace(text, "/", " "), " ") { if part != "" { parts.push(part.clone()) } }
+        if parts.len() == 2 {
+            let beats = std.num.parse_u64(parts[0]) catch { _ => 0 }
+            let unit = std.num.parse_u64(parts[1]) catch { _ => 0 }
+            if beats >= 1 && beats <= 32 && (unit == 2 || unit == 4 || unit == 8 || unit == 16) && beats * 4 >= unit && beats * 4 <= 16 * unit {
+                return town.piece.signature(score, town.piece.Signature { beats, unit }, .Some(base))?
+            }
+        }
+        fail .DoesNotFit { why: "Give a signature like 3/4 or 6/8, with 1 to 16 quarter notes per bar." }
+    }
+    town.piece.time_base(score, base)?
+}
+
+// Keep the local grid only once the piece has accepted the signature and time base.
+fn time_reply(mut s: State, score: town.score.Score, args: std.json.Value) -> town.desk.Outcome {
+    if argument(args, "grid").as_str() is .Some(step) {
+        for i in 0u64..9 { if STEPS[i] == step { s.grid.index = i } }
+    }
+    s.grid.snap = argument(args, "snap").as_bool() ?? s.grid.snap
+    s.grid.triplets = argument(args, "triplets").as_bool() ?? s.grid.triplets
+    let g = s.grid
+    let m = meter(score)
+    let sec = score.transport.brace.length_sec ?? 32.0
+    let step = STEPS[g.index]
+    let grid = std.json.object()
+    grid.push("step", .Str { value: step.clone() })
+    grid.push("label", .Str { value: if g.triplets && g.index >= 4 { "${step}T" } else { step.clone() } })
+    grid.push("triplets", .Bool { value: g.triplets }); grid.push("snap", .Bool { value: g.snap }); grid.push("drawn", .Bool { value: m.bpm })
+    let a = std.json.object()
+    a.push("by", .Str { value: if m.bpm { "bpm" } else { "time" } })
+    a.push("signature", .Str { value: "${(m.bar / m.count).to_u64()}/${(4.0 / m.count).to_u64()}" })
+    a.push("barBeats", number(m.bar)); a.push("bars", number((sec / bar_sec(score)).round()))
+    a.push("mostBars", number((1024.0 / m.bar).floor())); a.push("bpm", number(60.0 / beat(score)))
+    a.push("grid", grid.finish()); a.push("click", .Bool { value: false })
+    a.push("snapSec", number((g.beats(m) * beat(score) * 10000.0).round() / 10000.0))
+    a.push("landsOn", .Bool { value: !m.bpm || g.snap })
+    a.push("loopLengthSec", number((sec * 10000.0).round() / 10000.0))
+    a.push("strokes", std.json.Value.from_u64(town.piece.strokes(score).len()))
+    .Told(a.finish())
+}

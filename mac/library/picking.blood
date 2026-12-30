@@ -43,45 +43,38 @@ priv fn choose(mut b: BrowserState, desk: town.desk.Town, ix: u64, move source: 
     let e = index.sounds[ix]
     b.notice = e.why_silent.clone() ?? ""
     let _ = out.ask(.Brush(.Some(move source)))
-    let args = std.json.object()
-    args.push("tool", .Str { value: "paint" })
-    let _ = out.ask(.Have { part: .Field, tool: "set_paint_tool", with: args.finish() })
     b.picked = .Some(ix)
     note_recent(mut b, e.sample_id)
     rebuild_view(mut b, desk, false)
 }
 
-fn set_brush(mut b: BrowserState, desk: town.desk.Town, args: std.json.Value, mut out: town.desk.Asks) -> town.desk.Outcome {
-    let .Object { keys, .. } = args else { return .Refused { why: "Give a soundId." } }
+// Validate the whole errand before picking. The field owns the size and replies
+// with its actual value even when the caller only changed the sound.
+fn prepare_brush(mut b: BrowserState, desk: town.desk.Town, args: std.json.Value, mut out: town.desk.Asks) -> Option<str> {
+    let .Object { keys, .. } = args else { return .Some("Give a soundId or rows.") }
+    if keys.len() == 0 { return .Some("Give a soundId or rows.") }
     for i in 0..keys.len() {
         match keys[i] {
-            "rows" => return .Refused { why: "The library cannot change the brush size yet." }
-            "vary" => return .Refused { why: "The Mac app cannot vary new strokes yet." }
+            "rows" => {
+                if !(args.get_view("rows") is .Some(v) && v.as_u64() is .Some(n) && n >= 1 && n <= 4) { return .Some("Give a brush size of 1 to 4 rows.") }
+            }
+            "vary" => return .Some("The Mac app cannot vary new strokes yet.")
             "soundId" => {}
-            _ => return .Refused { why: "Give only a soundId to pick a brush." }
+            _ => return .Some("Give only soundId and rows.")
         }
     }
-    let .Some(value) = args.get_view("soundId") else { return .Refused { why: "Give a soundId." } }
-    let .Some(n) = value.as_u64() else { return .Refused { why: "Give a whole number for soundId." } }
-    let .Some(index) = b.index else { return .Refused { why: b.load_error.clone() ?? "The Mac is still reading the sounds." } }
+    let .Some(value) = args.get_view("soundId") else { return .None }
+    let .Some(n) = value.as_u64() else { return .Some("Give a whole number for soundId.") }
+    let .Some(index) = b.index else { return .Some(b.load_error.clone() ?? "The Mac is still reading the sounds.") }
     let id = "$n"
     for ix in 0..index.sounds.len() {
         let e = index.sounds[ix]
         if e.sample_id != id { continue }
-        let item = std.json.object()
-        item.push("soundId", std.json.Value.from_u64(n))
-        item.push("name", .Str { value: e.name.clone() })
-        let answer = std.json.object()
-        answer.push("brush", item.finish())
-        // Neither the field's private size nor Vary is in Town.
-        answer.push("brushRows", .Null)
-        answer.push("vary", .Null)
-        answer.push("tool", .Str { value: "paint" })
         let source = source_for_entry(e, desk.piece)
         choose(mut b, desk, ix, move source, mut out)
-        return .Told(answer.finish())
+        return .None
     }
-    .Refused { why: "There is no factory sound with that soundId." }
+    .Some("There is no factory sound with that soundId.")
 }
 
 priv fn pick(mut b: BrowserState, desk: town.desk.Town, bench: Bench, ix: u64, play: bool, mut out: town.desk.Asks) -> bool {
@@ -95,6 +88,9 @@ priv fn pick(mut b: BrowserState, desk: town.desk.Town, bench: Bench, ix: u64, p
     let id = source.id.clone()
     let url = e.url.clone()
     choose(mut b, desk, ix, move source, mut out)
+    let args = std.json.object()
+    args.push("tool", .Str { value: "paint" })
+    let _ = out.ask(.Have { part: .Field, tool: "set_paint_tool", with: args.finish() })
     if !b.notice.is_empty() { return false }
     if !play && !b.play_on_click { return false }
     b.generation += 1
@@ -158,6 +154,11 @@ fn on_samples(mut b: BrowserState, desk: town.desk.Town, bench: Bench, move msg:
         }
         .ClearCarry => { if !b.dragging { let _ = out.ask(.Carry(.None)) }; return false }
         .ListFocused(on) => { b.list_focused = on; return false }
+        .PointRow { info, view_h } => {
+            b.viewport = view_h
+            let _ = out.ask(.Say { title: move info.title, text: move info.text })
+            return false
+        }
         .Scroll { dy, view_h } => {
             b.viewport = view_h
             b.scroll_y = std.num.clamp(b.scroll_y + dy, 0.0, std.f32.max(0.0, b.flat.len().to_f32() * ROW_H - view_h))

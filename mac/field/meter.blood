@@ -36,13 +36,31 @@ fn bar_label(m: Meter, at: f64) -> str {
     "$name.${parts / 4 + 1}.${parts % 4 + 1}"
 }
 
-/// The browser keeps its grid beside zoom, not in the score. Its fresh grid is 1/4, snap on.
-fn line_beats(m: Meter, px: f64) -> f64 {
-    if px >= 8.0 || px <= 0.0 { return 1.0 }
-    if m.count == 2.0 && m.bar > 2.0 && px * m.count >= 8.0 { return m.count }
-    let step = m.bar
-    while step * px < 8.0 { step *= 2.0 }
-    step
+const STEPS: [str; 9] = ["8 bars", "4 bars", "2 bars", "1 bar", "1/2", "1/4", "1/8", "1/16", "1/32"]
+
+@derive(Copy)
+struct Grid { index: u64 = 5, triplets: bool = false, snap: bool = true }
+
+fn Grid.beats(g: Grid, m: Meter) -> f64 {
+    if !m.bpm { return 1.0 }
+    if g.index < 4 { return m.bar * (8u64 >> g.index).to_f64() }
+    (if g.triplets { 4.0 / 3.0 } else { 2.0 }) / (1u64 << (g.index - 4)).to_f64()
+}
+
+fn Grid.seconds(g: Grid, score: town.score.Score) -> f64 {
+    let m = meter(score)
+    if m.bpm && !g.snap { return 0.0 }
+    g.beats(m) * beat(score)
+}
+
+fn line_beats(m: Meter, px: f64, step: f64) -> f64 {
+    if px <= 0.0 || step * px >= 8.0 { return step }
+    for one in [m.count / 4.0, m.count / 2.0, m.count] {
+        if one > step && one < m.bar && one * px >= 8.0 && (one / step - (one / step).round()).abs() < 1e-6 && snap_grid(m, one, 1.0).restart == 0.0 { return one }
+    }
+    let wider = m.bar
+    while wider <= step || wider * px < 8.0 { wider *= 2.0 }
+    wider
 }
 
 /// A grid that doesn't divide a bar starts over there. The final cell is shorter.
@@ -60,7 +78,7 @@ fn snap_grid(m: Meter, step: f64, quarter: f64) -> Snap {
 fn Snap.around(g: Snap, sec: f64) -> (f64, f64) {
     if g.step <= 0.0 { return (sec, sec + 0.05) }
     if g.restart == 0.0 {
-        let n = std.f64.floor(sec / g.step)
+        let n = std.f64.floor(sec / g.step + 1e-9)
         return (n * g.step, (n + 1.0) * g.step)
     }
     let bar = std.f64.floor(sec / g.restart + 1e-9) * g.restart

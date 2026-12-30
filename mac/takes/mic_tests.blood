@@ -79,18 +79,18 @@ test "Keep matches note offs across blocks, clips a held note and loses stale ke
         r.send(b, .Begin)
         let lost = heard(.Keys, 0, .None, 1, 100, 0.5)
         lost.notes = [town.desk.Pressed { id: 8, at: 0, hz: 110.0, force: 0.5, down: true }]
-        r.send(b, .Heard(move lost))
+        r.send(b, .Heard([move lost]))
         let first = heard(.Keys, 1000, .None, 1, 200, 0.5)
         first.notes = [town.desk.Pressed { id: 1, at: 1010, hz: 440.0, force: 0.75, down: true }]
-        r.send(b, .Heard(move first))
+        r.send(b, .Heard([move first]))
         let second = heard(.Keys, 1200, .None, 1, 300, 0.5)
         second.notes = [town.desk.Pressed { id: 2, at: 1220, hz: 220.0, force: 0.25, down: true }, town.desk.Pressed { id: 1, at: 1310, hz: 0.0, force: 0.0, down: false }]
-        r.send(b, .Heard(move second)); r.drain(b)
+        r.send(b, .Heard([move second])); r.drain(b)
         assert r.state.shown.ghosts[0].notes.len() == 2 && r.state.shown.ghosts[0].notes[0].sec == 0.3
         assert r.state.shown.ghosts[0].notes[0].at == 4.01
         r.send(b, order(1, "keep_played", "{}")); r.drain(b)
         r.out.all.clear()
-        r.send(b, .Heard(heard(.Keys, 1500, .None, 1, 400, 0.0))); r.drain(b)
+        r.send(b, .Heard([heard(.Keys, 1500, .None, 1, 400, 0.0)])); r.drain(b)
         let .Store { take, .. } = r.out.all[0].ask else { assert false; return }
         let notes = member(take, "notes")
         assert notes.len() == 2 && number(notes.at(0)?, "note") == .Some(69.0) && number(notes.at(0)?, "gain") == .Some(0.75)

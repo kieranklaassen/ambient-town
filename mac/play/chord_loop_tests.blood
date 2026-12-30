@@ -1,0 +1,228 @@
+namespace town.play
+
+priv fn answer(asks: town.desk.Asks) -> std.json.Value {
+    let result: std.json.Value = .Null
+    for request in asks.all {
+        if request.ask is .Reply { to, outcome } {
+            assert to == 71 && result is .Null
+            let .Told(value) = outcome else { assert false; return .Null }
+            result = value.clone()
+        }
+    }
+    assert result.is_object()
+    result
+}
+
+test "Play strikes at once and only the latest 5 ms tick can schedule its successor" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
+        let s = State {}
+        let cmds = ui.Cmds.new<Msg>()
+        let start = town.desk.Asks.new(.Play, 1)
+        on(mut s, desk, .Chord(.Play(true)), mut start, mut cmds)
+        assert s.player.playing && s.player.step() == 0
+        assert note_events(start).len() == 1
+        on(mut s, desk, .Chord(.Play(true)), mut start, mut cmds)
+        assert cmds.len() == 1
+        let .Some(.After { delay_ns, msg }) = cmds.pop() else { assert false; return }
+        assert delay_ns == 5000000
+        let progress = s.player.progress()
+        std.sys.Clock.TestControl.advance(std.time.millis(5))
+        on(mut s, desk, move msg, mut start, mut cmds)
+        assert s.player.progress() > progress && cmds.len() == 1
+        let .Some(.After { msg: late, .. }) = cmds.pop() else { assert false; return }
+        let stop = town.desk.Asks.new(.Play, 1)
+        on(mut s, desk, .Chord(.Play(false)), mut stop, mut cmds)
+        assert !s.player.playing && cmds.is_empty()
+        assert note_events(stop).len() == 1 && stop.all[0].ask is .NoteOff { .. }
+        on(mut s, desk, .Chord(.Play(true)), mut start, mut cmds)
+        let before = s.player.progress()
+        on(mut s, desk, move late, mut start, mut cmds)
+        assert cmds.len() == 1 && before == s.player.progress()
+    }
+}
+
+test "Frame ticks 17 ms apart change a two second chord on frame 118" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .Some(r#"{"chords":{"length":0}}"#))?
+        let s = State {}
+        let asks = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .Chord(.Play(true)), mut asks)
+        for frame in 1u64..119u64 {
+            assert s.player.step() == 0
+            std.sys.Clock.TestControl.advance(std.time.millis(17))
+            send_msg(mut s, desk, .ChordTick(frame), mut asks)
+        }
+        assert s.player.step() == 1
+    }
+}
+
+test "A tick arriving 300 ms late catches the chord change it passed" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .Some(r#"{"chords":{"length":0}}"#))?
+        let s = State {}
+        let asks = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .Chord(.Play(true)), mut asks)
+        std.sys.Clock.TestControl.advance(std.time.millis(1700))
+        send_msg(mut s, desk, .ChordTick(1), mut asks)
+        assert s.player.step() == 0
+        std.sys.Clock.TestControl.advance(std.time.millis(305))
+        send_msg(mut s, desk, .ChordTick(2), mut asks)
+        assert s.player.step() == 1
+    }
+}
+
+test "The first New four and Any rolls vary with the clock even on the same piece" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
+        for args in ["{}", r#"{"replace":2}"#] {
+            let results: Map<str, bool> = Map.new()
+            for _ in 0u64..12u64 {
+                let s = State {}
+                let asks = town.desk.Asks.new(.Play, 1)
+                std.sys.Clock.TestControl.advance(std.time.millis(17))
+                send_msg(mut s, desk, errand("generate_chords", args)?, mut asks)
+                let _ = results.insert(answer(asks).get("chords")?.encode(), true)
+            }
+            assert results.len() > 1
+        }
+    }
+}
+
+test "Drift remembers edits under Hold, undo and a seek, then forgets them for another piece" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .Some(r#"{"chords":{"drift":true,"length":0}}"#))?
+        desk.playing = .Playing
+        desk.pass = 1
+        let s = State {}
+        let asks = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .Chord(.Play(true)), mut asks)
+        assert s.chords.round == 4
+        let old = desk.piece.session.score.meta.clone()
+        let first = sounding_chords(s, desk.piece.session.score)
+        send_msg(mut s, desk, .Chord(.Pick(2)), mut asks)
+        send_msg(mut s, desk, .Chord(.Hold(true)), mut asks)
+        assert s.chords.hold == .Some(2)
+        send_msg(mut s, desk, .Chord(.Aim(0)), mut asks)
+        assert target(s) == 0 && s.chords.hold == .Some(2)
+        desk.at = 8.0
+        send_msg(mut s, desk, .ChordTick(1), mut asks)
+        assert s.chords.round == 5 && sounding_chords(s, desk.piece.session.score) == first
+        let change = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .Chord(.Swap(6)), mut change)
+        let .Edit(edit) = change.all[0].ask else { assert false; return }
+        assert edit.label == "Swap chord"
+        let .SetMeta { patch } = edit.operations[0] else { assert false; return }
+        desk.piece.session.score.meta = .Some(patch.clone())
+        let edited = with_chord(first, 0, 6)
+        assert sounding_chords(s, desk.piece.session.score) == edited
+        desk.at = 16.0
+        send_msg(mut s, desk, .ChordTick(2), mut asks)
+        desk.piece.session.score.meta = old
+        assert sounding_chords(s, desk.piece.session.score) == first
+        desk.piece.session.score.meta = .Some(patch.clone())
+        desk.pass = 0
+        desk.at = 0.0
+        send_msg(mut s, desk, .ChordTick(3), mut asks)
+        assert sounding_chords(s, desk.piece.session.score) == edited
+        desk.piece.number = 1
+        let end = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .ChordTick(4), mut end)
+        assert !s.player.playing && s.chords.round == -1
+        assert !note_events(end).is_empty()
+        assert s.chords.origins.is_empty() && s.chords.held_at.is_empty()
+    }
+}
+
+test "New instrument takes over latched and app notes once, before processing the next message" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
+        let other = make_town("organ", .None)?
+        let s = State {}
+        let asks = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .ToggleLatch, mut asks)
+        send_msg(mut s, desk, .PointerKeyDown { index: 1 }, mut asks)
+        send_msg(mut s, desk, .Chord(.Play(true)), mut asks)
+        let next = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, other, .ToggleScaleLock, mut next)
+        assert note_events(next) == note_events(asks) && next.all.len() == 2
+        send_msg(mut s, other, .ToggleScaleLock, mut next)
+        assert next.all.len() == 2
+        send_msg(mut s, other, .Chord(.Play(false)), mut next)
+        send_msg(mut s, other, .ToggleLatch, mut next)
+        assert next.all.len() == 4 && next.all[3].ask is .NoteOff { .. }
+    }
+}
+
+test "Chord errands report the pending setup, independent undo labels, choices and target" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
+        let s = State {}
+        let read = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, errand("get_chords", r#"{"slot":2}"#)?, mut read)
+        let info = answer(read)
+        let .List { items } = info.get("choices")? else { assert false; return }
+        assert items.len() == 7 && info.get("sounding")? is .Null
+        let set = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, errand("set_chords", r#"{"feel":2,"colours":[3,0,2,2],"rhythm":1,"length":0,"octave":4,"degrees":[1,2,3,4],"drift":true,"playing":true,"hold":2}"#)?, mut set)
+        let labels: Vec<str> = []
+        for request in set.all { if request.ask is .Edit(edit) { labels.push(edit.label.clone()) } }
+        assert labels == ["Chord feel", "Chord colour", "Chord settings", "Swap chord", "Drift on"]
+        let told = answer(set)
+        assert told.get("octave")?.as_i64() == .Some(4) && told.get("drift")?.as_bool() == .Some(true)
+        assert told.get("target")?.as_i64() == .Some(2) && told.get("sounding")?.as_i64() == .Some(2)
+        let swap = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, errand("swap_chord", r#"{"degree":6}"#)?, mut swap)
+        assert answer(swap).get("slot")?.as_i64() == .Some(2)
+        let new = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, errand("generate_chords", r#"{"replace":3}"#)?, mut new)
+        assert answer(new).get("playing")?.as_bool() == .Some(true)
+        let .Edit(edit) = new.all[0].ask else { assert false; return }
+        assert edit.label == "Another chord"
+        send_msg(mut s, desk, errand("set_chords", r#"{"playing":false,"hold":null}"#)?, mut set)
+        assert !s.player.playing && s.chords.hold is .None
+    }
+}
+
+test "Play tools give key and tuning one undo and release the computer keys" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
+        let s = State {}
+        let asks = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .ComputerKeyDown { letter: 97 }, mut asks)
+        send_msg(mut s, desk, errand("set_play_tools", r#"{"root":3,"scale":"minor","tuning":"just","latch":true,"scaleLock":true,"computerKeys":false}"#)?, mut asks)
+        assert note_events(asks) == ["on synth 48", "off synth 48"]
+        assert asks.all.len() == 5 && asks.all[3].ask is .Keys(_)
+        let .Edit(edit) = asks.all[1].ask else { assert false; return }
+        assert edit.operations.len() == 1 && edit.label == "Change tuning"
+        let lock = answer(asks).get("scaleLock")?
+        assert lock.get("rootName")?.as_str() == .Some("E♭") && lock.get("scale")?.as_str() == .Some("minor")
+        assert lock.get("tuning")?.as_str() == .Some("just") && s.keys.scale_on && s.router.latch
+        assert hears(s, desk, text_down("[", ui.Mods {})) is .Send(.Chord(.Nudge(-1)))
+        assert hears(s, desk, text_down("]", ui.Mods {})) is .Send(.Chord(.Nudge(1)))
+        assert hears(s, desk, text_down("&", ui.Mods { shift: true })) is .Send(.Chord(.Swap(6)))
+        assert hears(s, desk, text_down("1", ui.Mods { shift: true })) is .Send(.Chord(.Swap(0)))
+    }
+}
+
+test "Playing refuses bad arguments before making any change" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
+        let s = State {}
+        for msg in [
+            errand("get_chords", r#"{"slot":4}"#)?, errand("get_chords", r#"{"slot":1.5}"#)?,
+            errand("generate_chords", r#"{"replace":-1}"#)?, errand("swap_chord", "{}")?,
+            errand("swap_chord", r#"{"step":1,"degree":2}"#)?, errand("swap_chord", r#"{"step":0}"#)?,
+            errand("set_chords", "{}")?, errand("set_chords", r#"{"playing":true,"feel":2,"colour":4}"#)?,
+            errand("set_chords", r#"{"degrees":[0,1,2]}"#)?, errand("set_chords", r#"{"hold":4}"#)?,
+            errand("set_chords", r#"{"colour":1,"colours":[0,0,0,0]}"#)?,
+            errand("set_play_tools", "{}")?, errand("set_play_tools", r#"{"computerKeys":false,"root":12}"#)?,
+            errand("set_play_tools", r#"{"latch":true,"scale":"wrong"}"#)?,
+        ] {
+            let asks = town.desk.Asks.new(.Play, 1)
+            send_msg(mut s, desk, msg.clone(), mut asks)
+            assert asks.all.len() == 1 && asks.all[0].ask is .Reply { to: 71, outcome: .Refused { .. } }
+            assert !s.router.latch && s.keys.computer_keys && !s.player.playing && s.chords.hold is .None
+        }
+    }
+}

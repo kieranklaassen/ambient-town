@@ -48,8 +48,10 @@ priv struct MeterTest {
 }
 
 priv fn draw_meter_test(s: MeterTest, mut v: ui.View<MeterMsg>) {
-    town.pro.meter(mut v, "level", s.m, town.pro.MeterSpec {}, town.pro.Info { title: "Level", text: "Peak and average." },
-        town.pro.Look.own(), { move i => MeterMsg.Say(move i) }, .Clear)
+    v.col("window", ui.Box { h: .Fill }) { mut v =>
+        town.pro.meter(mut v, "level", s.m, town.pro.MeterSpec {}, town.pro.Info { title: "Level", text: "Peak and average." },
+            town.pro.Look.own(), { move i => MeterMsg.Say(move i) }, .Clear)
+    }
 }
 
 priv fn on_meter_test(mut s: MeterTest, move msg: MeterMsg, move cmds: ui.Cmds<MeterMsg>) -> ui.Cmds<MeterMsg> {
@@ -72,7 +74,7 @@ test "0 dB latches the lamp until one click clears it and the held peak, not the
     w.prefer(.Instant)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_meter_test)
-    let .Some(node) = w.a11y.node(ui.key("level")) else { assert false; return }
+    let .Some(node) = w.a11y.node(ui.key("window").child("level").child("frame").child("action")) else { assert false; return }
     assert node.value_len.to_u64() == "Level: −9.0 dBFS".len()
     w.input_with(mut s, .Move { x: 8.0, y: 50.0 }, draw_meter_test, on_meter_test)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_meter_test)
@@ -83,4 +85,24 @@ test "0 dB latches the lamp until one click clears it and the held peak, not the
     assert s.clicks == 1u32
     assert !s.m.clipped && s.m.held == std.f32.NEG_INFINITY
     assert s.m.peak == -9.0 && s.m.rms == -14.0
+}
+
+test "Tab draws the meter ring without changing the bars" {
+    let s = MeterTest {}
+    let w = ui.Scene.open<MeterMsg>(32, 80.0, 180.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_meter_test)
+    let id = ui.key("window").child("level").child("frame").child("action")
+    let .Some(ix) = w.slab.shown.find(id.child("bars")) else { assert false; return }
+    let before = w.slab.shown.presented[ix]
+    w.input_with(mut s, .Key { key: .Tab }, draw_meter_test, on_meter_test)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_meter_test)
+    assert w.focused() == id && w.focus_visible()
+    let .Some(action) = w.slab.shown.find(id) else { assert false; return }
+    assert w.slab.shown.style[action].pressed_border == .Some(town.pro.Look.own().accent_fill)
+    assert w.slab.shown.presented[action] == before.inset(-2.0)
+    assert w.slab.shown.presented[ix] == before
+    assert before.x == 0.0 && before.y == 0.0
+    assert before.w == 24.0 && before.h == 140.0
 }
