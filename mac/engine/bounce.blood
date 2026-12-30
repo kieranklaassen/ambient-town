@@ -1,0 +1,93 @@
+namespace town.engine
+
+/// The window alone counts owners, in the word before the immutable sample data.
+fn unpin(data: u64) needs { town.sound.Library, std.Unsafe } {
+    if data == 0 { return }
+    let owners = word(data - 8, 0) - 1
+    if owners == 0 { town.sound.Library.free(data - 8) } else { put(data - 8, 0, owners) }
+}
+
+/// A snapshot, borrowed by one worker. The worker never visits the window's maps or live source slots.
+pub struct Job {
+    priv score: town.score.Score, priv clips: Vec<str>, priv folder: str, priv catalog: town.sound.Catalog
+    priv sources: Map<str, u64>, priv start: u64, priv length: u64, priv lead: u64, priv tail: u64
+    priv done: std.sync.Atomic<u64>, priv cancelled: std.sync.Atomic<bool>
+}
+
+/// On the window, pin the sources of the chosen clips. Building the graph belongs to the worker.
+pub fn Engine.job(e: Engine, score: town.score.Score, clips: [str], from: f64, to: f64, pass: town.desk.Pass, _links: Map<str, u64>) -> Job needs { town.sound.Library, std.Unsafe } {
+    let sources: Map<str, u64> = Map.new()
+    let chosen: Vec<str> = []
+    for id in clips { chosen.push(id.clone()) }
+    for track in score.tracks {
+        if track is .Audio { clips: strokes, .. } {
+            for c in strokes {
+                if !chosen.is_empty() && !chosen.contains(c.id) { continue }
+                if sources.get_cloned(c.source_id) is .Some { continue }
+                let live = e.sources.get_cloned(c.source_id) ?? 0
+                if live == 0 { continue }
+                let data = word(live, 0)
+                if data == 0 { continue }
+                let slot = town.sound.Library.zeroed(1, 8)
+                put(data - 8, 0, word(data - 8, 0) + 1)
+                put(slot, 0, data)
+                sources.insert(c.source_id.clone(), slot)
+            }
+        }
+    }
+    let start = frame(from)
+    let length = frame(to) - std.num.min(start, frame(to))
+    let copy = score.clone()
+    if pass.ceiling is .Some(db) && !copy.master.inserts.is_empty() {
+        let i = copy.master.inserts.len() - 1
+        if copy.master.inserts[i].device_id == "ambient-limiter" {
+            let ceiling = copy.master.inserts[i].params.get_cloned("ceiling") ?? -1.0
+            copy.master.inserts[i].params.insert("ceiling", std.f64.min(ceiling, db))
+        }
+    }
+    Job { score: move copy, clips: move chosen, folder: e.folder.clone(), catalog: e.catalog.clone(), sources: move sources,
+          start, length, lead: std.num.min(length, frame(pass.lead)), tail: frame(pass.tail),
+          done: std.sync.Atomic.new<u64>(0), cancelled: std.sync.Atomic.new<bool>(false) }
+}
+
+/// Read from any thread. One means the audio is complete, not that the worker has returned.
+pub fn Job.progress(j: Job) -> f64 {
+    j.done.load(.Acquire).to_f64() / std.num.max(1, j.lead + j.length + j.tail).to_f64()
+}
+
+/// Ask the worker to discard an unfinished render, without waiting for it.
+pub fn Job.cancel(j: Job) { j.cancelled.store(true, .Release) }
+
+/// On the window after joining the worker, or if the job was never sent.
+pub fn Job.finish(move j: Job) needs { town.sound.Library, std.Unsafe } {
+    for slot in j.sources.values_view() { unpin(word(slot, 0)); town.sound.Library.free(slot) }
+}
+
+/// Run once on a worker or synchronously. A cancelled job returns empty channels.
+pub fn Job.run(j: Job) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    if j.cancelled.load(.Acquire) { return nothing() }
+    let prior = Heap.new()
+    let g = build(j.score, j.clips, j.folder, j.catalog, j.sources, mut prior)
+    let out = nothing()
+    let at = j.start + j.length - j.lead
+    let end = j.lead + j.length
+    let count = end + j.tail
+    let l = g.space(BLOCK, 8)
+    let r = l + BLOCK * 4
+    let done: u64 = 0
+    while done < count + g.delay {
+        if j.cancelled.load(.Acquire) { g.release(); return nothing() }
+        if done == j.lead { at = j.start }
+        let boundary = if done < j.lead { j.lead } else if done < end { end } else { count + g.delay }
+        let n = std.num.min(BLOCK, boundary - done)
+        at = mix(g.root, at, l, r, n, if done < end { Motion.Play } else { Motion.Tail }, false)
+        for i in 0..n {
+            if done + i >= g.delay { out.left.push(read(l, i)); out.right.push(read(r, i)) }
+        }
+        done += n
+        if done > g.delay { j.done.store(done - g.delay, .Release) }
+    }
+    g.release()
+    if count == 0 { j.done.store(1, .Release) }
+    move out
+}

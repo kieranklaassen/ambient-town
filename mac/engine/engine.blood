@@ -45,7 +45,8 @@ priv fn Engine.slot(mut e: Engine, source: str) -> u64 needs { town.sound.Librar
 pub fn Engine.give(mut e: town.engine.Engine, source: str, move frames: town.sound.Frames) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     let slot = e.slot(source)
     let n = frames.left.len()
-    let data = town.sound.Library.zeroed(n + 2, 8)
+    let data = town.sound.Library.zeroed(n + 3, 8) + 8
+    put(data - 8, 0, 1)
     put(data, 0, n)
     put(data, 1, std.f64.to_bits(frames.rate / RATE))
     for i in 0..n {
@@ -54,13 +55,13 @@ pub fn Engine.give(mut e: town.engine.Engine, source: str, move frames: town.sou
     }
     let prior = word(slot, 0)
     tell(slot, 0, data)
-    if prior != 0 { e.graph.pages.push(prior) }
+    if prior != 0 { e.graph.retired_audio.push(prior) }
 }
 pub fn Engine.forget(mut e: town.engine.Engine, source: str) needs { std.Unsafe } {
     if e.sources.get_cloned(source) is .Some(slot) {
         let data = word(slot, 0)
         tell(slot, 0, 0)
-        if data != 0 { e.graph.pages.push(data) }
+        if data != 0 { e.graph.retired_audio.push(data) }
     }
 }
 
@@ -81,9 +82,15 @@ pub fn Engine.at(e: town.engine.Engine) -> f64 needs { std.Unsafe } {
 }
 pub fn Engine.tape(mut _e: town.engine.Engine, _speed: f64) needs { std.Unsafe } {}
 
-pub fn Engine.note_on(mut _e: town.engine.Engine, _track: str, _note: town.desk.Note) needs { std.Unsafe } {}
-pub fn Engine.bend(mut _e: town.engine.Engine, _track: str, _id: u32, _hz: f32, _press: f32) needs { std.Unsafe } {}
-pub fn Engine.note_off(mut _e: town.engine.Engine, _track: str, _id: u32) needs { std.Unsafe } {}
+pub fn Engine.note_on(mut _e: town.engine.Engine, _track: str, _note: town.desk.Note) needs { std.Unsafe } {
+    let _ = _e.graph.keys.modify(_track) { mut keys => keys.post(.Down, _note.id, _note.hz, _note.force) }
+}
+pub fn Engine.bend(mut _e: town.engine.Engine, _track: str, _id: u32, _hz: f32, _press: f32, _slide: f32) needs { std.Unsafe } {
+    let _ = _e.graph.keys.modify(_track) { mut keys => keys.post(.Bend, _id, _hz, _press) }
+}
+pub fn Engine.note_off(mut _e: town.engine.Engine, _track: str, _id: u32) needs { std.Unsafe } {
+    let _ = _e.graph.keys.modify(_track) { mut keys => keys.post(.Up, _id, 0.0, 0.0) }
+}
 
 /// Lays a performance over the piece.
 pub fn Engine.lay(mut _e: town.engine.Engine, _perform: town.desk.Perform) needs { std.Unsafe } {}
@@ -120,32 +127,18 @@ pub fn Engine.plug(mut _e: town.engine.Engine, _device: str, _link: Option<u64>)
 
 /// Plays a stretch faster than it sounds: these strokes alone, or everything when none is named. `links` are copies of the plug-ins made for this bounce, by device.
 pub fn Engine.bounce(e: town.engine.Engine, score: town.score.Score, clips: [str], from: f64, to: f64, _pass: town.desk.Pass, _links: Map<str, u64>) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
-    let prior = Heap.new()
-    let g = build(score, clips, e.folder, e.catalog, e.sources, mut prior)
-    let out = nothing()
-    let at = frame(from)
-    let count = frame(to) - std.num.min(at, frame(to))
-    let l = g.space(BLOCK, 8)
-    let r = l + BLOCK * 4
-    let done: u64 = 0
-    while done < count + g.delay {
-        let n = std.num.min(BLOCK, count + g.delay - done)
-        at = mix(g.root, at, l, r, n, true, false)
-        for i in 0..n {
-            if done + i >= g.delay { out.left.push(read(l, i)); out.right.push(read(r, i)) }
-        }
-        done += n
-    }
-    g.release()
+    let job = e.job(score, clips, from, to, _pass, _links)
+    let out = job.run()
+    job.finish()
     move out
 }
 
-priv fn nothing() -> town.sound.Frames { town.sound.Frames { rate: RATE, left: [], right: [] } }
+fn nothing() -> town.sound.Frames { town.sound.Frames { rate: RATE, left: [], right: [] } }
 
 /// Only for a desk made with `offline`, never while the Mac owns the callback.
 pub fn Engine.finish(move e: Engine) needs { town.sound.Library, std.Unsafe } {
     if e.speakers { return }
-    for slot in e.sources.values_view() { town.sound.Library.free(word(slot, 0)); town.sound.Library.free(slot) }
+    for slot in e.sources.values_view() { unpin(word(slot, 0)); town.sound.Library.free(slot) }
     for old in e.retired { old.release() }
     e.graph.release()
     town.sound.Library.free(e.clock)

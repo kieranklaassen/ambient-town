@@ -1,0 +1,55 @@
+namespace town.paint
+
+// Edit the one member the hand touched. Re-encoding the whole set as a
+// known type would drop the worlds, knobs and kinds we don't understand.
+pub fn put(v: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    let o = std.json.object()
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() { if keys[i] != key { o.push(keys[i],values[i]) } }
+    }
+    if !value.is_null() { o.push(key,value) }
+    o.finish()
+}
+
+pub fn member(v: std.json.Value, key: str) -> std.json.Value { v.get(key) catch { _ => .Null } }
+
+pub fn replace(set: std.json.Value, index: u64, entry: std.json.Value) -> std.json.Value {
+    let list = member(set,"list")
+    let items = std.buf.new<std.json.Value>()
+    for i in 0..list.len() {
+        if i != index { items.push(list.at(i) catch { _ => .Null }) }
+        else if !entry.is_null() { items.push(entry.clone()) }
+    }
+    if index == list.len() && !entry.is_null() { items.push(entry.clone()) }
+    put(set,"list",.List { items: move items })
+}
+
+pub fn placed(v: std.json.Value, stroke: str, beat: f64, beats: f64) -> std.json.Value {
+    let next = put(v,"stroke",.Null)
+    next = put(next,"beat",.Null)
+    next = put(next,"beats",.Null)
+    if stroke != "" { return put(put(next,"lane",.Null),"stroke",.Str { value: stroke.clone() }) }
+    next = put(next,"beat",.from_f64(beat))
+    if beats > 0.0 { next = put(next,"beats",.from_f64(beats)) }
+    next
+}
+
+pub fn turned(v: std.json.Value, key: str, value: f64, source: str) -> std.json.Value {
+    let knobs = member(v,"knobs")
+    let k = put(member(knobs,key),"value",.from_f64(value))
+    k = put(k,"follows",if source == "" { .Null } else { .Str { value: source.clone() } })
+    put(v,"knobs",put(knobs,key,k))
+}
+
+test "turning and linking keep later visuals, knobs and unknown fields" {
+    let set = std.json.Value.parse(r#"{"more":true,"list":[{"kind":"later","n":1.20},{"kind":"dusk","beats":4,"knobs":{"level":{"extra":true},"later":2}}]}"#)?
+    let list = set.get("list")?
+    let changed = turned(list.at(1)?,"level",0.3,"pad")
+    let linked = replace(set,1,placed(changed,"clip",0.0,0.0))
+    assert linked.get("more")? == set.get("more")?
+    assert linked.get("list")?.at(0)?.encode() == list.at(0)?.encode()
+    let v = linked.get("list")?.at(1)?
+    assert text(v,"stroke") == "clip" && member(v,"beats").is_null()
+    assert v.get("knobs")?.get("level")?.get("extra")?.as_bool() == .Some(true)
+    assert number(v.get("knobs")?,"later",0.0) == 2.0
+}

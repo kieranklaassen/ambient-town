@@ -1,6 +1,28 @@
 /// The pictures that move with the piece.
 Package {
     name: "town.visuals"
-    caps: [.Env, .Fs]
-    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "town.desk" }, Dep { name: "town.pro" }, Dep { name: "town.score" }, Dep { name: "town.sound", allow_ffi: true }]
+    caps: [.Env, .Fs, .Clock, .Stdio]
+    deps: [
+        Dep { name: "town.paint", allow_ffi: true }
+        Dep { name: "shader", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "town.desk" }, Dep { name: "town.pro" }, Dep { name: "town.score" }, Dep { name: "town.sound", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "MTLCreateSystemDefaultDevice", "MTLCompileOptions", "MTLRenderPipelineDescriptor", "MTLRenderPassDescriptor", "MTLTextureDescriptor",
+            "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "objc_retain", "objc_release", "NSString", "NSHashTable",
+            "alloc", "new", "initWithBytes:length:encoding:", "localizedDescription", "UTF8String", "weakObjectsHashTable", "addObject:", "anyObject",
+            "setMathMode:", "setMathFloatingPointFunctions:", "newLibraryWithSource:options:error:", "newFunctionWithName:",
+            "setVertexFunction:", "setFragmentFunction:", "colorAttachments", "objectAtIndexedSubscript:", "setPixelFormat:",
+            "setBlendingEnabled:", "setDestinationRGBBlendFactor:", "newRenderPipelineStateWithDescriptor:error:",
+            "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", "setUsage:", "newTextureWithDescriptor:", "newTextureViewWithPixelFormat:",
+            "newCommandQueue", "commandBuffer", "status", "error", "commit", "renderPassDescriptor", "setTexture:", "setLoadAction:", "setStoreAction:",
+            "renderCommandEncoderWithDescriptor:", "setRenderPipelineState:", "setFragmentBytes:length:atIndex:", "setFragmentTexture:atIndex:",
+            "newBufferWithBytes:length:options:", "setFragmentBuffer:offset:atIndex:",
+            "drawPrimitives:vertexStart:vertexCount:", "endEncoding", "dispatch_group_create", "dispatch_group_async_f", "dispatch_group_wait",
+            "dispatch_get_global_queue", "dispatch_release", "calloc", "free", "town_compile_dusk"
+        ]
+        macos: Link { frameworks: ["Foundation", "Metal"] }
+    }
 }
