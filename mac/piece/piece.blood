@@ -53,7 +53,7 @@ pub fn History.amends(mut h: History, mut s: town.score.Score, operations: Vec<t
 }
 
 pub fn History.moves(mut h: History, mut s: town.score.Score, move edit: town.score.Edit) fails { Refused } {
-    let changes = frame(mut s, edit.operations)?
+    let changes = desk_frame(mut s, edit.operations)?
     for change in move changes {
         // Within a run of independent settings the first value is all undo needs.
         // Turning the step around collects the actual final values for redo.

@@ -3,7 +3,7 @@ namespace town.desk
 
 /// What is in hand: what the panels along the bottom show and what a key acts on.
 @derive(Eq)
-pub enum Hand { Nothing, Strip { owner: str }, Clips { track: str, ids: Vec<str> }, Device { id: str } }
+pub enum Hand { Nothing, Strip { owner: str }, Clips { ids: Vec<str> }, Device { id: str } }
 
 pub enum Playing { Stopped, Playing }
 

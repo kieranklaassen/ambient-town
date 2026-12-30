@@ -1,0 +1,496 @@
+/// Background bench for `town.cloud`: runs keychain calls, file persistence,
+/// and piece encoding/decoding off the window's thread.
+namespace town.cloud
+
+/// A job sent from the window thread to `town.cloud.work`.
+pub enum BenchJob {
+    /// Reads kept account, link, pending save, and (if an account is kept) the keychain token.
+    LoadStartup { dir: str, server: Option<str>, score: town.score.Score, number: u64, mark: u64 }
+    /// Stores the device token in the keychain and writes non-secret account metadata whole.
+    SaveSignIn { dir: str, server: str, account: Account, token: Vec<u8> }
+    /// Updates non-secret account metadata (e.g. after rename or `GET /device`).
+    SaveAccountMeta { dir: str, server: str, account: Account }
+    /// Deletes the device token from the keychain FIRST, then removes `cloud-account.json`.
+    ClearSignIn { seq: u64, dir: str, server: str }
+    /// Writes or removes `cloud-link.json` whole.
+    SaveLink { dir: str, link: Option<SessionLink> }
+    /// Writes a queued offline save whole so it survives a restart.
+    SavePending { seq: u64, dir: str, pending: PendingSave, doc: town.score.Document }
+    ClearPending { dir: str, key: str }
+    PreparePending { seq: u64, dir: str, pending: PendingSave }
+    PackAudio { seq: u64, boundary: str, asset: AudioAsset, take: bool }
+    /// Prepares a piece for saving: validates take sizes <= 96 MB, collects audio assets,
+    /// strips local `file` from takes and encodes the score.
+    PrepareSave {
+        seq: u64
+        doc: town.score.Document
+    }
+    /// Decodes a piece downloaded from `GET /arrangements/:id` and verifies its score is readable.
+    DecodeOpened {
+        seq: u64
+        id: i64
+        shared_by: Option<str>
+        raw_body: Vec<u8>
+    }
+    /// Assembles a complete `town.score.Document` from a decoded piece and its fetched audio bytes.
+    AssembleOpened {
+        seq: u64
+        decoded: DecodedPiece
+        fetched_takes: Vec<(str, Vec<u8>)>
+        fetched_files: Vec<(str, str, Vec<u8>)>
+        silent: Vec<SilentSound>
+        doc_number: u64
+    }
+}
+
+/// Prepared save payload produced on the bench thread.
+pub struct PreparedSave {
+    pub doc: town.score.Document
+    pub score_hash: str
+    pub take_assets: Vec<AudioAsset>
+    pub file_assets: Vec<AudioAsset>
+    pub score_json: std.json.Value
+    pub made_json: std.json.Value
+    pub takes_json: std.json.Value
+    pub files_json: Option<std.json.Value>
+}
+
+/// Result returned from `town.cloud.work` back to the window thread.
+pub enum BenchResult {
+    StartupLoaded {
+        account: Option<Account>
+        token: Option<Vec<u8>>
+        keychain_error: Option<KeychainError>
+        link: Option<SessionLink>
+        pending: Vec<PendingSave>
+        number: u64
+        mark: u64
+    }
+    SignInSaved {
+        keychain_error: Option<KeychainError>
+    }
+    SignInCleared {
+        seq: u64
+        failed: bool
+    }
+    PendingWritten { seq: u64, pending: PendingSave, ok: bool }
+    AudioPacked { seq: u64, content_type: str, body: Vec<u8> }
+    SavePrepared {
+        seq: u64
+        outcome: Result<PreparedSave, str>
+    }
+    OpenedDecoded {
+        seq: u64
+        outcome: Result<DecodedPiece, str>
+    }
+    OpenedAssembled {
+        seq: u64
+        doc: town.score.Document
+        score_hash: str
+        id: i64
+        name: str
+        updated_at: str
+        revision: Option<i64>
+        shared_by: Option<str>
+        silent: Vec<SilentSound>
+    }
+}
+
+/// The two channels connecting `town.cloud.on` and `town.cloud.work`.
+pub struct Bench {
+    pub jobs: std.sync.Channel<BenchJob>
+    pub results: std.sync.Channel<BenchResult>
+}
+
+pub fn Bench.new() -> Bench {
+    Bench {
+        jobs: std.sync.Channel.unbounded<BenchJob>()
+        results: std.sync.Channel.unbounded<BenchResult>()
+    }
+}
+
+pub fn Bench.close(b: Bench) {
+    std.sync.Channel.close(b.jobs)
+}
+
+pub fn Bench.release(move b: Bench) {
+    let Bench { jobs, results } = move b
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move results)
+}
+
+/// Runs jobs from `bench.jobs` until the channel closes, sending results on `bench.results`.
+pub fn work(bench: Bench) needs { std.sys.Fs, Keychain } {
+    loop {
+        let job = bench.jobs.recv() catch { std.sync.ChannelClosed => break }
+        if run_job(move job) is .Some(res) {
+            let _ = bench.results.try_send(move res)
+        }
+    }
+}
+
+/// Drains and executes all currently queued jobs on `bench` inline (for deterministic tests).
+pub fn drain_bench(bench: Bench) needs { std.sys.Fs, Keychain } {
+    loop {
+        match bench.jobs.try_recv() {
+            .Ok(job) => {
+                if run_job(move job) is .Some(res) {
+                    let _ = bench.results.try_send(move res)
+                }
+            }
+            .Err(_) => break
+        }
+    }
+}
+
+priv fn run_job(move job: BenchJob) -> Option<BenchResult> needs { std.sys.Fs, Keychain } {
+    match move job {
+        .LoadStartup { dir, server, score, number, mark } => {
+            let link = read_kept_link(dir)
+            if link is .Some(lk) && lk.score_hash != std.enc.hex_str(std.crypto.sha256(std.json.encode(score))) {
+                link = .None
+            }
+            let pending = pending_saves(dir)
+            let account: Option<Account> = match server {
+                .Some(srv) => read_kept_account(dir, srv)
+                .None => .None
+            }
+            let token: Option<Vec<u8>> = .None
+            let keychain_error: Option<KeychainError> = .None
+            if account is .Some(_) && server is .Some(srv) {
+                match try Keychain.get(KEYCHAIN_SERVICE, srv) {
+                    .Ok(bytes) => { token = .Some(bytes.clone()) }
+                    .Err(.NotFound) => {
+                        // Account metadata existed without a token: start signed out.
+                        account = .None
+                    }
+                    .Err(err) => {
+                        keychain_error = .Some(err)
+                        account = .None
+                    }
+                }
+            }
+            .Some(.StartupLoaded { account, token, keychain_error, link, pending, number, mark })
+        }
+        .SaveSignIn { dir, server, account, token } => {
+            // A different build can update an item it cannot read.
+            let kc_err: Option<KeychainError> = match try Keychain.set(KEYCHAIN_SERVICE, server, token.view_of()) {
+                .Ok(_) => {
+                    let result = try Keychain.get(KEYCHAIN_SERVICE, server)
+                    match move result {
+                        .Ok(bytes) => {
+                            let same = bytes == token
+                            std.Vec.zeroize(mut bytes)
+                            if same { .None } else { .Some(.Failed) }
+                        }
+                        .Err(err) => .Some(err)
+                    }
+                }
+                .Err(err) => .Some(err)
+            }
+            std.Vec.zeroize(mut token)
+            // Write non-secret metadata only if keychain kept the token (otherwise sign-in holds in memory only).
+            if kc_err is .None {
+                let _ = try write_kept_account(dir, server, account)
+            }
+            .Some(.SignInSaved { keychain_error: kc_err })
+        }
+        .SaveAccountMeta { dir, server, account } => {
+            let _ = try write_kept_account(dir, server, account)
+            .None
+        }
+        .ClearSignIn { seq, dir, server } => {
+            // Delete from keychain FIRST, before anything else.
+            let failed = match try Keychain.delete(KEYCHAIN_SERVICE, server) {
+                .Ok(_) | .Err(.NotFound) => false
+                .Err(_) => true
+            }
+            remove_kept_account(dir)
+            .Some(.SignInCleared { seq, failed })
+        }
+        .SaveLink { dir, link } => {
+            let _ = try write_kept_link(dir, link)
+            .None
+        }
+        .SavePending { seq, dir, pending, doc } => {
+            let ok = (try write_pending_save(dir, pending, doc)) is .Ok(_)
+            .Some(.PendingWritten { seq, pending, ok })
+        }
+        .ClearPending { dir, key } => {
+            remove_pending_save(dir, key)
+            .None
+        }
+        .PrepareSave { seq, doc } => {
+            .Some(.SavePrepared { seq, outcome: prepare_save_payload(move doc) })
+        }
+        .PreparePending { seq, dir, pending } => {
+            let outcome: Result<PreparedSave, str> = match read_pending_save(dir, pending) {
+                .Some(doc) => prepare_save_payload(move doc)
+                .None => .Err("The save of “${pending.name}” on this Mac could not be read. It is still on disk.")
+            }
+            .Some(.SavePrepared { seq, outcome })
+        }
+        .PackAudio { seq, boundary, asset, take } => {
+            let file = if take { "${asset.uid}.wav" } else { asset.uid.clone() }
+            let (content_type, body) = multipart_upload(boundary, asset.uid, file, asset.media_type, asset.bytes.view_of())
+            .Some(.AudioPacked { seq, content_type, body })
+        }
+        .DecodeOpened { seq, id, shared_by, raw_body } => {
+            .Some(.OpenedDecoded { seq, outcome: decode_opened_piece(id, shared_by, raw_body) })
+        }
+        .AssembleOpened { seq, decoded, fetched_takes, fetched_files, silent, doc_number } => {
+            .Some(assemble_opened_document(seq, move decoded, move fetched_takes, move fetched_files, move silent, doc_number))
+        }
+    }
+}
+
+priv fn prepare_save_payload(move doc: town.score.Document) -> Result<PreparedSave, str> {
+    let take_assets: Vec<AudioAsset> = []
+    let seen_takes: Vec<str> = []
+    if doc.session.takes is .List { items } {
+        for i in 0..items.len() {
+            let entry = items.get(i)
+            let .Some(uid) = json_str_field(entry, "uid") else { continue }
+            if uid.is_empty() || contains_in_vec(seen_takes.view_of(), uid) { continue }
+            let take_name = json_str_field(entry, "name") ?? uid.clone()
+            let file_key = json_str_field(entry, "file") ?? "audio/$uid.wav"
+            let found_bytes: Option<Vec<u8>> = match try doc.assets.get(file_key) {
+                .Ok(b) => .Some(b.clone())
+                .Err(_) => match try doc.assets.get("audio/$uid.wav") {
+                    .Ok(b) => .Some(b.clone())
+                    .Err(_) => .None
+                }
+            }
+            if found_bytes is .Some(bytes) {
+                if check_take_size(take_name, bytes.len()) is .Err(why) {
+                    return .Err(move why)
+                }
+                seen_takes.push(uid.clone())
+                take_assets.push(AudioAsset {
+                    uid: uid.clone()
+                    name: take_name
+                    file: file_key
+                    media_type: "audio/wav"
+                    bytes: move bytes
+                })
+            }
+        }
+    }
+
+    let file_assets: Vec<AudioAsset> = []
+    let seen_files: Vec<str> = []
+    if doc.session.files is .Some(.List { items }) {
+        for i in 0..items.len() {
+            let entry = items.get(i)
+            let .Some(uid) = json_str_field(entry, "uid") else { continue }
+            if uid.is_empty() || contains_in_vec(seen_files.view_of(), uid) { continue }
+            let file_name = json_str_field(entry, "name") ?? uid.clone()
+            let file_key = json_str_field(entry, "file") ?? ""
+            let media_type = json_str_field(entry, "type") ?? "application/octet-stream"
+            if !file_key.is_empty() {
+                if (try doc.assets.get(file_key)) is .Ok(bytes) {
+                    if bytes.len() > SOUND_FILE_BYTES_MAX {
+                        let mb = (bytes.len() + 1_048_575u64) / 1_048_576u64
+                        return .Err("“$file_name” could not be stored. It comes to $mb MB, and the account takes no audio file over 200 MB.")
+                    }
+                    seen_files.push(uid.clone())
+                    file_assets.push(AudioAsset {
+                        uid: uid.clone()
+                        name: file_name
+                        file: file_key
+                        media_type
+                        bytes: bytes.clone()
+                    })
+                }
+            }
+        }
+    }
+
+    let encoded = std.json.encode(doc.session.score)
+    let score_json = std.json.Value.parse(encoded) catch {
+        _ => return .Err("The piece could not be encoded for saving.")
+    }
+    // `file` in `takes` is local to `.ambient` files; today's app does not send it to the account.
+    let takes_json = strip_take_file_fields(doc.session.takes)
+    .Ok(PreparedSave {
+        take_assets
+        file_assets
+        score_json
+        made_json: doc.session.made.clone()
+        takes_json
+        files_json: doc.session.files.clone()
+        score_hash: std.enc.hex_str(std.crypto.sha256(encoded))
+        doc: move doc
+    })
+}
+
+priv fn decode_opened_piece(id: i64, shared_by: Option<str>, raw_body: Vec<u8>) -> Result<DecodedPiece, str> {
+    let val = std.json.Value.parse_bytes(raw_body.view_of()) catch {
+        _ => return .Err("This saved session cannot be read by this version of the app.")
+    }
+    let .Some(summary) = summary_from_json(val) else {
+        return .Err("The server answered with something that is not a saved session.")
+    }
+    let .Some(score_view) = val.get_view("score") else {
+        return .Err("This saved session cannot be read by this version of the app.")
+    }
+    let score = std.json.decode<town.score.Score>(score_view.encode()) catch {
+        _ => return .Err("This saved session cannot be read by this version of the app.")
+    }
+    let made: std.json.Value = match val.get_view("made") {
+        .Some(m) => if m.is_array() { m.to_owned() } else { .List { items: std.buf.new<std.json.Value>() } }
+        .None => .List { items: std.buf.new<std.json.Value>() }
+    }
+    let takes: std.json.Value = match val.get_view("takes") {
+        .Some(t) => if t.is_array() { t.to_owned() } else { .List { items: std.buf.new<std.json.Value>() } }
+        .None => .List { items: std.buf.new<std.json.Value>() }
+    }
+    let files: std.json.Value = match val.get_view("files") {
+        .Some(f) => if f.is_array() { f.to_owned() } else { .List { items: std.buf.new<std.json.Value>() } }
+        .None => .List { items: std.buf.new<std.json.Value>() }
+    }
+
+    let take_refs: Vec<(str, str)> = []
+    let seen_takes: Vec<str> = []
+    if takes is .List { items } {
+        for i in 0..items.len() {
+            let entry = items.get(i)
+            let .Some(uid) = json_str_field(entry, "uid") else { continue }
+            if uid.is_empty() || contains_in_vec(seen_takes.view_of(), uid) { continue }
+            let name = json_str_field(entry, "name") ?? uid.clone()
+            seen_takes.push(uid.clone())
+            take_refs.push((uid, name))
+        }
+    }
+
+    let file_refs: Vec<(str, str, str, str)> = []
+    let seen_files: Vec<str> = []
+    if files is .List { items } {
+        for i in 0..items.len() {
+            let entry = items.get(i)
+            let .Some(uid) = json_str_field(entry, "uid") else { continue }
+            if uid.is_empty() || contains_in_vec(seen_files.view_of(), uid) { continue }
+            let name = json_str_field(entry, "name") ?? uid.clone()
+            let media_type = json_str_field(entry, "type") ?? ""
+            let ext = sound_file_ext(media_type, name)
+            let file_path = match json_str_field(entry, "file") {
+                .Some(fp) => if fp.is_empty() { "audio/files/$uid.$ext" } else { fp }
+                .None => "audio/files/$uid.$ext"
+            }
+            seen_files.push(uid.clone())
+            file_refs.push((uid, name, file_path, media_type))
+        }
+    }
+
+    .Ok(DecodedPiece {
+        id: summary.id
+        name: summary.name
+        updated_at: summary.updated_at
+        revision: summary.revision
+        shared_by: shared_by.clone()
+        score
+        made
+        takes
+        files
+        take_refs
+        file_refs
+    })
+}
+
+priv fn assemble_opened_document(
+    seq: u64,
+    move decoded: DecodedPiece,
+    move fetched_takes: Vec<(str, Vec<u8>)>,
+    move fetched_files: Vec<(str, str, Vec<u8>)>,
+    move silent: Vec<SilentSound>,
+    doc_number: u64,
+) -> BenchResult {
+    let assets: Map<str, Vec<u8>> = Map.new()
+    let present_takes: Vec<str> = []
+    for (uid, bytes) in move fetched_takes {
+        let path = "audio/$uid.wav"
+        present_takes.push(uid)
+        let _ = assets.insert(path, move bytes)
+    }
+    let present_files: Map<str, str> = Map.new()
+    for (uid, path, bytes) in move fetched_files {
+        let _ = present_files.insert(uid, path.clone())
+        let _ = assets.insert(path, move bytes)
+    }
+
+    // Restore `file: "audio/<uid>.wav"` on every take whose audio arrived, preserving all other fields.
+    let takes_out: std.json.Value = match decoded.takes {
+        .List { items } => {
+            let next = std.buf.new<std.json.Value>()
+            for i in 0..items.len() {
+                let entry = items.get(i)
+                if json_str_field(entry, "uid") is .Some(uid) && contains_in_vec(present_takes.view_of(), uid) {
+                    next.push(set_json_key(entry, "file", .Str { value: "audio/$uid.wav" }))
+                } else {
+                    next.push(entry.clone())
+                }
+            }
+            .List { items: next }
+        }
+        other => other
+    }
+
+    // Ensure `file` is present on every carried audio file whose bytes arrived, preserving all other fields.
+    let files_out: Option<std.json.Value> = match decoded.files {
+        .List { items } => {
+            if items.len() == 0u64 {
+                .None
+            } else {
+                let next = std.buf.new<std.json.Value>()
+                for i in 0..items.len() {
+                    let entry = items.get(i)
+                    if json_str_field(entry, "uid") is .Some(uid) {
+                        match try present_files.get(uid) {
+                            .Ok(path) => next.push(set_json_key(entry, "file", .Str { value: path.clone() }))
+                            .Err(_) => next.push(entry.clone())
+                        }
+                    } else {
+                        next.push(entry.clone())
+                    }
+                }
+                .Some(.List { items: next })
+            }
+        }
+        _ => .None
+    }
+
+    let doc = town.score.Document {
+        session: town.score.Session {
+            format: "ambient-town-session"
+            version: 1u64
+            name: decoded.name.clone()
+            saved_at: .Str { value: decoded.updated_at.clone() }
+            score: decoded.score
+            made: decoded.made
+            takes: takes_out
+            files: files_out
+        }
+        assets
+        number: doc_number
+    }
+
+    let score_hash = std.enc.hex_str(std.crypto.sha256(std.json.encode(doc.session.score)))
+    .OpenedAssembled {
+        seq
+        doc
+        score_hash
+        id: decoded.id
+        name: decoded.name
+        updated_at: decoded.updated_at
+        revision: decoded.revision
+        shared_by: decoded.shared_by
+        silent
+    }
+}
+
+priv fn contains_in_vec(xs: [str], want: str) -> bool {
+    for x in xs {
+        if x == want { return true }
+    }
+    false
+}

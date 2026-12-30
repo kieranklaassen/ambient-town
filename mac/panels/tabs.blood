@@ -21,6 +21,7 @@ priv fn audio_track_count(score: town.score.Score) -> u64 {
 fn active_sound(desk: town.desk.Town) -> Option<(str, str, u64, SoundKind)> {
     let score = desk.piece.session.score
     let want_track = in_hand(desk)
+    if desk.hand is .Clips { .. } && want_track == "" { return .None }
     let want_source: str = match desk.brush {
         .Some(src) => src.id
         .None => ""

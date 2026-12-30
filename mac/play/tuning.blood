@@ -687,7 +687,7 @@ pub fn set_key_edit(score: town.score.Score, key: town.play.ScaleLock) -> Option
 /// Produces the `Edit` for changing the piece's tuning and/or explicit root, matching `Arrangement.setTuning`.
 /// `root`: `.None` leaves the existing explicit root (unless switching to Equal, which clears it);
 /// `.Some(.None)` clears the explicit root (follows `meta.key`); `.Some(.Some(r))` sets explicit root `r`.
-pub fn set_tuning_edit(score: town.score.Score, tuning: town.play.TuningId, root: Option<Option<i32>>) -> Option<town.score.Edit> {
+pub fn set_tuning_edit(score: town.score.Score, tuning: town.play.TuningId, root: Option<Option<i32>>, key: Option<town.play.ScaleLock> = .None) -> Option<town.score.Edit> {
     let now_tuning: town.play.TuningId = match score.meta { .Some(m) => tuning_from(m.get_view(TUNING_META)), .None => .Equal }
     let now_root = piece_tuning_root_of(score)
     let set_on: Option<i32> = if tuning == .Equal {
@@ -707,8 +707,9 @@ pub fn set_tuning_edit(score: town.score.Score, tuning: town.play.TuningId, root
     let now_key = key_of(score)
     let picked = (root is .None) || now_tuning != tuning
     let next_scale = if picked { tuning.scale() ?? now_key.scale } else { now_key.scale }
-    if next_scale != now_key.scale {
-        patch.push(KEY_META, key_entry(town.play.ScaleLock { root: now_key.root, scale: next_scale }))
+    let next_key = key ?? town.play.ScaleLock { root: now_key.root, scale: next_scale }
+    if next_key != now_key {
+        patch.push(KEY_META, key_entry(next_key))
         changed = true
     }
     if !changed { return .None }

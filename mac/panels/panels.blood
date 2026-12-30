@@ -597,24 +597,33 @@ priv fn sound_shown_json(sid: Option<u64>, name: str) -> std.json.Value {
     }
 }
 
+/// A mixed selection has no sound of its own, even with a brush in hand.
+fn shared_track(score: town.score.Score, ids: Vec<str>) -> Option<str> {
+    if ids.is_empty() { return .None }
+    for track in score.tracks {
+        let .Audio { id, clips, .. } = track else { continue }
+        if !std.text.starts_with(id, "brush-") { continue }
+        let found = 0u64
+        for clip in clips { if ids.contains(clip.id) { found += 1 } }
+        if found == ids.len() { return .Some(id.clone()) }
+        if found > 0 { return .None }
+    }
+    .None
+}
+
 fn in_hand(desk: town.desk.Town) -> str {
     match desk.hand {
         .Strip { owner } => owner.clone()
-        .Clips { ids, .. } if ids.len() > 0 => {
-            for track in desk.piece.session.score.tracks {
-                if track is .Audio { id, clips, .. } {
-                    for clip in clips { if clip.id == ids[0] { return id.clone() } }
-                }
-            }
-            ""
-        }
+        .Clips { ids } => shared_track(desk.piece.session.score, ids) ?? ""
         _ => ""
     }
 }
 
+/// Returns the currently active sound's `(soundId, name)` if one is in hand or on the brush.
 priv fn current_sound_shown(desk: town.desk.Town) -> (Option<u64>, str) {
     let score = desk.piece.session.score
     let want_track = in_hand(desk)
+    if desk.hand is .Clips { .. } && want_track == "" { return (.None, "") }
     let want_source: str = match desk.brush {
         .Some(src) => src.id
         .None => ""
@@ -624,7 +633,7 @@ priv fn current_sound_shown(desk: town.desk.Town) -> (Option<u64>, str) {
             let by_hand = want_track != "" && id == want_track
             let by_brush = want_track == "" && want_source != "" && (id == "brush-$want_source" || (clips.len() > 0 && clips[0].source_id == want_source))
             if by_hand || by_brush {
-                let raw_sid: str = if clips.len() > 0 {
+                let raw_sid: str = if !std.text.starts_with(id, "brush-") && clips.len() > 0 {
                     clips[0].source_id.clone()
                 } else {
                     std.text.strip_prefix(id, "brush-") catch { std.NotFound { .. } => return (.None, "") }
