@@ -1,0 +1,62 @@
+namespace town.plughost
+
+test "JUCE counts bytes, not digits, and wraps two independent streams" {
+    assert block([86u8, 83, 84]) == "3.VMEU"
+    assert unblock("2.VMEU") is .None && unblock("1.??") is .None
+    let a = [0u8, 1, 2, 3, 128, 255, 127]
+    let b = [255u8, 255]
+    let raw = std.enc.base64_decode_vec(pack(a, b), .Standard)?
+    assert unpack(raw.view_of()) is .Some((x, y)) && x.len() == 7 && y.len() == 2 && x[5] == 255 && y[0] == 255
+    raw[4] = 0
+    assert unpack(raw.view_of()) is .None
+}
+
+test "IBStream seeks from the end and will not acknowledge a truncated write" {
+    provide { std.Unsafe } { provide { town.sound.Library, Files, Tables, Streams } {
+        let s = town.sound.Library.zeroed(1, 256)
+        defer Files.free(s)
+        stream(s)
+        let out = s + 160
+        int(out, 0xABCD1234)
+        assert stream_write(s, out, 4, 0) == 0
+        assert stream_seek(s, -2, 2, out) == 0 && word(out) == 2
+        assert stream_read(s, out, 4, out + 8) == 0 && uint(out + 8) == 2 && word(out) == 0xABCD
+        assert stream_seek(s, -5, 1, out) == 2
+        assert stream_seek(s, MAX_STATE.to_i64(), 0, out) == 0 && stream_write(s, out, 1, 0) != 0
+        assert word(s + 96) == 1 && word(s + 88) == 4
+    } }
+}
+
+test "AU identifiers and VST proxy names use the host's spelling" {
+    assert suffix("AudioUnit:Effects/aufx,rvb2,appl", 0x61756678 ^ 0x72766232 ^ 0x6170706C) == "d847c38a-72737426"
+    assert suffix("AudioUnit:Synths/aumu,dls ,appl", 0x61756D75 ^ 0x646C7320 ^ 0x6170706C) == "7cb7536a-64696e39"
+    assert proxy("MIDI CC 20") && proxy("MIDI Ch. 1") && !proxy("MIDI Channel") && !proxy("Program")
+}
+
+test "a saved control resolves by id rather than position, with choices numbered from zero" {
+    let knobs: Vec<town.plugins.Knob> = Vec.new()
+    let choices: Vec<str> = Vec.new()
+    for label in ["slow", "middle", "fast"] { choices.push(label.clone()) }
+    knobs.push(town.plugins.Knob { index: 7, id: "42", name: "Speed", label: "", value: 0.5, initial: 0.0,
+        text: "middle", steps: 3, choices, automatable: true, bypass: false })
+    assert town.plugins.lookup(knobs, "p42") == .Some((7u32, 2u32))
+    assert town.plugins.lookup(knobs, "p7") is .None
+    knobs[0].bypass = true
+    assert town.plugins.lookup(knobs, "p42") is .None
+}
+
+test "the worker names a helper that exits before its first answer" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.Unsafe } { provide { town.plugins.Files } {
+        let folder = std.sys.Env.var("TMPDIR") ?? "."
+        let b = town.plugins.open("/usr/bin/false", folder, "test instrument", "", 512)
+        scope {
+            let t = fork { provide { std.mem.Arena } { town.plugins.work(b) } }
+            let _ = std.tasks.Task.join(move t)
+        }
+        let results = town.plugins.events(b)
+        assert results.len() == 1 && results[0].name == "test instrument"
+        assert results[0].reply is .Error { why } && why.contains("code(1)")
+        assert !town.plugins.ask(b, .Save)
+        town.plugins.release(move b)
+    } } }
+}

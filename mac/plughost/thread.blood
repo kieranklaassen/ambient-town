@@ -57,10 +57,30 @@ pub fn worker(p: u64) -> u64 {
         std.sync.fence(std.sync.Ordering.Release)
         put(link + town.sound.LINK_BYTES, 1)
         loop {
+            // A controller change must reach the processor even if playback
+            // has not started. Only this thread ever calls process().
+            if word(p + SET) != word(p + APPLIED) && word(p + EVENTS + 24) == 0 && word(p + CHANGES + 24) == 0 {
+                std.sync.fence(std.sync.Ordering.Acquire)
+                let serial = word(p + SET)
+                let index = uint(p + SET + 8)
+                let x = value(p + SET + 12)
+                let status = dispatch(p, au, .Knob { knob: index, value: x })
+                if !au && status == 0 { status = process(p, 0) }
+                int(p + APPLIED + 8, status.to_u32())
+                std.sync.fence(std.sync.Ordering.Release)
+                put(p + APPLIED, serial)
+            }
             let (start, n, change) = town.sound.link_take(link, p, p + 512)
             let code = 0i32
             if change is .Some(event) {
                 code = dispatch(p, au, event)
+                // Mirror automation to the controller on its own thread. A
+                // sequence distinguishes two moves back to the same value.
+                if !au && event is .Knob { knob, value: x } && knob.to_u64() < word(p + KNOB_COUNT) {
+                    let dest = p + KNOBS + knob.to_u64() * 16 + 8
+                    let serial = ((word(dest) >> 32) + 1) & 0xFFFFFFFF
+                    put(dest, (serial << 32) | std.f32.to_bits(x).to_u64())
+                }
             } else if n > 0 {
                 if word(p + INPUTS) == 1 {
                     for i in 0..n { sample(p + i * 4, (value(p + i * 4) + value(p + 512 + i * 4)) * 0.5) }
