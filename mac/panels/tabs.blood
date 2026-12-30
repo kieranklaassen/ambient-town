@@ -22,7 +22,7 @@ priv fn active_sound(desk: town.desk.Town) -> Option<(str, str, u64, SoundKind)>
     let score = desk.piece.session.score
     let want_track: str = match desk.hand {
         .Strip { owner } => owner
-        .Clips { track, .. } => track
+        .Clips { ids } => match shared_track(score, ids) { .Some(id) => id, .None => return .None }
         _ => ""
     }
     let want_source: str = match desk.brush {

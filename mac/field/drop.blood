@@ -1,0 +1,60 @@
+namespace town.field
+
+// A drop just beside the visible pane lands on its nearest edge (sample-drag.ts).
+fn landing(s: State, desk: town.desk.Town, area: ui.Rect, d: town.desk.Carried) -> Option<town.piece.Stroke> {
+    let top = town.pro.Look.own().bar + 40.0
+    if area.w <= 40.0 || area.h <= top { return .None }
+    let score = desk.piece.session.score
+    let length = score.transport.brace.length_sec ?? 32.0
+    let p = pane(area.w - 40.0, area.h - top, length.to_f32(), s.zoom, scroll_at(s, desk, area.w - 40.0))
+    let x = d.x - area.x - 40.0
+    let y = d.y - area.y - top
+    let h = std.num.min(p.h, p.y(24.0))
+    if x < -60.0 || x > p.w + 60.0 || y < -60.0 || y > h + 60.0 { return .None }
+    let row = p.row_at(std.num.clamp(y, 0.0, h))
+    let half = (s.rows - 1) / 2
+    let g = snap_grid(meter(score), s.grid.seconds(score), beat(score))
+    let start = g.nearest(p.sec(std.num.clamp(x, 0.0, p.w)).to_f64())
+    if x > p.w || meter(score).bpm && g.step > 0.0 {
+        let (last, _) = g.around(length - 0.000001)
+        start = std.f64.min(start, if g.step > 0.0 { last } else { std.f64.max(0.0, length - beat(score)) })
+    }
+    let c = town.piece.Stroke.new("", d.source, start, .None, std.num.max(row, half) - half, s.rows)
+    c.duration_sec = std.f64.max(0.05, std.f64.min(c.duration_sec, length - start))
+    .Some(move c)
+}
+
+fn drop_sound(mut s: State, desk: town.desk.Town, d: town.desk.Carried, mut out: town.desk.Asks) fails { town.piece.Refused } {
+    let .Some(area) = s.area else { return }
+    if !d.dropped { return }
+    let .Some(c) = landing(s, desk, area, d) else { return }
+    let score = desk.piece.session.score
+    c.id = fresh_id(town.piece.strokes(score), out.next, 0)
+    let hand = town.desk.Hand.Clips { ids: [c.id.clone()] }
+    let edit = town.piece.paint(score, [c], [d.source.clone()], "Drop sample")?
+    s.piece_row = false
+    s.mark = ""
+    if desk.playing is .Playing { s.held = s.follow }
+    s.after = .Some(After { id: out.ask(.Edit(edit)), hand: .Some(move hand) })
+}
+
+fn preview(mut v: ui.View<Msg>, desk: town.desk.Town, p: Pane, l: town.pro.Look, source: town.score.Source, c: town.piece.Stroke) {
+    let colour = argument(source.meta ?? .Null, "colour").as_u64() ?? 0
+    let order = 0u64
+    for track in desk.piece.session.score.tracks {
+        if track is .Audio { id, .. } && brush_id(id).is_some() {
+            if id == "brush-${source.id}" { break }
+            order += 1
+        }
+    }
+    let (body, ink) = brush(if colour >= 1 && colour <= 6 { colour - 1 } else { order })
+    let r = ui.Rect.new(p.x(c.start_sec.to_f32()), p.y(c.row.to_f32()), c.duration_sec.to_f32() * p.second, p.y(c.rows.to_f32()))
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0), fill: ui.Color.clear(), radius: r.h / 2.0 + 2.0, border_color: l.accent, border_w: 1.0 })
+    let _ = v.paint_rect(ui.PaintRect { at: r, fill: l.panel.mix_srgb(body, 0.17), radius: r.h / 2.0, border_color: body, border_w: 1.0 })
+    let name = if r.w >= 72.0 { c.name.clone() } else { "" }
+    if desk.shapes.get_view(source.id) is .Some(shape) && source.duration_sec is .Some(seconds) {
+        let clip = town.score.Clip { id: "", source_id: source.id.clone(), start_sec: c.start_sec, duration_sec: c.duration_sec, offset_sec: 0.0, fade_in_sec: 0.0, fade_out_sec: 0.0, fade_curve: "", gain_db: 0.0 }
+        wave(mut v, p, r, clip, shape, seconds.to_f32(), body, ink)
+        tag(mut v, r, l, name, shape.kind, ink, 0.0)
+    } else { tag(mut v, r, l, "$name reading", "", ink, 0.0) }
+}
