@@ -10,12 +10,12 @@ fn only(v: std.json.Value, allowed: [str]) fails { town.piece.Refused } {
         if !known { fail .DoesNotFit { why: "The field does not support ${keys[i]} here yet." } }
         let value = argument(v, keys[i])
         let valid = match keys[i] {
-            "snap" | "triplets" | "click" | "all" | "whole" | "another" | "plain" | "extend" => value.as_bool().is_some()
+            "snap" | "triplets" | "click" | "all" | "whole" | "another" | "plain" | "extend" | "skip" | "held" => value.as_bool().is_some()
             "marker" => value.as_u64() is .Some(n) && n > 0
             "soundId" | "shiftRows" => value.as_i64().is_some()
             "shiftSec" => value.as_f64().is_some()
             "strokeIds" | "sketchIds" | "levels" => value is .List { .. }
-            "words" | "sketchId" => value.as_str().is_some()
+            "words" | "sketchId" | "slot" | "pick" => value.as_str().is_some()
             "name" | "by" | "grid" | "signature" | "space" | "action" => value.as_str().is_some()
             _ => value.as_f64() is .Some(n) && n >= 0.0
         }
@@ -49,6 +49,7 @@ fn perform(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: t
     let args = job.with
     let answer = std.json.object()
     match job.tool {
+        "get_hand" | "deal_hand" | "set_hand" => return hand_tool(mut s.deck, desk, job)
         "get_loop_offer" | "offer_loop" => {
             let previous = s.offered.clone()
             if job.tool == "offer_loop" {

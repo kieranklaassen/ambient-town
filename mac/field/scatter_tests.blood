@@ -1,0 +1,58 @@
+namespace town.field
+
+test "the same seed and throw as scatterHand put the same sounds in the same places" {
+    let d = Deck { seed: 42 }
+    for (kind, seconds) in [("drone", 20.0f64), ("pad", 20.0), ("texture", 20.0), ("oneshot", 1.3), ("melodic", 5.0)] {
+        let source = town.score.Source { id: "${d.slots.len()+1}", duration_sec: .Some(seconds) }
+        d.slots.push(Slot { kind: kind.clone(), label: kind.clone(), sound: .Some(source) })
+    }
+    let laid = throw_hand(d, 0, [], 32.0, 0.5, 1, [])
+    let expected: [(str, f64, f64, u64, f64, f64); 9] = [
+        ("1", 14.0, 18.0, 15, 2.0, 1.0), ("2", 16.0, 10.0, 8, 2.0, 1.0), ("3", 2.0, 8.0, 13, 2.0, 1.0),
+        ("4", 1.5, 1.3, 7, 0.0, 1.0), ("4", 17.0, 1.3, 0, 0.0, 0.5), ("4", 7.5, 1.3, 1, 0.0, 0.75),
+        ("4", 12.0, 1.3, 8, 0.0, 1.0), ("5", 5.0, 5.0, 4, 0.0, 1.0), ("5", 1.0, 5.0, 9, 0.0, 0.75)
+    ]
+    assert laid.strokes.len() == 9 && laid.sources.len() == 5
+    for i in 0..laid.strokes.len() {
+        let (id, start, sec, row, fade, chance) = expected[i]
+        let c = laid.strokes[i]
+        assert c.source == id && c.start_sec == start && c.duration_sec == sec && c.row == row && c.rows == 2
+        assert c.fade_in_sec == fade && c.fade_out_sec == fade && c.chance == chance
+    }
+    let other = throw_hand(d, 1, [], 32.0, 0.5, 1, [])
+    let first = other.strokes[0]
+    assert other.strokes.len() == 10 && first.start_sec == 8.0 && first.duration_sec == 16.0 && first.row == 19
+    for c in throw_hand(d, 0, laid.strokes, 32.0, 0.5, 2, []).strokes { assert !occupied(laid.strokes, c) }
+}
+
+test "again only takes back this hand's own last edit" {
+    provide { std.sys.Host } {
+        let doc = town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
+        for intervened in [false, true] {
+            let a = opened(doc)
+            a.state.deck.slots.push(Slot { kind: "drone", label: "Drone", sound: a.desk.brush.clone() })
+            let args = std.json.Value.parse(r#"{"throw":0,"again":true}"#)?
+            scatter(mut a.state, a.desk, args, .Some(45), mut a.asks)
+            let .Edit(edit) = a.asks.all[1].ask else { assert false; return }
+            a.history.does(mut a.desk.piece.session.score, edit.clone())?
+            a.desk.edits += 1; a.desk.undo = .Some("Scatter the hand")
+            assert scatter_answer(mut a.state, a.desk, town.desk.Answer { id: a.asks.all[1].id, outcome: .Done }, mut a.asks)
+            assert a.asks.all[3].ask is .Play
+            a.desk.playing = .Playing
+            assert scatter_answer(mut a.state, a.desk, town.desk.Answer { id: a.asks.all[3].id, outcome: .Done }, mut a.asks)
+            let n = a.asks.all.len()
+            let .Reply { to: 45, outcome: .Told(reply) } = a.asks.all[n-1].ask else { assert false; return }
+            assert reply.get("scattered")?.len() == 1 && reply.get("total")?.as_u64() == .Some(11)
+            if intervened { a.desk.edits += 1 }
+            scatter(mut a.state, a.desk, args, .None, mut a.asks)
+            assert (a.asks.all[n].ask is .Undo) == !intervened
+            if intervened { continue }
+            a.history.undo(mut a.desk.piece.session.score)?
+            a.desk.edits += 1
+            assert scatter_answer(mut a.state, a.desk, town.desk.Answer { id: a.asks.all[n].id, outcome: .Done }, mut a.asks)
+            let .Edit(again) = a.asks.all[n+2].ask else { assert false; return }
+            a.history.does(mut a.desk.piece.session.score, again.clone())?
+            assert town.piece.strokes(a.desk.piece.session.score).len() == 11 && a.history.back.len() == 1
+        }
+    }
+}

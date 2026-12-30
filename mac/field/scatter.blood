@@ -1,0 +1,119 @@
+namespace town.field
+
+enum ScatterStep { Undo, Paint, Play }
+struct Scatter {
+    next: u64 = 0, last: Option<u64> = .None, piece: u64 = 0
+    pending: Option<(u64, ScatterStep)> = .None, job: Option<u64> = .None
+    nth: u64 = 0, again: bool = false, ids: Vec<str> = []
+}
+
+priv fn refuse_throw(job: Option<u64>, why: str, mut out: town.desk.Asks) {
+    let _ = out.ask(.Say { title: "Scatter", text: why.clone() })
+    if job is .Some(to) { let _ = out.ask(.Reply { to, outcome: .Refused { why: why.clone() } }) }
+}
+
+fn scatter(mut s: State, desk: town.desk.Town, args: std.json.Value, job: Option<u64>, mut out: town.desk.Asks) {
+    if s.scatter.pending.is_some() || s.drag.is_some() || s.pull.is_some() || s.after.is_some() {
+        refuse_throw(job, "Finish the current edit first.", mut out); return
+    }
+    let .Object { keys, .. } = args else { refuse_throw(job, "Give an object of arguments.", mut out); return }
+    for i in 0..keys.len() {
+        let ok = match keys[i] {
+            "again" => argument(args, "again").as_bool().is_some()
+            "throw" => argument(args, "throw").as_u64() is .Some(n) && n <= 4294967295
+            _ => false
+        }
+        if !ok { refuse_throw(job, "Give again as true or false and throw as an integer from 0 to 4294967295.", mut out); return }
+    }
+    if s.deck.slots.find_index({ slot => slot.sound.is_some() }).is_none() {
+        refuse_throw(job, "The hand is empty: there are no factory or made sounds to throw yet. Try again in a moment.", mut out); return
+    }
+    let again = (argument(args, "again").as_bool() ?? false) && desk.piece.number == s.scatter.piece &&
+        s.scatter.last == .Some(desk.edits) && desk.undo == .Some("Scatter the hand")
+    let next = s.scatter.next
+    let named = argument(args, "throw").as_u64()
+    if named.is_none() {
+        if next == 0 { let rng = std.rand.seeded(s.deck.seed ^ out.next); next = rng.below(1000000) }
+        next += 1
+    }
+    s.scatter = Scatter { next, nth: named ?? next, job, again, piece: desk.piece.number }
+    // Undo changes both the occupied rows and which sources the piece owns.
+    if again { s.scatter.pending = .Some((out.ask(.Undo), .Undo)) }
+    else { lay_throw(mut s, desk, mut out) }
+}
+
+priv fn lay_throw(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) {
+    let score = desk.piece.session.score
+    let laid = throw_hand(s.deck, s.scatter.nth, town.piece.strokes(score), score.transport.brace.length_sec ?? 32.0, beat(score), out.next, score.sources)
+    if laid.strokes.is_empty() { finish_throw(mut s.scatter, desk, mut out); return }
+    let edit = town.piece.paint(score, laid.strokes, laid.sources, "Scatter the hand") catch { e => {
+        refuse_throw(s.scatter.job, if e is .DoesNotFit { why } { why.clone() } else { "The piece refused the throw." }, mut out)
+        return
+    } }
+    s.scatter.ids = stroke_ids(laid.strokes)
+    let _ = out.ask(.Hush)
+    s.scatter.pending = .Some((out.ask(.Edit(move edit)), .Paint))
+}
+
+fn scatter_answer(mut s: State, desk: town.desk.Town, answer: town.desk.Answer, mut out: town.desk.Asks) -> bool {
+    let .Some((id, step)) = s.scatter.pending else { return false }
+    if answer.id != id { return false }
+    s.scatter.pending = .None
+    if answer.outcome is .Refused { why } { refuse_throw(s.scatter.job, why, mut out); return true }
+    if desk.piece.number != s.scatter.piece { refuse_throw(s.scatter.job, "The piece changed while scattering the hand.", mut out); return true }
+    match step {
+        .Undo => lay_throw(mut s, desk, mut out)
+        .Paint => {
+            s.scatter.last = .Some(desk.edits)
+            s.part = .None; s.mark = ""
+            let _ = out.ask(.Take(.Nothing))
+            if desk.playing is .Stopped { s.scatter.pending = .Some((out.ask(.Play), .Play)) }
+            else { finish_throw(mut s.scatter, desk, mut out) }
+        }
+        .Play => finish_throw(mut s.scatter, desk, mut out)
+    }
+    true
+}
+
+priv fn scattered(c: town.piece.Stroke) -> std.json.Value {
+    let item = std.json.object()
+    if describe_piece(c) is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if (keys[i] == "startSec" || keys[i] == "durationSec" || keys[i] == "endSec") && values[i].as_f64() is .Some(n) {
+                item.push(keys[i].clone(), number(thousandths(n)))
+            } else { item.push(keys[i].clone(), values[i].clone()) }
+        }
+    }
+    if c.fade_in_sec > 0.0 { item.push("fadeInSec", number(thousandths(c.fade_in_sec))) }
+    if c.fade_out_sec > 0.0 { item.push("fadeOutSec", number(thousandths(c.fade_out_sec))) }
+    if c.chance < 1.0 { item.push("chance", number(thousandths(c.chance))) }
+    if c.looping() { item.push("repeats", .Bool { value: true }) }
+    if c.source_duration_sec.is_none() { item.push("soundNotDecodedYet", .Bool { value: true }) }
+    item.finish()
+}
+
+priv fn finish_throw(mut t: Scatter, desk: town.desk.Town, mut out: town.desk.Asks) {
+    let score = desk.piece.session.score
+    let all = town.piece.strokes(score)
+    let items = std.buf.new<std.json.Value>()
+    let sources: Vec<str> = []
+    for c in all {
+        if !t.ids.contains(c.id) { continue }
+        if !sources.contains(c.source) { sources.push(c.source.clone()) }
+        items.push(scattered(c))
+    }
+    let strokes = if items.len() == 1 { "1 stroke" } else { "${items.len()} strokes" }
+    let sounds = if sources.len() == 1 { "1 sound" } else { "${sources.len()} sounds" }
+    let text = if items.len() == 0 { "Nothing scattered: the field has no room left, or the hand is empty" }
+        else if t.again { "Thrown again: $strokes of $sounds" } else { "Scattered $strokes of $sounds. Scatter again throws them another way" }
+    let _ = out.ask(.Say { title: "Scatter", text })
+    let .Some(to) = t.job.take() else { return }
+    let result = std.json.object()
+    if items.len() == 0 { result.push("note", .Str { value: "Nothing was laid: the field has no room left where the hand's sounds fall. Remove some strokes (remove_strokes) or make the piece longer (set_length), and throw again." }) }
+    result.push("scattered", .List { items: move items })
+    result.push("throw", .from_u64(t.nth)); result.push("tookBackTheLast", .Bool { value: t.again })
+    result.push("total", .from_u64(all.len()))
+    result.push("loopLengthSec", number(((score.transport.brace.length_sec ?? 32.0) * 10000.0).round() / 10000.0))
+    result.push("transport", .Str { value: if desk.playing is .Playing { "playing" } else { "stopped" } })
+    let _ = out.ask(.Reply { to, outcome: .Told(result.finish()) })
+}
