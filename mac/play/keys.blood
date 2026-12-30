@@ -379,6 +379,9 @@ priv fn draw_play(s: State, desk: town.desk.Town, l: town.pro.Look, mut v: ui.Vi
                 }
                 town.pro.switch(mut v, "computer-keys-toggle", if s.keys.computer_keys { "Computer keys" } else { "Computer keys off" },
                     town.pro.Press { on: s.keys.computer_keys }, info_of("Computer keys", ck_info), l, say, .ToggleComputerKeys)
+            }
+            v.row("more-inputs", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                town.pro.tick(mut v,"voice","Voice",town.pro.Press { on: desk.takes.plays_keys },info_of("Voice","Play the instrument with the notes you sing into the microphone."),l,say,.ToggleVoice)
                 glass_toggle(s, l, mut v)
             }
             v.row("setup", ui.Box { h: .Hug, justify: .End }) { mut v =>
