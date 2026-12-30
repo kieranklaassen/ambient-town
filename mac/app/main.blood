@@ -288,7 +288,7 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
                 format: "ambient-town-session", version: 1, name: "Untitled", saved_at: .Str { value: "" }, score
                 made: .List { items: std.buf.new<std.json.Value>() }, takes: .List { items: std.buf.new<std.json.Value>() }
             }
-            return put(mut s, town.score.Document { session, assets: Map.new() }, .None)
+            return put(mut s, town.score.Document { session, assets: Map.new() }, .None, false)
         }
         .Open { path } => return open(mut s, move path)
         .Recover => return keep_local(mut s)
@@ -304,7 +304,11 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
             let .Some(file) = place(mut s, name, []) else { return .Refused { why: "" } }
             std.sys.Fs.write(file, bytes) catch { _ => { return .Refused { why: "The file could not be written." } } }
         }
-        .Replace(piece) => return put(mut s, move piece, .None)
+        .Replace(piece) => return put(mut s, move piece, .None, false)
+        .ReplaceLinked(piece) => {
+            let .Some(file) = s.town.file.clone() else { return .Refused { why: "The piece has no file." } }
+            return put(mut s, move piece, .Some(file), true)
+        }
         .Give { source, frames } => s.engine.give(source, move frames)
         .Listen { from } => {
             s.engine.listen(from)
@@ -592,8 +596,12 @@ priv fn amended(mut piece: town.score.Document) -> town.piece.History fails { to
     move history
 }
 
-priv fn put(mut s: State, move piece: town.score.Document, move file: Option<str>) -> town.desk.Outcome needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+priv fn put(mut s: State, move piece: town.score.Document, move file: Option<str>, write: bool) -> town.desk.Outcome needs { std.sys.Fs, town.sound.Library, town.sound.Dsp, std.Unsafe } {
     let history = amended(mut piece) catch { _ => { return .Refused { why: "That piece could not be brought up to date." } } }
+    if write && file is .Some(path) {
+        let bytes = piece.write() catch { _ => { return .Refused { why: "The piece could not be put into a file." } } }
+        std.sys.Fs.write_atomic(path, bytes) catch { _ => { return .Refused { why: "The file could not be written." } } }
+    }
     piece.number = s.town.piece.number + 1
     s.engine.stop()
     for source in s.town.piece.session.score.sources { s.engine.forget(source.id) }
@@ -631,7 +639,7 @@ priv fn open(mut s: State, move path: Option<str>) -> town.desk.Outcome needs { 
     }
     try {
         let piece = town.score.Document.read(std.sys.Fs.read(file)?)?
-        let outcome = put(mut s, move piece, .Some(file.clone()))
+        let outcome = put(mut s, move piece, .Some(file.clone()), false)
         if outcome is .Done { remember(mut s, file) }
         move outcome
     } catch {
@@ -679,7 +687,7 @@ priv fn save(mut s: State, move path: Option<str>) -> town.desk.Outcome needs { 
     remember(mut s, file)
     s.town.file = .Some(move file)
     s.town.unsaved = false
-    .Done
+    .Told(std.json.Value.from_u64(bytes.len()))
 }
 
 // Has the looks come in quick turn for three seconds, and on from there while anything sounds.
@@ -893,6 +901,11 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
             tell(mut cmds, by, town.desk.Answer { id, outcome: move outcome })
             continue
         }
+        if !(by is .Cloud) && town.cloud.linked_save(s.cloud, s.town, request.ask, id) is .Some(next) {
+            s.waiting.insert(id, by)
+            cmds.send(.Cloud(move next))
+            continue
+        }
         let render = request.ask is .Bounce { .. } || request.ask is .Render { .. }
         if resumed != .Some(id) && (request.ask is .Save || request.ask is .SaveAs { .. } || (render && !mixer.busy())) && town.plugins.needs_helpers(s.town) {
             let c = ui.Cmds.new<town.plugins.Msg>()
@@ -954,7 +967,9 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
                 tell(mut cmds, by, town.desk.Answer { id, outcome })
             }
             ask => {
+                let local = !(by is .Cloud) && (ask is .Save || ask is .SaveAs { .. })
                 let outcome = does(mut s, move ask, mut cmds)
+                if local && outcome is .Told(_) { outcome = .Done }
                 tell(mut cmds, by, town.desk.Answer { id, outcome })
             }
         }

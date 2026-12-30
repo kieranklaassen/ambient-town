@@ -51,6 +51,7 @@ pub struct Town {
     pub browser: bool = true
     pub talk: bool = false
     pub focus: bool = false
+    pub focus_bar: town.desk.FocusBar = .Hand
     /// Monotonic time at the start of this message, in nanoseconds.
     pub now_ns: u64 = 0
     /// The first input and the second.
@@ -104,6 +105,9 @@ pub enum Part { App, Field, Panels, Library, Visuals, Agent, Cloud, Ports, Plugi
 /// What the bottom bar shows. `panels` draws Mix and Sound, `takes` draws Mic, and `play` draws Keys and Perform.
 @derive(Copy, Eq)
 pub enum Tab { Mix, Sound, Keys, Mic, Perform }
+
+@derive(Copy, Eq)
+pub enum FocusBar { Hand, Perform, Play }
 
 /// What stands over the window. There is one at a time.
 @derive(Copy, Eq)
@@ -341,6 +345,8 @@ pub enum Ask {
     Recover
     /// Puts a piece that came from the account or a station in place of this one.
     Replace(town.score.Document)
+    /// Write the account's newer save to the current file before replacing the field.
+    ReplaceLinked(town.score.Document)
     Show(town.desk.Sheet), Turn(town.desk.Tab), Side(town.desk.Side), Browser(bool), Talk(bool), Focus(bool)
     Dress(town.desk.Scheme)
     Say { title: str, text: str }

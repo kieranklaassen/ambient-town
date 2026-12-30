@@ -88,8 +88,10 @@ pub fn read_kept_link(dir: str) -> Option<SessionLink> needs { std.sys.Fs } {
     let edited = json_bool_field(val, "edited") ?? false
     let behind = json_bool_field(val, "behind") ?? false
     let .Some(score_hash) = json_str_field(val, "sha256") else { return .None }
-    if id is .None { return .None }
-    .Some(SessionLink { id, name, revision, account, shared_by, edited, behind, score_hash })
+    let file = json_str_field(val, "file")
+    let server = json_str_field(val, "server")
+    if id is .None && !(behind && file is .Some(_)) { return .None }
+    .Some(SessionLink { id, name, revision, account, shared_by, edited, behind, score_hash, file, server })
 }
 
 /// Writes or removes `cloud-link.json` whole.
@@ -105,6 +107,8 @@ pub fn write_kept_link(dir: str, link: Option<SessionLink>) needs { std.sys.Fs }
             }
             b.push("name", .Str { value: l.name.clone() })
             b.push("sha256", .Str { value: l.score_hash.clone() })
+            if l.file is .Some(path) { b.push("file", word(path)) }
+            if l.server is .Some(origin) { b.push("server", word(origin)) }
             match l.revision {
                 .Some(r) => b.push("revision", std.json.Value.from_i64(r))
                 .None => b.push("revision", .Null)

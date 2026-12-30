@@ -1,7 +1,7 @@
 namespace town.play
 
-fn pass_description(mut row: std.json.ObjectBuilder, c: PassCell) {
-    let words = pass_words(c)
+fn pass_description(mut row: std.json.ObjectBuilder, c: PassCell, key: Option<StrokeKey> = .None) {
+    let words = pass_words(c,key)
     let when = if c.count == 1 { "Pass ${c.start+1}" } else { "Passes ${c.start+1} to ${c.start+c.count}" }
     row.push("plays",maker_json(words))
     row.push("says",maker_json("$when: $words."))
@@ -32,7 +32,7 @@ fn describe_stroke(mut row: std.json.ObjectBuilder, x: town.piece.Stroke) {
     }
 }
 
-fn stroke_pass_list(x: town.piece.Stroke, pass: u64, seed: f64) -> std.json.Value {
+fn stroke_pass_list(x: town.piece.Stroke, pass: u64, seed: f64, key: Option<StrokeKey>) -> std.json.Value {
     let result = std.json.object()
     result.push("strokeId",maker_json(x.id)); result.push("name",maker_json(x.name))
     result.push("pass",maker_json(pass+1)); result.push("moves",maker_json(moves_on(x) && x.stay.is_none()))
@@ -41,7 +41,7 @@ fn stroke_pass_list(x: town.piece.Stroke, pass: u64, seed: f64) -> std.json.Valu
     for c in pass_cells(x,pass,seed) {
         let row = std.json.object()
         row.push("fromPass",maker_json(c.start+1)); row.push("toPass",maker_json(c.start+c.count))
-        row.push("sounds",maker_json(c.sounds)); pass_description(mut row,c)
+        row.push("sounds",maker_json(c.sounds)); pass_description(mut row,c,key)
         cells.push(row.finish())
     }
     result.push("cells",maker_json(cells))
