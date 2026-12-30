@@ -1,0 +1,119 @@
+namespace town.ports
+
+priv fn audio_change(tool: str, key: str, value: std.json.Value) -> Msg {
+    let args = std.json.object()
+    args.push(key, value)
+    if tool == "set_second_input" && key == "deviceId" { args.push("on", .Bool { value: true }) }
+    .Audio { tool: tool.clone(), args: std.json.ObjectBuilder.finish(move args) }
+}
+
+priv fn shorten(mut v: ui.View<Msg>, l: town.pro.Look, name: str) -> str {
+    let font = l.font(l.text_size, .Medium)
+    if v.measure_text(name, font) <= 276.0 { return name.clone() }
+    let part = ""
+    for ch in std.text.chars(name) {
+        if v.measure_text(part, font) >= 249.0 { break }
+        std.text.push_char(mut part, ch)
+    }
+    "$part…"
+}
+
+priv struct Entry { label: str, selected: bool, action: Msg }
+
+priv fn picker(mut v: ui.View<Msg>, l: town.pro.Look, title: str, words: str, chosen: str, items: [Entry], open: bool) {
+    let current = chosen.clone()
+    for item in items { if item.selected { current = item.label.clone(); break } }
+    v.row(title, ui.Box {}) { mut v =>
+        v.text_box("title", title, .Fill, .Fixed { pt: l.row }, v.style(l.words(l.text, l.text_size)))
+        v.col("picker", ui.Box { w: .Fixed { pt: 322.0 }, gap: 2.0 }) { mut v =>
+            let label = shorten(mut v, l, current)
+            cell(mut v, l, "pick", "$label  ▾", "$title: $current", words, .Menu(title.clone()), false, false, true, open)
+            if open {
+                for i in 0..items.len() {
+                    let item = items[i]
+                    let name = shorten(mut v, l, item.label)
+                    cell(mut v, l, "$i", name, "$title: ${item.label}", words, item.action.clone(), item.selected, false, true)
+                }
+            }
+        }
+    }
+}
+
+priv fn audio_picker(mut v: ui.View<Msg>, l: town.pro.Look, s: State, title: str, words: str, tool: str, chosen: str, auto: str, label: str, devices: [AudioDevice]) {
+    let items: Vec<Entry> = []
+    let second = tool == "set_second_input"
+    let on = !second || s.audio.choices.second_on
+    if second { items.push(Entry { label: "Off", selected: !on, action: audio_change(tool, "on", .Bool { value: false }) }) }
+    items.push(Entry { label: label.clone(), selected: on && chosen == auto, action: audio_change(tool, "deviceId", .Str { value: auto.clone() }) })
+    let first = s.audio.primary(s.audio.choices.first)
+    for d in devices {
+        if second && first is .Some(f) && f.device_id == d.device_id { continue }
+        items.push(Entry { label: d.name.clone(), selected: on && chosen == d.device_id, action: audio_change(tool, "deviceId", .Str { value: d.device_id.clone() }) })
+    }
+    picker(mut v, l, title, words, chosen, items, s.menu == title)
+}
+
+priv fn channel_row(mut v: ui.View<Msg>, l: town.pro.Look, title: str, tool: str, mode: str) {
+    line(mut v, l, title) { mut v =>
+        for (key, label, words) in [
+            ("stereo", "Stereo", "Keeps inputs 1 and 2 left and right, as they come in."),
+            ("mono", "Mono", "Sums the pair into the middle."),
+            ("left", "Left", "Takes input 1 alone, in the middle."),
+            ("right", "Right", "Takes input 2 alone, in the middle.")
+        ] { cell(mut v, l, key, label, "$title: $label", words, audio_change(tool, "channels", .Str { value: key.clone() }), mode == key) }
+    }
+}
+
+priv fn input_status(mut v: ui.View<Msg>, l: town.pro.Look, key: str, answer: std.json.Value, actual: town.desk.Input) {
+    if actual is .On { level, .. } { note(mut v, l, "$key-level", "Input peak ${format_db(level_db(level.to_f64()))}") }
+    for field in ["waitingFor", "error"] {
+        if answer.get_view(field) is .Some(value) && value.as_str() is .Some(words) { note(mut v, l, "$key-$field", words, field == "error") }
+    }
+}
+
+fn device_rows(mut v: ui.View<Msg>, l: town.pro.Look, s: State, desk: town.desk.Town) {
+    let a = s.audio
+    let c = a.choices
+    let input = a.describe_input(desk)
+    let output = a.describe_output(desk.output)
+    audio_picker(mut v, l, s, "Output", "Where the sound goes out: pick the audio interface, or leave it on whatever the system plays to.", "set_audio_output", c.output, "system", "System output", a.outputs)
+    audio_picker(mut v, l, s, "Input", "Where the live input comes in from. Pick the audio interface the microphone or instrument is plugged into.", "set_input_source", c.first, "default", "Default input", a.inputs)
+    line(mut v, l, "Live input") { mut v =>
+        let label = if !a.requested { "Off" } else if desk.inputs[0] is .On { .. } { "On" } else { "Requested" }
+        cell(mut v, l, "power", label, "Live input: $label", "Switches the live input on or off. The first time, macOS asks for the microphone.", audio_change("set_live_input", "enabled", .Bool { value: !a.requested }), a.requested)
+    }
+    channel_row(mut v, l, "Input channels", "set_input_source", c.channels)
+    input_status(mut v, l, "first", input, desk.inputs[0])
+    audio_picker(mut v, l, s, "Second input", "A second device that plays in at the same time as the first, on the same Mic channel. Any other device keeps the one it has while it can.", "set_second_input", c.second, "any", "Any other device", a.inputs)
+    if c.second_on {
+        channel_row(mut v, l, "Second input channels", "set_second_input", c.second_channels)
+        let level = (c.level * 100.0).round()
+        stepper(mut v, l, "Second input level", "How loud the second device is before the two meet. 100% is as it comes in.", "${level.to_u64()}%",
+            audio_change("set_second_input", "level", std.json.Value.from_f64(std.f64.max(0.0, level - 5.0) / 100.0)),
+            audio_change("set_second_input", "level", std.json.Value.from_f64(std.f64.min(200.0, level + 5.0) / 100.0)), c.level <= 0.0, c.level >= 2.0)
+        line(mut v, l, "Voice over") { mut v =>
+            cell(mut v, l, "voice", if c.voice_over { "On" } else { "Off" }, "Voice over", "Sends the second microphone past the channel’s effects and the master’s reverb, into the limiter alone. It is in no take of the input.", audio_change("set_second_input", "voiceOver", .Bool { value: !c.voice_over }), c.voice_over)
+        }
+        input_status(mut v, l, "second", input.get("second") ?? .Null, desk.inputs[1])
+    }
+    line(mut v, l, "Buffer") { mut v =>
+        for (key, label) in [("min", "Min"), ("256", "256"), ("512", "512"), ("1024", "1k"), ("2048", "2k")] {
+            cell(mut v, l, key, label, "Buffer: $key", "How much sound is handed to the output at a time. Smaller is a shorter wait between a key and its sound; larger is safer against crackles in a heavy piece.", audio_change("set_audio_output", "buffer", .Str { value: key.clone() }), c.buffer == key)
+        }
+    }
+    if desk.output.frames > 0 { note(mut v, l, "running", "${desk.output.frames} frames · ${ms(desk.output.latency_sec)} ms out") }
+    if output.get_view("notes") is .Some(notes) {
+        for i in 0..notes.len() { if notes.at_view(i) is .Some(n) && n.as_str() is .Some(words) { note(mut v, l, "note-$i", words) } }
+    }
+    let keyboards: Vec<Entry> = [Entry { label: "None", selected: s.input is .None, action: .Choose(.None) }, Entry { label: "All", selected: s.input is .All, action: .Choose(.All) }]
+    for source in s.sources {
+        keyboards.push(Entry { label: source.name.clone(), selected: s.input is .Named(n) && n == source.name, action: .Choose(.Named(source.name.clone())) })
+    }
+    let name = if s.input is .Named(n) { n.clone() } else { "" }
+    picker(mut v, l, "MIDI input", "Listens to all keyboards, one by name, or none. A keyboard that goes away is heard again when it comes back.", name, keyboards, s.menu == "MIDI input")
+    if s.input is .Named(_) && !s.sources.any({ d => d.name == name }) { note(mut v, l, "absent", "The chosen keyboard is not connected.") }
+    line(mut v, l, "Link") { mut v =>
+        v.text("why", "Link is not in this app yet.", v.style(l.words(l.muted, l.label_size)))
+        cell(mut v, l, "link", "Off", "Link", "Link is not in this app yet.", .Close, false, true)
+    }
+}

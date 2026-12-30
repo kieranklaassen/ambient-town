@@ -1,0 +1,129 @@
+namespace town.ports
+
+priv struct SheetTest { ports: State = State {}, desk: town.desk.Town, last: Option<Msg> = .None }
+
+priv fn show_sheet(app: SheetTest, mut v: ui.View<Msg>) { draw(app.ports, app.desk, mut v) }
+
+priv fn receive(mut app: SheetTest, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    app.last = .Some(move msg)
+    cmds
+}
+
+priv fn scene(app: SheetTest) -> ui.Scene<Msg> {
+    let w = ui.Scene.open<Msg>(512, 960.0, 600.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, show_sheet)
+    move w
+}
+
+priv fn described(mut app: SheetTest) {
+    let w = scene(app)
+    let count = 0u64
+    let unavailable = if app.desk.sheet == .Export { "By layer" } else { "Link" }
+    let found = false
+    for i in 0..w.slab.shown.id.len() {
+        if !(w.slab.shown.kind[i] is .Button) { continue }
+        let r = w.slab.shown.presented[i]
+        let id = w.slab.shown.id[i]
+        let .Some(node) = w.a11y.node(id) else { assert false; return }
+        assert node.label_len > 0
+        let x = r.x + r.w / 2.0
+        let y = r.y + r.h / 2.0
+        app.last = .None
+        w.input_with(mut app, .Move { x, y }, show_sheet, receive)
+        assert app.last is .Some(.Say(entry)) && entry.title != "" && entry.text != ""
+        if app.last is .Some(.Say(entry)) && entry.title == unavailable {
+            assert (node.flags & ui.DISABLED) != 0
+            found = true
+        }
+        if (node.flags & ui.DISABLED) != 0 {
+            w.input_with(mut app, .Down { x, y }, show_sheet, receive)
+            w.input_with(mut app, .Up { x, y }, show_sheet, receive)
+            assert app.last is .Some(.Say(_))
+        }
+        count += 1
+    }
+    assert count > 1 && found
+    w.input_with(mut app, .Key { key: .Escape }, show_sheet, receive)
+    assert app.last == .Some(.Close)
+    app.last = .None
+    w.input_with(mut app, .Down { x: 5.0, y: 5.0 }, show_sheet, receive)
+    w.input_with(mut app, .Up { x: 5.0, y: 5.0 }, show_sheet, receive)
+    assert app.last == .Some(.Close)
+}
+
+test "sheet controls explain themselves, even when unavailable, and the sheets dismiss" {
+    let app = SheetTest { desk: provide { std.sys.Host } { room()? } }
+    app.desk.sheet = .Export
+    described(mut app)
+    app.ports.settings = Settings { shape: "fade-out", fade_in: "whole" }
+    described(mut app)
+    app.ports.phase = .Some(.Rendering)
+    described(mut app)
+    app.ports.phase = .Some(.Measuring)
+    described(mut app)
+    app.ports.phase = .None
+    app.ports.settings.shape = "loop"
+    app.ports.result = .Some(.Saved(Rendered { files: [File { name: "piece.wav", path: "/piece.wav", bytes: 50 }], length: 1.0, level: Level { peak: 0.5, true_peak: 0.5, integrated_lufs: -20.0 }, fade_in_sec: 0.0, warning: .None, took_ms: 10, wave: [] }))
+    described(mut app)
+    app.desk.sheet = .Devices
+    app.desk.scheme = .Paper
+    app.ports.audio.inputs = audio_pair()
+    app.ports.audio.outputs = audio_pair()
+    app.ports.sources = [Source { id: 1, name: "Keys" }]
+    described(mut app)
+    app.ports.audio.choices.second_on = true
+    for menu in ["Output", "Input", "Second input", "MIDI input"] {
+        app.ports.menu = menu.clone()
+        described(mut app)
+    }
+}
+
+test "the chosen output stays named in Devices while it is disconnected" {
+    let app = SheetTest { desk: provide { std.sys.Host } { room()? } }
+    app.desk.sheet = .Devices
+    app.ports.audio.choices.output = "studio-uid"
+    let out = town.desk.Asks.new(.Ports, 1)
+    app.ports.audio.refresh([], audio_pair(), .Granted, app.desk, mut out)
+    let w = scene(app)
+    assert w.slab.shown.id.any({ id => std.text.contains(w.a11y.speak(id), "studio-uid") })
+}
+
+test "a keyboard choice in Export feeds the next errand and a late finished render after Call off is discarded" {
+    let app = SheetTest { desk: provide { std.sys.Host } { room()? } }
+    app.desk.sheet = .Export
+    let w = scene(app)
+    for i in 0..w.slab.shown.id.len() {
+        w.input_with(mut app, .Key { key: .Tab }, show_sheet, receive)
+        if app.last is .Some(.Say(entry)) && entry.title == "Both" { break }
+    }
+    w.input_with(mut app, .Key { key: .Enter }, show_sheet, receive)
+    let .Some(.Configure(settings)) = app.last.take() else { assert false; return }
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home")
+        std.sys.Env.Test.set("TMPDIR", "/tmp")
+        std.sys.Fs.make_dir_all("/tmp")?
+        let score = app.desk.piece.session.score
+        app.ports.configure(score, settings.clone())
+        let s = State {}
+        s.restore()
+        let e = town.desk.Errand { id: 1, tool: "export_audio", with: std.json.Value.parse("{}")? }
+        let out = town.desk.Asks.new(.Ports, 10)
+        let cmds = ui.Cmds.new<Msg>()
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        s.errand(score, e, mut out)
+        let .Bounce { path, pass, .. } = out.all[0].ask.clone() else { assert false; return }
+        assert s.settings.format == "both" && pass.ceiling == .Some(-1.0)
+        s.call_off(mut out)
+        assert out.all[1].ask is .CallOff
+        s.answer(town.desk.Answer { id: 11, outcome: .Done }, mut out, mut cmds, bench)
+        std.sys.Fs.write(path, [1, 2])?
+        s.answer(town.desk.Answer { id: 10, outcome: .Done }, mut out, mut cmds, bench)
+        assert !std.sys.Fs.exists(path)? && bench.jobs.len() == 0 && s.phase is .None
+        assert out.all[2].ask is .Reply { to: 1, outcome: .Refused { .. } }
+        s.errand(score, e, mut out)
+        assert out.all[3].ask is .Bounce { .. } && s.phase == .Some(.Rendering)
+    }
+}
