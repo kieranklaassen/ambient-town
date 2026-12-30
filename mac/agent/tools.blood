@@ -64,7 +64,7 @@ fn prepare(mut c: Call, desk: town.desk.Town, serial: u64, mut offers: Offers) -
         "set_agent_key" | "set_agent_model" | "set_outside_agent" => return .Some(.Have { part: .Agent, tool: c.name.clone(), with: c.args.clone() })
         "set_theme" => return .Some(.Dress(scheme(text(c.args, "theme"))?))
         "new_session" => return .Some(.New)
-        "save_now" => fail Refusal { why: "The Mac app has no browser recovery copy. Use save_session_file to save to a file." }
+        "save_now" => return .Some(.Recover)
         "ask_app_permission" => fail Refusal { why: "The Mac app cannot check or request microphone and folder permissions here yet." }
         "set_app_update" => fail Refusal { why: "This copy of the Mac app has no updater. Nothing was changed." }
         "get_performance" => fail Refusal { why: "The Mac app does not report the audio load or memory use yet." }
@@ -78,11 +78,15 @@ fn prepare(mut c: Call, desk: town.desk.Town, serial: u64, mut offers: Offers) -
             fail Refusal { why: "The Mac app cannot set the room and medium of a vibe yet." }
         }
         "open_session_file" => {
-            if c.args.get_view("path") is .Some { fail Refusal { why: "The app opens a file you pick, or one you had open before. This Mac app has no recent files list yet. Leave out path to open the picker." } }
+            if c.args.get_view("path") is .Some(value) {
+                let path = value.as_str() ?? ""
+                if path.is_empty() || !desk.recent.contains(path) { fail Refusal { why: "Choose a path from the recent files in get_state (session.recentFiles), or leave out path to open the picker." } }
+                return .Some(.Open { path: .Some(path.clone()) })
+            }
             return .Some(.Open { path: .None })
         }
         "save_session_file" => {
-            if flag(c.args, "account") { fail Refusal { why: "The Mac app cannot save a file to the account too yet." } }
+            if flag(c.args, "account") { return .Some(.Have { part: .Cloud, tool: c.name.clone(), with: c.args.clone() }) }
             if flag(c.args, "saveAs") { return .Some(.SaveAs { path: .None }) }
             return .Some(.Save)
         }
@@ -170,7 +174,9 @@ fn result(c: Call, desk: town.desk.Town) -> str {
             let rows = sounds(score, .Null, false)
             let offer = if c.body.is_empty() { "" } else { ",\"loopOffer\":${c.body}" }
             let hints = if c.body.is_empty() { "" } else { ",\"hints\":[${quote(LOOP_OFFER_HINT)}]" }
-            "{\"transport\":${transport(desk, "")},\"timeline\":{\"revision\":\"${revision(score)}\",\"strokes\":${count(score)},\"proposals\":${c.waiting},\"canUndo\":${desk.undo.is_some()},\"canRedo\":${desk.redo.is_some()},\"fieldRows\":24,\"sounds\":${array(rows)}$offer},\"session\":{\"name\":${quote(score.name)},\"unsavedChanges\":${desk.unsaved}}$hints}"
+            let saved = if desk.file is .Some(path) { "{\"file\":${quote(path)},\"name\":${quote(desk.piece.session.name)},\"changedSinceSaved\":${desk.unsaved}}" } else { "null" }
+            let recent = if desk.recent.is_empty() { "" } else { ",\"recentFiles\":${std.json.encode(desk.recent)}" }
+            "{\"transport\":${transport(desk, "")},\"timeline\":{\"revision\":\"${revision(score)}\",\"strokes\":${count(score)},\"proposals\":${c.waiting},\"canUndo\":${desk.undo.is_some()},\"canRedo\":${desk.redo.is_some()},\"fieldRows\":24,\"sounds\":${array(rows)}$offer},\"session\":{\"name\":${quote(score.name)},\"unsavedChanges\":${desk.unsaved},\"saved\":$saved$recent}$hints}"
         }
         "list_sounds" | "get_sound" => {
             if flag(c.args, "analyze") { return outcome(MISSING, true) }
@@ -191,6 +197,7 @@ fn result(c: Call, desk: town.desk.Town) -> str {
             let changed = if bpm == c.before { "" } else { ",\"bpm\":$bpm,\"loopLengthSec\":${(length(score)*10000.0).round()/10000.0},\"beatSec\":${(600000.0/bpm).round()/10000.0}" }
             "{\"${c.name}ne\":${c.steps},\"strokes\":${count(score)},\"canUndo\":${desk.undo.is_some()},\"canRedo\":${desk.redo.is_some()}$changed}"
         }
+        "save_now" => r#"{"save":"saved"}"#
         "open_session_file" | "save_session_file" => {
             let more = if c.name == "open_session_file" { ",\"strokes\":${count(score)},\"sounds\":${sounds(score, .Null, false).len()}" } else { "" }
             "{\"name\":${quote(desk.piece.session.name)},\"file\":${std.json.encode(desk.file)}$more}"
