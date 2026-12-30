@@ -1,0 +1,195 @@
+/// Renders every Pro UI control built so far in all states, for visual inspection and live checking.
+namespace town.pro.page
+
+@derive(Eq)
+priv enum Msg {
+    Hit { tag: str }
+    Say(town.pro.Info)
+    ToggleSwitch
+    ToggleView
+    ToggleChosen
+    ToggleRecord
+    Begin
+}
+
+priv struct State {
+    scheme: town.desk.Scheme = .Graphite
+    focus_cell: str = ""
+    began: bool = false
+    switch_on: bool = false
+    view_on: bool = false
+    chosen_on: bool = false
+    record_on: bool = false
+    last: str = "—"
+    info: Option<town.pro.Info> = .None
+}
+
+priv fn parse_scheme(name: str) -> town.desk.Scheme {
+    if name == "water" { return .Water }
+    if name == "dusk" { return .Dusk }
+    if name == "night" { return .Night }
+    if name == "paper" { return .Paper }
+    if name == "sand" { return .Sand }
+    if name == "groovebox" { return .Groovebox }
+    if name == "chalk" { return .Chalk }
+    if name == "mist" { return .Mist }
+    .Graphite
+}
+
+priv fn info_of(title: str, text: str) -> town.pro.Info {
+    town.pro.Info { title: title.clone(), text: text.clone() }
+}
+
+priv fn cell(mut v: ui.View<Msg>, id: str, l: town.pro.Look, body: |mut ui.View<Msg>| -> ()) {
+    v.col(id, ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+        v.text("cap", id, v.style(l.words(l.muted, l.hint_size)))
+        body(mut v)
+    }
+}
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.of(s.scheme)
+    let page_st = v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(16.0) })
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: page_st }) { mut v =>
+        // Row 1: matches the top row of web-shots/<scheme>.png
+        v.row("row1", ui.Box { h: .Hug, gap: 20.0, align: .Start }) { mut v =>
+            cell(mut v, "button", l) { mut v =>
+                town.pro.button(mut v, "c", "Duplicate", town.pro.Press {}, info_of("Duplicate", "Plain action button."), l, { move i => Msg.Say(move i) }, .Hit { tag: "button" })
+            }
+            cell(mut v, "button-off", l) { mut v =>
+                town.pro.button(mut v, "c", "Duplicate", town.pro.Press { off: true }, info_of("Duplicate", "Plain action button, off."), l, { move i => Msg.Say(move i) }, .Hit { tag: "button-off" })
+            }
+            cell(mut v, "main", l) { mut v =>
+                town.pro.main_button(mut v, "c", "Export", town.pro.Press {}, info_of("Export", "Main filled action, 28 pt."), l, { move i => Msg.Say(move i) }, .Hit { tag: "main" })
+            }
+            cell(mut v, "main-off", l) { mut v =>
+                town.pro.main_button(mut v, "c", "Export", town.pro.Press { off: true }, info_of("Export", "Main action, off."), l, { move i => Msg.Say(move i) }, .Hit { tag: "main-off" })
+            }
+            cell(mut v, "word", l) { mut v =>
+                town.pro.word(mut v, "c", "File", town.pro.Press {}, info_of("File", "Word in a bar."), l, { move i => Msg.Say(move i) }, .Hit { tag: "word" })
+            }
+            cell(mut v, "word-open", l) { mut v =>
+                town.pro.word(mut v, "c", "File", town.pro.Press { open: true }, info_of("File", "Word with panel open."), l, { move i => Msg.Say(move i) }, .Hit { tag: "word-open" })
+            }
+            cell(mut v, "word-off", l) { mut v =>
+                town.pro.word(mut v, "c", "File", town.pro.Press { off: true }, info_of("File", "Word in a bar, off."), l, { move i => Msg.Say(move i) }, .Hit { tag: "word-off" })
+            }
+            cell(mut v, "switch-on", l) { mut v =>
+                town.pro.switch(mut v, "c", "Loop", town.pro.Press { on: true }, info_of("Loop", "Switch on."), l, { move i => Msg.Say(move i) }, .Hit { tag: "switch-on" })
+            }
+            cell(mut v, "chosen", l) { mut v =>
+                town.pro.chosen(mut v, "c", "Paint", town.pro.Press { on: true }, info_of("Paint", "Chosen tool."), l, { move i => Msg.Say(move i) }, .Hit { tag: "chosen" })
+            }
+            cell(mut v, "view-on", l) { mut v =>
+                town.pro.view_switch(mut v, "c", "Follow", town.pro.Press { on: true }, info_of("Follow", "View switch on."), l, { move i => Msg.Say(move i) }, .Hit { tag: "view-on" })
+            }
+            cell(mut v, "view-off", l) { mut v =>
+                town.pro.view_switch(mut v, "c", "Follow", town.pro.Press { on: false }, info_of("Follow", "View switch off."), l, { move i => Msg.Say(move i) }, .Hit { tag: "view-off" })
+            }
+            cell(mut v, "record-on", l) { mut v =>
+                town.pro.record(mut v, "c", "Rec", town.pro.Press { on: true }, info_of("Rec", "Recording."), l, { move i => Msg.Say(move i) }, .Hit { tag: "record-on" })
+            }
+        }
+        // Row 2: interactive toggles (switch, view, chosen, record) and remaining disabled/open states
+        v.row("row2", ui.Box { h: .Hug, gap: 20.0, align: .Start }) { mut v =>
+            cell(mut v, "button-open", l) { mut v =>
+                town.pro.button(mut v, "c", "Duplicate", town.pro.Press { open: true }, info_of("Duplicate", "Open button."), l, { move i => Msg.Say(move i) }, .Hit { tag: "button-open" })
+            }
+            cell(mut v, "switch", l) { mut v =>
+                town.pro.switch(mut v, "c", "Loop", town.pro.Press { on: s.switch_on }, info_of("Loop", "Click to toggle switch."), l, { move i => Msg.Say(move i) }, .ToggleSwitch)
+            }
+            cell(mut v, "switch-on-dis", l) { mut v =>
+                town.pro.switch(mut v, "c", "Loop", town.pro.Press { on: true, off: true }, info_of("Loop", "Switch on, disabled."), l, { move i => Msg.Say(move i) }, .Hit { tag: "switch-on-dis" })
+            }
+            cell(mut v, "chosen-toggle", l) { mut v =>
+                town.pro.chosen(mut v, "c", "Paint", town.pro.Press { on: s.chosen_on }, info_of("Paint", "Click to toggle chosen."), l, { move i => Msg.Say(move i) }, .ToggleChosen)
+            }
+            cell(mut v, "chosen-on-dis", l) { mut v =>
+                town.pro.chosen(mut v, "c", "Paint", town.pro.Press { on: true, off: true }, info_of("Paint", "Chosen, disabled."), l, { move i => Msg.Say(move i) }, .Hit { tag: "chosen-on-dis" })
+            }
+            cell(mut v, "view", l) { mut v =>
+                town.pro.view_switch(mut v, "c", "Follow", town.pro.Press { on: s.view_on }, info_of("Follow", "Click to toggle view switch."), l, { move i => Msg.Say(move i) }, .ToggleView)
+            }
+            cell(mut v, "view-on-dis", l) { mut v =>
+                town.pro.view_switch(mut v, "c", "Follow", town.pro.Press { on: true, off: true }, info_of("Follow", "View switch, disabled."), l, { move i => Msg.Say(move i) }, .Hit { tag: "view-on-dis" })
+            }
+            cell(mut v, "record", l) { mut v =>
+                town.pro.record(mut v, "c", "Rec", town.pro.Press { on: s.record_on }, info_of("Rec", "Click to toggle record."), l, { move i => Msg.Say(move i) }, .ToggleRecord)
+            }
+            cell(mut v, "record-on-dis", l) { mut v =>
+                town.pro.record(mut v, "c", "Rec", town.pro.Press { on: true, off: true }, info_of("Rec", "Record, disabled."), l, { move i => Msg.Say(move i) }, .Hit { tag: "record-on-dis" })
+            }
+        }
+        // Row 3: type scale check (Jost Light / Regular / Medium)
+        v.row("row3", ui.Box { h: .Hug, gap: 20.0, align: .Center }) { mut v =>
+            v.text("t_title", "Export (18 Regular)", v.style(ui.Style { color: .Some(l.text), font: l.font(l.title_size, .Regular) }))
+            v.text("t_time", "01:24.50 (22 Light)", v.style(ui.Style { color: .Some(l.text), font: l.font(l.time_size, .Light) }))
+            v.text("t_text", "Text 13 Regular", v.style(l.words(l.text, l.text_size)))
+            v.text("t_med", "Text 13 Medium", v.style(ui.Style { color: .Some(l.text), font: l.font(l.text_size, .Medium) }))
+            v.text("t_label", "Label 12", v.style(l.words(l.muted, l.label_size)))
+            v.text("t_hint", "Hint 11", v.style(l.words(l.muted, l.hint_size)))
+        }
+        // Foot line: last message and current info entry
+        v.row("foot", ui.Box { h: .Hug, gap: 20.0, align: .Center }) { mut v =>
+            v.text("last", "Last: ${s.last}", v.style(l.words(l.muted, l.label_size)))
+            match s.info {
+                .Some(info) => {
+                    v.text("info_title", info.title, v.style(l.words(l.text, l.label_size)))
+                    v.text("info_text", info.text, v.style(l.words(l.muted, l.label_size)))
+                }
+                .None => {
+                    v.text("info_none", "Move over a control for info", v.style(l.words(l.muted, l.label_size)))
+                }
+            }
+        }
+    }
+}
+
+priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Hit { tag } => { s.last = move tag }
+        .Say(info) => { s.info = .Some(move info) }
+        .ToggleSwitch => {
+            s.switch_on = !s.switch_on
+            s.last = if s.switch_on { "switch: on" } else { "switch: off" }
+        }
+        .ToggleView => {
+            s.view_on = !s.view_on
+            s.last = if s.view_on { "view: on" } else { "view: off" }
+        }
+        .ToggleChosen => {
+            s.chosen_on = !s.chosen_on
+            s.last = if s.chosen_on { "chosen: on" } else { "chosen: off" }
+        }
+        .ToggleRecord => {
+            s.record_on = !s.record_on
+            s.last = if s.record_on { "record: on" } else { "record: off" }
+        }
+        .Begin => {
+            s.began = true
+            if s.focus_cell != "" {
+                cmds.focus(ui.key("root").child("row1").child(s.focus_cell).child("c").child("action"))
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env } {
+    let scheme_name = std.sys.Env.var("PRO_SCHEME") ?? "graphite"
+    let fonts_dir = std.sys.Env.var("PRO_FONTS") ?? "fonts"
+    let focus_cell = std.sys.Env.var("PRO_FOCUS") ?? ""
+    let s = State { scheme: parse_scheme(scheme_name), focus_cell }
+    provide { std.Unsafe } { provide { ui.WindowHost } {
+        let windows = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer windows.close()
+        windows.font(town.pro.JOST, "$fonts_dir/Jost-Regular.ttf")
+        windows.font(town.pro.MONO, "$fonts_dir/JetBrainsMono-Regular.ttf")
+        windows.font(town.pro.JOST_LIGHT, "$fonts_dir/Jost-Light.ttf")
+        windows.font(town.pro.JOST_MEDIUM, "$fonts_dir/Jost-Medium.ttf")
+        while windows.next(mut s, { s, mut sh =>
+            sh.window(ui.app.MAIN, "Pro UI", 1120.0, 280.0)
+            if !s.began && s.focus_cell != "" { sh.at("begin", 0, .Begin) }
+        }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {}
+        0
+    } }
+}
