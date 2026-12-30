@@ -44,13 +44,13 @@ fn append(mut audio: town.sound.Frames, more: town.sound.Frames, lo: u64, hi: u6
 
 /// One per Record press. The engine supplies exact boundaries: never round a
 /// loop length and step by it (two successive passes can differ by a frame).
-pub struct Recorder { priv hand: Option<Heard> = .None, priv tempo: f64 = 0.0 }
+pub struct Recorder { priv hand: Option<town.desk.Heard> = .None, priv tempo: f64 = 0.0 }
 
 pub fn Recorder.new() -> Recorder { Recorder {} }
 
 /// Give the previous turn back on the first block of the next. A stopped block
 /// finishes the recording without adding its audio to the layer.
-pub fn Recorder.hear(mut r: Recorder, move block: Heard, bpm: f64, brace: Brace) -> Option<Phrase> {
+pub fn Recorder.hear(mut r: Recorder, move block: town.desk.Heard, bpm: f64, brace: Brace) -> Option<Phrase> {
     let .Some(at) = block.at else { return r.finish(bpm, brace) }
     let hand = std.mem.replace(mut r.hand, .None)
     match move hand {

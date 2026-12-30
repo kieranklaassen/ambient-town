@@ -2,15 +2,16 @@ namespace town.takes
 
 // 1 kHz makes the frame numbers below milliseconds. The reference values
 // come from takeLayers, planSections, soundOps, placeAt and live-mix encodeWav.
-priv fn heard(from: From, first: u64, at: Option<f64>, turn: u64, count: u64, value: f32) -> Heard {
+priv fn heard(from: town.desk.From, first: u64, at: Option<f64>, turn: u64, count: u64, value: f32) -> town.desk.Heard {
     let samples: Vec<f32> = []
     for _ in 0..count { samples.push(value) }
-    Heard { from: from.clone(), first, at, turn, frames: town.sound.Frames { rate: 1000.0, left: samples.clone(), right: samples } }
+    town.desk.Heard { from: from.clone(), first, at, turn, frames: town.sound.Frames { rate: 1000.0, left: samples.clone(), right: samples } }
 }
 
-priv fn blank() -> town.score.Score {
+priv fn blank() -> town.score.Score fails { std.json.Bad } {
     town.score.Score {
-        id: "piece", name: "Piece", transport: town.score.Transport { brace: town.score.Loop { enabled: true, length_sec: .Some(32.0) }, quantize: .Str { value: "off" } }
+        id: "piece", name: "Piece"
+        transport: std.json.decode<town.score.Transport>(r#"{"loop":{"enabled":true,"lengthSec":32},"quantize":"off"}"#)?
         tempo: [town.score.Tempo { at_sec: 0.0, bpm: 120.0 }], master: town.score.Master { level: 1.0, inserts: [] }
         sources: [], tracks: [], element_tracks: [], groups: [], returns: [], lanes: [], modulators: [], routes: [], scenes: [], slots: []
     }
@@ -53,7 +54,7 @@ test "the source, utility and lane stay outside Record take, with the file that 
     let brace = Brace { end: 32.0 }
     let _ = r.hear(heard(.Input, 0, .Some(0.75), 1, 250, 0.5), 120.0, brace)
     let .Some(p) = r.finish(120.0, brace) else { assert false; return }
-    let score = blank()
+    let score = blank()?
     let a = record(score, [3000000001, 3000000004, 4000000001], ready(move p, "abc"), [], 3.0)?
     assert a.takes[0].sample_id == 3000000005 && a.takes[0].name == "Take 5"
     assert a.takes[0].channel_count == 1 && a.takes[0].file == "audio/abc.wav"
@@ -99,7 +100,7 @@ test "a full field chooses least overlap and the brush plays at that depth" {
     assert c.pan == .Some(-0.366) && c.gain_db == -3.27 && c.lowpass_hz == .Some(12808.0) && c.space_db == .Some(-19.66)
 }
 
-priv fn separated(gap: u64, running: bool, source: From) -> Window {
+priv fn separated(gap: u64, running: bool, source: town.desk.From) -> Window {
     let w = Window.new(source, 1000.0, Brace { end: 8.0 })
     let start: u64 = 0
     let lengths: Vec<u64> = [100, 100, gap, 100, 400]
@@ -151,7 +152,7 @@ test "Keep wraps one sound onto two strokes, preserving the notes and expression
     input.press([], 0.0, .Some(80))
     let other = input.collect([]) ?? []
     assert other.len() == 1
-    let result = keep(blank(), [], [ready(kept.pop()?, "keys"), ready(other.pop()?, "input")])?
+    let result = keep(blank()?, [], [ready(kept.pop()?, "keys"), ready(other.pop()?, "input")])?
     assert result.takes[0].name == "Keys 1" && result.takes[1].name == "Input 2"
     let written = result.takes[0].notes ?? []
     assert written.len() == 1 && written[0].at_sec == 0.02 && written[0].dur_sec == 0.2
@@ -214,7 +215,7 @@ test "rolling windows trim inside a block and folds are brushes, never strokes" 
     mix.press([], 0.0, .None)
     let kept = mix.collect([]) ?? []
     assert kept.len() == 1 && kept[0].label == "Mix" && kept[0].spans.is_empty()
-    let result = keep(blank(), [], [ready(kept.pop()?, "fold")])?
+    let result = keep(blank()?, [], [ready(kept.pop()?, "fold")])?
     assert result.edit.is_none() && result.prepare.is_empty() && result.takes.len() == 1
 }
 
@@ -255,7 +256,7 @@ test "a voice ringing after Stop stays on the running clock until new playing at
 }
 
 test "a pass reserves a line through the brace and leaves the previous stroke on its beat" {
-    let score = blank()
+    let score = blank()?
     let prior = town.score.Clip {
         id: "prior", source_id: "8", start_sec: 5.0, offset_sec: 0.0, duration_sec: 1.0
         fade_in_sec: 0.0, fade_out_sec: 0.0, fade_curve: "linear", gain_db: 0.0

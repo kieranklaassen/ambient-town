@@ -1,0 +1,202 @@
+namespace town.takes
+
+/// Only the worker owns the rolling audio and the growing recording. The
+/// window sends blocks in order and gets back small snapshots and finished
+/// takes. No document, score or UI state crosses to the worker.
+pub struct Bench {
+    jobs: std.sync.Channel<Job>
+    results: std.sync.Channel<Update>
+}
+
+pub fn Bench.new() -> Bench {
+    Bench { jobs: std.sync.Channel.unbounded(), results: std.sync.Channel.unbounded() }
+}
+
+pub fn Bench.close(b: Bench) { b.jobs.close() }
+
+pub fn Bench.release(move b: Bench) {
+    let Bench { jobs, results } = move b
+    jobs.release()
+    results.release()
+}
+
+enum Action {
+    Sync
+    Audio(town.desk.Heard)
+    Press { id: u64, at: Option<f64>, from: str }
+    Report(u64)
+}
+
+struct Job {
+    number: u64, bpm: f64, brace: Brace, playhead: f64
+    source: str, recording: Option<u64>, input: bool, action: Action
+}
+
+struct Batch { press: u64, keeping: bool, items: Vec<Ready> }
+
+struct Update {
+    number: u64, ghosts: Option<Vec<Ghost>> = .None, batches: Vec<Batch> = []
+    finished: bool = false
+    report: Option<u64> = .None, fault: Option<(Option<u64>, str)> = .None
+}
+
+struct Deck {
+    number: u64, recorder: Recorder = Recorder {}, recording: Option<u64> = .None
+    layer: Option<Ghost> = .None, shown: Option<u64> = .None
+    grew: Option<u64> = .None, held: Vec<Ghost> = [], under: Vec<Ghost> = []
+    windows: Vec<Window> = [], waiting: Option<u64> = .None
+    cuts: Vec<Phrase> = [], input_cuts: Vec<Phrase> = []
+}
+
+pub fn work(b: Bench) needs { std.sys.Clock, std.sys.Random } {
+    let d = Deck { number: 0 }
+    loop {
+        let job = b.jobs.recv() catch { _ => { return } }
+        let result = process(mut d, move job)
+        if b.results.send(move result) is .Err(_) { return }
+    }
+}
+
+priv fn bake(mut result: Update, press: u64, keeping: bool, move phrases: Vec<Phrase>) needs { std.sys.Clock, std.sys.Random } {
+    let items: Vec<Ready> = []
+    for phrase in move phrases {
+        let uid = std.Uuid.v4() catch { _ => {
+            result.fault = .Some((if keeping { .Some(press) } else { .None }, "The Mac could not give the take a new name."))
+            return
+        } }
+        let encoded = encode(phrase.audio)
+        items.push(Ready { phrase, uid: uid.text(), created_at: std.time.wall_ns().to_u64() / 1000000, colour: 0, encoded: .Some(move encoded) })
+    }
+    result.batches.push(Batch { press, keeping, items })
+}
+
+fn channel(from: town.desk.From) -> str {
+    match from { .Keys => "keys", .Painted => "strokes", .Master => "mix", _ => "input" }
+}
+
+priv fn ghosts(d: Deck, playhead: f64) -> Vec<Ghost> {
+    let out: Vec<Ghost> = []
+    for w in d.windows {
+        let sections = w.sections([], playhead)
+        for s in sections {
+            let cut = division(w, s)
+            let newest = s.first == sections[sections.len() - 1].first
+            if cut > s.first {
+                out.push(outline(w, s, s.first, cut, s.at, newest))
+            }
+            if w.brace.looping && s.end > cut {
+                out.push(outline(w, s, cut, s.end, w.brace.start, newest))
+            }
+        }
+    }
+    out
+}
+
+priv fn press(mut d: Deck, id: u64, at: Option<f64>, from: str, playhead: f64, mut result: Update) {
+    let only: Option<u64> = .None
+    let chosen = ""
+    d.under.clear()
+    if at is .Some(sec) {
+        let pieces = ghosts(d, playhead)
+        for g in pieces {
+            if from != "" && from != g.from { continue }
+            if sec >= g.start_sec && sec <= g.start_sec + g.duration_sec {
+                only = .Some(g.first)
+                chosen = g.from.clone()
+            }
+        }
+        if only.is_none() {
+            result.fault = .Some((.Some(id), "No section of what was played is drawn at $sec s."))
+            return
+        }
+        for g in move pieces {
+            if g.from == chosen && only == .Some(g.first) { break }
+            d.under.push(move g)
+        }
+    }
+    d.waiting = .Some(id)
+    for w in mut d.windows {
+        if chosen == "" || chosen == channel(w.from) { w.press([], playhead, only) }
+    }
+}
+
+priv fn collect(mut d: Deck, id: u64, mut result: Update) needs { std.sys.Clock, std.sys.Random } {
+    let more = false
+    for w in mut d.windows {
+        // Keys' Played notes and expression belong here and at press/sections
+        // once the engine can hand them over on this same capture clock.
+        let .Some(cuts) = w.collect([]) else { more = true; continue }
+        if mic(w) { d.input_cuts.append_move(move cuts) } else { d.cuts.append_move(move cuts) }
+    }
+    if more { return }
+    d.waiting = .None
+    d.cuts.append_move(std.mem.replace(mut d.input_cuts, []))
+    if d.cuts.is_empty() {
+        result.fault = .Some((.Some(id), "Nothing was played in the last pass."))
+    } else {
+        bake(mut result, id, true, std.mem.replace(mut d.cuts, []))
+        for batch in mut result.batches {
+            if batch.keeping { batch.items[0].under = std.mem.replace(mut d.under, []) }
+        }
+    }
+}
+
+priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.sys.Random } {
+    if d.number != j.number { d = Deck { number: j.number } }
+    let result = Update { number: j.number }
+    let show = true
+    let refresh = true
+    if d.recording != j.recording {
+        result.finished = d.recording.is_some()
+        d.layer = .None
+        d.grew = .None
+        if d.recording is .Some(id) && d.recorder.finish(j.bpm, j.brace) is .Some(p) {
+            bake(mut result, id, false, [move p])
+        }
+        d.recording = j.recording
+    }
+    // Keep a shared channel when switching between played and a single tap.
+    let taps = channels(j.source, j.input)
+    let windows: Vec<Window> = []
+    for tap in taps {
+        let index = for i in 0..d.windows.len() { if d.windows[i].from == tap { break i } } else { d.windows.len() }
+        let w = d.windows.try_remove(index) ?? Window.new(tap, 48000.0, j.brace)
+        w.brace = j.brace
+        if mic(w) && w.held != j.recording.is_some() { w.hold(j.recording.is_some()) }
+        windows.push(move w)
+    }
+    d.windows = move windows
+    match move j.action {
+        .Sync => {}
+        .Report(id) => result.report = .Some(id)
+        .Press { id, at, from } => press(mut d, id, at, from, j.playhead, mut result)
+        .Audio(b) => {
+            let end = b.first + b.frames.left.len()
+            let rate = b.frames.rate
+            refresh = false
+            if b.from == .Input && j.recording is .Some(id) {
+                show = d.grew.is_none() || end < (d.grew ?? 0) || end >= (d.grew ?? 0) + 2048
+                if show { d.grew = .Some(end) }
+                grow(mut d, b, j.brace, j.bpm)
+                if d.recorder.hear(move b, j.bpm, j.brace) is .Some(p) { bake(mut result, id, false, [move p]) }
+            } else {
+                let interval = (rate * 0.12).round().to_u64()
+                refresh = d.shown.is_none() || end < (d.shown ?? 0) || end >= (d.shown ?? 0) + interval
+                if refresh { d.shown = .Some(end) }
+                show = refresh && j.recording.is_none()
+                for w in mut d.windows { if w.from == b.from { w.hear(move b); break } }
+            }
+        }
+    }
+    if d.waiting is .Some(id) {
+        collect(mut d, id, mut result)
+        if d.waiting.is_none() { refresh = true }
+    }
+    if refresh { d.held = ghosts(d, j.playhead) }
+    if show || result.finished || !result.batches.is_empty() || result.fault.is_some() {
+        let drawn = d.held.clone()
+        if d.layer is .Some(layer) { drawn.push(layer.clone()) }
+        result.ghosts = .Some(move drawn)
+    }
+    result
+}

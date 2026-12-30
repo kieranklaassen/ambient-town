@@ -87,7 +87,7 @@ test "js_round rounds halves towards +infinity and OWN_OFFSET behaves as live-mi
 priv fn blank_score(meta: Option<std.json.Value>) -> town.score.Score {
     town.score.Score {
         id: "s1", name: "Test"
-        transport: town.score.Transport { brace: town.score.Loop { enabled: true, length_sec: .Some(32.0) }, quantize: "none" }
+        transport: town.score.Transport { brace: town.score.Loop { enabled: true, length_sec: .Some(32.0) }, quantize: .Str { value: "none" } }
         tempo: [], master: town.score.Master { level: 0.8, inserts: [] }
         sources: [], tracks: [], element_tracks: [], groups: [], returns: []
         lanes: [], modulators: [], routes: [], scenes: [], slots: [], meta: meta.clone()

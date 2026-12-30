@@ -17,7 +17,7 @@ priv fn make_town(instrument_id: str, meta_json: Option<str>) -> town.desk.Town 
         name: "Test"
         transport: town.score.Transport {
             brace: town.score.Loop { enabled: true, length_sec: .Some(32.0) }
-            quantize: "none"
+            quantize: .Str { value: "none" }
         }
         tempo: []
         master: town.score.Master { level: 0.8, inserts: [] }
