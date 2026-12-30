@@ -11,6 +11,10 @@ fn AudioChoices.invalid(c: AudioChoices) -> Option<str> {
     .None
 }
 
+fn Audio.waiting(a: Audio) -> str {
+    if a.watch_error { "The audio devices could not be read." } else { "The audio devices are still being read. Try again in a moment." }
+}
+
 // Validate a copy. A bad last field must not switch devices or open the microphone.
 priv fn change(a: Audio, tool: str, args: std.json.Value, mut c: AudioChoices) -> Option<str> {
     if tool == "set_link" { return .Some("Link is not in this app yet.") }
@@ -19,6 +23,7 @@ priv fn change(a: Audio, tool: str, args: std.json.Value, mut c: AudioChoices) -
     let second = tool == "set_second_input"
     let output = tool == "set_audio_output"
     let live = tool == "set_live_input"
+    if !a.sent_inputs && (first || second || output || live) { return .Some(a.waiting()) }
     if !first && !second && !output && !live && tool != "get_live_input" && tool != "get_audio_output" { return .Some("The new app cannot do this yet.") }
     if live && args.get_view("enabled") is .None { return .Some("Give enabled: true or false.") }
     for i in 0..keys.len() {
@@ -79,7 +84,7 @@ fn State.apply_audio(mut s: State, tool: str, args: std.json.Value, permission: 
     // The person can revoke access in System Settings without changing devices.
     if !s.audio.asking && s.audio.permission != permission {
         s.audio.permission = permission
-        if permission != .Granted { s.audio.requested = false; s.audio.route(mut out) }
+        if permission != .Granted { s.audio.requested = false; if s.audio.sent_inputs { s.audio.route(mut out) } }
     }
     if tool == "set_live_input" {
         let enabled = (args.get("enabled") ?? .Null).as_bool() == .Some(true)
@@ -124,7 +129,8 @@ fn Audio.describe_input(a: Audio, desk: town.desk.Town) -> std.json.Value {
     let error = permission_error(a.permission)
     if desk.inputs[0] is .Refused { why } { error = .Some(why.clone()) }
     w.field("error", error)
-    if a.asking && a.requested { w.field_str("waitingFor", "Waiting for microphone permission.") }
+    if !a.sent_inputs { w.field_str("waitingFor", a.waiting()) }
+    else if a.asking && a.requested { w.field_str("waitingFor", "Waiting for microphone permission.") }
     else if first is .None {
         let name = c.first_name ?? "The input device"
         w.field_str("waitingFor", "$name is not connected.")
@@ -149,7 +155,8 @@ fn Audio.describe_input(a: Audio, desk: town.desk.Town) -> std.json.Value {
             .Refused { why } => { w.field_str("state", "refused"); w.field_str("error", why) }
             .Off => {
                 w.field_str("state", "waiting")
-                let reason = if !a.requested || first is .None || a.asking { "Plays in once the input is on." }
+                let reason = if !a.sent_inputs { a.waiting() }
+                    else if !a.requested || first is .None || a.asking { "Plays in once the input is on." }
                     else if first is .Some(d) && d.device_id == c.second { "That is the device the first input is on. Pick another." }
                     else if a.second is .Some(_) { "The engine has not opened the second input." }
                     else if c.second == "any" { "No other input device is plugged in." }
@@ -199,7 +206,8 @@ fn Audio.describe_output(a: Audio, given: town.desk.Output) -> std.json.Value {
     w.end_object()
     for d in a.outputs { w.value(d) }
     w.end_array()
-    if c.output != "system" && listed(a.outputs, c.output) is .None {
+    if !a.sent_inputs { notes.push(a.waiting()) }
+    else if c.output != "system" && listed(a.outputs, c.output) is .None {
         let name = c.output_name ?? "The chosen output"
         notes.push("$name is not connected: the sound goes to the system output until it is back.")
     }
@@ -208,7 +216,7 @@ fn Audio.describe_output(a: Audio, given: town.desk.Output) -> std.json.Value {
         if d.nominal_rate > 0.0 && d.nominal_rate < 32000.0 {
             notes.push("The output runs at call quality: a Bluetooth headset drops to that while its own microphone is in use. Another input or output, then a new start of the app, brings the full rate back.")
         } else if d.bluetooth { notes.push("A Bluetooth output adds a delay of its own, a tenth to a quarter of a second, that these figures cannot see.") }
-    } else { notes.push("No output device is connected.") }
+    } else if a.sent_inputs { notes.push("No output device is connected.") }
     w.field_null("playingOn")
     if given.frames == 0 { w.field_null("runningOn") }
     else {

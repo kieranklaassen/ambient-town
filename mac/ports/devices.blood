@@ -27,6 +27,7 @@ pub struct Audio {
     pub permission: Permission = .Unknown, pub requested: bool = false
     pub asking: bool = false, pub watch_error: bool = false
     sent_inputs: bool = false
+    serial: u64 = 0, reading: bool = false, again: bool = false
     pending: Option<u64> = .None
     first: Option<str> = .None, second: Option<str> = .None
     held: str = ""
@@ -134,6 +135,29 @@ fn permission_error(p: Permission) -> Option<str> {
     if p == .Denied { return .Some("Allow this app under System Settings, Privacy & Security, Microphone, then switch the live input on again.") }
     if p == .Unavailable { return .Some("The app could not ask macOS for the microphone.") }
     .None
+}
+
+@derive(std.Json)
+pub struct DeviceList {
+    pub serial: u64, pub inputs: Vec<AudioDevice>, pub outputs: Vec<AudioDevice>, pub failed: bool = false
+}
+
+/// True asks the reader for one list. Many wakes during a read need only one more.
+pub fn Audio.request_list(mut a: Audio) -> bool {
+    if a.reading { a.again = true; return false }
+    a.reading = true
+    a.serial += 1
+    true
+}
+
+pub fn Audio.receive_list(mut a: Audio, move list: DeviceList, permission: Permission, desk: town.desk.Town, mut out: town.desk.Asks) -> bool {
+    if !a.reading || list.serial != a.serial { return false }
+    a.reading = false
+    a.watch_error = list.failed
+    a.refresh(move list.inputs, move list.outputs, permission, desk, mut out)
+    if !a.again { return false }
+    a.again = false
+    a.request_list()
 }
 
 /// A wake carries no choice. Use the current one even if the person changed it in the prompt.

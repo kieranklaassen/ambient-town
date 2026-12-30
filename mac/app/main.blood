@@ -625,6 +625,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                     if agent >= 0 { sh.fd(agent, Msg.Agent(.Wake)) }
                     if s.ports.wake is .Some(fd) { sh.fd(fd, Msg.Ports(.Read)) }
                     if s.ports.audio_wake is .Some(fd) { sh.fd(fd, Msg.Ports(.Devices)) }
+                    if s.ports.audio_lists is .Some(fd) { sh.fd(fd, Msg.Ports(.Listed)) }
                     if !s.began { sh.at("begin", 0, .Begin) }
                 }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading, clouds) }) {
                     let lost = false
@@ -651,6 +652,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                     if lost { let _ = windows.send(mut s, ui.app.MAIN, .Keys, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading, clouds) }) }
                 }
                 town.agent.stop(mut s.agent)
+                town.ports.stop(mut s.ports)
                 bench.jobs.close()
                 std.tasks.Task.join_ok(move worker)
                 taking.close()
