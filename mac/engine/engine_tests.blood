@@ -70,8 +70,10 @@ test "a master turn between slices starts at the old gain and eases over five mi
         let score = piece(0, false, false)
         let catalog = town.sound.Catalog { sounds: [] }
         e.show(score, catalog)
-        e.play(0.005)
+        e.play(0.0)
         let p = town.sound.Library.zeroed(BLOCK, 8)
+        live(e.clock, p, p + BLOCK * 4, 128)
+        live(e.clock, p, p + BLOCK * 4, 112)
         live(e.clock, p, p + BLOCK * 4, 57)
         assert read(p, 56) == 0.5
         score.master.level = 0.0
@@ -81,5 +83,192 @@ test "a master turn between slices starts at the old gain and eases over five mi
         assert std.f32.abs(read(p, 120) - 0.5 * std.f32.exp(-0.5)) < 0.00001
         town.sound.Library.free(p)
         e.finish()
+    } }
+}
+
+test "play in the middle joins for 240 frames, seek crosses the two positions and stop releases without moving" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let score = piece(0, false, false)
+        score.transport.brace.enabled = false
+        let data: Vec<f32> = []
+        for _ in 0..1200 { data.push(0.5) }
+        for _ in 0..1200 { data.push(-0.5) }
+        e.give("tone", town.sound.Frames { rate: RATE, left: data, right: [] })
+        e.show(score, town.sound.Catalog { sounds: [] })
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        let r = p + BLOCK * 4
+        e.play(0.01)
+        live(e.clock, p, r, 128)
+        assert read(p, 0) == 0.0 && read(p, 120) == 0.25
+        live(e.clock, p, r, 128)
+        assert read(p, 112) == 0.5
+        e.seek(0.03)
+        live(e.clock, p, r, 128)
+        assert read(p, 0) == 0.5 && read(p, 120) == 0.0
+        live(e.clock, p, r, 128)
+        assert read(p, 112) == -0.5
+        e.stop()
+        let held = e.at()
+        live(e.clock, p, r, 128)
+        assert read(p, 0) == -0.5 && read(p, 120) == -0.25
+        live(e.clock, p, r, 128)
+        assert read(p, 112) == 0.0 && e.at() == held
+        town.sound.Library.free(p)
+        e.finish()
+    } }
+}
+
+test "the room runs through its predelay after stop" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        e.show(piece(0, false, true), town.sound.Catalog { sounds: [] })
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        let r = p + BLOCK * 4
+        e.play(0.0)
+        live(e.clock, p, r, 128)
+        e.stop()
+        for _ in 0..12 { live(e.clock, p, r, 128) }
+        assert read(p, 0) != read(r, 0) && e.at() == 128.0 / RATE
+        town.sound.Library.free(p)
+        e.finish()
+    } }
+}
+
+priv fn plain() -> town.score.Strip { town.score.Strip { inserts: [], sends: [] } }
+
+priv fn track(id: str, strip: town.score.Strip, destination: town.score.Destination, curve: str, fade: f64) -> town.score.Track {
+    let clip = town.score.Clip { id: id.clone(), source_id: "tone", start_sec: 0.0, offset_sec: 0.0, duration_sec: 0.01, fade_in_sec: fade, fade_out_sec: fade, fade_curve: curve.clone(), gain_db: 0.0 }
+    town.score.Track.Audio { id: id.clone(), name: id.clone(), destination: destination.clone(), strip: strip.clone(), clips: [clip], lookahead_sec: .None, preload_sec: .None, stretch: .None, loop_length_sec: .None }
+}
+
+test "solo keeps its ancestors and descendants but not siblings, and safe does not defeat mute" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let score = piece(0, false, false)
+        let solo = plain(); solo.solo = true
+        let safe = plain(); safe.solo_safe = true; safe.level = 0.25
+        let muted = safe.clone(); muted.mute = true
+        let bus = town.score.Destination.Group { id: "bus" }
+        score.groups = [town.score.Group { id: "bus", name: "Bus", destination: .Master, strip: plain() }]
+        score.tracks = [track("one", solo, bus, "linear", 0.0), track("two", plain(), bus, "linear", 0.0), track("safe", safe, .Master, "linear", 0.0), track("mute", muted, .Master, "linear", 0.0)]
+        assert e.bounce(score, [], 0.0, 0.01, town.desk.Pass {}, Map.new()).left[300] == 0.625
+        score.groups[0].strip.solo = true
+        assert e.bounce(score, [], 0.0, 0.01, town.desk.Pass {}, Map.new()).left[300] == 1.125
+        e.finish()
+    } }
+}
+
+test "the strip fader is still at its own level behind a closed mute gate" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let score = piece(0, true, false)
+        e.show(score, town.sound.Catalog { sounds: [] })
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        live(e.clock, p, p + BLOCK * 4, 128)
+        let state = e.graph.states.get("strip:one")?
+        assert read(state, 0) == 1.0 && read(state, 1) == 0.0
+        town.sound.Library.free(p)
+        e.finish()
+    } }
+}
+
+test "one third of a quarter sine is half the amplitude, on the way up and down" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let score = piece(0, false, false)
+        score.tracks = [track("a", plain(), .Master, "equalPower", 0.005)]
+        let wave = e.bounce(score, [], 0.0, 0.01, town.desk.Pass {}, Map.new())
+        assert wave.left[80] == 0.25 && wave.left[400] == 0.25
+        score.tracks = [track("a", plain(), .Master, "linear", 0.005)]
+        assert e.bounce(score, [], 0.0, 0.01, town.desk.Pass {}, Map.new()).left[80] == 0.5 / 3.0
+        e.finish()
+    } }
+}
+
+test "a source at half the desk rate reads between frames, preserving a quadratic" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        e.give("tone", town.sound.Frames { rate: 24000.0, left: [0.0, 0.0625, 0.25, 0.5625, 1.0], right: [] })
+        let out = e.bounce(piece(0, false, false), [], 0.0, 0.001, town.desk.Pass {}, Map.new())
+        assert out.left[3] == 2.25 / 16.0 && out.left[4] == 0.25
+        e.finish()
+    } }
+}
+
+test "nested groups and chained returns sum post-gate sends, independent of score order" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let score = piece(0, false, false)
+        let source = plain(); source.sends = [town.score.Send { target: "a", level: .Some(0.5) }]
+        let inner = plain(); inner.level = 0.5; inner.sends = [town.score.Send { target: "a", level: .None }]
+        let outer = plain(); outer.level = 0.5
+        let a = plain(); a.level = 0.5; a.sends = [town.score.Send { target: "b", level: .Some(0.25) }]
+        let missing = town.score.Device { id: "absent", device_id: "missing", params: Map.new() }
+        score.groups = [town.score.Group { id: "outer", name: "Outer", destination: .Master, strip: outer },
+                        town.score.Group { id: "inner", name: "Inner", destination: .Group { id: "outer" }, strip: inner }]
+        score.returns = [town.score.Return { id: "b", name: "B", destination: .Master, strip: plain(), device: missing.clone() },
+                         town.score.Return { id: "a", name: "A", destination: .Master, strip: a, device: missing }]
+        score.tracks = [track("one", source, .Group { id: "inner" }, "linear", 0.0)]
+        // Outer: 1/8. A: (1/4 + 1/4) / 2. B: 1/16.
+        assert e.bounce(score, [], 0.0, 0.01, town.desk.Pass {}, Map.new()).left[300] == 0.4375
+        score.returns[1].strip.mute = true
+        assert e.bounce(score, [], 0.0, 0.01, town.desk.Pass {}, Map.new()).left[300] == 0.125
+        source.mute = true
+        score.returns[1].strip.mute = false
+        score.tracks = [track("one", source, .Group { id: "inner" }, "linear", 0.0)]
+        assert e.bounce(score, [], 0.0, 0.01, town.desk.Pass {}, Map.new()).left[300] == 0.0
+        e.finish()
+    } }
+}
+
+test "levels replace stale readings with stereo peaks after the strip and master gains" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let score = piece(0, false, false)
+        score.master.level = 0.5
+        let strip = plain(); strip.level = 0.25
+        score.tracks = [track("one", strip, .Master, "linear", 0.0)]
+        e.give("tone", town.sound.Frames { rate: RATE, left: [-0.5, 0.125], right: [0.0, -1.0] })
+        e.show(score, town.sound.Catalog { sounds: [] })
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        e.play(0.0)
+        live(e.clock, p, p + BLOCK * 4, 128)
+        let meters: Map<str, town.desk.Level> = Map.new()
+        meters.insert("gone", town.desk.Level { left: 1.0, right: 1.0 })
+        e.levels(mut meters)
+        let one = meters.get("one")?
+        let main = meters.get("master")?
+        assert meters.len() == 2 && one.left == 0.125 && one.right == 0.25
+        assert main.left == 0.0625 && main.right == 0.125
+        town.sound.Library.free(p)
+        e.finish()
+    } }
+}
+
+test "latency through a send delays the dry impulse across a block boundary" {
+    provide { std.Unsafe } { provide { town.sound.Library } {
+        let old = Heap.new()
+        let h = Heap.new()
+        let master = h.space(BLOCK, 8)
+        let wet = h.space(BLOCK, 8)
+        let src = h.space(BLOCK, 8)
+        let end = Strip { audio: master, destination: 0, state: 0, level: 1.0, input: 1.0, pan: pan(0.0), gate: 1.0, solo: false, safe: false }
+        let ret = end; ret.audio = wet; ret.destination = master; ret.delay = 5
+        ret.ways = way(mut h, mut old, "return", master, 1.0, 0)
+        let track = end; track.audio = src; track.destination = master
+        track.ways = way(mut h, mut old, "dry", master, 1.0, 0)
+        track.ways = way(mut h, mut old, "send", wet, 0.5, track.ways)
+        let rows: Vec<Strip> = [end, ret, track]
+        arrange(mut h, mut old, mut rows)
+        assert h.delay == 5
+        write(src, 126, 1.0)
+        send(track, 128)
+        assert read(wet, 126) == 0.5 && read(master, 126) == 0.0
+        send(track, 8)
+        write(wet, 3, 0.5)
+        send(ret, 8)
+        for i in 0..8 { assert read(master, i) == (if i == 3 { 1.5 } else { 0.0 }) }
+        h.release(); old.release()
     } }
 }
