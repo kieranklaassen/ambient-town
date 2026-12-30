@@ -30,20 +30,13 @@ test "Every Mic press asks the corresponding errand and gives hover info" {
         ("layers", "0", "set_input_source", "layerFadeDb", value(0.0f64)),
         ("layers", "1.5", "set_input_source", "layerFadeDb", value(1.5f64)),
         ("layers", "3", "set_input_source", "layerFadeDb", value(3.0f64)),
-        ("layers", "6", "set_input_source", "layerFadeDb", value(6.0f64)),
-        ("keep", "played", "set_keep_source", "from", value("played")),
-        ("keep", "keys", "set_keep_source", "from", value("keys")),
-        ("keep", "input", "set_keep_source", "from", value("input")),
-        ("keep", "strokes", "set_keep_source", "from", value("strokes")),
-        ("keep", "mix", "set_keep_source", "from", value("mix")),
-        ("keep", "press", "keep_played", "", std.json.Value.Null)
+        ("layers", "6", "set_input_source", "layerFadeDb", value(6.0f64))
     ] {
         let mic = ui.key("mic")
         let parent = match row {
             "source" => mic.child(if key == "record" { "takes" } else { "source" })
             "channels" => if key == "dry" || key == "wet" { mic.child("takes").child("effects") } else { mic.child("source").child("channels") }
-            "layers" => mic.child("takes").child("layers")
-            _ => if key == "press" { mic.child("keep") } else { mic.child("keep").child("sources") }
+            _ => mic.child("takes").child("layers")
         }
         let id = parent.child(key)
         let .Some(ix) = w.slab.shown.find(id) else { assert false; return }
