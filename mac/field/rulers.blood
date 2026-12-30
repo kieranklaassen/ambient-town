@@ -40,7 +40,11 @@ fn rulers(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town) 
 }
 
 fn ticks(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town) {
-    let (step, minor) = ruler_scale(p.second)
+    let score = desk.piece.session.score
+    let m = meter(score)
+    let quarter = beat(score)
+    let (major, sub) = bar_scale(m, p.second.to_f64() * quarter)
+    let (step, minor) = if m.bpm { ((major * quarter).to_f32(), (sub * quarter).to_f32()) } else { ruler_scale(p.second) }
     let every = std.f32.round(step / minor).to_u64()
     let first = std.f32.ceil(p.sec(0.0) / minor).to_u64()
     let end = std.f32.ceil(p.sec(p.w) / minor).to_u64()
@@ -59,7 +63,9 @@ fn ticks(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town) {
     for i in first..end {
         if i % every != 0 { continue }
         let sec = i.to_f32() * minor
-        words(mut v, "tick$i", p.x(sec) + 6.0, 3.0, clock(sec, step), l.words(l.muted.mix_srgb(l.text, 0.4), l.hint_size))
+        let label = if m.bpm { bar_label(m, i.to_f64() * sub) } else { clock(sec, step) }
+        if std.num.min(step * p.second, p.w - p.x(sec)) < 6.0 + label.len().to_f32() * 7.0 { continue }
+        words(mut v, "tick$i", p.x(sec) + 6.0, 3.0, label, l.words(l.muted.mix_srgb(l.text, 0.4), l.hint_size))
     }
     let at = p.x(desk.at.to_f32())
     if at >= 0.0 && at <= p.w {
@@ -84,7 +90,7 @@ fn wash(mut v: ui.View<Msg>, w: f32, top: f32, bottom: f32, a: ui.Color, b: ui.C
     band(mut v, 0.0, top, w, top, 0.0, bottom, w, bottom, a, b)
 }
 
-fn grid(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look) {
+fn grid(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, score: town.score.Score) {
     let h = p.y(24.0)
     let line = l.field.mix_srgb(l.line, 0.5)
     for i in 0u64..24 {
@@ -92,10 +98,26 @@ fn grid(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look) {
         if y >= p.h { break }
         rect(mut v, 0.0, y, p.w, 1.0, if i % 2 == 0 { line.mix_srgb(l.line, 0.3) } else { line }, 0.0)
     }
-    let (step, _) = ruler_scale(p.second)
-    let first = std.f32.ceil(p.sec(0.0) / step).to_u64()
-    let end = std.f32.ceil(p.sec(p.w) / step).to_u64()
-    for i in first..end { rect(mut v, p.x(i.to_f32() * step), 0.0, 1.0, h, ui.Color.srgb(0, 0, 0, 0.45), 0.0) }
+    let m = meter(score)
+    if m.bpm {
+        let quarter = beat(score)
+        let step = line_beats(m, p.second.to_f64() * quarter)
+        let lines = snap_grid(m, step, 1.0)
+        let (at, _) = lines.around(p.sec(0.0).to_f64() / quarter)
+        let end = p.sec(p.w).to_f64() / quarter
+        while at < end {
+            let x = p.x((at * quarter).to_f32())
+            let bar = at / m.bar == std.f64.floor(at / m.bar)
+            if x >= 0.0 { rect(mut v, std.f32.round(x), 0.0, 1.0, h, if bar { town.pro.ink(0x3a423e).with_alpha(0.3) } else { town.pro.ink(0x272d2a) }, 0.0) }
+            let (_, next) = lines.around(at)
+            at = next
+        }
+    } else {
+        let (step, _) = ruler_scale(p.second)
+        let first = std.f32.ceil(p.sec(0.0) / step).to_u64()
+        let end = std.f32.ceil(p.sec(p.w) / step).to_u64()
+        for i in first..end { rect(mut v, p.x(i.to_f32() * step), 0.0, 1.0, h, ui.Color.srgb(0, 0, 0, 0.45), 0.0) }
+    }
     // CSS blends the light in sRGB. The GPU blends in linear light, so match
     // the colour over the field first and let the lines underneath show through.
     wash(mut v, p.w, 0.0, h * 0.34, l.field.mix_srgb(l.accent, 0.14).with_alpha(0.40), ui.Color.clear())

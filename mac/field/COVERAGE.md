@@ -12,8 +12,8 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Have the timeline follow the playhead, or stay put | set_timeline_view | part | The tool can centre the playing head. No Follow button, pause after a manual scroll or follow on a stopped seek yet. Not checked on a Mac. |
-| Zoom the timeline in and out, and scroll along it | set_timeline_view | part | Keys, wheel and tool work. No pinch, toolbar zoom or saved view yet. |
+| Have the timeline follow the playhead, or stay put | set_timeline_view | part | Button, shortcuts and tool. A hand scroll or stroke drag while playing holds the view until Follow or another Play. The field samples playback while held, so a quick stop and restart can go unnoticed. No saved preference. Not checked on a Mac. |
+| Zoom the timeline in and out, and scroll along it | set_timeline_view | part | Keys, wheel, tool and zoom buttons in the row or under More. No pinch or saved view yet. Not checked on a Mac. |
 | Loop on or off | set_loop | no |  |
 | Loop a part of the piece: put the loop brace around a stroke, several strokes, or a selected part of one | set_loop_brace | no |  |
 | Loop the whole piece again | set_loop_brace | no |  |
@@ -21,15 +21,15 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Set a marker where the playhead is, or anywhere on the timeline | set_marker | no |  |
 | Send the playhead to a marker, to the next one or the one before; play from a marker | go_to_marker | no |  |
 | Move, name and remove a marker | set_marker, remove_marker | no |  |
-| Read the piece by time, in seconds, or by BPM, in bars and beats on a grid | set_time | no |  |
-| Set the time signature | set_time | no |  |
-| Set the grid of the field: how far apart its lines are, triplets, and whether what is placed lands on it | set_time | no |  |
+| Read the piece by time, in seconds, or by BPM, in bars and beats on a grid | set_time | part | Reads meta.time for the ruler, grid and bar count. No controls or set_time. Not checked on a Mac. |
+| Set the time signature | set_time | no | Reads the saved signature only. Not checked on a Mac. |
+| Set the grid of the field: how far apart its lines are, triplets, and whether what is placed lands on it | set_time | no | Draws and snaps to the browser's fresh grid (quarter notes). The grid preference is not in the piece. Not checked on a Mac. |
 
 ## Painting
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Read the field, and where each row sits in its depth | list_strokes | part | Uses the brush track for the sound and Town.shapes for the wave. Lists timing, selection and place, filtered by sound and time. Passes, ways and chords are missing. |
+| Read the field, and where each row sits in its depth | list_strokes | part | Uses the brush track for the sound and Town.shapes for the wave. Lists timing, selection and place, filtered by sound and time. The panel continues below row 24. Passes, ways and chords are missing. New sizing not checked on a Mac. |
 | See whether a stroke plays the same every pass or its passes differ, how many different passes it has, and which one sounds now | list_strokes, list_sounds | no |  |
 | Pick the tool: select, paint, erase, automate, sketch | set_paint_tool | part | Select and Paint by button, key or tool. Erase, Automate, Sketch and pen input are not built. |
 | Have a pen paint whatever tool is picked while a finger selects, or have both use the tool | set_paint_tool | no |  |
@@ -50,7 +50,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Copy, cut, paste, delete, duplicate, split, crop, mute or reverse a part of strokes | edit_span | no |  |
 | Carry a part of strokes somewhere else, or a copy of it; nudge it a step | edit_span | no |  |
 | Move, copy, cut, paste, duplicate or nudge several selected strokes together | update_strokes, duplicate_strokes, remove_strokes | part | Drag a selection on one track in time and depth. No copy, cut, paste, duplicate, nudge or tools yet. |
-| Move, resize, repeat, trim a stroke; on or off the grid | update_strokes | part | Drag the body or either end, snapped to beats or free. No brush resize, special endings, full repeat phase handling, BPM grids or update_strokes. |
+| Move, resize, repeat, trim a stroke; on or off the grid | update_strokes | part | Command frees a move; Option frees a trim or paint. Option on the body refuses a copy. No brush resize, special endings, full repeat phase handling, custom grid or update_strokes. Not checked on a Mac. |
 | Fade in and out; crossfade two strokes of a sound | update_strokes | no |  |
 | Set a stroke's own level | update_strokes | no |  |
 | Mute, reverse | update_strokes | no |  |

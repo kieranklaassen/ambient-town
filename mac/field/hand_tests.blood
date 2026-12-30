@@ -46,6 +46,30 @@ test "the brush lands under the press on the whole field and after scrolling at 
     }
 }
 
+test "a hand scroll waits through playback until Follow or another Play" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        a.state.zoom = 4.0
+        a.state.area = .Some(ui.Rect.new(0.0, 0.0, 1000.0, 319.0))
+        a.desk.playing = .Playing
+        a.desk.at = 8.0
+        let w = scene(a)
+        assert scroll_at(a.state, a.desk, 960.0) == 480.0
+        w.input_with(mut a, .Wheel { x: 500.0, y: 180.0, dy: 120.0 }, show_field, tell_field)
+        a.desk.at = 12.0
+        assert a.state.held && scroll_at(a.state, a.desk, 960.0) == 600.0
+        ui.dispatch_with(mut w, mut a, .Follow, show_field, tell_field)
+        assert a.state.follow && scroll_at(a.state, a.desk, 960.0) == 960.0
+        w.input_with(mut a, .Wheel { x: 500.0, y: 180.0, dy: 120.0 }, show_field, tell_field)
+        a.desk.playing = .Stopped
+        ui.dispatch_with(mut w, mut a, .Watch, show_field, tell_field)
+        assert a.state.held
+        a.desk.playing = .Playing
+        ui.dispatch_with(mut w, mut a, .Watch, show_field, tell_field)
+        assert !a.state.held && scroll_at(a.state, a.desk, 960.0) == 960.0
+    }
+}
+
 test "Escape cancels the preview and the captured release cannot commit it" {
     provide { std.sys.Host } {
         let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
