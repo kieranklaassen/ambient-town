@@ -63,7 +63,7 @@ test "Record waits for the input and Play; stopping the piece finishes the take"
         r.send(b, done(103))
         assert r.out.all[4].ask is .Reply { to: 1, outcome: .Told(v) } && member(v, "recording").as_bool() == .Some(true)
         assert r.out.all[5].ask is .Takes(t) && t.recording == .On
-        r.send(b, .Heard(heard(.Input, 0, .Some(0.0), 1, 500, 0.5)))
+        r.send(b, .Heard([heard(.Input, 0, .Some(0.0), 1, 500, 0.5)]))
         r.drain(b)
         assert r.out.all[6].ask is .Takes(t) && t.ghosts.len() == 1 && t.ghosts[0].high[0] == 0.5
         r.desk.playing = .Stopped
@@ -123,7 +123,7 @@ test "Losing the input says why once and lands the unfinished layer without stop
             r.desk.playing = .Playing
             r.send(b, .Begin)
             r.send(b, order(1, "set_recording", r#"{"recording":true}"#))
-            r.send(b, .Heard(heard(.Input, 0, .Some(1.0), 1, 300, 0.5)))
+            r.send(b, .Heard([heard(.Input, 0, .Some(1.0), 1, 300, 0.5)]))
             r.drain(b)
             r.out.all.clear()
             r.desk.inputs[0] = if refused { .Refused { why: "Access was revoked." } } else { .Off }
@@ -154,8 +154,8 @@ test "Both sides of a wrap finish before Store answers; the second waits for the
         r.state.layer_fade_db = 3.0
         r.send(b, .Begin)
         r.send(b, order(1, "set_recording", r#"{"recording":true}"#))
-        r.send(b, .Heard(heard(.Input, 0, .Some(0.5), 1, 500, 0.5)))
-        r.send(b, .Heard(heard(.Input, 500, .Some(0.0), 2, 1000, 0.6)))
+        r.send(b, .Heard([heard(.Input, 0, .Some(0.5), 1, 500, 0.5)]))
+        r.send(b, .Heard([heard(.Input, 500, .Some(0.0), 2, 1000, 0.6)]))
         r.send(b, order(2, "set_recording", r#"{"recording":false}"#))
         assert r.out.all[3].ask is .Reply { to: 2, outcome: .Told(v) } && member(v, "recording").as_bool() == .Some(false)
         r.out.all.clear()
@@ -203,20 +203,20 @@ test "Keep reports the chosen source once and waits for a ring, Store and Edit b
         r.out.all.clear()
         r.send(b, done(101))
         r.send(b, .Poll)
-        r.send(b, .Heard(heard(.Keys, 0, .None, 1, 200, 0.0)))
+        r.send(b, .Heard([heard(.Keys, 0, .None, 1, 200, 0.0)]))
         r.drain(b)
         assert r.out.all.is_empty()
         r.send(b, order(2, "keep_played", "{}"))
         r.drain(b)
         assert r.out.all.len() == 1 && r.out.all[0].ask is .Reply { to: 2, outcome: .Refused { .. } }
-        r.send(b, .Heard(heard(.Keys, 200, .None, 1, 200, -0.4)))
+        r.send(b, .Heard([heard(.Keys, 200, .None, 1, 200, -0.4)]))
         r.drain(b)
         assert r.out.all[1].ask is .Takes(t) && t.ghosts[0].low[1] == -0.4 && t.ghosts[0].open
         r.out.all.clear()
         r.send(b, order(3, "keep_played", "{}"))
         r.drain(b)
         assert r.out.all.is_empty()
-        r.send(b, .Heard(heard(.Keys, 400, .None, 1, 350, 0.0)))
+        r.send(b, .Heard([heard(.Keys, 400, .None, 1, 350, 0.0)]))
         r.drain(b)
         assert r.out.all.len() == 2 && r.out.all[0].ask is .Store { frames, .. } && frames.left.len() == 270
         assert r.out.all[1].ask is .Takes(t) && t.ghosts.is_empty()
@@ -237,11 +237,11 @@ test "Keep at names either side of a wrapped section; a new piece forgets its un
         r.desk.playing = .Playing
         r.desk.piece.session.score.transport.brace.length_sec = .Some(8.0)
         r.send(b, .Begin)
-        r.send(b, .Heard(heard(.Keys, 0, .Some(5.0), 1, 300, 0.5)))
-        r.send(b, .Heard(heard(.Keys, 300, .Some(5.3), 1, 2500, 0.0)))
-        r.send(b, .Heard(heard(.Keys, 2800, .Some(7.8), 1, 200, 0.3)))
-        r.send(b, .Heard(heard(.Keys, 3000, .Some(0.0), 2, 300, -0.5)))
-        r.send(b, .Heard(heard(.Keys, 3300, .Some(0.3), 2, 400, 0.0)))
+        r.send(b, .Heard([heard(.Keys, 0, .Some(5.0), 1, 300, 0.5)]))
+        r.send(b, .Heard([heard(.Keys, 300, .Some(5.3), 1, 2500, 0.0)]))
+        r.send(b, .Heard([heard(.Keys, 2800, .Some(7.8), 1, 200, 0.3)]))
+        r.send(b, .Heard([heard(.Keys, 3000, .Some(0.0), 2, 300, -0.5)]))
+        r.send(b, .Heard([heard(.Keys, 3300, .Some(0.3), 2, 400, 0.0)]))
         r.drain(b)
         let .Takes(t) = r.out.all[1].ask else { assert false; return }
         assert t.ghosts.len() == 3 && t.ghosts[1].row == t.ghosts[2].row && t.ghosts[2].at == 0.0
@@ -266,10 +266,10 @@ test "Keeping just the input lands above the keys ghost that is staying behind" 
         let r = rig()?
         r.desk.inputs[0] = live()
         r.send(b, .Begin)
-        r.send(b, .Heard(heard(.Keys, 0, .None, 1, 500, 0.4)))
-        r.send(b, .Heard(heard(.Input, 0, .None, 1, 500, -0.4)))
-        r.send(b, .Heard(heard(.Keys, 500, .None, 1, 400, 0.0)))
-        r.send(b, .Heard(heard(.Input, 500, .None, 1, 400, 0.0)))
+        r.send(b, .Heard([heard(.Keys, 0, .None, 1, 500, 0.4)]))
+        r.send(b, .Heard([heard(.Input, 0, .None, 1, 500, -0.4)]))
+        r.send(b, .Heard([heard(.Keys, 500, .None, 1, 400, 0.0)]))
+        r.send(b, .Heard([heard(.Input, 500, .None, 1, 400, 0.0)]))
         r.drain(b)
         assert r.out.all[1].ask is .Takes(t) && t.ghosts[0].row == 0.0 && t.ghosts[1].row == 2.0
         r.out.all.clear()
@@ -327,14 +327,14 @@ test "A wet to dry change cuts the layer on the same turn; a fade change does no
         r.desk.playing = .Playing
         r.send(b, .Begin)
         r.send(b, order(1, "set_recording", r#"{"recording":true}"#))
-        r.send(b, .Heard(heard(.Input, 0, .Some(0.0), 1, 100, 0.4)))
+        r.send(b, .Heard([heard(.Input, 0, .Some(0.0), 1, 100, 0.4)]))
         r.send(b, order(2, "set_input_source", r#"{"layerFadeDb":6}"#))
-        r.send(b, .Heard(heard(.Input, 100, .Some(0.1), 1, 100, 0.5)))
+        r.send(b, .Heard([heard(.Input, 100, .Some(0.1), 1, 100, 0.5)]))
         r.out.all.clear()
         r.send(b, order(3, "set_input_source", r#"{"recordWithEffects":false}"#))
         assert r.out.all[1].ask is .Listen { from } && from == [.Keys, .DryInput]
-        r.send(b, .Heard(heard(.Input, 200, .Some(0.2), 1, 100, 0.9)))
-        r.send(b, .Heard(heard(.DryInput, 200, .Some(0.2), 1, 100, -0.5)))
+        r.send(b, .Heard([heard(.Input, 200, .Some(0.2), 1, 100, 0.9)]))
+        r.send(b, .Heard([heard(.DryInput, 200, .Some(0.2), 1, 100, -0.5)]))
         r.drain(b)
         assert r.out.all[2].ask is .Store { frames, .. } && frames.left.len() == 200
         assert r.out.all[3].ask is .Takes(t) && t.recording == .On && t.ghosts[0].at == 0.2 && t.ghosts[0].low == [-0.5]
@@ -360,9 +360,9 @@ test "Changing a live device uses Input; Keep takes the dry feed only" {
         r.send(b, done(101))
         assert r.out.all[3].ask is .Reply { to: 1, outcome: .Told(v) } && member(v, "channels").as_str() == .Some("mono")
         r.out.all.clear()
-        r.send(b, .Heard(heard(.Input, 0, .None, 1, 200, 0.9)))
-        r.send(b, .Heard(heard(.DryInput, 0, .None, 1, 200, -0.5)))
-        r.send(b, .Heard(heard(.DryInput, 200, .None, 1, 400, 0.0)))
+        r.send(b, .Heard([heard(.Input, 0, .None, 1, 200, 0.9)]))
+        r.send(b, .Heard([heard(.DryInput, 0, .None, 1, 200, -0.5)]))
+        r.send(b, .Heard([heard(.DryInput, 200, .None, 1, 400, 0.0)]))
         r.send(b, order(2, "keep_played", "{}"))
         r.drain(b)
         assert r.out.all[0].ask is .Store { frames, .. } && frames.left[100] == -0.5
