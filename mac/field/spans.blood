@@ -184,16 +184,7 @@ fn show_span(mut v: ui.View<Msg>, p: Pane, s: State, desk: town.desk.Town, l: to
             let left = x + d.seconds.to_f32() * p.second
             let top = y + d.rows.to_f32() * p.row
             rect(mut v, left, top, w, h, l.text.with_alpha(0.15), 0.0)
-            let dx = std.f32.max(0.0, (-left / 6.0).floor() * 6.0)
-            while dx < w && left + dx < p.w {
-                for edge in [top, top + h - 1.0] { rect(mut v, left + dx, edge, std.f32.min(3.0, w - dx), 1.0, l.text, 0.0) }
-                dx += 6.0
-            }
-            let dy = 0.0f32
-            while dy < h {
-                for edge in [left, left + w - 1.0] { rect(mut v, edge, top + dy, 1.0, std.f32.min(3.0, h - dy), l.text, 0.0) }
-                dy += 6.0
-            }
+            dashed(mut v, p, ui.Rect.new(left, top, w, h), l.text)
         }
     }
 }

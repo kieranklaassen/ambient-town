@@ -41,6 +41,7 @@ pub struct Bench {
     pub jobs: std.sync.Channel<town.library.Job>
     pub results: std.sync.Channel<town.library.Rendered>
     pub index: std.sync.Channel<Result<Index, RenderError>>
+    pub patches: std.sync.Channel<Result<Shelves, RenderError>>
     pub sounds: str
     pub bank: str
 }
@@ -50,6 +51,7 @@ pub fn Bench.new(sounds: str, bank: str) -> town.library.Bench {
         jobs: std.sync.Channel.unbounded<town.library.Job>()
         results: std.sync.Channel.unbounded<town.library.Rendered>()
         index: std.sync.Channel.unbounded<Result<Index, RenderError>>()
+        patches: std.sync.Channel.unbounded<Result<Shelves, RenderError>>()
         sounds: sounds.clone()
         bank: bank.clone()
     }
@@ -69,7 +71,8 @@ pub fn Bench.close(b: town.library.Bench) {
 
 /// Frees the channel handles after `work` has been joined.
 pub fn Bench.release(move b: town.library.Bench) {
-    let town.library.Bench { jobs, results, index, sounds: _, bank: _ } = move b
+    let town.library.Bench { jobs, results, index, patches, sounds: _, bank: _ } = move b
+    std.sync.Channel.release(move patches)
     std.sync.Channel.release(move index)
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move results)
@@ -123,14 +126,16 @@ priv fn run_job(
 }
 
 /// Reads the bank and catalog once and renders jobs from `bench.jobs` until that channel closes.
-pub fn work(bench: town.library.Bench) needs { std.sys.Fs, town.sound.Library, town.sound.Dsp, std.Unsafe } {
+pub fn work(bench: town.library.Bench) needs { std.sys.Fs, town.sound.Library, town.sound.Dsp, std.Unsafe, std.tasks.Tasks } {
     let catalog = try load_catalog(bench.sounds)
-    let bank: Result<Map<str, FactorySound>, RenderError> = match try read_bank(bench.bank) {
-        .Ok((sounds, packs)) => {
-            let index = match catalog {
-                .Ok(cat) => build_index(sounds, packs, cat)
-                .Err(_) => build_index(sounds, packs, town.sound.Catalog { sounds: [] })
-            }
+    let bytes = std.sys.Fs.read(bench.bank) catch { _ => [] }
+    let devices = try device_data(bytes)
+    let names: Map<str, str> = match devices { .Ok(d) => device_names(d), .Err(_) => Map.new() }
+    let cat = match catalog { .Ok(c) => c.clone(), .Err(_) => town.sound.Catalog { sounds: [] } }
+    let bank: Result<Map<str, FactorySound>, RenderError> = match try read_sounds(bytes) {
+        .Ok(sounds) => {
+            let packs = read_packs(bytes) catch { _ => [] }
+            let index = build_index(sounds, packs, cat, names)
             let _ = bench.index.send(.Ok(move index))
             .Ok(by_id(move sounds))
         }
@@ -139,10 +144,20 @@ pub fn work(bench: town.library.Bench) needs { std.sys.Fs, town.sound.Library, t
             .Err(move err)
         }
     }
-    loop {
-        let job = bench.jobs.recv() catch { std.sync.ChannelClosed {} => break }
-        let rendered = run_job(job, bank, catalog, bench.sounds)
-        let _ = bench.results.send(move rendered)
+    scope {
+        let indexing = fork {
+            let result: Result<Shelves, RenderError> = match devices {
+                .Ok(d) => try shelves(bytes, d, names, cat)
+                .Err(e) => .Err(e.clone())
+            }
+            let _ = bench.patches.send(move result)
+        }
+        loop {
+            let job = bench.jobs.recv() catch { std.sync.ChannelClosed {} => break }
+            let rendered = run_job(job, bank, catalog, bench.sounds)
+            let _ = bench.results.send(move rendered)
+        }
+        indexing.join_ok()
     }
 }
 
@@ -163,6 +178,7 @@ pub enum Msg {
     Say(town.pro.Info)
     PointRow { info: town.pro.Info, view_h: f32 }
     ReadIndex
+    ReadPatches, Onto(Channel), LoadPicked, Expand(str), EndClick(u64)
     Query(str), ClearQuery, PickSource(SourceTab), TogglePackMenu, PickPack(str)
     PickScope(Scope), PickKind(Option<str>), MoreKinds, ToggleFold(str), ToggleStar(str)
     PickRow(u64), HearRow(u64), StopPreview, PlayOnClick, Volume(f64)
@@ -195,12 +211,21 @@ pub struct State {
     pub ready: bool = false
     pub mode: town.library.Mode = .Samples
     pub browser: BrowserState = BrowserState {}
+    pub presets: BrowserState = BrowserState { mode: .Presets }
+    pub chains: BrowserState = BrowserState { mode: .Chains, scope: .InPiece }
+    pub effects: BrowserState = BrowserState { mode: .Effects, scope: .InPiece }
+    devices: Option<Devices> = .None
+    packs: Vec<FactoryPack> = []
+    priv clicked: Option<(Mode, u64)> = .None
+    priv click: u64 = 0
     pub silent: str = ""
     /// Last render failure reason by source id, so a row can show it.
     pub failed: Map<str, str> = Map.new()
     priv done: Map<str, DoneRender> = Map.new()
     priv in_flight: Map<str, Flight> = Map.new()
     priv brush_requests: Map<u64, u64> = Map.new()
+    priv waiting_for_pool: Vec<u64> = []
+    priv load_requests: Map<u64, (u64, std.json.Value)> = Map.new()
     priv pending: u64 = 0
     priv checking: bool = false
 }
@@ -295,6 +320,7 @@ priv fn find_source_url(sources: [town.score.Source], id: str) -> Option<str> {
 pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.Bench, move msg: town.library.Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<town.library.Msg>) needs { std.sys.Fs, std.sys.Env } {
     match move msg {
         .PickMode(mode) => {
+            s.clicked = .None
             s.mode = mode
             if desk.side is .Visuals { let _ = out.ask(.Side(.Library)) }
         }
@@ -303,7 +329,44 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
         .Begin => {
             s.ready = true
             cmds.send(.ReadIndex)
+            cmds.send(.ReadPatches)
             sync_sources(mut s, desk, bench, mut cmds)
+        }
+        .ReadPatches => {
+            match bench.patches.try_recv() {
+                .Ok(.Ok(data)) => {
+                    s.devices = .Some(move data.devices)
+                    s.packs = move data.packs
+                    s.presets.index = .Some(move data.presets)
+                    s.chains.index = .Some(move data.chains)
+                    s.effects.index = .Some(move data.effects)
+                    rebuild_view(mut s.presets, desk, true)
+                    rebuild_view(mut s.chains, desk, true)
+                    rebuild_view(mut s.effects, desk, true)
+                }
+                .Ok(.Err(err)) => {
+                    s.presets.load_error = .Some(err.message())
+                    s.chains.load_error = .Some(err.message())
+                    s.effects.load_error = .Some(err.message())
+                }
+                .Err(_) => cmds.after(std.time.millis(40), .ReadPatches)
+            }
+        }
+        .EndClick(n) => { if s.click == n { s.clicked = .None } }
+        .LoadPicked => {
+            s.clicked = .None
+            match s.mode {
+                .Samples => {}
+                .Presets => load_picked(mut s.presets, desk, s.devices, mut out)
+                .Chains => load_picked(mut s.chains, desk, s.devices, mut out)
+                .Effects => load_picked(mut s.effects, desk, s.devices, mut out)
+            }
+        }
+        .Onto(channel) => {
+            s.chains.onto = channel
+            s.effects.onto = channel
+            rebuild_view(mut s.chains, desk, true)
+            rebuild_view(mut s.effects, desk, true)
         }
         .ReadIndex => {
             match bench.index.try_recv() {
@@ -313,12 +376,18 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
                     s.silent = silent_line(s, desk)
                 }
                 .Ok(.Err(err)) => s.browser.load_error = .Some(err.message())
-                .Err(_) => cmds.after(std.time.millis(16), .ReadIndex)
+                .Err(_) => { cmds.after(std.time.millis(16), .ReadIndex); return }
+            }
+            if !s.waiting_for_pool.is_empty() {
+                let pool = hand_pool(s, desk)
+                for to in s.waiting_for_pool { let _ = out.ask(.Reply { to, outcome: pool.clone() }) }
+                s.waiting_for_pool.clear()
             }
         }
         .Changed => {
             sync_sources(mut s, desk, bench, mut cmds)
             rebuild_view(mut s.browser, desk, false)
+            if s.presets.instrument != keys_device(desk) { rebuild_view(mut s.presets, desk, false) }
             s.silent = silent_line(s, desk)
         }
         .Check => {
@@ -379,13 +448,35 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
             schedule_check(mut s, mut cmds)
         }
         .Answer(answer) => {
+            if loaded(mut s.presets, desk, answer) || loaded(mut s.chains, desk, answer) || loaded(mut s.effects, desk, answer) { return }
             if s.brush_requests.remove(answer.id) is .Some(to) {
                 let _ = out.ask(.Reply { to, outcome: move answer.outcome })
+            } else if s.load_requests.remove(answer.id) is .Some(pending) {
+                let (to, result) = move pending
+                let outcome = if answer.outcome is .Done { town.desk.Outcome.Told(move result) } else { move answer.outcome }
+                let _ = out.ask(.Reply { to, outcome: move outcome })
             } else { preview_answer(mut s.browser, answer) }
         }
         .Do(errand) => {
-            let refusal: Option<str> = if errand.tool == "set_brush" { prepare_brush(mut s.browser, desk, errand.with, mut out) }
-                else { .Some("The new app cannot do this yet.") }
+            if errand.tool == "hand_pool" {
+                if s.browser.index.is_none() && s.browser.load_error.is_none() { s.waiting_for_pool.push(errand.id) }
+                else { let _ = out.ask(.Reply { to: errand.id, outcome: hand_pool(s, desk) }) }
+                return
+            }
+            if errand.tool == "set_instrument" || errand.tool == "load_preset" || errand.tool == "load_chain" || errand.tool == "add_chain" {
+                let (edit, result) = edit_errand(s, desk, errand.tool, errand.with) catch {
+                    town.piece.Refused.DoesNotFit { why } => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why } }); return }
+                    _ => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "That change does not fit this piece." } }); return }
+                }
+                let id = out.ask(.Edit(move edit))
+                s.load_requests.insert(id, (errand.id, move result))
+                return
+            }
+            if errand.tool != "set_brush" {
+                let _ = out.ask(.Reply { to: errand.id, outcome: read_errand(s, errand.tool, errand.with) })
+                return
+            }
+            let refusal = prepare_brush(mut s.browser, desk, errand.with, mut out)
             if refusal is .Some(why) {
                 let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why } })
             } else {
@@ -394,6 +485,17 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
             }
         }
         other => {
+            if !(s.mode is .Samples) && other is .PickRow(ix) {
+                if s.clicked == .Some((s.mode, ix)) { cmds.send(.LoadPicked); s.clicked = .None }
+                else {
+                    s.clicked = .Some((s.mode, ix))
+                    s.click += 1
+                    cmds.after(std.time.millis(400), .EndClick(s.click))
+                }
+            }
+            if s.mode is .Presets { let _ = on_samples(mut s.presets, desk, bench, move other, mut out, mut cmds); return }
+            if s.mode is .Chains { let _ = on_samples(mut s.chains, desk, bench, move other, mut out, mut cmds); return }
+            if s.mode is .Effects { let _ = on_samples(mut s.effects, desk, bench, move other, mut out, mut cmds); return }
             if on_samples(mut s.browser, desk, bench, move other, mut out, mut cmds) {
                 s.pending += 1
                 schedule_check(mut s, mut cmds)

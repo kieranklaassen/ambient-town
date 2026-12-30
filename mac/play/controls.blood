@@ -14,40 +14,20 @@ fn hover_info(mut v: ui.View<Msg>, current: Option<(str, str)>, title: str, text
     }
 }
 
-fn tick_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, l: town.pro.Look, title: str, text: str, move msg: Msg, hint: str = "") {
-    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: l.row }, align: .Center, gap: 6.0 }) { mut v =>
-        v.col("box", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: v.style(ui.Style {
-            border_w: 1.0, border: .Some(if on { l.accent } else { l.muted }), radius: l.radius,
-            bg: .Some(if on { l.accent } else { ui.Color.clear() })
-        }) }) { mut v =>
-            if on {
-                v.canvas("tick", ui.Size { w: 14.0, h: 14.0 }) { mut c, _ =>
-                    let pen = ui.canvas.StrokeStyle { ink: l.on_accent, width: 1.8 }
-                    c.line(ui.canvas.Pt.new(3.0, 7.0), ui.canvas.Pt.new(6.0, 10.0), pen)
-                    c.line(ui.canvas.Pt.new(6.0, 10.0), ui.canvas.Pt.new(11.0, 4.0), pen)
-                }
-            }
-        }
-        let clear = ui.Color.clear()
-        v.button_box("action", label, .Hug, .Fill, v.style(ui.Style {
-            bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear)
-            ..l.words(l.text, l.text_size)
-        }), msg.clone())
-        v.describe_switch(on)
-        if hint != "" { v.text("hint", hint, v.style(l.words(l.muted, l.label_size))) }
-    }
-    v.on_click(move msg)
-    hover_info(mut v, .None, title, text)
-}
-
 fn small_button(mut v: ui.View<Msg>, key: str, label: str, l: town.pro.Look, title: str, text: str, move msg: Msg) {
     town.pro.button(mut v, key, label, town.pro.Press {}, info_of(title, text), l, say, move msg)
 }
 
-fn dropdown_cell(mut v: ui.View<Msg>, key: str, label: str, open: bool, l: town.pro.Look, title: str, text: str, move msg: Msg) {
-    town.pro.button(mut v, key, "$label ▾", town.pro.Press { open }, info_of(title, text), l, say, move msg)
+fn menu_event(move event: town.pro.MenuEvent) -> Msg { .Menu(move event) }
+
+fn dropdown_cell(mut v: ui.View<Msg>, key: str, label: str, menu: town.pro.Menu, l: town.pro.Look, title: str, text: str) {
+    town.pro.dropdown(mut v, key, label, town.pro.Dropdown {}, menu, info_of(title, text), l, say, menu_event)
 }
 
-fn menu_row(mut v: ui.View<Msg>, key: str, label: str, on: bool, l: town.pro.Look, title: str, text: str, move msg: Msg) {
-    town.pro.chosen(mut v, key, label, town.pro.Press { on, fill: true }, info_of(title, text), l, say, move msg)
+struct Pick {
+    id: str, label: str, on: bool, info: town.pro.Info, msg: Option<Msg>
+}
+
+fn menu_row(mut picks: Vec<Pick>, key: str, label: str, on: bool, title: str, text: str, move msg: Msg) {
+    picks.push(Pick { id: key.clone(), label: label.clone(), on, info: info_of(title, text), msg: .Some(move msg) })
 }

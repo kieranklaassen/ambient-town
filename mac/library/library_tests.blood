@@ -154,7 +154,7 @@ priv fn test_wav(channels: u16, bits: u16, data: [u8]) -> Vec<u8> {
     b.into_vec()
 }
 
-priv fn open_recordings(desk: town.desk.Town, mut s: State, mut out: town.desk.Asks) needs { std.sys.Fs, std.sys.Env, town.sound.Library, town.sound.Dsp, std.Unsafe } {
+priv fn open_recordings(desk: town.desk.Town, mut s: State, mut out: town.desk.Asks) needs { std.sys.Fs, std.sys.Env, town.sound.Library, town.sound.Dsp, std.Unsafe, std.tasks.Tasks } {
     let bench = Bench.new("missing-catalog", "missing-bank")
     let cmds = ui.Cmds.new<Msg>()
     on(mut s, desk, bench, .Begin, mut out, mut cmds)
@@ -175,7 +175,7 @@ test "a factory failure does not prevent a saved take giving its frames and shap
             let _ = desk.piece.assets.insert("audio/voice.wav", test_wav(2, 32, [0,0,128,191, 0,0,128,63, 0,0,0,63, 0,0,128,190]))
             let s = State.new()
             let out = town.desk.Asks.new(.Library, 1)
-            open_recordings(desk, mut s, mut out)
+            provide { std.tasks.PoolTasks } { open_recordings(desk, mut s, mut out) }
             assert out.all.len() == 2
             let .Give { source, frames } = out.all[0].ask else { assert false; return }
             assert source == "voice" && frames.rate == 44100.0
@@ -208,7 +208,7 @@ test "mono float plays at full level on both sides and signed PCM uses the whole
             let _ = desk.piece.assets.insert("c", test_wav(2, 24, [0,0,128, 255,255,127, 0,0,64, 0,0,192]))
             let s = State.new()
             let out = town.desk.Asks.new(.Library, 1)
-            open_recordings(desk, mut s, mut out)
+            provide { std.tasks.PoolTasks } { open_recordings(desk, mut s, mut out) }
             assert out.all.len() == 6
             let .Give { frames: a, .. } = out.all[0].ask else { assert false; return }
             let .Give { frames: b, .. } = out.all[2].ask else { assert false; return }
@@ -235,7 +235,7 @@ test "a truncated WAV, missing asset, missing entry and unknown URL each explain
             let _ = desk.piece.assets.insert("a", move cut)
             let s = State.new()
             let out = town.desk.Asks.new(.Library, 1)
-            open_recordings(desk, mut s, mut out)
+            provide { std.tasks.PoolTasks } { open_recordings(desk, mut s, mut out) }
             assert out.all.is_empty()
             assert (s.failed.get("cut") ?? "").contains("WAV")
             assert (s.failed.get("asset") ?? "").contains("lost.wav")
@@ -255,6 +255,276 @@ test "a truncated WAV, missing asset, missing entry and unknown URL each explain
     }
 }
 
+test "Onto spaces its caption and centres the channel dots and words" {
+    let s = State.new()
+    let shell = ui.FakeShell {}
+    for mode in [Mode.Chains, Mode.Effects] {
+        s.mode = mode
+        let scene = ui.Scene.new<Msg>(280.0, 640.0)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, show_browser)
+        let onto = ui.key("left").child("list").child("body").child("head").child("onto")
+        let .Some(label) = scene.rect_of(onto.child("label")) else { assert false; return }
+        let channels = onto.child("channels")
+        let .Some(group) = scene.rect_of(channels) else { assert false; return }
+        assert group.x >= label.x + label.w + 7.9
+        for name in ["Keys", "Sound", "Mic", "Master"] {
+            let cell = channels.child(name)
+            let .Some(box) = scene.rect_of(cell) else { assert false; return }
+            let .Some(dot) = scene.rect_of(cell.child("dot")) else { assert false; return }
+            let .Some(word) = scene.rect_of(cell.child("word")) else { assert false; return }
+            assert dot.w == 6.0 && dot.x > box.x && word.x >= dot.x + dot.w + 4.9
+            assert std.f32.abs((dot.x - box.x) - (box.x + box.w - word.x - word.w)) < 1.1
+        }
+    }
+}
+
+priv fn deal_request(id: u64) -> Msg {
+    .Do(town.desk.Errand { id, tool: "hand_pool", with: std.json.object().finish() })
+}
+
+test "hand pool waits for Samples, omits silent rows and replies without picking" {
+    provide { std.sys.Host } {
+        let desk = make_test_town(1, 120.0, "{}", move [town.score.Source { id: "kept", url: .Some("factory:low") }])
+        let bank = std.json.decode<Vec<FactorySound>>(r#"[
+            {"id":"low","number":1,"name":"Low D","kind":"drone","durationSec":16,"phrase":{"notes":[]},"patch":{"id":"a","name":"A","category":"pad","instrument":{"deviceId":"tone"},"effects":[]}},
+            {"id":"air","number":2,"name":"Air","kind":"pad","durationSec":7,"phrase":{"notes":[]},"patch":{"id":"b","name":"B","category":"pad","instrument":{"deviceId":"tone"},"effects":[]}},
+            {"id":"mist","number":3,"name":"Mist","kind":"texture","durationSec":1,"phrase":{"notes":[]},"patch":{"id":"c","name":"C","category":"pad","instrument":{"deviceId":"tone"},"effects":[{"deviceId":"echo"}]}},
+            {"id":"knock","number":4,"name":"Knock","kind":"oneshot","durationSec":1,"phrase":{"notes":[]},"patch":{"id":"d","name":"D","category":"pad","instrument":{"deviceId":"absent"},"effects":[]}}
+        ]"#)?
+        let catalog = std.json.decode<town.sound.Catalog>(r#"{"sounds":[
+            {"id":"tone","name":"Tone","kind":"instrument","category":"instrument","notes":true,"floats":1,"library":"tone","knobs":[],"presets":[],"samples":[]},
+            {"id":"echo","name":"Echo","kind":"effect","category":"delay","notes":false,"floats":0,"missing":"No library yet","knobs":[],"presets":[],"samples":[]}
+        ]}"#)?
+        let expected = std.json.decode<Map<str, Vec<town.score.Source>>>(r#"{"drone":[{"id":"kept","url":"factory:low","durationSec":16,"meta":{"name":"Low D"}}],"pad":[{"id":"1000000002","url":"factory:air","durationSec":7,"meta":{"name":"Air"}}],"texture":[],"oneshot":[],"melodic":[]}"#)?
+        let s = State.new()
+        let bench = Bench.new("", "")
+        let out = town.desk.Asks.new(.Library, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        on(mut s, desk, bench, deal_request(41), mut out, mut cmds)
+        on(mut s, desk, bench, .ReadIndex, mut out, mut cmds)
+        on(mut s, desk, bench, deal_request(42), mut out, mut cmds)
+        assert out.all.is_empty()
+        let _ = bench.index.send(.Ok(build_index(bank, [], catalog)))
+        on(mut s, desk, bench, .ReadIndex, mut out, mut cmds)
+        on(mut s, desk, bench, .Query("nothing"), mut out, mut cmds)
+        on(mut s, desk, bench, deal_request(43), mut out, mut cmds)
+        assert out.all.len() == 3
+        for i in 0..3 {
+            let .Reply { to, outcome: .Told(pool) } = out.all[i].ask else { assert false; continue }
+            assert to == i + 41
+            let actual = std.json.decode<Map<str, Vec<town.score.Source>>>(pool.encode()) catch { _ => Map.new() }
+            assert actual == expected
+        }
+        s.failed.insert("kept", "Failed to render")
+        on(mut s, desk, bench, deal_request(44), mut out, mut cmds)
+        assert out.all[3].ask is .Reply { to: 44, outcome: .Told(pool) } && pool.get_view("drone") is .Some(.List { items }) && items.len() == 0
+        assert s.browser.picked.is_none() && s.browser.preview.is_none() && bench.jobs.try_recv().is_err()
+        Bench.release(move bench)
+    }
+}
+
+test "hand pool refuses every waiting and later request on a bank failure" {
+    provide { std.sys.Host } {
+        let desk = make_test_town(1, 120.0, "{}", move [])
+        let s = State.new()
+        let bench = Bench.new("", "")
+        let out = town.desk.Asks.new(.Library, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        for id in 1..3 { on(mut s, desk, bench, deal_request(id), mut out, mut cmds) }
+        let _ = bench.index.send(.Err(.Unreadable { what: "the bank" }))
+        on(mut s, desk, bench, .ReadIndex, mut out, mut cmds)
+        on(mut s, desk, bench, deal_request(3), mut out, mut cmds)
+        assert out.all.len() == 3
+        for i in 0..3 { assert out.all[i].ask is .Reply { to, outcome: .Refused { why } } && to == i + 1 && why == "Could not read the bank." }
+        Bench.release(move bench)
+    }
+}
+
+test "hand pool fits the whole factory bank in five score source lists" {
+    provide { std.sys.Host } {
+        let desk = make_test_town(1, 120.0, "{}", move [])
+        let bank = read_sounds(std.sys.Fs.read(bank_path())?)?
+        let index = build_index(bank, [], desk.catalog)
+        // Upper bound: every recipe playable, even those the renderer cannot yet make.
+        for i in 0..index.sounds.len() { index.sounds[i].why_silent = .None }
+        let s = State.new()
+        let bench = Bench.new("", "")
+        let out = town.desk.Asks.new(.Library, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        let _ = bench.index.send(.Ok(move index))
+        on(mut s, desk, bench, .ReadIndex, mut out, mut cmds)
+        let start = std.sys.Clock.now()
+        on(mut s, desk, bench, deal_request(1), mut out, mut cmds)
+        let elapsed = std.sys.Clock.now() - start
+        Bench.release(move bench)
+        let .Reply { outcome: .Told(pool), .. } = out.all[0].ask else { assert false; return }
+        let encoded = pool.encode()
+        std.sys.Stdio.eprintln("Hand pool: $elapsed ns, ${encoded.len()} bytes")
+        let rows = std.json.decode<Map<str, Vec<town.score.Source>>>(encoded)?
+        assert rows.len() == 5
+        assert rows.get_view("drone") is .Some(v) && v.len() == 348
+        assert rows.get_view("pad") is .Some(v) && v.len() == 746
+        assert rows.get_view("texture") is .Some(v) && v.len() == 344
+        assert rows.get_view("oneshot") is .Some(v) && v.len() == 588
+        assert rows.get_view("melodic") is .Some(v) && v.len() == 645
+    }
+}
+
+priv fn first_eight(b: BrowserState) -> str {
+    let .Some(idx) = b.index else { return "" }
+    let ids = "".clone()
+    for i in 0..std.num.min(8u64, b.flat.len()) {
+        if b.flat[i] is .Sample { entry_ix } {
+            if i > 0 { ids.push("|") }
+            ids.push(idx.sounds[entry_ix].id)
+        }
+    }
+    ids
+}
+
+priv fn report_memory() needs { std.sys.Fs, std.sys.Stdio } {
+    let bytes = std.sys.Fs.read("/proc/self/status") catch { _ => return }
+    for line in std.text.split(std.text.from_utf8_lossy(bytes), "\n") {
+        if line.starts_with("VmRSS:") || line.starts_with("VmHWM:") { std.sys.Stdio.eprintln(line) }
+    }
+}
+
+test "Patch tabs rank today's searches and load onto a piece" {
+    provide { std.Unsafe } {
+        provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+            let desk = make_test_town(1, 120.0, "{}", move [])
+            desk.piece.session.score = town.piece.plain_score()
+            let bench = Bench.open("")
+            let s = State.new()
+            let out = town.desk.Asks.new(.Library, 1)
+            let cmds = ui.Cmds.new<Msg>()
+            on(mut s, desk, bench, .Begin, mut out, mut cmds)
+            bench.jobs.close()
+            let start = std.sys.Clock.now()
+            provide { std.tasks.PoolTasks } {
+                scope {
+                    let worker = fork { work(bench) }
+                    let sound = try bench.index.recv()
+                    let ready = std.sys.Clock.now()
+                    report_memory()
+                    worker.join_ok()
+                    let end = std.sys.Clock.now()
+                    report_memory()
+                    std.sys.Stdio.eprintln("Samples ns ${ready - start}, patch index ns ${end - ready}")
+                    if sound is .Ok(item) { let _ = bench.index.send(move item) }
+                }
+            }
+            on(mut s, desk, bench, .ReadIndex, mut out, mut cmds)
+            on(mut s, desk, bench, .ReadPatches, mut out, mut cmds)
+            if s.presets.load_error is .Some(why) { std.sys.Stdio.eprintln(why) }
+            std.sys.Stdio.eprintln("Totals ${s.presets.active_total} ${s.chains.active_total} ${s.effects.active_total}")
+            let searches: Vec<(Mode, str, u64, str)> = [
+                (.Presets, "glass", 2940, "glass-octave-pad|glass-ripples|glass-strings|glass-fold-pad|glass-swell-pad|glass-choir-tail|glass-bowed-wire|setting-glass-frozen-cold-hall")
+                (.Presets, "soft brass", 59, "orbit-steel-soft-brass-swell|soft-brass-pad|broadcast-hall-soft-brass-stack|undecided-third-soft-brass-on-tape|dusk-soft-brass|concourse-slowed-synth-brass|window-garden-round-brass-pad|common-air-set-willow-cut-in-april")
+                (.Chains, "tape echo", 373, "tape-echo-wash|two-echoes-amp-and-spring|slap-into-plate|slow-brass-water-tower-sheen|nature-film-film-strip-sheen|four-track-shore-road-haze|four-track-plate-off-the-jetty|window-garden-echo-at-opening")
+                (.Chains, "hall", 721, "soft-pedal-hall-on-parquet|soft-pedal-hall-one-floor-up|slow-brass-hall-in-still-air|slow-brass-hall-till-morning|slow-brass-hall-on-the-ward|slow-brass-hall-in-the-heat|lucid-hall-at-lights-out|lucid-hall-on-the-stairs")
+                (.Effects, "spring", 21, "effect:spring-reverb|effect-preset:seasons:Spring turning|effect-preset:seasons:Spring showers|effect-preset:spring-reverb:Two spring tank|effect-preset:spring-reverb:Dark amp spring|effect-preset:spring-reverb:Long three spring|effect-preset:spring-reverb:Hint of spring|effect-preset:two-echoes:Chorus and spring")
+            ]
+            let matched = true
+            for search in searches {
+                let (mode, query, count, ids) = search
+                on(mut s, desk, bench, .PickMode(mode), mut out, mut cmds)
+                on(mut s, desk, bench, .Query(query.clone()), mut out, mut cmds)
+                let actual = match mode { .Presets => s.presets.visible_count, .Chains => s.chains.visible_count, _ => s.effects.visible_count }
+                let result = match mode { .Presets => first_eight(s.presets), .Chains => first_eight(s.chains), _ => first_eight(s.effects) }
+                std.sys.Stdio.eprintln("$query $actual $result")
+                if actual != count || result != ids { matched = false }
+            }
+            assert matched
+            assert s.presets.active_total == 28423 && s.chains.active_total == 2939 && s.effects.active_total == 1914
+            on(mut s, desk, bench, .PickMode(.Presets), mut out, mut cmds)
+            on(mut s, desk, bench, .ClearQuery, mut out, mut cmds)
+            on(mut s, desk, bench, .PickPack("walking-voices-set"), mut out, mut cmds)
+            assert s.presets.visible_count == 500 && s.presets.kind_chips.len() == 10
+            on(mut s, desk, bench, .PickKind(.Some("Surge hymns")), mut out, mut cmds)
+            assert s.presets.visible_count == 50
+            on(mut s, desk, bench, .PickPack("all"), mut out, mut cmds)
+            let original = desk.piece.session.score.clone()
+            let history = town.piece.History.new()
+            for mode in [Mode.Presets, Mode.Chains, Mode.Effects] {
+                on(mut s, desk, bench, .PickMode(mode), mut out, mut cmds)
+                on(mut s, desk, bench, .ClearQuery, mut out, mut cmds)
+                let shell = ui.FakeShell {}
+                let scene = ui.Scene.new<Msg>(280.0, 640.0)
+                let _ = scene.step_with(s, mut shell, ui.OutlineText {}, show_browser)
+                let body = ui.key("left").child("list").child("body")
+                assert scene.rect_of(body.child("list-wrap").child("rows")).is_some()
+                assert scene.rect_of(body.child("head").child("onto")).is_some() == !(mode is .Presets)
+                for channel in [Channel.Keys, Channel.Sound, Channel.Mic, Channel.Master] {
+                    if mode is .Presets && !(channel is .Keys) { continue }
+                    out.all.clear()
+                    on(mut s, desk, bench, .Onto(channel), mut out, mut cmds)
+                    on(mut s, desk, bench, .PickRow(0), mut out, mut cmds)
+                    assert out.all.is_empty()
+                    if channel is .Sound {
+                        desk.brush = .None
+                        on(mut s, desk, bench, .LoadPicked, mut out, mut cmds)
+                        assert out.all.is_empty()
+                        desk.brush = .Some(town.score.Source { id: "1000000101", url: .Some("factory:low-drone-d") })
+                    }
+                    on(mut s, desk, bench, .LoadPicked, mut out, mut cmds)
+                    assert out.all.len() == 1
+                    let .Edit(edit) = out.all[0].ask else { assert false; continue }
+                    history.does(mut desk.piece.session.score, edit.clone()) catch { _ => assert false }
+                    let id = out.all[0].id
+                    on(mut s, desk, bench, .Answer(town.desk.Answer { id, outcome: .Done }), mut out, mut cmds)
+                    let score = desk.piece.session.score
+                    match channel {
+                        .Keys => assert score.tracks[0] is .Instrument { strip, .. } && !strip.inserts.is_empty()
+                        .Mic => assert score.tracks[1] is .Live { strip, .. } && !strip.inserts.is_empty()
+                        .Sound => assert score.tracks[2] is .Audio { strip, .. } && strip.inserts.len() > 1 && strip.inserts[0].device_id == "utility"
+                        .Master => assert score.master.inserts.len() >= 3 && score.master.inserts[0].id == "reverb" && score.master.inserts[score.master.inserts.len() - 1].device_id == "ambient-limiter"
+                    }
+                    history.undo(mut desk.piece.session.score) catch { _ => assert false }
+                    assert desk.piece.session.score == original
+                }
+            }
+            assert s.effects.notice.contains("Convolver reverb")
+            assert s.effects.recent.len() == 1 && s.presets.recent.len() == 1 && s.chains.recent.len() == 1
+            out.all.clear()
+            on(mut s, desk, bench, .Walk { down: true, view_h: 144.0 }, mut out, mut cmds)
+            assert out.all[0].ask is .Say { title, .. } && !title.is_empty()
+            on(mut s, desk, bench, .ToggleStar("effect:spring-reverb"), mut out, mut cmds)
+            on(mut s, desk, bench, .PickScope(.Starred), mut out, mut cmds)
+            assert s.effects.visible_count == 1 && first_eight(s.effects) == "effect:spring-reverb"
+            let reads: Vec<(str, str, str)> = [
+                ("get_device", r#"{"deviceId":"dattorro"}"#, "plate-reverb")
+                ("list_devices", r#"{"category":"instrument","query":"sine"}"#, "Pure tones")
+                ("list_packs", r#"{"query":"concourse"}"#, "Empty Concourse")
+                ("get_patch", r#"{"patchId":"tape-echo-wash"}"#, "deviceId")
+                ("list_patches", r#"{"type":"preset","instrument":"sine"}"#, "sine-concert-hall")
+            ]
+            for item in reads {
+                let (tool, input, expected) = item
+                out.all.clear()
+                let args = std.json.Value.parse(input) catch { _ => .Null }
+                on(mut s, desk, bench, .Do(town.desk.Errand { id: 50, tool: tool.clone(), with: move args }), mut out, mut cmds)
+                assert out.all.len() == 1 && out.all[0].ask is .Reply { to, outcome: .Told(value) } && to == 50 && value.encode().contains(expected)
+            }
+            for tool in ["load_preset", "load_chain", "add_chain", "set_instrument"] {
+                out.all.clear()
+                let input = match tool {
+                    "set_instrument" => r#"{"deviceId":"sine"}"#
+                    "load_preset" => r#"{"patchId":"glass-octave-pad"}"#
+                    _ => r#"{"patchId":"tape-echo-wash","channel":"master"}"#
+                }
+                let args = std.json.Value.parse(input) catch { _ => .Null }
+                on(mut s, desk, bench, .Do(town.desk.Errand { id: 51, tool: tool.clone(), with: move args }), mut out, mut cmds)
+                assert out.all.len() == 1 && out.all[0].ask is .Edit(_)
+                let id = out.all[0].id
+                on(mut s, desk, bench, .Answer(town.desk.Answer { id, outcome: .Done }), mut out, mut cmds)
+                assert out.all.len() == 2 && out.all[1].ask is .Reply { to, outcome: .Told(_) } && to == 51
+            }
+            Bench.release(move bench)
+        }
+    }
+}
+
 test "Samples lists the bank in groups and ranks the same matches as the live browser" {
     provide { std.Unsafe } {
         provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
@@ -266,7 +536,7 @@ test "Samples lists the bank in groups and ranks the same matches as the live br
             on(mut s, desk, bench, .Begin, mut out, mut cmds)
             bench.jobs.close()
             let start = std.sys.Clock.now()
-            work(bench)
+            provide { std.tasks.PoolTasks } { work(bench) }
             on(mut s, desk, bench, .ReadIndex, mut out, mut cmds)
             let indexed = std.sys.Clock.now()
             assert s.browser.active_total == 2825

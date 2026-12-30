@@ -6,12 +6,17 @@ original in live-mix.
 
 It needs `kkf`, Clang and Blood 0.0.22 on the path, and three checkouts: the
 private `kkfonie-plugins` and `kkfonie-lang` side by side, and `kkfonie-studio`
-at the commit that `package.json` pins for live-mix. The Sine, a lighter Drone and a
-closer Tides are on the branch `ambient-town-sine` of `kkfonie-plugins`. `kkf` must be built from the
-`kkfonie-lang` that lies there.
+at the commit that `package.json` pins for live-mix (`3e6fae9577`). Use
+`ambient-town-sine` (`eaad83a2ee`) in `kkfonie-plugins` and
+`ambient-town-voices` (`42f250fd21`) in `kkfonie-lang`.
+Ember needs the compiler's ordered key history for Mono and
+Legato. Felt uses its voice limit and sostenuto protection. Keep the compiler
+in its checkout so it can find `src/prelude.kkf`.
 
 ```sh
 cd mac
+(cd ../../kkfonie-lang && mkdir -p build && blood build kk.main --release -o build/kkf)
+export PATH="$PWD/../../kkfonie-lang/build:$PATH"
 blood run --release town.tools.main -- build ../../kkfonie-plugins ../../kkfonie-studio /path/to/sounds
 blood run --release town.tools.main -- compare ../../kkfonie-plugins ../../kkfonie-studio /path/to/sounds
 ```
@@ -25,9 +30,8 @@ library built beside it, and with another build of the same sound it can be too
 small. `sources.json` says which commits the folder came from.
 
 In `catalog.json` the ranges, defaults and presets are live-mix's own numbers.
-`Knob.real` turns
-one into what `kk_set` takes. A preset can name a knob that
-KKF lacks: it is then not among `knobs`, and `build` prints it.
+`Knob.real` turns one into what `kk_set` takes. For a sound with a library,
+`build` fails if any knob on either side has no match.
 
 The list includes the live-mix instruments and effects, except Zone Sampler,
 which the player provides. A sound with no compatible KKF version has a

@@ -48,8 +48,8 @@ Linux tests run three minutes of sound at 44.1 and 48 kHz, each clock both
 
 `hear` plays through the master even while stopped, outside `Painted` and
 the bounce. It comes up over 5 ms. `hush` and replacement let the old sound
-leave over 30 ms. Callback tests passed on Linux and macOS 27. The app still has to send `Hear`
-and poll `heard_at` on the window thread.
+leave over 30 ms. Callback tests passed on Linux and macOS 27. The app sends
+`Hear` and polls `heard_at` on the window thread.
 
 On Linux, `listen` and `heard` carry ten seconds per source. When full,
 the ring keeps the oldest unread sound. The next `first` shows the gap.
@@ -110,3 +110,22 @@ sound libraries and about 2 % with its effects, against 13 % for both before
 | Set how much a stroke's height on the field changes its sound | set_depth | no |  |
 | Pick the vibe of the piece and how much of it there is | set_vibe | no |  |
 | Set how fast strokes left alone sink through the room and fade | set_age | no |  |
+
+## Plug-in links
+
+`plug` attaches a live helper by the device's instance id. A `native:` device
+gets its delay from that link even in bypass. An effect without an answer
+passes delayed dry sound; an instrument without one is silent. The callback
+keeps sending blocks while stopped or muted and queues one wake per link per
+device request. Notes, bends and explicit knob changes precede the block.
+The instance's catalog entry takes precedence over the plug-in's. A knob not
+set in the piece keeps the helper's saved value.
+
+A bounce uses only the offline links handed to `job`, also by instance id.
+Only the worker waits. A failed exchange discards the render and sets
+`Job.failed()`; cancellation alone leaves it false. A device with no link
+in the map passes through or stays silent, without borrowing the live one.
+
+Checked on Linux and macOS 27 with shared memory and a stand-in helper,
+including moving an effect between strips, bypass, loss and a separate
+offline render. Not checked here with a third-party plug-in.

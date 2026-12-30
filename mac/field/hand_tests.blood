@@ -460,6 +460,13 @@ test "a whole 16 second sound at 2 on an 8 second loop offers 18, and only Exten
             let w = scene(a)
             w.input_with(mut a, .Down { x: 280.0, y: 103.0 }, show_field, tell_field)
             w.input_with(mut a, .Up { x: 280.0, y: 103.0 }, show_field, tell_field)
+            let id = a.state.offered.clone()
+            a.state.offered = ""
+            let offer = ask_field(mut w, mut a, "offer_loop", std.json.Value.parse("{\"strokeId\":\"$id\"}")?)
+            assert offer.get("extendedLoopLengthSec")?.as_f64() == .Some(18.0)
+            assert offer.get_view("hint").is_none()
+            assert ask_field(mut w, mut a, "offer_loop", std.json.Value.parse(r#"{"strokeId":"not-eligible"}"#)?) is .Null
+            assert ask_field(mut w, mut a, "get_loop_offer", std.json.Value.parse("{}")?) == offer
             let reply = ask_field(mut w, mut a, "answer_loop_offer", std.json.Value.parse("{\"extend\":$extend}")?)
             assert reply.get("offer")?.get("extendedBars")?.as_u64() == .Some(9)
             assert reply.get("stroke")?.get("startSec")?.as_f64() == .Some(2.0)
@@ -605,5 +612,54 @@ test "marker and loop replies describe the piece after the edit, including what 
         assert part.get("loop")?.as_bool() == .Some(true) && part.get("strokesOutside")?.as_u64() == .Some(5)
         let whole = ask_field(mut w, mut a, "set_loop_brace", std.json.Value.parse(r#"{"whole":true}"#)?)
         assert whole.get("loopBrace")?.is_null()
+    }
+}
+
+test "a sketch keeps the drawn swell, but only filling makes an undo step" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        w.input_with(mut a, .Key { key: .Char { ch: '5' } }, show_field, tell_field)
+        w.input_with(mut a, .Down { x: 220.0, y: 184.0 }, show_field, tell_field)
+        w.input_with(mut a, .Move { x: 280.0, y: 154.0 }, show_field, tell_field)
+        w.input_with(mut a, .Up { x: 340.0, y: 184.0 }, show_field, tell_field)
+        let empty = std.json.Value.parse("{}")?
+        let q = ask_field(mut w, mut a, "list_sketches", empty).get("sketches")?.at(0)?
+        assert q.get("startSec")?.as_f64() == .Some(6.0) && q.get("endSec")?.as_f64() == .Some(10.0)
+        assert q.get("row")?.as_u64() == .Some(7) && q.get("rows")?.as_u64() == .Some(4)
+        assert q.get("levels")? == std.json.Value.parse("[[0,0.17],[0.5,1],[1,0.17]]")?
+        assert q.get("shape")?.as_str() == .Some("swells and fades")
+        let job = std.json.Value.parse(r#"{"startSec":1.18,"durationSec":2.24,"words":"mist","levels":[[0,0],[0.5,1],[1,0]]}"#)?
+        let sketch = ask_field(mut w, mut a, "sketch_sound", job).get("sketched")?
+        assert sketch.get("at")?.as_str() == .Some("bar 1 beat 3") && sketch.get("row")?.as_u64() == .Some(0)
+        let id = sketch.get("sketchId")?.encode()
+        assert a.history.back.is_empty()
+        let reply = ask_field(mut w, mut a, "fill_sketch", std.json.Value.parse("{\"sketchId\":$id,\"soundId\":1000000115}")?)
+        let c = reply.get("filled")?
+        assert c.get("strokeId")?.encode() == id && c.get("automation")? == job.get("levels")?
+        assert c.get("startSec")?.as_f64() == .Some(1.0) && c.get("durationSec")?.as_f64() == .Some(2.0)
+        assert reply.get("total")?.as_u64() == .Some(11)
+        assert ask_field(mut w, mut a, "drop_sketches", empty).get("dropped")?.as_u64() == .Some(1)
+        assert a.history.back.len() == 1 && a.state.sketches.is_empty()
+    }
+}
+
+test "merging a part cuts before asking Takes, then selects only the joined stroke" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        let _ = ask_field(mut w, mut a, "select_span", std.json.Value.parse(r#"{"fromSec":6,"toSec":8}"#)?)
+        ui.dispatch_with(mut w, mut a, .Merge, show_field, tell_field)
+        let .Some(split) = a.after_pending() else { assert false; return }
+        assert a.state.merging.is_none() && a.history.back.len() == 1
+        ui.dispatch_with(mut w, mut a, .Answer(town.desk.Answer { id: split, outcome: .Done }), show_field, tell_field)
+        let .Some(id) = a.state.merging else { assert false; return }
+        let .Have { part: .Takes, tool: "merge_strokes", with } = a.asks.all[a.asks.all.len()-1].ask else { assert false; return }
+        let ids = with.get("strokeIds")?
+        assert ids.len() >= 2
+        for c in chosen(a.desk) { assert c.start_sec == 6.0 && c.duration_sec == 2.0 }
+        let result = std.json.Value.parse(r#"{"stroke":{"strokeId":"joined"}}"#)?
+        ui.dispatch_with(mut w, mut a, .Answer(town.desk.Answer { id, outcome: .Told(result) }), show_field, tell_field)
+        assert a.state.part.is_none() && selected(a.desk.hand, "joined")
     }
 }

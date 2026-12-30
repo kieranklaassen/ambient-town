@@ -91,6 +91,7 @@ fn describe_piece(c: town.piece.Stroke) -> std.json.Value {
     if c.phase_sec is .Some(phase) { item.push("phaseSec", number(phase)) }
     if c.muted { item.push("muted", .Bool { value: true }) }
     if c.reversed { item.push("reversed", .Bool { value: true }) }
+    if !c.automation.is_empty() { item.push("automation", levels(c.automation)) }
     item.finish()
 }
 
