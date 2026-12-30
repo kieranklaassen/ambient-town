@@ -1,0 +1,165 @@
+namespace town.plugins
+
+/// One class. Its piece id is native: followed by identifier.
+@derive(std.Json, Eq)
+pub struct Found {
+    pub identifier: str, pub name: str, pub vendor: str, pub format: str, pub version: str
+    pub instrument: bool, pub file: str, pub selector: str, pub cid: str
+}
+
+/// A file or registered component, before any code from it runs.
+@derive(std.Json, Eq)
+pub struct Candidate { pub file: str, pub name: str, pub stamp: str, pub selector: str }
+
+/// One result per file, including failures and files with several classes.
+@derive(std.Json, Eq)
+pub struct Record {
+    pub source: Candidate, pub found: Vec<Found> = [], pub why: str = "", pub left: bool = false
+}
+
+/// The scanner announces a file before entering it. Only a complete result counts.
+@std.Json(tag: "op") @derive(std.Json)
+pub enum ScanLine { List(Vec<Candidate>), Begin(str), End(Record) }
+
+struct Search { known: Vec<Record>, retry: Vec<str>, demo: bool }
+
+/// The terminal driver reads the same stream as the sheet.
+pub enum Progress { Files(Vec<Candidate>), Trying(str), Got(Record), Finished(str) }
+
+/// Starts a fresh terminal scan without changing the app's saved list.
+pub fn survey(b: Bench, demo: bool) -> bool {
+    b.searches.try_send(Search { known: [], retry: [], demo }).is_ok()
+}
+
+/// Takes one update if the scanner has one ready.
+pub fn progress(b: Bench) -> Option<Progress> {
+    if b.news.try_recv() is .Ok(event) { .Some(move event) } else { .None }
+}
+
+fn supervise(b: Bench) needs { std.sys.Process, std.sys.Clock, Files } {
+    while !b.searches.is_closed() {
+        let search = b.searches.recv() catch { _ => { break } }
+        let why = run_scan(b, search) { mut scan, limit => batch(b, mut scan, limit, search.demo) }
+        let _ = b.news.try_send(.Finished(why))
+    }
+}
+
+struct Batch {
+    files: Vec<Candidate> = [], next: u64 = 0, begun: bool = false, listed: bool = false
+    timed_out: bool = false
+}
+
+priv fn interrupted(b: Bench) -> bool { b.searches.is_closed() || b.cancel.len() != 0 }
+
+priv fn batch(b: Bench, mut scan: Batch, limit: u64, demo: bool) -> str needs { std.sys.Process, std.sys.Clock, Files } {
+    let cmd = std.sys.command(b.helper)
+    std.sys.arg(mut cmd, "scan")
+    std.sys.arg(mut cmd, if demo { "demo" } else { "normal" })
+    for i in scan.next..limit { std.sys.arg(mut cmd, std.json.encode(scan.files[i])) }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { _ => { return "Could not start the plug-in scanner at ${b.helper}." } }
+    defer std.sys.IoChild.abort(move child)
+    let bytes = std.bytes.Bytes.new()
+    let line = std.bytes.Bytes.new()
+    let deadline = std.sys.Clock.now() + 120000000000
+    let exited = false
+    while !interrupted(b) && std.sys.Clock.now() < deadline {
+        bytes.clear()
+        let _ = child.read_stderr_within(mut bytes, 0) catch { _ => 0u64 }
+        bytes.clear()
+        let _ = child.read_stdout_within(mut bytes, 0) catch { _ => 0u64 }
+        if bytes.len() == 0 {
+            if exited { break }
+            if (child.try_wait() catch { _ => { break } }) is .Some(status) {
+                exited = true
+                if status is .Code { code: 71 } { scan.timed_out = true }
+            }
+            let _ = Files.pause(2000)
+            continue
+        }
+        for byte in bytes.view_of() {
+            if byte != 10 {
+                if line.len() >= 16777216 { return "Scanner reply too large." }
+                line.push_byte(byte)
+                continue
+            }
+            let answer = std.json.decode_bytes<ScanLine>(line.view_of()) catch { _ => { return "Invalid scanner reply." } }
+            line.clear()
+            match move answer {
+                .List(files) => {
+                    if scan.listed { return "Unexpected scanner list." }
+                    scan.files = move files
+                    scan.listed = true
+                    return ""
+                }
+                .Begin(file) => {
+                    if scan.next >= limit || scan.begun || file != scan.files[scan.next].file { return "Unexpected scanner file." }
+                    scan.begun = true
+                    deadline = std.sys.Clock.now() + 120000000000
+                    let _ = b.news.try_send(.Trying(scan.files[scan.next].name.clone()))
+                }
+                .End(row) => {
+                    if !scan.begun || row.source != scan.files[scan.next] { return "Unexpected scanner result." }
+                    let _ = b.news.try_send(.Got(move row))
+                    scan.next += 1
+                    scan.begun = false
+                    if scan.next == limit { return "" }
+                }
+            }
+        }
+    }
+    if std.sys.Clock.now() >= deadline { scan.timed_out = true }
+    ""
+}
+
+fn wanted(file: Candidate, known: Vec<Record>, retry: Vec<str>) -> bool {
+    for row in known {
+        if file.file == row.source.file {
+            if row.left || row.found.is_empty() { return retry.contains(file.file) }
+            return file.stamp != row.source.stamp
+        }
+    }
+    true
+}
+
+fn run_scan(b: Bench, search: Search, probe: |mut Batch, u64| -> str) -> str {
+    let scan = Batch {}
+    let empty = 0u64
+    let alone = false
+    while !interrupted(b) && (!scan.listed || scan.next < scan.files.len()) {
+        let first = scan.next
+        let listing = !scan.listed
+        let limit = std.num.min(scan.files.len(), first + (if alone { 1u64 } else { 40u64 }))
+        scan.timed_out = false
+        let why = probe(mut scan, limit)
+        if interrupted(b) { break }
+        if why.len > 0 { return why }
+        alone = false
+        if listing && scan.listed {
+            let _ = b.news.try_send(.Files(scan.files.clone()))
+            let todo: Vec<Candidate> = []
+            let seen: Map<str, bool> = Map.new()
+            for file in scan.files {
+                if !seen.contains(file.file) && wanted(file, search.known, search.retry) { todo.push(file.clone()) }
+                seen.insert(file.file.clone(), true)
+            }
+            for row in search.known {
+                if search.retry.contains(row.source.file) && !seen.contains(row.source.file) { todo.push(row.source.clone()) }
+            }
+            scan.files = move todo
+            empty = 0
+        } else if scan.begun {
+            // A previous bundle could have damaged this process. Try once in isolation.
+            if scan.next > first && !scan.timed_out { alone = true } else {
+                let reason = if scan.timed_out { "This plug-in never answered while the app was looking at it." } else { "This plug-in crashed while the app was looking at it." }
+                let _ = b.news.try_send(.Got(Record { source: scan.files[scan.next].clone(), left: true, why: reason }))
+                scan.next += 1
+            }
+            scan.begun = false
+            empty = 0
+        } else if scan.next == first {
+            empty += 1
+            if empty == 3 { return "Three plug-in scanners in a row could not begin." }
+        } else { empty = 0 }
+    }
+    ""
+}

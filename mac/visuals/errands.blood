@@ -87,7 +87,7 @@ priv fn list_presets(b: Browser, kind: str, query: str) -> Result {
             let o = std.json.object()
             o.push("kind",word(p.kind)); o.push("preset",word(p.id)); o.push("name",word(p.name)); o.push("what",word(p.what))
             o.push("variation",word(if p.data.contains(r#""variation":1"#) { "b" } else { "a" }))
-            o.push("drawn",.Bool { value: false })
+            o.push("drawn",.Bool { value: draws(b.book,p.kind) })
             items.push(o.finish())
         }
     }
@@ -199,7 +199,7 @@ fn run(mut b: Browser, desk: town.desk.Town, set: std.json.Value, tool: str, arg
         return Result { edit: move next }
     }
     if tool == "add_visual" {
-        if list.len() >= 24 || !draws(kind) { return Result { why: "The piece is full or this style cannot be drawn yet." } }
+        if list.len() >= 24 || !draws(b.book,kind) { return Result { why: "The piece is full or this style cannot be drawn yet." } }
         return changed(b,desk,set,list.len(),fresh_visual(list),args)
     }
     if tool == "remove_visual" && flag(args,"all") {

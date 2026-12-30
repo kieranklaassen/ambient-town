@@ -40,7 +40,7 @@ fn open(mut b: Browser, desk: town.desk.Town) needs { std.sys.Fs, std.sys.Env } 
     if town.paint.member(visuals(desk),"list").len() > 0 { b.tab = "In piece" }
 }
 
-fn draws(kind: str) -> bool { kind == "dusk" || kind == "dot-screen" || kind == "mirror" }
+fn draws(book: Book, kind: str) -> bool { kind == "mirror" || paints(book,kind) }
 
 fn matches(style: Style, words: [str]) -> bool {
     if words.len() == 0 { return true }
@@ -211,7 +211,7 @@ priv fn answer(mut b: Browser, mut strength: f32, set: std.json.Value, move e: t
             if group != "" && group != style.group { continue }
             if !matches(style,query) { continue }
             let row = rows.at(i) catch { _ => continue }
-            let entry = town.paint.put(row,"drawn",.Bool { value: draws(style.id) })
+            let entry = town.paint.put(row,"drawn",.Bool { value: draws(b.book,style.id) })
             if style.group == "bends" { bends.push(move entry) } else { items.push(move entry) }
         }
         all = town.paint.put(all,"bends",.List { items: move bends })

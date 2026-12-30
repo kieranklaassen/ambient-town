@@ -94,14 +94,8 @@ priv fn desk_before(s: town.score.Score) -> Option<DeskBefore> {
     .Some(before)
 }
 
-priv fn desk_knobs(d: town.score.Device) -> Map<str, f64> {
-    let p: Map<str, f64> = Map.new()
-    let low = if d.device_id == "broadcast-desk" { -100.0 } else { 0.0 }
-    let span = if d.device_id == "broadcast-desk" { 60.0 } else { 1.0 }
-    let hiss = std.num.clamp(((d.params.get_cloned("hiss") ?? low) - low) / span, 0.0, 1.0)
-    p.insert("amount", std.num.clamp(d.params.get_cloned("amount") ?? 1.0, 0.0, 2.0))
-    p.insert("hiss", low + hiss * span)
-    p
+priv fn speaker(laid: Laid) -> u64 {
+    laid.at.get_cloned("master") ?? (laid.devices.len() - 1)
 }
 
 /// Even a channel taken off the desk counts when numbering the tracks, then the groups.
@@ -152,10 +146,9 @@ priv fn follow_desk(before: DeskBefore, s: town.score.Score) -> Vec<town.score.O
         if seats.owners.contains(owner) { staying.insert(d.id.clone()) }
         else { ops.push(.RemoveDevice { id: d.id.clone() }) }
     }
-    let at = before.laid.at.get_cloned("master") ?? (before.laid.devices.len() - 1)
+    let at = speaker(before.laid)
     let desk = before.laid.devices[at].device_id.clone()
-    let known: Vec<str> = ["iron-desk", "valve-desk", "punch-desk", "glue-desk", "broadcast-desk", "cassette-desk", "club-mixer"]
-    if !known.contains(desk) { return ops }
+    if desk_name(desk).is_none() { return ops }
     let came: Map<str, str> = Map.new()
     for owner in seats.order {
         if before.seats.owners.contains(owner) || laid.at.contains(owner) { continue }
@@ -169,7 +162,8 @@ priv fn follow_desk(before: DeskBefore, s: town.score.Score) -> Vec<town.score.O
     // Master is always a seat, so its sum never comes in through a channel edit.
     let order = owners(s)
     let numbers = strip_numbers(order, seats, laid)
-    let knobs = desk_knobs(before.laid.devices[at])
+    let (amount, hiss) = desk_values(desk, before.laid.devices[at].params)
+    let knobs = desk_params(desk, amount, hiss)
     let numbered: Set<str> = Set.new()
     let from: Map<str, str> = Map.new()
     for owner in order {

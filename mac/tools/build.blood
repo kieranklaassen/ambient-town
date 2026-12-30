@@ -108,6 +108,9 @@ pub fn target_compile_flags() -> Vec<str> {
 /// Reads git HEAD commit and whether the checkout has any uncommitted or untracked changes.
 pub fn git_status(repo_dir: str) -> RepoStatus needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
     let abs = std.path.resolve(repo_dir)?
+    if !std.sys.Fs.exists(std.path.join(abs, ".git"))? {
+        return RepoStatus { path: abs, commit: "unknown", dirty: false }
+    }
     let commit = run_cmd(abs, "git", ["rev-parse", "HEAD"])?.trim()
     let porcelain = run_cmd(abs, "git", ["status", "--porcelain"])?.trim()
     RepoStatus { path: abs, commit, dirty: !porcelain.is_empty() }
@@ -211,6 +214,30 @@ pub fn select_entries(ids: [str]) -> Vec<SoundEntry> fails { Problem } {
     picked
 }
 
+/// KKF's sample_bytes already interleaves and pads. The rate is in the generated
+/// initializer, not in the raw file or the JSON. Never silently relabel it.
+pub fn recording_name(id: str, sample: KkfSample, data: [u8], code: str) -> str fails { Problem } {
+    let stem = sample.name.strip_suffix(".f32") ?? ""
+    if stem.is_empty() || stem.contains("/") || (sample.channels != 1 && sample.channels != 2) {
+        fail Problem { message: "$id: invalid recording ${sample.name}" }
+    }
+    let stride = sample.channels * 4
+    let guard = stride * 4
+    if data.len() <= guard * 2 || data.len() % stride != 0 {
+        fail Problem { message: "$id: invalid frame count in ${sample.name}" }
+    }
+    for i in 0..guard {
+        if data[i] != 0 || data[data.len() - 1 - i] != 0 {
+            fail Problem { message: "$id: missing guard frames in ${sample.name}" }
+        }
+    }
+    let frames = data.len() / stride - 8
+    if !code.contains("${stem}_file + ${sample.channels * 4}, $frames, ${SAMPLE_RATE}f);") {
+        fail Problem { message: "$id: expected $frames frames at $SAMPLE_RATE Hz in ${sample.name}; check the recording and KKF initializer" }
+    }
+    if sample.channels == 2 { "$id-$stem.stereo.f32" } else { "$id-$stem.f32" }
+}
+
 /// Builds libraries, `catalog.json`, and `sources.json` into `out_dir` (refusing paths inside `repo_root`).
 pub fn build_sounds(
     plugins_dir: str,
@@ -249,12 +276,11 @@ pub fn build_sounds(
         compile_kkf_library(compiled.plugin_dir, lib_path)?
 
         let sample_names: Vec<str> = []
+        let code = if compiled.info.samples.is_empty() { "" } else { read_utf8(std.path.join(compiled.plugin_dir, "kkout.c"))? }
         for s in compiled.info.samples {
-            let dest_name = "${entry.id}-${s.name}"
-            let _ = std.sys.Fs.copy_file(
-                std.path.join(compiled.plugin_dir, s.name),
-                std.path.join(out_abs, dest_name),
-            )?
+            let data = std.sys.Fs.read(std.path.join(compiled.plugin_dir, s.name))?
+            let dest_name = recording_name(entry.id, s, data, code)?
+            std.sys.Fs.write_atomic(std.path.join(out_abs, dest_name), data)?
             sample_names.push(dest_name)
         }
 

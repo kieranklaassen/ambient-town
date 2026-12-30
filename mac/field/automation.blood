@@ -42,7 +42,7 @@ fn point_press(desk: town.desk.Town, c: town.piece.Stroke, r: ui.Rect, x: f32, y
     .Some(Drag { grip: .Point(index), strokes: [stroke], sec, y, limit: 0.0, mods: e.mods, last_x: x, last_y: y, moving: add })
 }
 
-fn automation(mut v: ui.View<Msg>, r: ui.Rect, clip: town.score.Clip, l: town.pro.Look, active: bool, width: f32) {
+fn automation(mut v: ui.View<Msg>, r: ui.Rect, clip: town.score.Clip, l: town.pro.Look, active: bool, picked: bool, width: f32) {
     let .Some(meta) = clip.meta else { return }
     let .Some(paint) = meta.get_view("paint") else { return }
     let ink = town.pro.ink(0xe9b966)
@@ -59,6 +59,11 @@ fn automation(mut v: ui.View<Msg>, r: ui.Rect, clip: town.score.Clip, l: town.pr
             x = nx; y = ny
         }
         rect(mut v, x, y, r.right() - pad(r) - x, 1.0, ink, 0.0)
+        if active && picked && r.h >= 16.0 && x + 42.0 < r.right() {
+            let top = r.y + r.h / 2.0 - 8.0
+            rect(mut v, x + 4.0, top, 34.0, 16.0, l.sunken, 6.0)
+            words(mut v, "level", x + 8.0, top + 1.0, "Level", l.words(ink, l.hint_size))
+        }
     } else if active {
         if x < 0.0 { x -= std.f32.floor(x / 6.0) * 6.0 }
         while x < std.f32.min(width, r.right() - pad(r)) { rect(mut v, x, y, 3.0, 1.0, ink.with_alpha(0.6), 0.0); x += 6.0 }

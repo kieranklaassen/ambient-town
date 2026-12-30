@@ -1,5 +1,23 @@
 namespace town.takes
 
+test "Opening waits for Pick and distinguishes cancellation from a folder without an instrument" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Live, std.sys.Random.Live } {
+        let b = Bench.new(); defer b.release()
+        let r = rig()?
+        r.send(b, .Begin); r.drain(b)
+        std.sys.Fs.make_dir_all("/empty")?
+        r.instrument_order(b, "open_instrument", "{}")
+        assert r.out.all[0].ask is .Pick { folders: true, .. }
+        r.send(b, .Answer(town.desk.Answer { id: r.out.all[0].id, outcome: .Refused { why: "" } }))
+        assert r.out.all.len() == 2 && r.out.all[1].ask is .Reply { to: 9, outcome: .Refused { why } } && why.contains("cancelled")
+        r.instrument_order(b, "open_instrument", "{}")
+        r.send(b, .Answer(town.desk.Answer { id: r.out.all[0].id, outcome: .Picked(["/empty"]) }))
+        assert r.out.all.len() == 1
+        r.drain(b)
+        assert r.out.all.len() == 2 && r.out.all[1].ask is .Reply { to: 9, outcome: .Refused { why } } && why.contains("No .sfz or .dspreset")
+    }
+}
+
 test "An SFZ opens only picked samples, inherits four scopes and moves inclusive ends with the recording" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Live, std.sys.Random.Live } {
         std.sys.Env.Test.set("HOME", "/home")
@@ -35,8 +53,10 @@ test "An SFZ opens only picked samples, inherits four scopes and moves inclusive
         assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && member(v, "said").len() == 0
         r.instrument_order(b, "import_instrument", r#"{"loadLess":true}"#)
         assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("No instrument is waiting")
-        r.send(b, .OpenInstrument(["/kit"]))
+        r.instrument_order(b, "open_instrument", "{}")
+        r.send(b, .Answer(town.desk.Answer { id: r.out.all[0].id, outcome: .Picked(["/kit"]) }))
         r.drain(b)
+        assert r.out.all[1].ask is .Reply { outcome: .Told(v), .. } && text(member(v,"opened"),"name") == "Chime 2"
         assert text(read_book(dir)?.instruments[1], "name") == "Chime 2"
         r.instrument_order(b, "export_instrument", r#"{"instrument":"Chime","format":"sfz"}"#)
         assert r.out.all[0].ask is .SaveFile { name: "Chime sfz.zip", bytes } && bytes.len() > 100

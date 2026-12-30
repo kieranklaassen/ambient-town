@@ -110,11 +110,15 @@ fn remember(mut picks: Picks, kind: str, name: str, look: std.json.Value, also_s
     x
 }
 
-// Until worlds can be drawn, vary the three controls that do show in the picture.
 fn chance(mut b: Browser, kind: str, variation: u64) -> Made needs { std.sys.Fs } {
     let (_,seed) = std.sys.Fs.temp_seed("chance")
     let rng = std.rand.seeded(seed)
-    let style = if kind == "" { if rng.below(2) == 0 { "dusk" } else { "dot-screen" } } else { kind.clone() }
+    let style = kind.clone()
+    if style == "" {
+        let choices: Vec<str> = []
+        for s in b.book.styles { if s.group != "bends" { choices.push(s.id.clone()) } }
+        style = choices[rng.below(choices.len())].clone()
+    }
     b.serial += 1
     let name = "${style_name(b.book,style)} ${b.serial}"
     let o = std.json.object()

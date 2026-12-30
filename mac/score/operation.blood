@@ -75,4 +75,8 @@ pub enum Operation {
 }
 
 /// Changes that are one step of undo, with the words the history shows for it.
-pub struct Edit { pub operations: Vec<town.score.Operation>, pub label: str }
+pub struct Edit {
+    pub operations: Vec<town.score.Operation>, pub label: str
+    /// Consecutive presses with the same nonempty key undo together. Each drag stands alone.
+    pub joins: str = ""
+}

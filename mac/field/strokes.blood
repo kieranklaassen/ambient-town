@@ -123,12 +123,12 @@ fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town,
                     } else {
                         wave(mut v, p, r, clip, empty, seconds, body, ink)
                     }
-                    if picked && !s.automating && !s.painting && !s.erasing {
+                    if picked && !s.painting && !s.erasing {
                         let h = handles(r, item.name, gain, clip.fade_in_sec.to_f32() * p.second, clip.fade_out_sec.to_f32() * p.second)
-                        v.stack("handles", ui.Box { h: .Fill }) { mut v => handles_draw(mut v, r, h, l) }
+                        v.stack("handles", ui.Box { h: .Fill }) { mut v => handles_draw(mut v, r, h, l, s.automating) }
                     }
                     if s.automating || (clip.meta is .Some(m) && m.get_view("paint") is .Some(a) && a.get_view("auto").is_some()) {
-                        v.stack("points", ui.Box { h: .Fill }) { mut v => automation(mut v, r, clip, l, s.automating, p.w) }
+                        v.stack("points", ui.Box { h: .Fill }) { mut v => automation(mut v, r, clip, l, s.automating, picked, p.w) }
                     }
                     tag(mut v, r, l, name, if shape is .Some(sound) { sound.kind } else { "" }, ink, clip.fade_in_sec.to_f32() * p.second)
                 }

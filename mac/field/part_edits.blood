@@ -1,0 +1,160 @@
+namespace town.field
+
+// The field chooses which pieces stay. Piece owns both cuts, including what plays at each join.
+struct Cut { inside: Vec<town.piece.Stroke> = [], next: Vec<town.piece.Stroke> = [] }
+
+fn part_reply(score: town.score.Score, args: std.json.Value, after: After) -> town.desk.Outcome {
+    let answer = std.json.object()
+    let action = argument(args, "action").as_str() ?? ""
+    let a = argument(args, "fromSec").encode()
+    let b = argument(args, "toSec").encode()
+    answer.push("action", .Str { value: action.clone() }); answer.push("part", .Str { value: "$a to $b s" })
+    let ids = std.buf.new<std.json.Value>()
+    for id in after.before { ids.push(.Str { value: id.clone() }) }
+    answer.push("of", .List { items: move ids })
+    let pieces = std.buf.new<std.json.Value>()
+    let all = town.piece.strokes(score)
+    for c in all { if after.ids.contains(c.id) { pieces.push(describe_piece(c)) } }
+    answer.push("strokes", .List { items: move pieces }); answer.push("total", .from_u64(all.len()))
+    if action == "delete" { answer.push("removed", .from_u64(after.before.len())) }
+    if action == "duplicate" { answer.push("laidFromSec", number(after.delta)); answer.push("laidToSec", number(after.until)) }
+    if action == "move" || action == "copy" { answer.push("wentSec", number(after.delta)); answer.push("wentRows", .from_i64(after.down)) }
+    if !after.replaced.is_empty() {
+        let gone = std.buf.new<std.json.Value>()
+        for c in after.replaced {
+            let item = std.json.object()
+            item.push("soundId", .from_i64(std.num.parse_i64(c.source) catch { _ => 0 })); item.push("name", .Str { value: c.name.clone() })
+            item.push("row", .from_u64(c.row)); item.push("fromSec", number(c.start_sec)); item.push("toSec", number(c.start_sec + c.duration_sec))
+            gone.push(item.finish())
+        }
+        answer.push("tookThePlaceOf", .List { items: move gone })
+    }
+    .Told(answer.finish())
+}
+
+fn carve(all: Vec<town.piece.Stroke>, range: Span, action: str, serial: u64, mut index: u64) -> Cut fails { town.piece.Refused } {
+    let result = Cut {}
+    for c in all {
+        if !range.ids.contains(c.id) { result.next.push(c.clone()); continue }
+        let .Some((a, b)) = part_on(c, range.a, range.b) else { result.next.push(c.clone()); continue }
+        if (a > c.start_sec || b < c.start_sec + c.duration_sec) && c.source_duration_sec.is_none() {
+            fail .DoesNotFit { why: "${c.name} is still loading. Wait until it can be cut." }
+        }
+        let piece = c.clone()
+        if a > c.start_sec {
+            let pair = c.split(a, fresh_id(all, serial, index))
+            index += 1
+            if pair.len() != 2 { fail .DoesNotFit { why: "The start of this part cannot be cut." } }
+            if action != "crop" { result.next.push(pair[0].clone()) }
+            piece = pair[1].clone()
+        }
+        let end: Option<town.piece.Stroke> = .None
+        if b < c.start_sec + c.duration_sec {
+            let pair = piece.split(b, fresh_id(all, serial, index))
+            index += 1
+            if pair.len() != 2 { fail .DoesNotFit { why: "The end of this part cannot be cut." } }
+            piece = pair[0].clone()
+            if action != "crop" { end = .Some(pair[1].clone()) }
+        }
+        if action == "crop" { piece.id = c.id.clone() }
+        if action == "mute" || action == "unmute" { piece.muted = action == "mute" }
+        if action == "reverse" { piece = piece.reverse() }
+        if action != "delete" && action != "move" { result.next.push(piece.clone()) }
+        result.inside.push(move piece)
+        if end is .Some(tail) {
+            let right = tail.clone()
+            if action == "delete" && a == c.start_sec { right.id = c.id.clone() }
+            result.next.push(move right)
+        }
+    }
+    result
+}
+
+// Only a part replaces material below it. Whole strokes still overlap.
+fn lay_parts(mut field: Vec<town.piece.Stroke>, pieces: Vec<town.piece.Stroke>, serial: u64, mut index: u64, mut after: After) fails { town.piece.Refused } {
+    for c in pieces {
+        let ids: Vec<str> = []
+        let a = c.start_sec
+        let b = a + c.duration_sec
+        for old in field {
+            if old.source == c.source && old.row < c.row + c.rows && c.row < old.row + old.rows && part_on(old, a, b).is_some() { ids.push(old.id.clone()) }
+        }
+        if ids.is_empty() { continue }
+        let cut = carve(field, Span { a, b, ids }, "delete", serial, mut index)?
+        field = move cut.next
+        after.replaced.append_move(move cut.inside)
+    }
+    for c in pieces { field.push(c.clone()) }
+}
+
+fn edit_part(score: town.score.Score, range: Span, action: str, seconds: f64, rows: i64, copied: Vec<town.piece.Stroke>, mut after: After) -> town.score.Edit fails { town.piece.Refused } {
+    let all = town.piece.strokes(score)
+    let limit = score.transport.brace.length_sec ?? 32.0
+    let index = 0u64
+    let cut = if action == "paste" { Cut { inside: copied.clone() } } else { carve(all, range, action, after.id, mut index)? }
+    if cut.inside.is_empty() { fail .DoesNotFit { why: "No part lies there." } }
+    after.before = range.ids.clone()
+    let next = move cut.next
+    let pieces = move cut.inside
+    if action == "duplicate" || action == "paste" || action == "copy" || action == "move" {
+        if action != "move" { next = all.clone() }
+        if action == "duplicate" || action == "paste" {
+            let width = range.b - range.a
+            let at = if action == "duplicate" { range.b } else { std.num.clamp(seconds, 0.0, std.f64.max(0.0, limit - width)) }
+            let laid: Vec<town.piece.Stroke> = []
+            for c in pieces {
+                let shifted = c.repeat(at - range.a, c.id)
+                if shifted.start_sec + shifted.duration_sec <= limit { laid.push(move shifted) }
+                else if shifted.crop(0.0, limit) is .Some(shorter) { laid.push(shorter.clone()) }
+            }
+            if laid.is_empty() { fail .DoesNotFit { why: "There is no room after this part." } }
+            pieces = move laid
+            after.delta = at
+            after.until = std.f64.min(limit, at + width)
+        } else {
+            let moved = together(pieces, seconds, rows, limit)
+            after.delta = moved[0].start_sec - pieces[0].start_sec
+            after.down = moved[0].row.to_i64() - pieces[0].row.to_i64()
+            if after.delta == 0.0 && after.down == 0 { fail .DoesNotFit { why: "Nothing was moved: the part has no room to go that way." } }
+            pieces = move moved
+        }
+        if action != "move" {
+            for i in 0..pieces.len() { pieces[i].id = fresh_id(all, after.id, index); index += 1 }
+        }
+        lay_parts(mut next, pieces, after.id, mut index, mut after)?
+    }
+    if action != "delete" { after.ids = stroke_ids(pieces) }
+    if after.job.is_none() { after.hand = .Some(if action == "delete" { .Nothing } else { in_hand(pieces) }) }
+    town.piece.arrange(score, next, [], "$action part")?
+}
+
+fn part_action(mut s: State, desk: town.desk.Town, range: Span, action: Action, mut out: town.desk.Asks, carry: str = "", dx: f64 = 0.0, dy: i64 = 0) fails { town.piece.Refused } {
+    let score = desk.piece.session.score
+    let after = After { id: out.next }
+    if action == .Copy || action == .Cut {
+        let index = 0u64
+        let cut = carve(town.piece.strokes(score), range, "copy", out.next, mut index)?
+        s.copied = move cut.inside
+        s.copied_part = .Some(range.clone())
+        if action == .Copy { return }
+    }
+    let seconds = dx
+    let name = if carry != "" { carry.clone() } else { match action {
+        .Delete | .Cut => "delete", .Crop => "crop", .Split => "split", .Reverse => "reverse", .Duplicate => "duplicate"
+        .Mute => { let group = chosen(desk); if group[group.len() - 1].muted { "unmute" } else { "mute" } }
+        .Nudge(by, _) => { seconds = by.to_f64() * s.grid.beats(meter(score)) * beat(score); "move" }
+        .Paste => { seconds = snapped(score, desk.at, s.grid.seconds(score)); "paste" }
+        _ => fail .DoesNotFit { why: "Select a whole stroke for that edit." }
+    } }
+    let edit = edit_part(score, range, name, seconds, dy, s.copied, mut after)?
+    if edit.operations.is_empty() { return }
+    if name == "paste" || name == "duplicate" {
+        after.part = .Some(Span { a: after.delta, b: after.until, ids: after.ids.clone() })
+        if desk.playing is .Stopped { after.seek = .Some(after.until) }
+    } else if name == "move" || name == "copy" {
+        after.part = .Some(Span { a: range.a + after.delta, b: range.b + after.delta, ids: after.ids.clone() })
+    }
+    s.part = .None
+    after.id = out.ask(.Edit(edit))
+    s.after = .Some(move after)
+}

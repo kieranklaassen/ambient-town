@@ -6,7 +6,7 @@ fn changed(b: Browser, desk: town.desk.Town, set: std.json.Value, ix: u64, was: 
     let before = town.paint.text(v,"kind")
     if kind == "" { kind = before.clone() }
     if kind != before {
-        if !draws(kind) { return Result { why: "This style cannot be drawn yet." } }
+        if !draws(b.book,kind) { return Result { why: "This style cannot be drawn yet." } }
         for key in ["preset","world","called"] { v = town.paint.put(v,key,.Null) }
         v = town.paint.put(v,"kind",word(kind))
         if !paints(b.book,before) || !paints(b.book,kind) {
