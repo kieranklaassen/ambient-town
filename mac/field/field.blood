@@ -2,7 +2,7 @@
 namespace town.field
 
 @derive(Eq)
-pub enum Msg { Begin, Answer(town.desk.Answer), Do(town.desk.Errand), Pick { track: str, clip: str }, Seek { sec: f64 } }
+pub enum Msg { Begin, Answer(town.desk.Answer), Do(town.desk.Errand), Placed(ui.Rect), Pick { track: str, clip: str }, Seek { sec: f64 } }
 
 /// What is the field's own and in no piece, such as the tool in hand and how far it is zoomed.
 pub struct State { pub width: f32 = 960.0 }
@@ -45,6 +45,8 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
     match move msg {
         .Pick { track, clip } => { let _ = out.ask(.Take(.Clips { track, ids: [clip] })) }
         .Seek { sec } => { let _ = out.ask(.Seek { sec }) }
+        // Where the field lies in the window, when that has changed.
+        .Placed(rect) => s.width = rect.w
         .Begin | .Answer(_) => {}
         .Do(errand) => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } }) }
     }

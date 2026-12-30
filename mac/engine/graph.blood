@@ -3,10 +3,10 @@ namespace town.engine
 /// Only the window owns memory. Each new graph takes the state of the devices and voices it keeps, without reading it.
 struct Heap {
     root: u64 = 0, delay: u64 = 0, pages: Vec<u64>
-    states: Map<str, u64>, sounds: Map<str, town.sound.Sound>
+    states: Map<str, u64>, sounds: Map<str, town.sound.Sound>, meters: Map<str, u64>
 }
 
-fn Heap.new() -> Heap { Heap { pages: [], states: Map.new(), sounds: Map.new() } }
+fn Heap.new() -> Heap { Heap { pages: [], states: Map.new(), sounds: Map.new(), meters: Map.new() } }
 fn Heap.release(h: Heap) needs { town.sound.Library } {
     for p in h.pages { town.sound.Library.free(p) }
     for p in h.states.values_view() { town.sound.Library.free(p) }
@@ -38,8 +38,9 @@ struct Graph { length: u64, strips: u64, count: u64, scratch: u64 }
 @derive(Copy)
 struct Strip {
     audio: u64, destination: u64, state: u64, level: f32, input: f32, pan: Pan
+    gate: f32, solo: bool, safe: bool
     voices: u64 = 0, count: u64 = 0, first: u64 = 0, room: u64 = 0
-    delay: u64 = 0, line: u64 = 0
+    delay: u64 = 0, ways: u64 = 0, device: u64 = 0
 }
 
 @derive(Copy)
@@ -61,7 +62,7 @@ priv fn insert(mut h: Heap, mut old: Heap, mut strip: Strip, d: town.score.Devic
             put(settings, i, (a.knobs[i].index.to_u64() << 32) | std.f32.to_bits(value.to_f32()).to_u64())
         }
         let at = h.space(1, std.mem.size_of<Insert>())
-        std.ffi.MutPtr.from_raw<Insert>(at).write(Insert { sound: s, settings, count: a.knobs.len(), next: strip.first, keyed: a.kind == "keyed" })
+        std.ffi.MutPtr.from_raw<Insert>(at).write(Insert { sound: s, settings, count: a.knobs.len(), next: strip.first, keyed: a.keyed })
         strip.first = at
         strip.delay += a.latency.to_u64()
     }
@@ -70,34 +71,60 @@ priv fn insert(mut h: Heap, mut old: Heap, mut strip: Strip, d: town.score.Devic
 priv fn strip_for(mut h: Heap, mut old: Heap, id: str, strip: town.score.Strip, destination: town.score.Destination, buses: Map<str, u64>, folder: str, catalog: town.sound.Catalog) -> Strip needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     let target = match destination { .Master => "master", .Group { id: name } => name.clone() }
     let audio = match buses.get_cloned(id) { .Some(p) => p, .None => h.space(BLOCK, 8) }
-    let state = h.keep(mut old, "strip:$id", 16)
-    let row = Strip { audio, state, destination: buses.get_cloned(target) ?? 0, level: if strip.mute { 0.0 } else { strip.level.to_f32() }, input: strip.input_gain.to_f32(), pan: pan(strip.pan) }
+    let state = h.keep(mut old, "strip:$id", 24)
+    h.meters.insert(id.clone(), state + 16)
+    let row = Strip { audio, state, destination: buses.get_cloned(target) ?? buses.get_cloned("master") ?? 0, level: strip.level.to_f32(), input: strip.input_gain.to_f32(), pan: pan(strip.pan), gate: if strip.mute { 0.0 } else { 1.0 }, solo: strip.solo, safe: strip.solo_safe }
+    if id != "master" {
+        row.ways = way(mut h, mut old, "out:$id", row.destination, 1.0, 0)
+        for send in strip.sends {
+            if buses.get_cloned(send.target) is .Some(bus) {
+                row.ways = way(mut h, mut old, "send:$id:${send.target}", bus, (send.level ?? 1.0).to_f32(), row.ways)
+            }
+        }
+    }
     for i in 0..strip.inserts.len() { insert(mut h, mut old, mut row, strip.inserts[strip.inserts.len() - 1 - i], folder, catalog) }
     row
 }
 
-/// Align only the paths that meet here. The bus carries their common delay on to its own destination.
-priv fn align(mut h: Heap, mut rows: Vec<Strip>, bus: u64) -> u64 needs { town.sound.Library } {
-    let longest: u64 = 0
-    for row in rows { if row.destination == bus { longest = std.num.max(longest, row.delay) } }
-    for i in 0..rows.len() {
-        if rows[i].destination != bus { continue }
-        rows[i].delay = longest - rows[i].delay
-        if rows[i].delay > 0 { rows[i].line = h.space(rows[i].delay + 1, 8) }
+/// Only a solo's own ancestors and descendants stay open, not their other children.
+priv fn above(rows: [Strip], parent: Strip, child: Strip) -> bool {
+    let at = child.destination
+    for _ in 0..rows.len() {
+        if at == parent.audio { return true }
+        let next: u64 = 0
+        for row in rows { if row.audio == at { next = row.destination; break } }
+        if next == 0 { break }
+        at = next
     }
-    longest
+    false
+}
+
+priv fn solo_gate(rows: [Strip], row: Strip) -> f32 {
+    if row.safe || row.solo { return row.gate }
+    let active = false
+    for other in rows {
+        if !other.solo { continue }
+        active = true
+        if above(rows, other, row) || above(rows, row, other) { return row.gate }
+    }
+    if active { 0.0 } else { row.gate }
 }
 
 fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.sound.Catalog, sources: Map<str, u64>, mut old: Heap) -> Heap needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     let h = Heap.new()
     let buses: Map<str, u64> = Map.new()
     for group in score.groups { buses.insert(group.id.clone(), h.space(BLOCK, 8)) }
+    for ret in score.returns { buses.insert(ret.id.clone(), h.space(BLOCK, 8)) }
     buses.insert("master", h.space(BLOCK, 8))
     let rows: Vec<Strip> = []
     for track in score.tracks {
         if track is .Instrument { id, strip, destination, device, .. } {
             let row = strip_for(mut h, mut old, id, strip, destination, buses, folder, catalog)
+            let chain = row.first
+            row.first = 0
             insert(mut h, mut old, mut row, device, folder, catalog)
+            row.device = row.first
+            row.first = chain
             rows.push(row)
         }
         if track is .Audio { id, strip, destination, clips, .. } {
@@ -108,7 +135,7 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
                 for name in chosen { if name == c.id { wanted = true } }
                 if !wanted { continue }
                 if sources.get_cloned(c.source_id) is .Some(slot) {
-                    let v = voice(c, slot, h.keep(mut old, "clip:${c.id}", std.mem.size_of<History>()))
+                    let v = voice(c, slot, h.keep(mut old, "clip:${c.id}", std.mem.size_of<History>() + JOIN * 8))
                     std.ffi.MutPtr.from_raw<Voice>(row.voices).write_at(row.count, v)
                     row.count += 1
                     if v.send > 0.0 && row.room == 0 { row.room = room(mut h, mut old, id, rows.len()) }
@@ -117,11 +144,25 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
             rows.push(row)
         }
     }
+    // An input must not shift the partition offsets of the clip rooms.
+    for track in score.tracks {
+        if track is .Live { id, strip, destination, .. } {
+            rows.push(strip_for(mut h, mut old, id, strip, destination, buses, folder, catalog))
+        }
+    }
     for group in score.groups {
-        let row = strip_for(mut h, mut old, group.id, group.strip, group.destination, buses, folder, catalog)
-        row.delay += align(mut h, mut rows, row.audio)
+        rows.push(strip_for(mut h, mut old, group.id, group.strip, group.destination, buses, folder, catalog))
+    }
+    for ret in score.returns {
+        let row = strip_for(mut h, mut old, ret.id, ret.strip, ret.destination, buses, folder, catalog)
+        let chain = row.first
+        row.first = 0
+        insert(mut h, mut old, mut row, ret.device, folder, catalog)
+        row.device = row.first
+        row.first = chain
         rows.push(row)
     }
+    for i in 0..rows.len() { rows[i].gate = solo_gate(rows, rows[i]) }
     let master = town.score.Strip { level: score.master.level, inserts: score.master.inserts.clone(), sends: [] }
     let end = strip_for(mut h, mut old, "master", master, .Master, buses, folder, catalog)
     end.destination = 0
@@ -136,9 +177,8 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
             }
         }
     }
-    h.delay = align(mut h, mut rows, end.audio) + end.delay
-    end.delay = 0
     rows.push(end)
+    arrange(mut h, mut old, mut rows)
     let strips = h.space(rows.len(), std.mem.size_of<Strip>())
     for i in 0..rows.len() { std.ffi.MutPtr.from_raw<Strip>(strips).write_at(i, rows[i]) }
     let length = if score.transport.brace.enabled { frame(score.transport.brace.length_sec ?? 0.0) } else { 0 }
@@ -148,8 +188,8 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
     move h
 }
 
-priv fn process(row: Strip, dry: u64, n: u64) needs { town.sound.Dsp, std.Unsafe } {
-    let p = row.first
+priv fn process(row: Strip, first: u64, dry: u64, n: u64) needs { town.sound.Dsp, std.Unsafe } {
+    let p = first
     while p != 0 {
         let ptr = std.ffi.MutPtr.from_raw<Insert>(p)
         let node = ptr.read()
@@ -178,7 +218,7 @@ priv fn process(row: Strip, dry: u64, n: u64) needs { town.sound.Dsp, std.Unsafe
     }
 }
 
-fn mix(root: u64, at: u64, l: u64, r: u64, n: u64) -> u64 needs { town.sound.Dsp, std.Unsafe } {
+fn mix(root: u64, at: u64, l: u64, r: u64, n: u64, playing: bool, jump: bool) -> u64 needs { town.sound.Dsp, std.Unsafe } {
     let g = std.ffi.MutPtr.from_raw<Graph>(root).read()
     let rows = std.ffi.MutPtr.from_raw<Strip>(g.strips)
     for i in 0..g.count {
@@ -190,38 +230,44 @@ fn mix(root: u64, at: u64, l: u64, r: u64, n: u64) -> u64 needs { town.sound.Dsp
         let p = row.audio
         if row.room != 0 { for k in 0..n { write(g.scratch, k, 0.0); write(g.scratch, BLOCK + k, 0.0) } }
         for j in 0..row.count {
-            stroke(std.ffi.MutPtr.from_raw<Voice>(row.voices).read_at(j), at, g.length, p, g.scratch, n)
+            stroke(std.ffi.MutPtr.from_raw<Voice>(row.voices).read_at(j), at, g.length, p, g.scratch, n, playing, jump)
         }
         if row.room != 0 { reflect(row.room, g.scratch, p, n) }
+        process(row, row.device, g.scratch, n)
         let gain = if word(row.state, 1) == 0 { row.level } else { read(row.state, 0) }
+        let gate = if word(row.state, 1) == 0 { row.gate } else { read(row.state, 1) }
         for k in 0..n {
             let trim = if row.destination == 0 { gain } else { row.input }
             write(p, k, read(p, k) * trim)
             write(p, BLOCK + k, read(p, BLOCK + k) * trim)
             if row.destination == 0 { gain += (row.level - gain) * 0.004157998 }
         }
-        process(row, g.scratch, n)
+        process(row, row.first, g.scratch, n)
+        let left: f32 = 0.0
+        let right: f32 = 0.0
         for k in 0..n {
             let x = read(p, k)
             let y = read(p, BLOCK + k)
-            if row.destination == 0 { write(l, k, x); write(r, k, y); continue }
-            let a = (x * row.pan.ll + y * row.pan.rl) * gain
-            let b = (x * row.pan.lr + y * row.pan.rr) * gain
-            gain += (row.level - gain) * 0.004157998
-            if row.delay > 0 {
-                let j = word(row.line, 0)
-                let slot = row.line + 8 + j * 8
-                let al = read(slot, 0)
-                let ar = read(slot, 1)
-                write(slot, 0, a); write(slot, 1, b)
-                a = al; b = ar
-                put(row.line, 0, (j + 1) % row.delay)
+            let a = x
+            let b = y
+            if row.destination == 0 {
+                write(l, k, x); write(r, k, y)
+            } else {
+                a = (x * row.pan.ll + y * row.pan.rl) * gain
+                b = (x * row.pan.lr + y * row.pan.rr) * gain
+                gain += (row.level - gain) * 0.004157998
+                a *= gate; b *= gate
+                gate += (row.gate - gate) * 0.004157998
+                write(p, k, a); write(p, BLOCK + k, b)
             }
-            write(row.destination, k, read(row.destination, k) + a)
-            write(row.destination, BLOCK + k, read(row.destination, BLOCK + k) + b)
+            left = std.f32.max(left, std.f32.abs(a))
+            right = std.f32.max(right, std.f32.abs(b))
         }
+        send(row, n)
+        tell(row.state, 2, std.f32.to_bits(left).to_u64() | (std.f32.to_bits(right).to_u64() << 32))
         write(row.state, 0, gain)
+        write(row.state, 1, gate)
         put(row.state, 1, 1)
     }
-    if g.length > 0 { (at + n) % g.length } else { at + n }
+    if !playing { at } else if g.length > 0 { (at + n) % g.length } else { at + n }
 }

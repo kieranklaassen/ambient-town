@@ -1,0 +1,232 @@
+namespace town.takes
+
+/// Half-open on the audio clock. `at` is where the first sample lands.
+@derive(Copy)
+pub struct Section {
+    pub first: u64, pub end: u64, pub at: f64 = 0.0, pub ringing: bool = false
+    last: u64, cut_in: bool = false, cut_out: bool = false
+    cross_in: bool = false, cross_out: bool = false
+}
+
+priv fn position(w: Window, first: u64, playhead: f64) -> f64 {
+    // A join in a tail after Stop still belongs to the last running pin.
+    let i = w.blocks.len()
+    while i > 0 {
+        i -= 1
+        let .Some(b) = w.blocks.get(i) else { continue }
+        if first < b.heard.first || b.heard.at.is_none() { continue }
+        // Match performedSec's order of operations at the one-sample snap.
+        let elapsed = first.to_f64() / w.rate - b.pin.first.to_f64() / w.rate
+        let start = b.pin.at + elapsed * b.heard.speed
+        let brace = b.pin.brace
+        if brace.looping && brace.end > brace.start {
+            start = brace.start + std.f64.rem_euclid(start - brace.start, brace.end - brace.start)
+            if brace.end - start < 0.5 / w.rate { start = brace.start }
+        }
+        if w.brace.looping && start >= w.brace.end && w.brace.end > w.brace.start {
+            start = w.brace.start + std.f64.rem_euclid(start - w.brace.start, w.brace.end - w.brace.start)
+        }
+        if start - w.brace.start < 1.0 / w.rate { return w.brace.start }
+        return start
+    }
+    playhead
+}
+
+/// A stopped stretch can lend its opening ring to the preceding clock.
+@derive(Copy)
+struct Stretch {
+    first: u64, end: u64, running: bool, last: u64
+    lending: bool = false, own: u64
+}
+
+priv fn stretches(w: Window) -> Vec<Stretch> {
+    let spans: Vec<Stretch> = []
+    let gap = frames(w, 0.3)
+    let start = horizon(w)
+    for i in 0..w.blocks.len() {
+        let .Some(b) = w.blocks.get(i) else { continue }
+        let first = std.num.max(start, b.heard.first)
+        let end = b.heard.first + b.heard.frames.left.len()
+        let running = b.heard.at.is_some()
+        if spans.is_empty() || b.jump || running != spans[spans.len() - 1].running {
+            let lending = false
+            if !running && !spans.is_empty() {
+                let prev = spans[spans.len() - 1]
+                lending = prev.last > prev.first && first - prev.last < gap
+            }
+            spans.push(Stretch { first, end, running, last: first, lending, own: first })
+        }
+        let j = spans.len() - 1
+        spans[j].end = end
+        if b.loud {
+            spans[j].last = end
+            if spans[j].lending && first - spans[j].own < gap { spans[j].own = end }
+        }
+    }
+    spans
+}
+
+priv fn onset(audio: town.sound.Frames, lo: u64, hi: u64, gate: f64) -> u64 {
+    for i in lo..hi {
+        if std.f32.abs(audio.left[i]).to_f64() >= gate { return i }
+        if !audio.right.is_empty() && std.f32.abs(audio.right[i]).to_f64() >= gate { return i }
+    }
+    lo
+}
+
+/// The new attack can make its entire block loud. Only earlier blocks
+/// tell whether the old playing was still ringing before the new note.
+priv fn rang_until(w: Window, first: u64, frame: u64) -> u64 {
+    let last = first
+    for i in 0..w.blocks.len() {
+        let .Some(b) = w.blocks.get(i) else { continue }
+        let end = b.heard.first + b.heard.frames.left.len()
+        if end > frame { break }
+        if b.loud && end > last { last = end }
+    }
+    last
+}
+
+priv fn split(w: Window, notes: [Played], run: Section, mut out: Vec<Section>) {
+    let part = run
+    let cross = frames(w, 0.2)
+    let after = run.first
+    let held: Option<u64> = .None
+    if w.from == .Keys {
+        for n in notes {
+            if n.first >= run.last { break }
+            let pause = held.is_none() || n.first >= (held ?? 0) + frames(w, 2.0)
+            held = .Some(std.num.max(held ?? 0, n.end ?? w.end))
+            if !pause || n.first <= after + 2 * cross { continue }
+            let last = rang_until(w, run.first, n.first)
+            let rings = n.first < last + frames(w, 0.3)
+            part.end = if rings { n.first } else { last + frames(w, 0.05) }
+            part.cross_out = rings
+            part.cut_out = false
+            part.ringing = false
+            out.push(part)
+            part = run
+            part.first = back(n.first, if rings { cross } else { frames(w, 0.02) })
+            part.cut_in = rings
+            part.cross_in = rings
+            after = n.first
+        }
+    }
+    out.push(part)
+}
+
+priv fn runs(w: Window, notes: [Played], lo: u64, hi: u64, span: Stretch, meets_kept: bool, mut out: Vec<Section>) {
+    let lead = frames(w, 0.02)
+    let tail = frames(w, 0.05)
+    let run = Section { first: lo, end: lo, last: lo }
+    for i in 0..w.blocks.len() {
+        let .Some(b) = w.blocks.get(i) else { continue }
+        if !b.loud { continue }
+        let begin = std.num.max(lo, b.heard.first)
+        let end = std.num.min(hi, b.heard.first + b.heard.frames.left.len())
+        if end <= begin { continue }
+        if run.last == lo || (!fold(w) && begin >= run.last + frames(w, 2.0)) {
+            if run.last != lo { split(w, notes, run, mut out) }
+            let first = b.heard.first + onset(b.heard.frames, begin - b.heard.first, end - b.heard.first, threshold(w))
+            let cut = first < lo + lead
+            let after_kept = lo > span.own
+            let clipped = !span.lending && span.first == horizon(w) && w.end >= frames(w, w.seconds())
+            run = Section { first: std.num.max(lo, back(first, lead)), end, last: end, cut_in: cut && (span.running || clipped || after_kept), cross_in: cut && after_kept }
+        }
+        run.last = end
+        run.end = std.num.min(if meets_kept { hi } else { w.end }, end + tail)
+    }
+    if run.last == lo { return }
+    run.cross_out = meets_kept && run.last == hi
+    split(w, notes, run, mut out)
+}
+
+pub fn Window.sections(w: Window, notes: [Played], playhead: f64) -> Vec<Section> {
+    let spans = stretches(w)
+    let out: Vec<Section> = []
+    let i = spans.len()
+    while i > 0 {
+        i -= 1
+        let span = spans[i]
+        if span.running && span.last == span.first { continue }
+        let moved = span.running && i + 1 < spans.len() && spans[i + 1].running
+        let end = span.end
+        if span.running && i + 1 < spans.len() && !moved { end = spans[i + 1].own }
+        let lo = span.own
+        let kept = false
+        for taken in w.taken {
+            if taken.end <= span.first || taken.first >= end { continue }
+            kept = true
+            if span.running && taken.first > lo { runs(w, notes, lo, taken.first, span, true, mut out) }
+            lo = std.num.max(lo, taken.end)
+        }
+        if lo < end { runs(w, notes, lo, end, span, false, mut out) }
+        // Select the newest clock before subtracting what was kept. At rest
+        // only the newest remaining section has a place at the playhead.
+        if out.is_empty() {
+            if span.running || kept { return [] }
+            continue
+        }
+        let j = out.len() - 1
+        let last = out[j]
+        last.ringing = end == w.end && end - last.last < frames(w, 0.3)
+        if !span.running { last.at = playhead; return [last] }
+        if moved && end - last.last < frames(w, 0.3) {
+            last.cut_out = true
+            last.cross_out = false
+            last.end = end
+        }
+        out[j] = last
+        for s in mut out { s.at = position(w, s.first, playhead) }
+        return out
+    }
+    out
+}
+
+/// Speed pins place only the first frame. The stroke itself plays at normal
+/// speed under today's brace, not the turns that happened during capture.
+priv fn division(w: Window, s: Section) -> u64 {
+    std.num.min(s.end, s.first + frames(w, std.f64.max(0.0, w.brace.end - s.at)))
+}
+
+priv fn soften(mut samples: Vec<f32>, attack: u64, release: u64) {
+    let n = samples.len()
+    let a = std.num.min(n / 2, attack)
+    let r = std.num.min(n / 2, release)
+    for i in 0..a { samples[i] = (samples[i].to_f64() * i.to_f64() / a.to_f64()).to_f32() }
+    for i in 0..r {
+        let j = n - i - 1
+        samples[j] = (samples[j].to_f64() * i.to_f64() / r.to_f64()).to_f32()
+    }
+}
+
+fn excise(w: Window, s: Section, notes: [Played]) -> Option<Phrase> {
+    let cut = division(w, s)
+    let end = if w.brace.looping { s.end } else { cut }
+    if end <= s.first { return .None }
+    let audio = town.sound.Frames { rate: w.rate, left: [], right: [] }
+    for i in 0..w.blocks.len() {
+        let .Some(b) = w.blocks.get(i) else { continue }
+        let lo = std.num.max(s.first, b.heard.first)
+        let hi = std.num.min(end, b.heard.first + b.heard.frames.left.len())
+        if lo < hi { append(mut audio, b.heard.frames, lo - b.heard.first, hi - b.heard.first) }
+    }
+    let attack = frames(w, if mic(w) { 0.01 } else if s.cut_in { 0.005 } else { 0.0 })
+    let release = frames(w, if mic(w) { 0.03 } else if s.cut_out || s.cross_out { 0.005 } else { 0.0 })
+    soften(mut audio.left, attack, release)
+    soften(mut audio.right, attack, release)
+    if !worth(audio) { return .None }
+    let spans: Vec<Span> = []
+    if !fold(w) {
+        let duration = (cut - s.first).to_f64() / w.rate
+        if duration > 0.0 { spans.push(Span { at: s.at, duration: std.f64.min(duration, w.brace.end - s.at) }) }
+        if end > cut { spans.push(Span { at: w.brace.start, duration: (end - cut).to_f64() / w.rate, offset: duration }) }
+        if s.cut_in { spans[0].fade_in = std.f64.min(0.2, spans[0].duration * 0.25) }
+        let last = spans.len() - 1
+        let fade: f64 = if s.cross_out { 0.2 } else if s.cut_out { 0.5 } else { 0.0 }
+        spans[last].fade_out = std.f64.min(fade, spans[last].duration * 0.25)
+    }
+    let label = match w.from { .Keys => "Keys", .Painted => "Sounds", .Master => "Mix", _ => "Input" }
+    let played = if w.from == .Keys { notes_in(notes, s.first, end, w.rate) } else { [] }
+    .Some(Phrase { label, audio, spans, notes: played })
+}
