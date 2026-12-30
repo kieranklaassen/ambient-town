@@ -1,0 +1,223 @@
+namespace town.play
+
+enum PlayingError { Bad(str) }
+
+// Stock descriptors with fingers in live-mix, plus Ambient Town's sine.
+// About does not yet carry the descriptor's fingers flag.
+priv fn takes_fingers(id: str) -> bool {
+    match id {
+        "sine" | "two-gates" | "step-line" | "ensemble-poly" | "solo-cello" | "solo-viola"
+        | "string-section" | "struck-filters" | "three-waves" | "glow-organ" | "ribbon"
+        | "double-bass" | "solo-violin" | "fingertip" => true
+        _ => false
+    }
+}
+
+fn arguments(args: std.json.Value, allowed: [str]) fails { PlayingError } {
+    let .Object { keys, .. } = args else { fail .Bad("Give an object of settings.") }
+    for i in 0u64..keys.len() {
+        let found = false
+        for k in allowed { if keys[i] == k { found = true } }
+        if !found { fail .Bad("There is no setting named ${keys[i]} here.") }
+    }
+}
+
+priv fn midi_key(value: std.json.Value) -> u32 fails { PlayingError } {
+    let .Some(n) = value.as_u64() else { fail .Bad("Give a MIDI note from 0 to 127.") }
+    if n > 127 { fail .Bad("Give a MIDI note from 0 to 127.") }
+    n.to_u32()
+}
+
+priv fn amount_in(args: std.json.Value, key: str, lo: f64, hi: f64) -> Option<f64> fails { PlayingError } {
+    let .Some(v) = args.get_view(key) else { return .None }
+    if v.as_f64() is .Some(n) && n >= lo && n <= hi { return .Some(n) }
+    fail .Bad("Give $key from $lo to $hi.")
+}
+
+struct Gesture { axis: FingerAxis, points: Vec<(f64, f64)>, last: Option<f64> = .None }
+
+priv fn gestures(v: std.json.Value) -> Vec<Gesture> {
+    let lines: Vec<Gesture> = []
+    for (word, axis) in [("bend", FingerAxis.Bend), ("press", .Press), ("slide", .Slide)] {
+        let .List { items } = field_of(v, word) else { continue }
+        let line: Vec<(f64, f64)> = []
+        for i in 0u64..std.num.min<u64>(2000, items.len()) {
+            let .List { items: pair } = items[i] else { continue }
+            if pair.len() != 2 { continue }
+            let .Some(at) = pair[0].as_f64() else { continue }
+            let .Some(n) = pair[1].as_f64() else { continue }
+            if at >= 0.0 { line.push((at, if axis == .Bend { std.f64.clamp(n, -48.0, 48.0) } else { std.f64.clamp(n, 0.0, 1.0) })) }
+        }
+        if line.is_empty() { continue }
+        line.sort_by({ a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } })
+        lines.push(Gesture { axis, points: move line })
+    }
+    lines
+}
+
+priv fn Gesture.value(g: Gesture, at: f64) -> Option<f64> {
+    if at < g.points[0].0 { return .None }
+    let (from, value) = g.points[0]
+    for (to, next) in g.points {
+        if to > at { return .Some(value + (next - value) * (at - from) / (to - from)) }
+        from = to; value = next
+    }
+    .Some(value)
+}
+
+struct PlayedKey {
+    note: u32, at: f64, end: f64, gain: Option<f64>, lines: Vec<Gesture> = []
+    began: bool = false, voice: u32 = 0, sounding: Option<u32> = .None
+}
+
+struct AgentKeys {
+    // One shared press per plain MIDI key; fingered notes have independent voices.
+    manual: Set<u32> = Set.new()
+    held: Map<u32, Option<u32>> = Map.new(), phrase: Vec<PlayedKey> = [], serial: u32 = 0
+}
+
+priv fn AgentKeys.strike(mut h: AgentKeys, mut router: NoteRouter, n: u32, gain: Option<f64>, mut sounds: Vec<Sound>) {
+    if h.held.contains(n) { router.release("agent", n, mut sounds) }
+    let _ = h.held.insert(n, router.press_key("agent", n, gain, mut sounds))
+}
+
+priv fn AgentKeys.lift(mut h: AgentKeys, mut router: NoteRouter, n: u32, mut sounds: Vec<Sound>) {
+    let _ = h.manual.shift_remove(n)
+    if h.held.shift_remove(n).is_some() { router.release("agent", n, mut sounds) }
+}
+
+fn AgentKeys.stop(mut h: AgentKeys, mut router: NoteRouter, mut sounds: Vec<Sound>) -> u64 {
+    let count = h.held.len()
+    for key in h.phrase {
+        if key.began && key.voice != 0 { router.release("agent:${key.voice}", key.note, mut sounds); count += 1 }
+    }
+    h.phrase.clear()
+    for n in h.held.keys() { h.lift(mut router, n, mut sounds) }
+    count
+}
+
+fn AgentKeys.tick(mut h: AgentKeys, mut router: NoteRouter, now: f64, mut sounds: Vec<Sound>) {
+    let remaining: Vec<PlayedKey> = []
+    let ended: Vec<u32> = []
+    let phrase = std.mem.replace(mut h.phrase, [])
+    for key in move phrase {
+        if now >= key.end {
+            if key.began && key.voice != 0 { router.release("agent:${key.voice}", key.note, mut sounds) }
+            else if key.began { ended.push(key.note) }
+            continue
+        }
+        if now >= key.at && !key.began {
+            key.began = true
+            if key.lines.is_empty() { h.strike(mut router, key.note, key.gain, mut sounds) }
+            else {
+                h.serial += 1
+                key.voice = FINGER_NOTE_BASE + h.serial
+                key.sounding = router.press("agent:${key.voice}", key.note, key.gain, .Some(key.voice), 1.0, mut sounds)
+            }
+        }
+        if key.sounding is .Some(id) {
+            for j in 0u64..key.lines.len() {
+                if key.lines[j].value(now - key.at) is .Some(n) && key.lines[j].last != .Some(n) {
+                    router.finger(id, key.lines[j].axis, n, mut sounds)
+                    key.lines[j].last = .Some(n)
+                }
+            }
+        }
+        remaining.push(move key)
+    }
+    h.phrase = move remaining
+    for note in ended {
+        let still = h.manual.contains(note)
+        for key in h.phrase { if key.note == note && key.began && key.voice == 0 { still = true } }
+        if !still { h.lift(mut router, note, mut sounds) }
+    }
+}
+
+priv fn play_agent(mut s: State, desk: town.desk.Town, tool: str, args: std.json.Value, mut out: town.desk.Asks) -> std.json.Value fails { PlayingError } {
+    let result = std.json.object()
+    let sounds: Vec<Sound> = []
+    if tool == "bend_note" {
+        arguments(args, ["note", "bend", "press", "slide"])?
+        let n = midi_key(field_of(args, "note"))?
+        let .Some(sounding) = s.agent.held.get_cloned(n) else { fail .Bad("You do not hold note $n: hold it with note_on first.") }
+        let b = amount_in(args, "bend", -48.0, 48.0)?
+        let p = amount_in(args, "press", 0.0, 1.0)?
+        let y = amount_in(args, "slide", 0.0, 1.0)?
+        if b is .None && p is .None && y is .None { fail .Bad("Give bend, press or slide.") }
+        if sounding is .Some(id) {
+            if b is .Some(v) { s.router.finger(id, .Bend, v, mut sounds) }
+            if p is .Some(v) { s.router.finger(id, .Press, v, mut sounds) }
+            if y is .Some(v) { s.router.finger(id, .Slide, v, mut sounds) }
+        }
+        result.push("note", maker_json(n))
+        result.push("heard", maker_json(s.maker.player.id == "" && takes_fingers(instrument_id_of(desk.piece.session.score))))
+    } else if tool == "play_notes" {
+        arguments(args, ["notes"])?
+        let .List { items } = field_of(args, "notes") else { fail .Bad("Give a phrase of notes.") }
+        if items.len() == 0 || items.len() > 256 { fail .Bad("Give 1 to 256 notes.") }
+        let now = s.chords.clock_ns.to_f64() / 1e9
+        let length = 0.0f64
+        let phrase: Vec<PlayedKey> = []
+        for i in 0u64..items.len() {
+            let item = items[i]
+            arguments(item, ["note", "atSec", "durSec", "gain", "fingers"])?
+            let note = midi_key(field_of(item, "note"))?
+            let at = amount_in(item, "atSec", 0.0, 120.0)? ?? 0.0
+            let duration = amount_in(item, "durSec", 0.0, 120.0)? ?? 0.0
+            if duration <= 0.0 { fail .Bad("Give durSec above zero and at most 120 seconds.") }
+            let end = std.f64.min(120.0, at + duration)
+            length = std.f64.max(length, end)
+            phrase.push(PlayedKey { note, at: now + at, end: now + end, gain: amount_in(item, "gain", 0.0, 1.0)?, lines: gestures(field_of(item, "fingers")) })
+        }
+        for k in move phrase { s.agent.phrase.push(move k) }
+        s.agent.phrase.sort_by({ a,b => if a.at < b.at { .Less } else if a.at > b.at { .Greater } else { .Equal } })
+        s.agent.tick(mut s.router, now, mut sounds)
+        result.push("playing", maker_json(items.len())); result.push("lengthSec", maker_json(length))
+    } else {
+        let down = tool == "note_on"
+        if down { arguments(args, ["notes", "gain"])? } else { arguments(args, ["notes"])? }
+        let gain = amount_in(args, "gain", 0.0, 1.0)?
+        let released = 0u64
+        if !down && !has(args, "notes") { released = s.agent.stop(mut s.router, mut sounds) }
+        else {
+            let .List { items } = field_of(args, "notes") else { fail .Bad("Give a list of MIDI notes.") }
+            if down && (items.len() == 0 || items.len() > 16) { fail .Bad("Give 1 to 16 notes to hold.") }
+            if items.len() > 128 { fail .Bad("Give at most 128 notes to release.") }
+            let notes: Vec<u32> = []
+            for i in 0u64..items.len() { notes.push(midi_key(items[i])?) }
+            for n in notes {
+                if down {
+                    s.agent.strike(mut s.router, n, gain, mut sounds)
+                    let _ = s.agent.manual.insert(n)
+                } else if s.agent.held.contains(n) {
+                    released += 1
+                    s.agent.lift(mut s.router, n, mut sounds)
+                    // This ends every current plain press, not a later retrigger.
+                    for i in 0u64..s.agent.phrase.len() {
+                        let k = s.agent.phrase[i]
+                        if k.note == n && k.voice == 0 && k.began { s.agent.phrase[i].end = 0.0 }
+                    }
+                }
+            }
+            if !down { s.agent.tick(mut s.router, s.chords.clock_ns.to_f64() / 1e9, mut sounds) }
+        }
+        if !down { result.push("released", maker_json(released)) }
+        let held = s.agent.held.keys(); held.sort()
+        result.push("holding", maker_json(held))
+        result.push("heldNotes", maker_json(s.router.latched()))
+        result.push("latch", maker_json(s.router.latch)); result.push("computerKeys", maker_json(s.keys.computer_keys))
+        let lock = std.json.object()
+        let score = desk.piece.session.score
+        let key = key_of(score)
+        lock.push("on", maker_json(s.keys.scale_on)); lock.push("root", maker_json(key.root)); lock.push("rootName", maker_json(note_name(key.root)))
+        if s.keys.scale_on && is_kit_instrument(instrument_id_of(score)) { lock.push("skippedFor", maker_json("a kit: its keys are drums")) }
+        lock.push("scale", maker_json(key.scale.id())); lock.push("tuning", maker_json(tunings_of(score).piece.tuning.id()))
+        result.push("scaleLock", lock.finish())
+    }
+    emit_sounds(mut s, desk, move sounds, mut out)
+    result.finish()
+}
+
+fn note_errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) -> town.desk.Outcome {
+    try { .Told(play_agent(mut s, desk, e.tool, e.with, mut out)?) } catch { PlayingError.Bad(why) => .Refused { why: why.clone() } }
+}
