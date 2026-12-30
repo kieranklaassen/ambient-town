@@ -26,6 +26,9 @@ pub struct State {
     town: town.desk.Town
     engine: town.engine.Engine
     history: town.piece.History
+    aside: Option<(town.desk.Town, town.piece.History)> = .None
+    preview: Vec<town.score.Operation> = []
+    preview_bytes: u64 = 0
     field: town.field.State
     panels: town.panels.State
     library: town.library.State
@@ -207,6 +210,7 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
 // Changes the piece, and lets the engine play what came of it.
 priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     let moving = ask is .Moving(_)
+    let entry = town.cloud.entry_for(s.cloud, ask)
     try {
         match move ask {
             .Edit(edit) => s.history.does(mut s.town.piece.session.score, move edit)?
@@ -267,7 +271,148 @@ priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs
     s.town.unsaved = true
     s.town.edits += 1
     s.changed = true
+    town.cloud.changed_here(mut s.cloud, move entry)
     .Done
+}
+
+// Move, rather than copy, the entire document and its history. Keep the local
+// audio slots, but put a silent graph in front of them, never the remote graph.
+priv fn switch_station(mut s: State, mut cmds: ui.Cmds<Msg>) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    if town.cloud.controlling(s.cloud) == s.town.remote { return }
+    s.round += 1
+    s.engine.stop()
+    s.engine.hush()
+    s.preview = []
+    s.preview_bytes = 0
+    exchange(mut s.town, mut s.history, mut s.aside)
+    s.engine.show(s.town.piece.session.score, s.town.catalog)
+    if !s.town.remote {
+        s.engine.seek(s.town.at)
+        s.engine.go(s.town.pass)
+        wake(mut s, mut cmds)
+    }
+}
+
+priv fn exchange(mut desk: town.desk.Town, mut steps: town.piece.History, mut aside: Option<(town.desk.Town, town.piece.History)>) {
+    if std.mem.replace(mut aside, .None) is .Some((own, history)) {
+        own.playing = .Stopped
+        own.sheet = desk.sheet
+        own.turns = desk.turns + 1
+        own.typing = desk.typing
+        desk = move own
+        steps = move history
+        return
+    }
+    let blank = town.score.Score {
+        id: "waiting", name: "Waiting for the main station", sources: [], tracks: [], element_tracks: [], groups: [], returns: [], lanes: [], modulators: [], routes: [], scenes: [], slots: []
+        transport: town.score.Transport { brace: town.score.Loop { enabled: false, length_sec: .None }, quantize: .Str { value: "none" } }
+        tempo: [town.score.Tempo { at_sec: 0.0, bpm: 90.0 }], master: town.score.Master { level: 0.0, inserts: [] }
+    }
+    let session = town.score.Session { format: "ambient-town-session", version: 1, name: "", score: move blank, saved_at: .Null, made: town.cloud.json_list([]), takes: town.cloud.json_list([]) }
+    let view = town.desk.Town {
+        remote: true, piece: town.score.Document { session: move session, assets: Map.new(), number: desk.piece.number + 1 }
+        catalog: desk.catalog.clone(), levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() }
+        sheet: desk.sheet, scheme: desk.scheme, edits: desk.edits, turns: desk.turns + 1
+    }
+    aside = .Some((std.mem.replace(mut desk, move view), std.mem.replace(mut steps, town.piece.History.new())))
+}
+
+test "Play here returns the exact file, audio, unsaved mark and history, not the remote's" {
+    let score = town.score.Score {
+        id: "home", name: "Before", sources: [], tracks: [], element_tracks: [], groups: [], returns: [], lanes: [], modulators: [], routes: [], scenes: [], slots: []
+        transport: town.score.Transport { brace: town.score.Loop { enabled: false, length_sec: .None }, quantize: .Str { value: "none" } }
+        tempo: [town.score.Tempo { at_sec: 0.0, bpm: 90.0 }], master: town.score.Master { level: 1.0, inserts: [] }
+    }
+    let session = town.score.Session { format: "ambient-town-session", version: 1, name: "Mine", score, saved_at: .Null, made: town.cloud.json_list([]), takes: town.cloud.json_list([]) }
+    let desk = town.desk.Town { piece: town.score.Document { session, number: 45, assets: Map.new() }, catalog: town.sound.Catalog { sounds: [] }, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() }, edits: 27, unsaved: true, file: .Some("mine.ambient") }
+    desk.piece.assets.insert("dry.wav", [1u8, 3u8])
+    let h = town.piece.History.new()
+    let aside: Option<(town.desk.Town, town.piece.History)> = .None
+    h.does(mut desk.piece.session.score, town.score.Edit { label: "Name", operations: [.Rename { name: "After" }] }) catch { _ => assert false }
+    let saved = desk.piece.clone()
+    exchange(mut desk, mut h, mut aside)
+    assert desk.remote && !desk.unsaved && desk.file is .None && h.back.is_empty()
+    desk.piece.session.score.name = "Theirs"
+    exchange(mut desk, mut h, mut aside)
+    assert !desk.remote && desk.edits == 27 && desk.unsaved && desk.file == .Some("mine.ambient")
+    assert desk.piece.number == saved.number && desk.piece.session == saved.session && desk.piece.assets == saved.assets
+    h.undo(mut desk.piece.session.score) catch { _ => assert false }
+    assert desk.piece.session.score.name == "Before"
+}
+
+priv fn from_station(mut s: State, move action: town.cloud.StationAction, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, ui.desktop.Host, town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    match move action {
+        .Snapshot(score) => {
+            if !s.town.remote { return }
+            s.preview = []
+            s.preview_bytes = 0
+            s.town.piece.number += 1
+            s.town.piece.session.score = move score
+            s.town.hand = .Nothing
+            s.history = town.piece.History.new()
+        }
+        .Entry(op) => {
+            if !s.town.remote { return }
+            if s.history.is_moving() {
+                s.history.cancels(mut s.town.piece.session.score) catch { _ => town.cloud.missed(mut s.cloud) }
+                s.preview = []
+                s.preview_bytes = 0
+            }
+            s.history.amends(mut s.town.piece.session.score, [move op]) catch { _ => town.cloud.missed(mut s.cloud) }
+        }
+        .Edit { edit, history, from, n } => {
+            let ok = !s.town.remote && !s.history.is_moving()
+            if ok {
+                if history { s.history.does(mut s.town.piece.session.score, edit.clone()) catch { _ => { ok = false } } }
+                else { s.history.amends(mut s.town.piece.session.score, edit.operations) catch { _ => { ok = false } } }
+            }
+            town.cloud.edited_there(mut s.cloud, from, n, edit, ok)
+            if ok {
+                s.town.edits += 1
+                s.town.unsaved = true
+                s.engine.show(s.town.piece.session.score, s.town.catalog)
+                s.changed = true
+            }
+        }
+        .Press { ask, from, id } => {
+            if s.town.remote { return }
+            let result = match move ask {
+                .Undo => change(mut s, .Undo)
+                .Redo => change(mut s, .Redo)
+                .Play => does(mut s, .Play, mut cmds)
+                .Stop => does(mut s, .Stop, mut cmds)
+                .Seek { sec } => does(mut s, .Seek { sec }, mut cmds)
+                _ => town.desk.Outcome.Refused { why: "That press belongs on the main station." }
+            }
+            town.cloud.pressed(mut s.cloud, from, id, result is .Done, s.town.at)
+        }
+    }
+}
+
+// Later frames of a drag can refer to a stroke created in the first. Show
+// them locally, then take them back and send one operation for the whole drag.
+priv fn remote_request(mut s: State, ask: town.desk.Ask, agent: bool) -> Option<town.desk.Outcome> {
+    if ask is .Moving(e) {
+        let answer = town.cloud.route(mut s.cloud, ask, agent)
+        if !(answer is .Some(.Done)) { return move answer }
+        for op in e.operations { s.preview_bytes += std.json.encode(op).len() }
+        if s.preview_bytes > 1000000 || s.preview.len() + e.operations.len() > 4096 {
+            return .Some(.Refused { why: "That drag is too large for the line." })
+        }
+        s.history.moves(mut s.town.piece.session.score, e.clone()) catch { _ => return .Some(.Refused { why: "That drag no longer fits." }) }
+        for op in e.operations { s.preview.push(op.clone()) }
+        return move answer
+    }
+    if !s.preview.is_empty() && (ask is .Cancel || ask is .Edit(_)) {
+        let ops = std.mem.replace(mut s.preview, [])
+        s.preview_bytes = 0
+        s.history.cancels(mut s.town.piece.session.score) catch { _ => { town.cloud.missed(mut s.cloud); return .Some(.Refused { why: "Getting the piece again." }) } }
+        if ask is .Edit(e) {
+            for op in e.operations { ops.push(op.clone()) }
+            return town.cloud.route(mut s.cloud, .Edit(town.score.Edit { label: e.label.clone(), operations: move ops }), agent)
+        }
+    }
+    town.cloud.route(mut s.cloud, ask, agent)
 }
 
 // Puts a piece in place of this one, stopped and at its start.
@@ -434,7 +579,7 @@ priv fn pass<Part>(mut cmds: ui.Cmds<Msg>, move from: ui.Cmds<Part>, own: |move 
     }
 }
 
-priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.ports.Bench, taking: town.takes.Bench, mixer: town.Mixer, reading: town.library.Bench, clouds: town.cloud.Bench) needs { ui.desktop.Host, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, town.agent.System, town.net.Net, town.sound.Library, town.sound.Dsp, town.ports.CoreMidi, town.ports.CoreAudio, std.os.Libc, std.Unsafe } {
+priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.ports.Bench, taking: town.takes.Bench, mixer: town.Mixer, reading: town.library.Bench, clouds: town.cloud.Bench) needs { ui.desktop.Host, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, town.agent.System, town.net.Net, town.net.Socket, town.sound.Library, town.sound.Dsp, town.ports.CoreMidi, town.ports.CoreAudio, std.os.Libc, std.Unsafe } {
     let asks = town.desk.Asks.new(.App, s.asked)
     match move msg {
         .Field(m) => { asks.by = .Field; let c = ui.Cmds.new<town.field.Msg>(); town.field.on(mut s.field, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Field(move m) } }
@@ -442,7 +587,16 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
         .Library(m) => { asks.by = .Library; let c = ui.Cmds.new<town.library.Msg>(); town.library.on(mut s.library, s.town, reading, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Library(move m) } }
         .Visuals(m) => { asks.by = .Visuals; let c = ui.Cmds.new<town.visuals.Msg>(); town.visuals.on(mut s.visuals, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Visuals(move m) } }
         .Agent(m) => { asks.by = .Agent; let c = ui.Cmds.new<town.agent.Msg>(); town.agent.on(mut s.agent, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Agent(move m) } }
-        .Cloud(m) => { asks.by = .Cloud; let c = ui.Cmds.new<town.cloud.Msg>(); town.cloud.on(mut s.cloud, s.town, move m, clouds, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Cloud(move m) } }
+        .Cloud(m) => {
+            asks.by = .Cloud
+            let c = ui.Cmds.new<town.cloud.Msg>()
+            town.cloud.on(mut s.cloud, s.town, move m, clouds, mut asks, mut c)
+            town.cloud.stations(mut s.cloud, mut c)
+            switch_station(mut s, mut cmds)
+            if town.cloud.station_turn(mut s.cloud, s.town, clouds, mut c) is .Some(action) { from_station(mut s, move action, mut cmds) }
+            if s.town.remote { town.cloud.show_status(s.cloud, mut s.town) }
+            pass(mut cmds, move c) { move m => Msg.Cloud(move m) }
+        }
         .Ports(m) => { asks.by = .Ports; let c = ui.Cmds.new<town.ports.Msg>(); town.ports.on(mut s.ports, s.town, move m, mut asks, mut c, bench); pass(mut cmds, move c) { move m => Msg.Ports(move m) } }
         .Plugins(m) => { asks.by = .Plugins; let c = ui.Cmds.new<town.plugins.Msg>(); town.plugins.on(mut s.plugins, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Plugins(move m) } }
         .Takes(m) => { asks.by = .Takes; let c = ui.Cmds.new<town.takes.Msg>(); town.takes.on(mut s.takes, s.town, move m, mut asks, mut c, taking); pass(mut cmds, move c) { move m => Msg.Takes(move m) } }
@@ -465,7 +619,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
         .Typing(typing) => s.town.typing = typing
         .Turned(info) => if !info.focused || info.w != s.width || info.h != s.height { s.width = info.w; s.height = info.h; s.town.turns += 1 }
         .Look(round) => {
-            if round != s.round { return }
+            if round != s.round || s.town.remote { return }
             for slot in 0..2u64 { s.town.inputs[slot] = s.engine.input_state(slot.to_u32()) }
             let quiet = s.town.inputs[0] is .Off && s.town.inputs[1] is .Off
             s.town.bounce = mixer.progress()
@@ -500,6 +654,10 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
     for request in move held { turn.push(move request) }
     for request in move turn {
         let (id, by) = (request.id, request.by)
+        if s.town.remote && remote_request(mut s, request.ask, by is .Agent) is .Some(outcome) {
+            tell(mut cmds, by, town.desk.Answer { id, outcome: move outcome })
+            continue
+        }
         // While a hand moves, what others ask of the piece waits. Undo does not: it ends the move and takes it back.
         let edits = request.ask is .Edit(_) || request.ask is .Moving(_) || request.ask is .Cancel || request.ask is .Redo || request.ask is .Forget { .. } || request.ask is .Made { .. }
         if edits && s.history.is_moving() && s.mover != .Some(by) {
@@ -576,7 +734,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         // engine
         town.sound.Library, town.sound.Dsp, town.engine.Core, town.engine.CoreCallback, town.engine.Symbols
         // net
-        town.net.Mac, town.net.Live
+        town.net.Mac, town.net.Live, town.net.SocketLive
         // cloud
         town.cloud.KeychainSys, town.cloud.Keychain.Live
         // takes
@@ -670,6 +828,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 std.tasks.Task.join_ok(move mixing)
                 reading.close()
                 reader.join_ok()
+                town.cloud.close_line(s.cloud)
                 town.cloud.cancel_all_requests(mut s.cloud)
                 town.cloud.Bench.close(clouds)
                 clouding.join_ok()

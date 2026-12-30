@@ -12,6 +12,8 @@ pub enum Playing { Stopped, Playing }
 pub struct Level { pub left: f32, pub right: f32 }
 
 pub struct Town {
+    /// A silent view of another station. Its score is never a local file or session.
+    pub remote: bool = false
     /// The piece that is open, with everything its file holds.
     pub piece: town.score.Document
     pub catalog: town.sound.Catalog
