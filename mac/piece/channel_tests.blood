@@ -1,0 +1,96 @@
+namespace town.piece
+
+priv fn three_sounds() -> town.score.Score fails { Refused } {
+    let s = plain_score()
+    let sources: Vec<town.score.Source> = []
+    let marks: Vec<Stroke> = []
+    for id in ["7", "-4", "9"] {
+        let source = town.score.Source { id: id.clone(), duration_sec: .Some(3.0) }
+        marks.push(Stroke.new("stroke-$id", source, 0.0, .None, 0, 2))
+        sources.push(move source)
+    }
+    let painted = paint(s, marks, sources, "Paint")?
+    let _ = frame(mut s, painted.operations)?
+    s
+}
+
+test "a channel carries its effects, kept settings and automation to a bus and back" {
+    let s = three_sounds()?
+    let h = History.new()
+    h.does(mut s, edit(r#"{"type":"batch","ops":[
+        {"type":"device.add","owner":"brush--4","device":{"id":"echo-1","deviceId":"echo","params":{"time":0.5},"bypass":true,"future":3}},
+        {"type":"lane.add","lane":{"id":"line","target":{"kind":"device","device":"echo-1","param":"time","future":2},"breakpoints":[],"ink":7}},
+        {"type":"modulator.add","modulator":{"id":"m","kind":"macro","value":0}},
+        {"type":"route.add","route":{"id":"r","source":"m","target":{"kind":"device","device":"echo-1","param":"time"},"depth":1,"polarity":"bipolar","extraWord":true}},
+        {"type":"score.setMeta","patch":{"visuals":{"pedals":[{"device":"echo-2"}]},"kept":{"other":true,"params":{"echo-3":{"deviceId":"echo","params":{"later":1}},"echo-1":{"deviceId":"echo","params":{"later":5},"future":true}}}}}
+    ]}"#)?)?
+    let before = s.clone()
+    assert channel_choice(s, "-4", "7") is .Some(c) && !c.ask && c.keep == .From
+    let merge = merge_channels(s, "-4", "7", .Some(.Into))?
+    assert merge.label == "Merge Sample -4 into Sample 7"
+    h.does(mut s, move merge)?
+    let merged = s.clone()
+    assert strokes(s) == strokes(before) && channel_of(s, "-4") == "7" && merged_into(s, "-4") == ["-4"]
+    assert sound_strip_owner(s, "-4") == "channel-7" && channel_choice(s, "7", "-4").is_none()
+    let effect = channel_effects(s, "-4")[0]
+    assert effect.id == "echo-4" && effect.bypass && effect.extra.fields.contains("future")
+    assert s.lanes[3].target is .Device { device: "echo-4", extra, .. } && extra.fields.contains("future")
+    assert s.lanes[3].extra.fields.contains("ink") && s.routes[0].extra.fields.contains("extraWord")
+    assert s.routes[0].target is .Device { device: "echo-4", .. }
+    let kept = field_of(entry(s.meta, "kept"), "params")
+    assert marked(field_of(kept, "echo-4"), "future") && kept.get_view("echo-1").is_none()
+    let split = split_channel(s, "-4")?
+    assert split.label == "Split Sample -4 from Sample 7"
+    h.does(mut s, move split)?
+    assert channel_effects(s, "-4").is_empty() && channel_effects(s, "7")[0].id == "echo-1"
+    assert s.lanes == before.lanes && s.routes == before.routes
+    let separated = s.clone()
+    h.undo(mut s)?
+    assert s == merged
+    h.undo(mut s)?
+    assert s == before
+    h.redo(mut s)?
+    h.redo(mut s)?
+    assert s == separated
+}
+
+test "a channel keeps its desk strip after the chosen chain and gives a departing sound its level" {
+    let s = three_sounds()?
+    let h = History.new()
+    h.does(mut s, edit(r#"{"type":"batch","ops":[
+        {"type":"device.add","owner":"brush-7","device":{"id":"echo-1","deviceId":"echo","params":{}}},
+        {"type":"device.add","owner":"brush-9","device":{"id":"tape-1","deviceId":"tape","params":{}}},
+        {"type":"strip.set","owner":"brush-7","param":"level","value":0.5},
+        {"type":"strip.set","owner":"brush-7","param":"pan","value":0.75},
+        {"type":"strip.solo","owner":"brush-7","solo":true}
+    ]}"#)?)?
+    let desk = put_on_desk(s, .Some("iron-desk"), .None, .None)?
+    h.does(mut s, move desk)?
+    let first = merge_channels(s, "-4", "7", .None)?
+    h.does(mut s, move first)?
+    assert strip(s, "brush-7")?.level == 1.0 && !strip(s, "brush-7")?.solo
+    let onward = merge_channels(s, "-4", "9", .None)?
+    h.does(mut s, move onward)?
+    assert merged_into(s, "9") == ["7", "-4"] && channel_effects(s, "7")[0].device_id == "tape"
+    assert sound_strip_owner(s, "-4") == "channel-9" && locate(s, "desk:channel-7").is_none()
+    h.undo(mut s)?
+    assert channel_choice(s, "9", "-4") is .Some(c) && c.ask && c.keep == .Into && c.into.sample_id == "7"
+    let second = merge_channels(s, "9", "-4", .Some(.From))?
+    h.does(mut s, move second)?
+    let chain = strip(s, "channel-7")?.inserts
+    assert chain.len() == 2 && chain[0].id == "tape-2" && chain[1].id == "desk:channel-7"
+    assert merged_into(s, "9") == ["-4", "9"] && channel_effects(s, "9").len() == 1
+    h.does(mut s, edit(r#"{"type":"batch","ops":[{"type":"strip.set","owner":"brush--4","param":"level","value":0.5},{"type":"strip.set","owner":"brush--4","param":"pan","value":0.5}]}"#)?)?
+    let one = split_channel(s, "-4")?
+    h.does(mut s, move one)?
+    let take = strip(s, "brush--4")?
+    assert take.level == 0.25 && take.pan == 1.0 && take.solo
+    assert take.inserts[1].id == "desk:brush--4" && strip(s, "channel-7")?.inserts == chain
+    h.undo(mut s)?
+    let all = split_channel(s, "7")?
+    assert all.label == "Split the sounds of Sample 7"
+    h.does(mut s, move all)?
+    assert merged_into(s, "7").is_empty() && sound_strip_owner(s, "9") == "brush-9"
+    assert channel_effects(s, "7")[0].id == "tape-1" && strip(s, "brush-9")?.solo
+    assert split_channel(s, "9")?.operations.is_empty() && merge_channels(s, "7", "99", .None)?.operations.is_empty()
+}
