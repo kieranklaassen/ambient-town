@@ -63,6 +63,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
         v.col("town", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(town.pro.Look.own().ground) }) }) { mut v =>
             v.scope("top", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.top(s.panels, s.town, mut v) }
+            if s.town.sheet is .None { v.scope("cloud_notes", { move m: town.cloud.Msg => Msg.Cloud(move m) }) { mut v => town.cloud.draw_notes(s.cloud, mut v) } }
             v.row("middle", ui.Box { h: .Fill }) { mut v =>
                 v.col("left", ui.Box { w: .Hug, h: .Fill }) { mut v =>
                     v.scope("library", { move m: town.library.Msg => Msg.Library(move m) }) { mut v => town.library.draw(s.library, s.town, mut v) }
@@ -641,6 +642,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                         if windows.take_slot(at) is .Some(slot) {
                             town.visuals.show(mut s.visuals, s.town, slot.session.scene, mut slot.sh)
                             slot.sh.set_cursor(s.field.cursor)
+                            town.cloud.copy_invitation(mut s.cloud, slot.sh)
                             if s.away { s.away = false; slot.sh.set_visible(true) }
                             lost = s.began && astray(slot.session.scene)
                             typing = types(slot.session.scene)
