@@ -1,8 +1,11 @@
 /// Renders every Pro UI control built so far in all states, for visual inspection and live checking.
 namespace town.pro.page
 
-@derive(Eq)
 priv enum Msg {
+    Type(ui.FieldChange)
+    Seed(ui.FieldChange)
+    Query(u64, town.pro.SearchEvent)
+    Chip(str)
     Hit { tag: str }
     Say(town.pro.Info)
     ToggleSwitch
@@ -39,6 +42,10 @@ priv fn pan_range() -> town.pro.Range {
 }
 
 priv struct State {
+    name: ui.TextField = ui.TextField { value: "Low drone" }
+    seed: ui.TextField = ui.TextField { value: "0" }
+    queries: [str; 3] = ["", "pad", ""]
+    chip: str = "chip-on"
     scheme: town.desk.Scheme = .Graphite
     focus_cell: str = ""
     open_menu: str = ""
@@ -273,7 +280,7 @@ priv fn context_target(mut v: ui.View<Msg>, l: town.pro.Look) {
 }
 
 priv fn controls(s: State, mut v: ui.View<Msg>, l: town.pro.Look, shown: town.pro.Menu) {
-    let page_st = v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(16.0) })
+    let page_st = v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets { top: 36.0, left: 16.0, right: 16.0, bottom: 16.0 } })
     v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: page_st }) { mut v =>
         // Row 1: matches the top row of web-shots/<scheme>.png
         v.row("row1", ui.Box { h: .Hug, gap: 20.0, align: .Start }) { mut v =>
@@ -417,6 +424,44 @@ priv fn controls(s: State, mut v: ui.View<Msg>, l: town.pro.Look, shown: town.pr
             }
         }
         sets(s, mut v, l, shown)
+        v.row("fields", ui.Box { h: .Hug, gap: 16.0 }) { mut v =>
+            for key in ["field", "field-off"] {
+                cell(mut v, key, l) { mut v =>
+                    town.pro.text_field(mut v, "c", "Name", s.name, town.pro.Field { width: .Fixed { pt: 120.0 }, off: key == "field-off" },
+                        info_of("Name", "Type a name for the sound."), l, { move i => Msg.Say(move i) }, { move c => Msg.Type(move c) })
+                }
+            }
+            for i in 0u64..3 {
+                let key = if i == 0 { "search" } else if i == 1 { "search-typed" } else { "find" }
+                cell(mut v, key, l) { mut v =>
+                    let how = town.pro.Search { width: .Fixed { pt: if i == 2 { 245.0 } else { 190.0 } }, find: i == 2, found: "3 of 12" }
+                    town.pro.search_field(mut v, "c", if i == 2 { "Find anything by name" } else { "Search presets" }, s.queries[i], how,
+                        info_of(if i == 2 { "Find" } else { "Search" }, "Type a few letters of the name."), l,
+                        { move entry => Msg.Say(move entry) }, { move e => Msg.Query(i, move e) })
+                }
+            }
+            cell(mut v, "search-off", l) { mut v =>
+                town.pro.search_field(mut v, "c", "Search presets", "", town.pro.Search { off: true, width: .Fixed { pt: 122.0 } },
+                    info_of("Search", "Search presets by name."), l, { move i => Msg.Say(move i) }, { move e => Msg.Query(0, move e) })
+            }
+        }
+        v.row("chips", ui.Box { h: .Hug, gap: 16.0 }) { mut v =>
+            for key in ["chip", "chip-on", "colour", "chip-off", "all"] {
+                cell(mut v, key, l) { mut v =>
+                    let how = town.pro.Chip { on: s.chip == key, off: key == "chip-off", neutral: key == "all"
+                        count: if key == "all" { .None } else { .Some(12) }
+                        colour: if key == "colour" || key == "chip-off" { .Some(l.clip[2]) } else { .None } }
+                    let word = if key == "all" { "All" } else { "Pads" }
+                    town.pro.named_chip(mut v, "c", word, how, info_of(word, "Choose which presets to show."), l, { move i => Msg.Say(move i) }, .Chip(key.clone()))
+                }
+            }
+            cell(mut v, "seed", l) { mut v =>
+                let n = std.num.parse_f64(s.seed.value) catch { _ => 0.0 }
+                let how = town.pro.Field { width: .Fixed { pt: 47.0 }, height: 22.0, invalid: !(n >= 1.0 && n <= 9999.0 && n == n.floor()) }
+                town.pro.text_field(mut v, "c", "Seed", s.seed, how, info_of("Seed", "Type a whole number from 1 to 9999."), l,
+                    { move i => Msg.Say(move i) }, { move c => Msg.Seed(move c) })
+            }
+        }
         // Type scale check (Jost Light / Regular / Medium)
         v.row("row4", ui.Box { h: .Hug, gap: 20.0, align: .Center }) { mut v =>
             v.text("t_title", "Export (18 Regular)", v.style(ui.Style { color: .Some(l.text), font: l.font(l.title_size, .Regular) }))
@@ -529,6 +574,14 @@ priv fn apply_number(
 
 priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
+        .Type(change) => { let _ = s.name.apply_change(change) }
+        .Seed(change) => { let _ = s.seed.apply_change(change) }
+        .Chip(key) => s.chip = move key
+        .Query(i, e) => match move e {
+            .Edit(value) => s.queries[i] = move value
+            .Clear(id) => { s.queries[i] = ""; cmds.focus(id) }
+            .Key(k) => s.last = match k { .Enter => "Return", .Down => "Down", .Up => "Up", _ => "Escape" }
+        }
         .Hit { tag } => { s.last = move tag }
         .Say(info) => { s.info = .Some(move info) }
         .ToggleSwitch => {
@@ -597,17 +650,23 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.began = true
             cmds.after(std.time.millis(16), .Tick)
             // Let the headless host's initial Tab and Space finish before opening or focusing.
-            if s.open_menu == "menu" { cmds.after(std.time.millis(60), .Menu(.Open { key: "actions", x: 730.0, y: 185.0 })) }
+            if s.open_menu == "menu" { cmds.after(std.time.millis(60), .Menu(.Open { key: "actions", x: 730.0, y: 205.0 })) }
             if s.open_menu == "stroke" {
                 for id in ["chords", "way", "randomize", "passes"] { let _ = s.menu.folds.insert(id.clone()) }
                 cmds.after(std.time.millis(60), .Menu(.Open { key: "stroke", x: 730.0, y: 8.0 }))
             }
-            if s.open_menu == "dropdown" { cmds.after(std.time.millis(60), .Menu(.Open { key: "dropdown", x: 16.0, y: 485.5 })) }
+            if s.open_menu == "dropdown" { cmds.after(std.time.millis(60), .Menu(.Open { key: "dropdown", x: 16.0, y: 505.5 })) }
             if s.focus_cell != "" { cmds.after(std.time.millis(60), .FocusCell) }
         }
         .FocusCell => {
             let root = ui.key("window").child("root")
-            if s.focus_cell == "fader" {
+            if s.focus_cell == "field" {
+                cmds.focus(root.child("fields").child("field").child("c"))
+            } else if s.focus_cell == "search" || s.focus_cell == "search-typed" || s.focus_cell == "find" {
+                cmds.focus(root.child("fields").child(s.focus_cell).child("c").child("input"))
+            } else if s.focus_cell == "chip" || s.focus_cell == "chip-on" || s.focus_cell == "colour" {
+                cmds.focus(root.child("chips").child(s.focus_cell).child("c"))
+            } else if s.focus_cell == "fader" {
                 cmds.focus(root.child("row3").child("fader").child("fader").child("main").child("body"))
             } else if s.focus_cell == "knob" || s.focus_cell == "knob-pan" {
                 cmds.focus(root.child("row3").child(s.focus_cell).child(s.focus_cell).child("dial"))
@@ -648,7 +707,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
         windows.font(town.pro.JOST_LIGHT, "$fonts_dir/Jost-Light.ttf")
         windows.font(town.pro.JOST_MEDIUM, "$fonts_dir/Jost-Medium.ttf")
         while windows.next(mut s, { s, mut sh =>
-            sh.window(ui.app.MAIN, "Pro UI", 1120.0, 700.0)
+            sh.window(ui.app.MAIN, "Pro UI", 1120.0, 800.0)
             sh.on_change { info => Msg.Turned(info) }
             if !s.began { sh.at("begin", 100, .Begin) }
         }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {}
