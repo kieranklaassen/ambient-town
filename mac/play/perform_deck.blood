@@ -1,0 +1,139 @@
+namespace town.play
+
+fn draw_deck(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.of(desk.scheme)
+    let d = s.deck.clone()
+    // Undo and a new field can be drawn before play receives another message.
+    if d.document != .Some(desk.piece.number) { d = Deck {} }
+    d.install(live_set(desk.piece.session.score))
+    d.rig.tracks = painted(desk.piece.session.score)
+    let menu = s.keys.menu
+    let narrow = v.width() < 950.0 + (if desk.browser { 300.0 } else { 0.0 })
+    let block = ui.Box { h: .Fill, gap: 6.0, style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(8.0) }) }
+    v.col("perform", ui.Box { h: .Fixed(300.0), gap: 1.0, style: v.style(ui.Style { bg: .Some(l.ground) }) }) { mut v =>
+        v.row("bar", ui.Box { h: .Hug, gap: 6.0, align: .Center, style: block.style }) { mut v =>
+            small_button(mut v, "mix", "Mix", l, "Back to the Mix", "Leaves Perform for the Mix. What is being performed goes on as it is.", .Perform(.Mix))
+            if !narrow { deck_options(d, menu, l, mut v) }
+            v.spacer("gap", .Fill, .Hug)
+            small_button(mut v, "capture", "Capture", l, "Capture", "Keeps what is sounding now as a new scene: which sounds are in and how far, and where the three dials stand. One undo step.", call_deck("capture_scene", std.json.object().finish()))
+            town.pro.switch(mut v, "edit", "Edit", town.pro.Press { on: d.editing }, info_of("Edit", "A press on a scene picks it and does not go to it. Off, a press on a scene goes there again."), l, say, .Perform(.Edit))
+            small_button(mut v, "reset", "Reset", l, "Reset", "Gives the piece back as it was composed and calls off what waits for its line. The scenes and cues stay.", call_deck("reset_performance", std.json.object().finish()))
+        }
+        if narrow {
+            v.scroll("stacked", block) { mut v =>
+                v.row("options", ui.Box { gap: 6.0, align: .Center }) { mut v => deck_options(d, menu, l, mut v) }
+                scene_pads(d, l, mut v)
+                if d.editing { scene_editor(d, desk, menu, l, mut v) } else { sound_pads(d, desk, l, mut v); dial_pad(d, l, mut v) }
+                cue_pads(d, desk, menu, l, mut v)
+            }
+        } else {
+            v.row("blocks", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
+                v.scroll("scenes", block) { mut v => scene_pads(d, l, mut v) }
+                if d.editing {
+                    v.scroll("editor", ui.Box { w: .Fixed(460.0), ..block }) { mut v => scene_editor(d, desk, menu, l, mut v) }
+                } else {
+                    v.scroll("sounds", block) { mut v => sound_pads(d, desk, l, mut v) }
+                    v.scroll("dials", ui.Box { w: .Fixed(208.0), ..block }) { mut v => dial_pad(d, l, mut v) }
+                }
+                v.scroll("cues", block) { mut v => cue_pads(d, desk, menu, l, mut v) }
+            }
+        }
+    }
+}
+
+priv fn deck_options(d: Deck, menu: town.pro.Menu, l: town.pro.Look, mut v: ui.View<Msg>) {
+    let set = d.rig.set
+    dropdown_cell(mut v, "deck-go", "Go on · ${grid_label(grid_name(set.quantize))}", menu, l, "Go on", "The line a scene or sound waits for. The piece keeps this.")
+    dropdown_cell(mut v, "deck-morph", "Morph over · ${morph_label(set.morph_bars)}", menu, l, "Morph over", "How many bars a scene takes to come in. A scene with a morph of its own keeps it.")
+    town.pro.tick(mut v, "rules", "Follow rules", town.pro.Press { on: set.follow }, info_of("Follow rules", "Each scene hands over by its own rule when its time is up. The seed of the piece decides the draws. A press of your own always wins."), l, say, option_msg("followRules", maker_json(!set.follow)))
+    v.text("standing", d.rig.standing(), v.style(l.words(l.text, l.label_size)))
+    hover_info(mut v, .None, "Where the performance stands", "The scene the music is in, and the one that is waiting for its line. As composed: nothing is being performed.")
+}
+
+priv fn scene_pads(d: Deck, l: town.pro.Look, mut v: ui.View<Msg>) {
+    v.text("scenes-title", "SCENES", v.style(l.words(l.accent, l.label_size)))
+    let tracks = with_keys(d.rig)
+    for scene in d.rig.set.scenes {
+        let waiting = d.rig.queued == .Some(scene.id.clone())
+        let on = if d.editing { d.picked == scene.id } else { d.rig.scene == .Some(scene.id.clone()) }
+        let msg = if d.editing { Msg.Perform(.Pick(scene.id.clone())) } else if waiting { call_deck("go_to_scene", one_arg("cancel", maker_json(true))) } else { call_deck("go_to_scene", one_arg("scene", maker_json(scene.id))) }
+        let dots = ""
+        for track in tracks {
+            let level = scene.rides.get_cloned(track.clone())
+            dots.push(if level is .None { "·" } else if (level ?? 0.0) > 0.001 { "●" } else { "○" })
+        }
+        let marker = if waiting { "↗ " } else { "" }
+        let about = if d.editing { "Pick this scene without going to it." } else if waiting { "Call off the scene waiting for its line." } else { "Go to this scene on the next line. With the loop stopped, a press starts it here." }
+        town.pro.switch(mut v, "scene-${scene.id}", "$marker${scene.name}   $dots", town.pro.Press { on, fill: true }, info_of(scene.name, about), l, say, move msg)
+    }
+    small_button(mut v, "add-scene", "+", l, "Capture a scene", "Keeps what is sounding now as a new scene, here at the end of the row.", call_deck("capture_scene", std.json.object().finish()))
+}
+
+priv fn sound_pads(d: Deck, desk: town.desk.Town, l: town.pro.Look, mut v: ui.View<Msg>) {
+    v.text("sounds-title", "SOUNDS IN", v.style(l.words(l.accent, l.label_size)))
+    let levels = d.rig.levels()
+    for track in with_keys(d.rig) {
+        let name = track_name(desk.piece.session.score, track)
+        let on = d.rig.heading(track) > 0.001
+        let words = stand(d.rig, track, levels.get_cloned(track.clone()) ?? 1.0)
+        let args = std.json.object()
+        sound_field(mut args, track); args.push("in", maker_json(!on))
+        town.pro.switch(mut v, track, "$name   $words", town.pro.Press { on, fill: true }, info_of(name, "Takes this sound out or brings it back on the next line, without moving its fader."), l, say, call_deck("set_sound_in", args.finish()))
+    }
+}
+
+priv fn cue_pads(d: Deck, desk: town.desk.Town, menu: town.pro.Menu, l: town.pro.Look, mut v: ui.View<Msg>) {
+    v.row("cues-head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        v.text("title", "CUES", v.style(l.words(l.accent, l.label_size)))
+        dropdown_cell(mut v, "deck-cues", grid_label(grid_name(d.rig.set.cue_quantize)), menu, l, "Cues on", "What a cue waits for before it plays.")
+    }
+    for cue in d.rig.set.cues {
+        v.row("cue-${cue.id}", ui.Box { gap: 4.0 }) { mut v =>
+            let args = one_arg("cue", maker_json(cue.id))
+            town.pro.button(mut v, "fire", cue.name, town.pro.Press { fill: true }, info_of(cue.name, "Plays the sound once, ${line_words(cue.quantize.clone() ?? d.rig.set.cue_quantize.clone())}. Each press is a voice of its own."), l, say, call_deck("play_cue", args))
+            if d.editing { small_button(mut v, "remove", "×", l, "Take the cue away", "Takes ${cue.name} out of the cues. The sound itself stays where it was.", call_deck("remove_cue", args)) }
+        }
+    }
+    let source = match desk.brush { .Some(brush) => sound_number(brush.id), .None => std.json.Value.Null }
+    town.pro.button(mut v, "add-cue", "+", town.pro.Press { off: source is .Null }, info_of("Add a cue", "Makes the sample in hand a cue: a pad that plays it once. One undo step."), l, say, call_deck("add_cue", one_arg("soundId", source)))
+}
+
+fn deck_knob(d: Deck, key: str, l: town.pro.Look, mut v: ui.View<Msg>) {
+    let label = match key { "chance" => "Chance", "afterBars" => "Bars", _ => dial_title(key) }
+    let about = match key {
+        "energy" => "Brings the painted sounds in one after another in the order they were first used. The first never leaves."
+        "tone" => "Down from the middle a filter closes over the mix, up from the middle the low end goes."
+        "space" => "How much of the master reverb the mix is given. In the middle it is as composed."
+        "chance" => "How often the scene goes to the first choice rather than the other one."
+        _ => "How many bars this scene waits before handing over."
+    }
+    let knob = town.pro.Knob { label: label.clone(), size: 36.0, value: d.number(key), range: deck_range(key) }
+    town.pro.knob(mut v, key, knob, d.grip, info_of(label, about), l, say, { event => Msg.Perform(.Turn { key: key.clone(), event }) })
+}
+
+priv fn dial_pad(d: Deck, l: town.pro.Look, mut v: ui.View<Msg>) {
+    v.text("dials-title", "DIALS", v.style(l.words(l.accent, l.label_size)))
+    v.col("pad", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+        let x = 6.0 + d.number("energy") * 1.2
+        let y = 126.0 - d.number("tone") * 1.2
+        v.stack("touch", ui.Box { w: .Fixed(132.0), h: .Fixed(132.0), style: v.style(ui.Style { bg: .Some(l.sunken), radius: 5.0 }) }) { mut v =>
+            v.canvas("xy", ui.Size { w: 132.0, h: 132.0 }) { mut c, _ =>
+                let line = ui.canvas.StrokeStyle { width: 1.0, ink: l.edge }
+                c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(132.0, y), line)
+                c.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, 132.0), line)
+                c.arc(ui.canvas.Pt.new(x, y), 3.0, 0.0, 6.283185, ui.canvas.StrokeStyle { width: 6.0, ink: l.accent_fill })
+            }
+        }
+        let held = d.pad
+        v.on_input { move e =>
+            let point = Msg.Perform(.Pad { energy: ui.clamp01((e.x - 6.0) / 120.0), tone: ui.clamp01((126.0 - e.y) / 120.0) })
+            match e.kind {
+                .Down { button: .Left, clicks } => if clicks >= 2 { .Send(.Perform(.Pad { energy: 1.0, tone: 0.5 })) } else { .Send(move point) }
+                .Move => if held { .Send(move point) } else { .Send(.Say { title: "Energy and Tone", text: "Two dials under one finger. Across is Energy, up and down is Tone. A double click puts both back at rest." }) }
+                .Up { button: .Left } | .Cancel => .Send(.Perform(.Release))
+                _ => .Pass
+            }
+        }
+        v.row("knobs", ui.Box { w: .Hug, gap: 3.0 }) { mut v => for key in DIALS { deck_knob(d, key, l, mut v) } }
+    }
+}

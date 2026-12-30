@@ -226,6 +226,7 @@ priv fn is_latched_note(sounding: u32, latched: Vec<u32>) -> bool {
 }
 
 fn key_picks(s: State, desk: town.desk.Town) -> Vec<Pick> {
+    if desk.tab == .Perform { return deck_picks(s.deck, s.keys.menu.key) }
     let score = desk.piece.session.score
     let scale = key_of(score)
     let piece_tuning = tunings_of(score).piece.tuning
@@ -268,7 +269,9 @@ priv const ROOT_INFO: str = "The note the tuning is built on: the picture starts
 
 pub fn menus(s: town.play.State, desk: town.desk.Town, mut v: ui.View<town.play.Msg>) {
     let m = s.keys.menu
-    if !m.walk.open || s.keys.menu_turn != desk.turns || desk.tab != .Keys || desk.sheet != .None { return }
+    if !m.walk.open || s.keys.menu_turn != desk.turns || desk.sheet != .None { return }
+    if desk.tab != .Keys && desk.tab != .Perform { return }
+    if (desk.tab == .Perform) != m.key.starts_with("deck-") { return }
     let picks = key_picks(s, desk)
     let title = if picks.is_empty() { m.key.clone() } else { picks[0].info.title.clone() }
     town.pro.menu(mut v, m.key, m, title, town.pro.Look.of(desk.scheme), say, menu_event) { mut rows =>

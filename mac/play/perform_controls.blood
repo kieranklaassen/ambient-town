@@ -1,0 +1,128 @@
+namespace town.play
+
+@derive(Eq)
+pub enum DeckAction {
+    Mix, Edit, Pick(str), Call { tool: str, args: std.json.Value }
+    Name { value: str, anchor: u64, caret: u64 }
+    Turn { key: str, event: town.pro.Turned }
+    Pad { energy: f32, tone: f32 }, Release
+}
+
+fn one_arg(key: str, value: std.json.Value) -> std.json.Value {
+    let o = std.json.object()
+    o.push(key.clone(), value.clone())
+    o.finish()
+}
+
+fn call_deck(tool: str, args: std.json.Value) -> Msg { .Perform(.Call { tool: tool.clone(), args: args.clone() }) }
+fn option_msg(key: str, value: std.json.Value) -> Msg { call_deck("set_perform_options", one_arg(key, value)) }
+fn change_scene(id: str, key: str, value: std.json.Value) -> std.json.Value {
+    let args = std.json.object()
+    args.push("scene", maker_json(id)); args.push(key.clone(), value.clone())
+    args.finish()
+}
+fn edit_msg(id: str, key: str, value: std.json.Value) -> Msg { call_deck("edit_scene", change_scene(id, key, value)) }
+
+fn Deck.run(mut d: Deck, desk: town.desk.Town, tool: str, args: std.json.Value, mut out: town.desk.Asks) {
+    if perform_errand(mut d, desk, tool, args, mut out) is .Refused { why } {
+        let _ = out.ask(.Say { title: "Perform", text: why.clone() })
+    }
+}
+
+fn deck_range(key: str) -> town.pro.Range {
+    if key == "afterBars" { return town.pro.Range { least: 1.0, most: 256.0, start: 8.0, step: 1.0 } }
+    town.pro.Range { least: 0.0, most: 100.0, start: if key == "chance" { 100.0 } else { rest_of(key).to_f32() * 100.0 }, step: 1.0 }
+}
+
+fn Deck.number(d: Deck, key: str) -> f32 {
+    if d.editing {
+        if d.preview == key { return d.amount }
+        for scene in d.rig.set.scenes {
+            if scene.id != d.picked { continue }
+            if scene.follow is .Some(rule) {
+                if key == "afterBars" { return rule.after.value.to_f32() }
+                if key == "chance" { return (rule.chance * 100.0).to_f32() }
+            }
+            if scene.dials.get_cloned(key.clone()) is .Some(n) { return (n * 100.0).to_f32() }
+        }
+    }
+    ((d.rig.dials.get_cloned(key.clone()) ?? rest_of(key)) * 100.0).to_f32()
+}
+
+fn deck_action(mut d: Deck, desk: town.desk.Town, action: DeckAction, mut out: town.desk.Asks) {
+    match action {
+        .Mix => { let _ = out.ask(.Turn(.Mix)) }
+        .Edit => {
+            d.editing = !d.editing
+            d.preview = ""; d.pad = false
+            if d.editing && d.rig.scene.clone() is .Some(id) { d.select(id) }
+        }
+        .Name { value, anchor, caret } => {
+            d.name.set(value)
+            d.name.selection = ui.FieldSelection { anchor, caret }
+        }
+        .Pick(id) => d.select(id)
+        .Call { tool, args } => d.run(desk, tool, args, mut out)
+        .Turn { key, event } => {
+            let current = d.number(key)
+            let given = d.grip.take(key, event, deck_range(key), current)
+            let value = match given {
+                .Moving { value } | .Done { value } => value
+                _ => { if given is .Cancel || event is .Release { d.preview = "" }; return }
+            }
+            if !d.editing { d.rig.move_to(key, value.to_f64() / 100.0, 0.0, d.rig.now); return }
+            if given is .Moving { .. } { d.preview = key.clone(); d.amount = value; return }
+            d.preview = ""
+            let group = if key == "chance" || key == "afterBars" { "follow" } else { "dials" }
+            let args = change_scene(d.picked, group, one_arg(key, maker_json(value.to_i64())))
+            d.run(desk, "edit_scene", args, mut out)
+        }
+        .Pad { energy, tone } => {
+            d.pad = true
+            d.rig.move_to("energy", energy.to_f64(), 0.0, d.rig.now)
+            d.rig.move_to("tone", tone.to_f64(), 0.0, d.rig.now)
+        }
+        .Release => d.pad = false
+    }
+}
+
+fn morph_label(n: f64) -> str { if n == 0.0 { "Cut" } else if n == 1.0 { "1 bar" } else { "${maker_json(n).encode()} bars" } }
+fn grid_label(word: str) -> str { match word { "now" => "Now", "beat" => "Beat", "bar" => "Bar", "4bars" => "4 bars", _ => word.clone() } }
+
+fn deck_picks(d: Deck, key: str) -> Vec<Pick> {
+    let rows: Vec<Pick> = []
+    let set = d.rig.set
+    if key == "deck-go" || key == "deck-cues" {
+        let cue = key == "deck-cues"
+        let chosen = if cue { grid_name(set.cue_quantize) } else { grid_name(set.quantize) }
+        for word in ["now", "beat", "bar", "4bars"] {
+            if cue && word == "4bars" { continue }
+            menu_row(mut rows, word, grid_label(word), word == chosen, if cue { "Cues on" } else { "Go on" }, "The line a move waits for. The piece keeps this.", option_msg(if cue { "cuesOn" } else { "goOn" }, maker_json(word)))
+        }
+    } else if key == "deck-morph" || key == "deck-own" {
+        let own = key == "deck-own"
+        let chosen: Option<f64> = .Some(set.morph_bars)
+        if own {
+            for scene in set.scenes { if scene.id == d.picked { chosen = scene.morph_bars } }
+            menu_row(mut rows, "set", "As the set", chosen is .None, "Morph: as the set", "This scene comes in as the head of the deck says.", edit_msg(d.picked, "morphBars", maker_json("set")))
+        }
+        for n in [0i64, 1, 2, 4, 8] {
+            let msg = if own { edit_msg(d.picked, "morphBars", maker_json(n)) } else { option_msg("morphBars", maker_json(n)) }
+            menu_row(mut rows, "$n", morph_label(n.to_f64()), chosen == .Some(n.to_f64()), "Morph over", "How many bars a scene takes to come in. Cut takes it there at once.", move msg)
+        }
+    } else if key == "deck-a" || key == "deck-b" {
+        let field = if key == "deck-a" { "goTo" } else { "orElse" }
+        let chosen = ""
+        for scene in set.scenes {
+            if scene.id == d.picked && scene.follow is .Some(rule) { chosen = if key == "deck-a" { follow_word(set, rule.a) } else { follow_word(set, rule.b) } }
+        }
+        let about = "Where the music goes when this scene's time is up. Next and previous go by the order of the pads."
+        for word in ["stay", "next", "previous", "first", "last", "any", "other"] {
+            menu_row(mut rows, word, word, chosen == word, "Follow", about, edit_msg(d.picked, "follow", one_arg(field, maker_json(word))))
+        }
+        for scene in set.scenes {
+            if scene.id != d.picked { menu_row(mut rows, "to-${scene.id}", scene.name, chosen == scene.name, "Follow", about, edit_msg(d.picked, "follow", one_arg(field, maker_json(scene.name)))) }
+        }
+    }
+    rows
+}

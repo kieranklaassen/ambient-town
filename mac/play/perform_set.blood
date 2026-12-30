@@ -1,0 +1,272 @@
+namespace town.play
+
+enum DeckError { Invalid(str) }
+fn field_of(v: std.json.Value, key: str) -> std.json.Value { v.get(key) catch { _ => .Null } }
+fn has(v: std.json.Value, key: str) -> bool { v.get_view(key) is .Some(_) }
+fn fields(v: std.json.Value, allowed: [str]) -> u64 fails { DeckError } {
+    let .Object { keys, .. } = v else { fail .Invalid("Give an object of settings.") }
+    for i in 0u64..keys.len() {
+        let key = keys[i]
+        let known = false
+        for name in allowed { if key == name { known = true } }
+        if !known { fail .Invalid("There is no setting named $key here.") }
+        let x = field_of(v, key)
+        let ok = match key {
+            "keys" | "in" | "rest" | "now" | "cancel" | "updateFromNow" | "duplicate" | "followRules" => x.as_bool().is_some()
+            "soundId" => x.as_i64().is_some()
+            "scene" | "cue" => x.as_str().is_some() || x.as_u64().is_some()
+            "name" | "dial" | "state" | "goTo" | "orElse" | "goOn" | "cuesOn" => x.as_str().is_some()
+            "value" | "chance" => x.as_f64() is .Some(n) && n >= 0.0 && n <= 100.0
+            "energy" | "space" | "tone" => x is .Null || (x.as_f64() is .Some(n) && n >= 0.0 && n <= 100.0)
+            "level" => x.as_f64() is .Some(n) && n >= 0.0 && n <= 200.0
+            "afterBars" => x.as_u64() is .Some(n) && n > 0 && n <= 256
+            "moveTo" => x.as_u64() is .Some(n) && n > 0
+            "morphBars" => (x.as_f64() is .Some(n) && n >= 0.0 && n <= 64.0) || x.as_str() == .Some("set") || x.as_str() == .Some("as the set")
+            _ => true
+        }
+        if !ok { fail .Invalid("Give a valid value for $key.") }
+    }
+    keys.len()
+}
+
+fn grid_name(grid: std.json.Value) -> str {
+    if grid.as_f64() is .Some(n) { return if n == 1.0 { "bar" } else { "${grid.encode()}bars" } }
+    if grid.as_str() == .Some("none") { return "now" }
+    grid.as_str() ?? "${field_of(grid, "seconds").encode()}s"
+}
+
+priv fn grid_of(word: str, cue: bool) -> std.json.Value fails { DeckError } {
+    if word == "beat" || word == "bar" { return maker_json(word) }
+    if word == "now" { return maker_json("none") }
+    if !cue && word == "4bars" { return .from_i64(4) }
+    fail .Invalid("Choose now, beat or bar, or 4bars for scenes and sounds.")
+}
+
+fn named_track(r: Rig, args: std.json.Value) -> str fails { DeckError } {
+    let keys = field_of(args, "keys").as_bool() ?? false
+    if keys == has(args, "soundId") { fail .Invalid("Give one soundId or keys true.") }
+    if keys { return SYNTH_TRACK.clone() }
+    let id = field_of(args, "soundId").encode()
+    if !r.tracks.contains("brush-$id") { fail .Invalid("Sound $id has no stroke on the field.") }
+    "brush-$id"
+}
+
+fn locate(set: LiveSet, ref: std.json.Value, cue: bool = false) -> u64 fails { DeckError } {
+    let n = if cue { set.cues.len() } else { set.scenes.len() }
+    let word = if cue { "cue" } else { "scene" }
+    let name = (ref.as_str() ?? "").trim()
+    if name != "" {
+        for i in 0u64..n { if name == (if cue { set.cues[i].id.clone() } else { set.scenes[i].id.clone() }) { return i } }
+        for i in 0u64..n {
+            let title = if cue { set.cues[i].name.clone() } else { set.scenes[i].name.clone() }
+            if name.lower() == title.trim().lower() { return i }
+        }
+    }
+    let index = ref.as_u64() ?? (std.num.parse_u64(name) catch { _ => 0 })
+    if index > 0 && index <= n { return index - 1 }
+    fail .Invalid("No such $word. Give its name, id or number in the row, counted from 1.")
+}
+
+priv fn short_name(text: str) -> str {
+    let i: u64 = 0
+    let n: u64 = 0
+    while i < text.len() && n < 40 { i += std.text.decode_char(text, i).len; n += 1 }
+    text[0..i].clone()
+}
+
+priv fn unique(set: LiveSet, name: str, cue: bool, own: str = "") -> bool {
+    if cue {
+        for item in set.cues { if item.name.trim().lower() == name.lower() { return false } }
+    } else {
+        for item in set.scenes { if item.id != own && item.name.trim().lower() == name.lower() { return false } }
+    }
+    true
+}
+
+priv fn title_for(set: LiveSet, args: std.json.Value, fallback: str, cue: bool, own: str = "") -> str fails { DeckError } {
+    let name = (field_of(args, "name").as_str() ?? fallback.clone()).trim()
+    if name == "" || short_name(name) != name { fail .Invalid("Give a name between 1 and 40 characters.") }
+    if !unique(set, name, cue, own) { fail .Invalid("The name $name is already taken.") }
+    name
+}
+
+priv fn fresh_id(set: LiveSet, name: str, cue: bool) -> str {
+    let base = ""
+    let gap = false
+    let lower = name.lower()
+    for i in 0u64..lower.len() {
+        let c = lower.byte(i).to_u32()
+        if (c >= 97 && c <= 122) || (c >= 48 && c <= 57) {
+            if base.len() + (if gap { 2u64 } else { 1u64 }) > 24 { break }
+            if gap { base.push("-"); gap = false }
+            base.push_char(std.text.Char(c))
+        } else { gap = base != "" }
+    }
+    if base == "" { base = if cue { "cue" } else { "scene" } }
+    let id = base.clone()
+    let n = 1u64
+    while true {
+        let used = false
+        if cue { for item in set.cues { if item.id == id { used = true } } }
+        else { for item in set.scenes { if item.id == id { used = true } } }
+        if !used { break }
+        n += 1
+        id = "$base-$n"
+    }
+    id
+}
+
+priv fn copy_name(set: LiveSet, name: str) -> str {
+    let words = name.split(" ")
+    let root = name.clone()
+    let n = 2u64
+    if words.len() > 1 {
+        let suffix = words[words.len() - 1]
+        let last = std.num.parse_u64(suffix) catch { _ => 0 }
+        if last > 0 && last < 9007199254740991 { root = name[0..(name.len() - suffix.len() - 1)].clone(); n = last + 1 }
+    }
+    while !unique(set, "$root $n", false) { n += 1 }
+    "$root $n"
+}
+
+fn follow_word(set: LiveSet, target: std.json.Value) -> str {
+    if target.as_str() is .Some(word) { return word.clone() }
+    let id = field_of(target, "scene").as_str() ?? ""
+    for scene in set.scenes { if scene.id == id { return scene.name.clone() } }
+    "stay"
+}
+
+priv fn destination(set: LiveSet, i: u64, name: str) -> std.json.Value fails { DeckError } {
+    let word = name.trim().lower()
+    for t in ["stay", "next", "previous", "first", "last", "any", "other"] { if word == t { return maker_json(word) } }
+    let j = locate(set, maker_json(name))?
+    if i == j { fail .Invalid("Use stay to remain in this scene.") }
+    let target = std.json.object()
+    target.push("scene", maker_json(set.scenes[j].id))
+    target.finish()
+}
+
+priv fn capture(r: Rig, mut scene: Stage) {
+    scene.rides = r.rides.clone()
+    for track in r.tracks { if !scene.rides.contains(track.clone()) { let _ = scene.rides.insert(track.clone(), 1.0) } }
+    for track in r.waiting.keys() { let _ = scene.rides.insert(track.clone(), r.waiting.get_cloned(track.clone()) ?? 1.0) }
+    scene.dials = r.dials.clone()
+}
+
+priv fn edit_stage(r: Rig, mut set: LiveSet, i: u64, args: std.json.Value) -> str fails { DeckError } {
+    let count = fields(args, ["scene", "name", "duplicate", "updateFromNow", "morphBars", "sounds", "dials", "follow", "moveTo"])?
+    let scene = set.scenes[i].clone()
+    if field_of(args, "duplicate").as_bool() == .Some(true) {
+        if count != 2 { fail .Invalid("Duplicate goes alone. Change the copy in another call.") }
+        scene.name = copy_name(set, scene.name)
+        scene.id = fresh_id(set, scene.name, false)
+        set.scenes.insert(i + 1, scene) catch { _ => fail .Invalid("The scene has gone.") }
+        return "Duplicate scene"
+    }
+    let label = "Edit scene"
+    if field_of(args, "updateFromNow").as_bool() == .Some(true) { capture(r, mut scene); label = "Update scene" }
+    if has(args, "name") { scene.name = title_for(set, args, "", false, scene.id)?; label = "Rename scene" }
+    if has(args, "morphBars") { scene.morph_bars = field_of(args, "morphBars").as_f64(); label = "Scene morph" }
+    if args.get_view("sounds") is .Some(sounds) {
+        let .List { items } = sounds else { fail .Invalid("Give a list of sounds.") }
+        if items.len() == 0 { fail .Invalid("Name at least one sound.") }
+        for j in 0u64..items.len() {
+            let item = items[j]
+            let _ = fields(item, ["keys", "soundId", "state"])?
+            let track = named_track(r, item)?
+            match field_of(item, "state").as_str() ?? "" {
+                "leaves" => { let _ = scene.rides.shift_remove(track) }
+                "out" => { let _ = scene.rides.insert(track, 0.0) }
+                "in" => if (scene.rides.get_cloned(track.clone()) ?? 0.0) <= 0.001 { let _ = scene.rides.insert(track, 1.0) }
+                _ => fail .Invalid("Choose in, out or leaves for the sound.")
+            }
+        }
+        label = "Scene sounds"
+    }
+    if args.get_view("dials") is .Some(dials) {
+        let _ = fields(dials, DIALS)?
+        for key in DIALS {
+            if !has(dials, key) { continue }
+            if field_of(dials, key).as_f64() is .Some(n) { let _ = scene.dials.insert(key.clone(), n / 100.0) }
+            else { let _ = scene.dials.shift_remove(key.clone()) }
+        }
+        label = "Scene dials"
+    }
+    if args.get_view("follow") is .Some(f) {
+        if f is .Null { scene.follow = .None } else {
+            let _ = fields(f, ["afterBars", "goTo", "chance", "orElse"])?
+            let rule = scene.follow.clone() ?? Rule {}
+            if field_of(f, "afterBars").as_f64() is .Some(n) { rule.after = After { value: n } }
+            if field_of(f, "chance").as_f64() is .Some(n) { rule.chance = n / 100.0 }
+            if field_of(f, "goTo").as_str() is .Some(word) { rule.a = destination(set, i, word)? }
+            if field_of(f, "orElse").as_str() is .Some(word) { rule.b = destination(set, i, word)? }
+            scene.follow = .Some(move rule)
+        }
+        label = "Scene follow rule"
+    }
+    let to = field_of(args, "moveTo").as_u64() ?? (i + 1)
+    if to > set.scenes.len() { fail .Invalid("Give a place in the scene row, counted from 1.") }
+    if to != i + 1 { label = "Move scene" }
+    let _ = set.scenes.remove(i) catch { _ => fail .Invalid("The scene has gone.") }
+    set.scenes.insert(to - 1, scene) catch { _ => fail .Invalid("There is no such place.") }
+    if count > 2 { "Edit scene" } else { label }
+}
+
+struct Change { label: str, kind: str = "", id: str = "", removed: str = "" }
+
+fn change_set(r: Rig, desk: town.desk.Town, tool: str, args: std.json.Value, mut set: LiveSet) -> Change fails { DeckError } {
+    match tool {
+        "set_perform_options" => {
+            let count = fields(args, ["goOn", "cuesOn", "morphBars", "followRules"])?
+            let label = "Perform options"
+            if field_of(args, "goOn").as_str() is .Some(word) { set.quantize = grid_of(word, false)?; label = "Go on" }
+            if field_of(args, "cuesOn").as_str() is .Some(word) { set.cue_quantize = grid_of(word, true)?; label = "Cues on" }
+            if has(args, "morphBars") {
+                let .Some(n) = field_of(args, "morphBars").as_f64() else { fail .Invalid("Give a number of bars from 0 to 64.") }
+                set.morph_bars = n; label = "Morph over"
+            }
+            if field_of(args, "followRules").as_bool() is .Some(on) { set.follow = on; label = "Follow rules" }
+            Change { label: if count == 1 { label } else { "Perform options" } }
+        }
+        "capture_scene" => {
+            let _ = fields(args, ["name"])?
+            let n = set.scenes.len() + 1
+            while !unique(set, "Scene $n", false) { n += 1 }
+            let name = title_for(set, args, "Scene $n", false)?
+            let id = fresh_id(set, name, false)
+            let scene = Stage { id: id.clone(), name }
+            capture(r, mut scene)
+            set.scenes.push(move scene)
+            Change { label: "Capture scene", kind: "captured", id }
+        }
+        "edit_scene" => {
+            let i = locate(set, field_of(args, "scene"))?
+            let id = set.scenes[i].id.clone()
+            let label = edit_stage(r, mut set, i, args)?
+            if label == "Duplicate scene" { Change { label, kind: "copy", id: set.scenes[i + 1].id.clone() } }
+            else { Change { label, kind: "edited", id } }
+        }
+        "remove_scene" => {
+            let _ = fields(args, ["scene"])?
+            let i = locate(set, field_of(args, "scene"))?
+            let old = set.scenes.remove(i) catch { _ => fail .Invalid("The scene has gone.") }
+            Change { label: "Delete scene", kind: "removed", id: old.id.clone(), removed: old.name.clone() }
+        }
+        "add_cue" => {
+            let _ = fields(args, ["soundId", "name"])?
+            let sample = field_of(args, "soundId").encode()
+            let .Some(title) = cue_source(desk, sample) else { fail .Invalid("Choose a sound in the piece or the brush in hand.") }
+            let name = title_for(set, args, short_name(title), true)?
+            let id = fresh_id(set, name, true)
+            set.cues.push(Cue { id: id.clone(), name, sample })
+            Change { label: "Add cue", kind: "added", id }
+        }
+        "remove_cue" => {
+            let _ = fields(args, ["cue"])?
+            let i = locate(set, field_of(args, "cue"), true)?
+            let old = set.cues.remove(i) catch { _ => fail .Invalid("The cue has gone.") }
+            Change { label: "Remove cue", kind: "removed", id: old.id.clone(), removed: old.name.clone() }
+        }
+        _ => fail .Invalid("That is not a performance setting.")
+    }
+}

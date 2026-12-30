@@ -1,0 +1,203 @@
+namespace town.play
+
+struct Deck {
+    rig: Rig = Rig {}, document: Option<u64> = .None, editing: bool = false, picked: str = ""
+    name: ui.TextField = ui.TextField {}, grip: town.pro.Grip = town.pro.Grip.new()
+    pad: bool = false
+    preview: str = "", amount: f32 = 0.0
+}
+
+fn Deck.select(mut d: Deck, id: str) {
+    d.preview = ""
+    d.picked = id.clone()
+    for scene in d.rig.set.scenes { if scene.id == id { d.name.set(scene.name); return } }
+    d.name.set("")
+}
+
+fn Deck.install(mut d: Deck, set: LiveSet) {
+    if d.rig.set == set { return }
+    let picked = ""
+    let present = false
+    let pending = false
+    for scene in set.scenes {
+        if scene.id == d.picked { picked = scene.id.clone() }
+        if d.rig.scene == .Some(scene.id.clone()) { present = true }
+        if d.rig.queued == .Some(scene.id.clone()) { pending = true }
+    }
+    d.rig.set = set.clone()
+    if !present && d.rig.scene != .None { d.rig.scene = .None; d.rig.dirty = true }
+    if !pending { d.rig.queued = .None }
+    if picked == "" && !set.scenes.is_empty() { picked = set.scenes[0].id.clone() }
+    d.select(picked)
+    d.rig.arm(d.rig.pos)
+}
+
+fn Deck.sync(mut d: Deck, desk: town.desk.Town, now: f64) {
+    let score = desk.piece.session.score
+    if d.document != .Some(desk.piece.number) {
+        let clear = d.document != .None && (d.rig.performing() || !d.rig.fades.is_empty() || !desk.perform.levels.is_empty())
+        d = Deck { document: .Some(desk.piece.number), rig: Rig { dirty: clear } }
+    }
+    let tracks = painted(score)
+    if tracks != d.rig.tracks {
+        if d.rig.performing() { d.rig.dirty = true }
+        d.rig.tracks = move tracks
+    }
+    d.rig.seed = seed_of(score)
+    let beat = if !score.tempo.is_empty() && score.tempo[0].bpm > 0.0 { 60.0 / score.tempo[0].bpm } else { 0.5 }
+    let before = d.rig.pos
+    let was = d.rig.playing
+    let old_beat = d.rig.beat
+    d.rig.beat = beat
+    d.rig.length = if score.transport.brace.enabled { score.transport.brace.length_sec ?? 32.0 } else { 1e30 }
+    d.rig.offset = if score.transport.brace.enabled { desk.pass.to_f64() * d.rig.length } else { 0.0 }
+    d.rig.pos = d.rig.offset + desk.at
+    d.rig.now = now
+    d.rig.playing = desk.playing is .Playing
+    if old_beat != beat || before > d.rig.pos || was != d.rig.playing {
+        if d.rig.follow is .Some(at) { d.rig.follow = .Some(d.rig.pos + (at - before) * beat / old_beat) }
+        let line = d.rig.next_line(d.rig.set.quantize)
+        d.rig.line = line
+        for track in d.rig.lines.keys() {
+            if d.rig.lines.get_cloned(track.clone()) is .Some(move_line) { let _ = d.rig.lines.insert(track.clone(), Line { at: line, ..move_line }) }
+        }
+        if !d.rig.playing { d.rig.cues.clear() }
+    }
+    d.install(live_set(score))
+    if d.rig.ticking() { d.rig.flush() }
+}
+
+fn Rig.publish(mut r: Rig, desk: town.desk.Town, mut out: town.desk.Asks) {
+    if !r.dirty && r.fires.is_empty() { return }
+    let p = desk.perform.clone()
+    // A maker may have laid new instruments earlier in this very turn.
+    for req in out.all { if req.ask is .Lay(already) { p = already.clone() } }
+    let levels = r.levels()
+    let energy = r.value("energy", r.dials.get_cloned("energy") ?? 1.0)
+    let space = r.value("space", r.dials.get_cloned("space") ?? 0.5)
+    let tone = r.value("tone", r.dials.get_cloned("tone") ?? 0.5)
+    let changed = p.scene != r.scene || p.levels != levels || p.energy != energy || p.space != space || p.tone != tone
+    p.scene = r.scene.clone(); p.levels = move levels; p.energy = energy; p.space = space; p.tone = tone
+    if r.fires.is_empty() && changed { let _ = out.ask(.Lay(p.clone())) }
+    for source in r.fires {
+        let _ = out.ask(.Cue { source: source.clone() })
+        p.cue_serial += 1
+        p.cue_at = desk.at
+        let _ = out.ask(.Lay(p.clone()))
+    }
+    r.fires.clear()
+    r.dirty = false
+}
+
+fn Rig.heading(r: Rig, track: str) -> f64 { r.waiting.get_cloned(track.clone()) ?? (r.rides.get_cloned(track.clone()) ?? 1.0) }
+
+fn Rig.launch(mut r: Rig, id: str, grid: std.json.Value, morph: Option<f64>, mut out: town.desk.Asks) {
+    r.go(id, grid, morph)
+    if !r.playing { let _ = out.ask(.Play) }
+}
+
+fn cue_source(desk: town.desk.Town, id: str) -> Option<str> {
+    if source_name(desk.piece.session.score, id) is .Some(name) { return .Some(name.clone()) }
+    if desk.brush is .Some(source) && source.id == id {
+        if source.meta is .Some(meta) && field_of(meta, "name").as_str() is .Some(name) { return .Some(name.clone()) }
+        return .Some("Sound $id")
+    }
+    .None
+}
+
+fn play_deck(mut d: Deck, desk: town.desk.Town, tool: str, args: std.json.Value, mut out: town.desk.Asks) -> std.json.Value fails { DeckError } {
+    let extra = std.json.object()
+    let grid = if field_of(args, "now").as_bool() == .Some(true) { maker_json("none") } else { d.rig.set.quantize.clone() }
+    match tool {
+        "get_perform" | "reset_performance" => {
+            let _ = fields(args, [])?
+            if tool == "reset_performance" { d.rig.reset(0.5) }
+        }
+        "go_to_scene" => {
+            let n = fields(args, ["scene", "now", "cancel", "morphBars"])?
+            if field_of(args, "cancel").as_bool() == .Some(true) {
+                if n != 1 || d.rig.queued is .None { fail .Invalid("Cancel goes alone and needs a waiting scene.") }
+                d.rig.queued = .None
+            } else {
+                let i = locate(d.rig.set, field_of(args, "scene"))?
+                let id = d.rig.set.scenes[i].id.clone()
+                let morph = field_of(args, "morphBars").as_f64()
+                if has(args, "morphBars") && morph is .None { fail .Invalid("Give a number of bars from 0 to 64.") }
+                d.rig.launch(id, grid, morph, mut out)
+            }
+        }
+        "set_sound_in" => {
+            let _ = fields(args, ["soundId", "keys", "in", "level", "now"])?
+            let track = named_track(d.rig, args)?
+            let on = field_of(args, "in").as_bool()
+            let level = field_of(args, "level").as_f64()
+            if on is .None && level is .None { fail .Invalid("Give in true or false, or level from 0 to 200.") }
+            let ride = (level ?? (if on == .Some(true) { 100.0 } else { 0.0 })) / 100.0
+            if on is .Some(inside) && inside != (ride > 0.0) { fail .Invalid("In and level disagree.") }
+            d.rig.ride(track, ride, grid)
+        }
+        "set_dial" => {
+            let _ = fields(args, ["dial", "value", "rest"])?
+            let key = field_of(args, "dial").as_str() ?? ""
+            if !d.rig.dials.contains(key.clone()) { fail .Invalid("Choose energy, space or tone.") }
+            let value = field_of(args, "value").as_f64()
+            if value.is_some() == (field_of(args, "rest").as_bool() ?? false) { fail .Invalid("Give value 0 to 100 or rest true, not both.") }
+            d.rig.move_to(key, (value ?? (100.0 * rest_of(key))) / 100.0, 0.0, d.rig.now)
+        }
+        "play_cue" => {
+            let n = fields(args, ["cue", "soundId"])?
+            if n != 1 { fail .Invalid("Give one cue or soundId.") }
+            let source = field_of(args, "soundId").encode()
+            let name = ""
+            let played = std.json.object()
+            let when = d.rig.set.cue_quantize.clone()
+            if has(args, "cue") {
+                let i = locate(d.rig.set, field_of(args, "cue"), true)?
+                let cue = d.rig.set.cues[i]
+                source = cue.sample.clone(); name = cue.name.clone()
+                if cue.quantize is .Some(q) { when = q.clone() }
+                played.push("cue", maker_json(cue.id))
+            } else {
+                // A saved cue can name a library sample that was never painted.
+                // A bare soundId, unlike a cue, must identify a sound we know.
+                let .Some(title) = cue_source(desk, source) else { fail .Invalid("Choose a sound in the piece or the brush in hand.") }
+                name = title.clone()
+            }
+            let at = d.rig.next_line(when)
+            played.push("name", maker_json(name))
+            played.push("soundId", sound_number(source))
+            extra.push("played", played.finish())
+            extra.push("startsInSec", .from_f64(js_round((at - d.rig.pos) * 1000.0) / 1000.0))
+            extra.push("lands", maker_json(line_words(when)))
+            d.rig.cues.push(Strike { source, at })
+            d.rig.flush()
+        }
+        _ => {
+            let set = d.rig.set.clone()
+            let change = change_set(d.rig, desk, tool, args, mut set)?
+            if set == d.rig.set { fail .Invalid("The set is already like that. Nothing changed.") }
+            let patch = std.json.object()
+            patch.push("perform", maker_json(set))
+            let ops: Vec<town.score.Operation> = []
+            if change.kind == "added" && desk.brush is .Some(source) && source.id == set.cues[set.cues.len() - 1].sample && source_name(desk.piece.session.score, source.id) is .None {
+                ops.push(.AddSource { source: source.clone(), index: .None })
+            }
+            ops.push(.SetMeta { patch: patch.finish() })
+            let _ = out.ask(.Edit(town.score.Edit { label: change.label.clone(), operations: move ops }))
+            d.install(set)
+            if change.kind == "captured" { d.rig.go(change.id, maker_json("none"), .Some(0.0)) }
+            if change.kind == "captured" || change.kind == "copy" { d.select(change.id) }
+            if change.kind == "removed" { extra.push("removed", identity_of(change.id, change.removed, .None)) }
+            if change.kind == "added" { extra.push("added", cue_info(set, set.cues.len() - 1)) }
+            if change.kind == "edited" || change.kind == "captured" || change.kind == "copy" {
+                for i in 0u64..set.scenes.len() { if set.scenes[i].id == change.id { extra.push(change.kind, scene_info(d.rig, desk, i)) } }
+            }
+        }
+    }
+    describe_rig(d.rig, desk, mut extra)
+    extra.finish()
+}
+
+fn perform_errand(mut d: Deck, desk: town.desk.Town, tool: str, args: std.json.Value, mut out: town.desk.Asks) -> town.desk.Outcome {
+    try { .Told(play_deck(mut d, desk, tool, args, mut out)?) } catch { DeckError.Invalid(why) => .Refused { why: why.clone() } }
+}

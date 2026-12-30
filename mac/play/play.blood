@@ -31,6 +31,7 @@ pub enum Msg {
     LeaveMap
     Menu(town.pro.MenuEvent)
     Notes(town.play.MakerAction)
+    Perform(town.play.DeckAction)
     SetKeyRoot { root: i32 }
     SetScale { scale: town.play.ScaleId }
     SetTuning { tuning: town.play.TuningId }
@@ -47,6 +48,7 @@ pub struct State {
     pub player: town.play.ChordPlayer = town.play.ChordPlayer {}
     pub chords: town.play.ChordLoop = town.play.ChordLoop {}
     pub mapping: town.desk.Mapping = .Off
+    deck: Deck = Deck {}
     makers: Map<str, MakerSpec> = maker_catalog()
     maker: KeysMaker = KeysMaker {}
     setting: MakerEntry = MakerEntry { maker_id: "" }
@@ -62,6 +64,7 @@ pub fn draw(s: town.play.State, desk: town.desk.Town, mut v: ui.View<town.play.M
     if desk.sheet == .Mapping { return }
     match desk.tab {
         .Keys => draw_keys_tab(s, desk, mut v)
+        .Perform => draw_deck(s, desk, mut v)
         _ => {}
     }
 }
@@ -195,6 +198,8 @@ pub fn on(
     if s.keys.menu_turn != desk.turns { s.keys.menu.take(.Close) }
     change_field(mut s, desk, mut out, mut cmds)
     let now = s.chords.clock_ns.to_f64() / 1000000000.0
+    // A Lay is answered too. Let the timer, not its own answer, advance a morph.
+    if !(msg is .Answer(_)) || s.deck.document != .Some(desk.piece.number) { s.deck.sync(desk, now) }
     let score = desk.piece.session.score
     let inst = instrument_id_of(score)
     let changed = s.router.instrument != .Some(inst.clone())
@@ -210,7 +215,8 @@ pub fn on(
         emit_sounds(mut s, desk, move sounds, mut out)
     }
     dispatch(mut s, desk, move msg, mut out, mut cmds)
-    if !s.player.playing && !s.maker.waiting() { s.pending = false }
+    s.deck.rig.publish(desk, mut out)
+    if !s.player.playing && !s.maker.waiting() && !s.deck.rig.ticking() { s.pending = false }
     else if !s.pending {
         s.pending = true
         s.chords.timer += 1
@@ -229,6 +235,7 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
         .ToggleKeyboard => s.keyboard = !s.keyboard
         .Chord(action) => chord_action(mut s, desk, action, mut out, mut cmds)
         .Notes(action) => maker_action(mut s, desk, action, mut out)
+        .Perform(action) => deck_action(mut s.deck, desk, action, mut out)
         .ChordTick(id) => {
             if !s.pending || id != s.chords.timer { return }
             s.pending = false
@@ -240,10 +247,13 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
         }
         .Do(errand) => {
             let outcome = match errand.tool {
+                "get_perform" | "go_to_scene" | "set_sound_in" | "set_dial" | "play_cue" | "reset_performance"
+                | "capture_scene" | "edit_scene" | "remove_scene" | "add_cue" | "remove_cue" | "set_perform_options" => perform_errand(mut s.deck, desk, errand.tool, errand.with, mut out)
                 "list_note_makers" | "set_note_maker" => maker_errand(s, desk, errand, mut out)
                 "get_chords" | "set_chords" | "swap_chord" | "generate_chords" | "set_play_tools" => playing_errand(mut s, desk, errand, mut out, mut cmds)
                 _ => key_errand(mut s, desk, errand, mut out)
             }
+            s.deck.rig.publish(desk, mut out)
             let _ = out.ask(.Reply { to: errand.id, outcome: move outcome })
         }
         .Midi { .. } | .MidiGone { .. } => {}
