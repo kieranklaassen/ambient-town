@@ -1,0 +1,167 @@
+/// A preview is cut from one offline pass. The model gets measurements, never the WAV.
+namespace town.agent
+
+priv const RATE: f64 = 48000.0
+
+/// As in pieceRevision, count UTF-16 units of the passes and the score, not the file's date.
+@overflow(wrap)
+fn revision(score: town.score.Score) -> str {
+    let hash: u32 = 0x811c9dc5
+    for unit in std.utf16.utf8_to_utf16("1:${std.json.encode(score)}") { hash = (hash ^ unit.to_u32()) * 0x01000193 }
+    std.enc.hex_str([(hash >> 24).to_u8(), (hash >> 16).to_u8(), (hash >> 8).to_u8(), hash.to_u8()])
+}
+
+struct Cut {
+    piece: u64
+    revision: str
+    end: u64
+    first: u64
+    last: u64
+    again: u64 = 0
+    seam: bool = false
+}
+
+priv fn seconds(n: u64) -> f64 { rounded(n.to_f64() / RATE) }
+priv fn frame_at(sec: f64) -> u64 { (sec * RATE).round().to_u64() }
+
+fn State.begin_preview(mut s: State, id: u64, move audio: town.sound.Frames, desk: town.desk.Town, mut cmds: ui.Cmds<Msg>) {
+    let call = if s.chat.waiting is .Some(c) && c.ask == id { c.clone() }
+        else if s.pending.find_index({ c => c.ask == id }) is .Some(i) { s.pending[i].clone() }
+        else { return }
+    let .Some(cut) = call.cut else { return }
+    let why = if !s.packing.is_empty() { "Another preview is rendering: wait for its answer, then ask again." }
+        else if cut.piece != desk.piece.number || cut.revision != revision(desk.piece.session.score) { "The piece changed while the preview rendered. Preview again." }
+        else if audio.rate != RATE || audio.left.len() != cut.last || audio.right.len() != cut.last { "The render did not return the requested stretch in stereo at 48 kHz." }
+        else { "" }
+    if !why.is_empty() { cmds.send(.Answer(town.desk.Answer { id, outcome: .Refused { why } })); return }
+    s.packing.push(Preview { call: call.id, ask: id, cut: cut.clone(), span: field(call.args, "span"), audio: move audio })
+    cmds.send(.Pack)
+}
+
+fn preview(mut c: Call, desk: town.desk.Town) -> town.desk.Ask fails { Refusal } {
+    let target = text(c.args, "target")
+    let sound = c.args.get_view("soundId") is .Some
+    if target == "master" && sound { fail Refusal { why: "soundId goes with \"sound\" or \"source\"; \"master\" is the whole mix." } }
+    if target != "master" && !sound { fail Refusal { why: "\"$target\" needs a soundId: which sound?" } }
+    if target == "sound" { fail Refusal { why: "The Mac app renders through the master. It cannot take a sound's channel before the master yet." } }
+    if target == "source" { fail Refusal { why: "The Mac app can render strokes, not a sound's own recording. Use target master for the mix." } }
+    let score = desk.piece.session.score
+    let rev = revision(score)
+    let expected = text(c.args, "expectedRevision")
+    if !expected.is_empty() && rev != expected { fail Refusal { why: "The piece has changed since revision $expected: it is at $rev now. Read it again and preview with expectedRevision \"$rev\", or without one." } }
+    let span = field(c.args, "span")
+    let end = frame_at(length(score))
+    let sec = end.to_f64() / RATE
+    let cut = Cut { piece: desk.piece.number, revision: rev, end, first: 0, last: end }
+    if text(span, "kind") == "loop_seam" {
+        let before = number(span, "beforeSec", 0.0)
+        let after = number(span, "afterSec", 0.0)
+        if before > sec + 1e-6 || after > sec + 1e-6 { fail Refusal { why: "beforeSec and afterSec are at most the loop's length here, ${seconds(end)} s." } }
+        cut.first = end - frame_at(before)
+        cut.again = frame_at(after)
+        cut.seam = true
+    } else {
+        let start = number(span, "startSec", 0.0)
+        let duration = number(span, "durationSec", 0.0)
+        if start >= sec - 1e-6 { fail Refusal { why: "startSec $start is past the end of the timeline, which is ${seconds(end)} s long." } }
+        cut.first = frame_at(start)
+        if start + duration <= sec + 1e-6 { cut.last = frame_at(start + duration) }
+        else {
+            if !flag(span, "wrapLoop") { fail Refusal { why: "The range ends at ${rounded(start + duration)} s, past the end of the timeline at ${seconds(end)} s. Give wrapLoop true to go on from its start, as the loop comes round, or start earlier." } }
+            if duration > sec + 1e-6 { fail Refusal { why: "durationSec is at most the timeline's length, ${seconds(end)} s, when it wraps." } }
+            cut.again = frame_at(start + duration - sec)
+        }
+    }
+    let frames = cut.last - cut.first + cut.again
+    if frames == 0 { fail Refusal { why: "That stretch is shorter than one sample: ask for more of it." } }
+    if frames > 1440000 { fail Refusal { why: "A preview lasts at most 30 seconds." } }
+    // Start at zero so that a reverb or delay already sounding at the cut is in the clip.
+    // Render hands the entire stretch back in memory, not a stream.
+    if cut.last > 120 * 48000 { fail Refusal { why: "The Mac app can preview only the first two minutes until it can render a long piece in parts." } }
+    let to = cut.last.to_f64() / RATE
+    c.cut = .Some(move cut)
+    .Render { clips: [], from: 0.0, to }
+}
+
+priv struct Meter { peak: f64 = 0.0, sum: f64 = 0.0, count: u64 = 0 }
+
+priv fn Meter.hear(mut m: Meter, x: f64) {
+    m.peak = m.peak.max(x.abs())
+    m.sum += x*x
+    m.count += 1
+}
+
+priv fn decibels(x: f64) -> str {
+    if x <= 0.0 { return "null" }
+    "${(200.0 * x.log10() + 0.5).floor() / 10.0}"
+}
+
+priv fn Meter.reading(m: Meter) -> str {
+    let rms = (m.sum / std.num.max(m.count, 1).to_f64()).sqrt()
+    "{\"peakDb\":${decibels(m.peak)},\"averageDb\":${decibels(rms)}}"
+}
+
+struct Preview {
+    call: u64
+    ask: u64
+    cut: Cut
+    span: std.json.Value
+    audio: town.sound.Frames
+    at: u64 = 0
+    all: Meter = Meter {}
+    before: Meter = Meter {}
+    after: Meter = Meter {}
+}
+
+priv fn header(mut b: std.bytes.Bytes, size: u32) {
+    b.push_str("RIFF")
+    b.push_u32_le(36 + size)
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(16)
+    b.push_u16_le(1)
+    b.push_u16_le(2)
+    b.push_u32_le(48000)
+    b.push_u32_le(192000)
+    b.push_u16_le(4)
+    b.push_u16_le(16)
+    b.push_str("data")
+    b.push_u32_le(size)
+}
+
+/// Yield between short blocks. End each but the last on a whole base64 triple.
+fn Preview.pack(mut p: Preview, mut wire: Wire) -> bool {
+    let join = p.cut.last - p.cut.first
+    let total = join + p.cut.again
+    let stop = std.num.min(total, p.at + (if p.at == 0 { 24001 } else { 24000 }))
+    let bytes = std.bytes.Bytes.with_capacity(if p.call == 0 { 0 } else { 44 + 4 * (stop - p.at) })
+    if p.call != 0 && p.at == 0 { header(mut bytes, (total * 4).to_u32()) }
+    for i in p.at..stop {
+        let j = if i < join { p.cut.first + i } else { i - join }
+        for sample in [p.audio.left[j], p.audio.right[j]] {
+            let x = if sample.is_finite() { sample.to_f64() } else { 0.0 }
+            p.all.hear(x)
+            if p.cut.seam {
+                if i < join && join - i <= 24000 { p.before.hear(x) }
+                if i >= join && i - join < 24000 { p.after.hear(x) }
+            }
+            if p.call != 0 {
+                let pcm = std.num.clamp((x * 32768.0 + 0.5).floor(), -32768.0, 32767.0)
+                bytes.push_u16_le(pcm.to_i32().to_u16())
+            }
+        }
+    }
+    if p.call != 0 { wire.output.push_str("{\"call\":${p.call},\"wav\":\"${std.enc.base64_str(bytes.view_of(), .Standard)}\"}\n") }
+    p.at = stop
+    stop == total
+}
+
+fn Preview.report(p: Preview) -> std.json.Value {
+    let join = seconds(p.cut.last - p.cut.first)
+    let segments = "[{\"clipFromSec\":0,\"fromSec\":${seconds(p.cut.first)},\"toSec\":${seconds(p.cut.last)}}"
+    if p.cut.seam || p.cut.again > 0 { segments.push(",{\"clipFromSec\":$join,\"fromSec\":0,\"toSec\":${seconds(p.cut.again)}}") }
+    segments.push("]")
+    let seam = if p.cut.seam { ",\"seamAtSec\":$join,\"seamLevel\":{\"before\":${p.before.reading()},\"after\":${p.after.reading()}}" } else { "" }
+    let audio = "{\"format\":\"wav\",\"mimeType\":\"audio/wav\",\"sampleRate\":48000,\"channels\":2,\"bitDepth\":16,\"bytes\":${44+4*p.at},\"durationSec\":${seconds(p.at)}}"
+    let note = if p.call != 0 { "" } else { ",\"audioNote\":\"The agent window sends no sound to its model: listen measures the same stretch. An outside agent over the bridge receives this preview as audio.\"" }
+    json("{\"target\":\"master\",\"revision\":\"${p.cut.revision}\",\"span\":${p.span.encode()},\"audio\":$audio,\"secondsOf\":\"timeline\",\"segments\":$segments$seam,\"level\":${p.all.reading()},\"timelineSec\":${seconds(p.cut.end)},\"passes\":1,\"audioSent\":${p.call != 0}$note}")
+}

@@ -219,6 +219,48 @@ test "rolling windows trim inside a block and folds are brushes, never strokes" 
     assert result.edit.is_none() && result.prepare.is_empty() && result.takes.len() == 1
 }
 
+test "Keep retains a delayed mix across the edge and after earlier passes expire" {
+    // At double speed a 1 s brace passes every 500 frames. The tap is
+    // 77 ms behind the transport on both sides of each turn.
+    let w = Window.new(.Master, 1000.0, Brace { start: 2.0, end: 3.0 })
+    for pass in 0..4u64 {
+        let b = heard(.Master, pass * 500, .Some(1.923), pass + 1, 500, 0.5)
+        b.speed = 2.0
+        w.hear(move b)
+        let s = w.sections([], 0.0)
+        assert s.len() == 1 && s[0].end == (pass + 1) * 500
+        if pass == 1 { assert s[0].first == 0 }
+        if pass >= 2 {
+            assert s[0].first == (pass - 1) * 500
+            assert std.f64.abs(s[0].at - 2.923) < 0.000001
+        }
+    }
+    // Returning to normal speed renews the pin at the edge. Its first
+    // 77 frames still belong to the previous pass, now out of the window.
+    w.hear(heard(.Master, 2000, .Some(1.923), 5, 1000, 0.5))
+    let last = w.sections([], 0.0)
+    assert last.len() == 1 && last[0].first == 2000 && std.f64.abs(last[0].at - 2.923) < 0.000001
+    w.press([], 0.0, .None)
+    let kept = w.collect([]) ?? []
+    assert kept.len() == 1 && kept[0].audio.left.len() == 1000
+}
+
+test "Keep clamps the delayed start and a seek that looks like a wrap" {
+    let w = Window.new(.Master, 1000.0, Brace { end: 1.0 })
+    w.hear(heard(.Master, 0, .Some(-0.077), 1, 999, 0.5))
+    let initial = w.sections([], 0.0)
+    assert initial.len() == 1 && initial[0].at == 0.0
+    let b = heard(.Master, 999, .Some(-0.077), 2, 200, 0.5)
+    b.seek = true
+    w.hear(move b)
+    let s = w.sections([], 0.0)
+    assert s.len() == 1 && s[0].first == 999 && s[0].end == 1199 && s[0].at == 0.0
+    w.press([], 0.0, .None)
+    w.hear(heard(.Master, 1199, .Some(0.123), 2, 300, 0.0))
+    let kept = w.collect([]) ?? []
+    assert kept.len() == 1 && kept[0].audio.left.len() == 250
+}
+
 test "Keep on a ringing phrase cuts at a seek, not the next block, and leaves new playing alone" {
     let w = Window.new(.Keys, 1000.0, Brace { end: 12.0 })
     w.hear(heard(.Keys, 0, .Some(0.5), 1, 600, 0.5))

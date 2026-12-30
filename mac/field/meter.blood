@@ -90,3 +90,9 @@ fn Snap.nearest(g: Snap, sec: f64) -> f64 {
     let (a, b) = g.around(sec)
     if sec - a < b - sec { a } else { b }
 }
+
+fn Snap.stepped(g: Snap, sec: f64, by: i64) -> f64 {
+    if g.restart == 0.0 { return g.nearest(sec + by.to_f64() * g.step) }
+    let (a, b) = g.around(sec - (if by < 0 { 0.000001 } else { 0.0 }))
+    if by < 0 { a } else { b }
+}

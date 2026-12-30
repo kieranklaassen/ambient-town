@@ -1,0 +1,92 @@
+namespace town.paint
+
+priv fn rgb(hex: str) -> [f64;3] {
+    let parts: [f64;3] = [0.0,0.0,0.0]
+    if hex.len() != 7 || !hex.starts_with("#") { return parts }
+    for i in 0..3 {
+        let hi = std.enc.hex_nibble(hex.byte(i*2+1)) ?? 0
+        let lo = std.enc.hex_nibble(hex.byte(i*2+2)) ?? 0
+        parts[i] = (hi*16+lo).to_f64()/255.0
+    }
+    parts
+}
+
+priv fn item(list: std.json.Value, i: u64) -> f64 {
+    let .Some(v) = list.at_view(i) else { return 0.0 }
+    v.as_f64() ?? 0.0
+}
+
+// The kinds share the colour of a cell, not its loudness. Older signals
+// without shares use the nearest of the five colours instead.
+priv fn recolour(mut map: Vec<u8>, was: [f32], now: [f32], whose: [u8]) {
+    for cell in 0..map.len()/4 {
+        let i = cell*4
+        let loud = map[i+3].to_f64()
+        if loud == 0.0 { map[i] = 0; map[i+1] = 0; map[i+2] = 0; continue }
+        let all: f64 = 1e-9
+        let sum: [f64;3] = [0.0,0.0,0.0]
+        for k in 0..5 {
+            let share: f64 = 0.0
+            if whose.len() >= cell*5+5 { share = whose[cell*5+k].to_f64() }
+            else {
+                let distance: f64 = 0.0
+                for c in 0..3 {
+                    let d = map[i+c].to_f64()/loud-was[k*3+c].to_f64()
+                    distance += d*d
+                }
+                share = std.f64.exp(-24.0*distance)
+            }
+            all += share
+            for c in 0..3 { sum[c] += share*now[k*3+c].to_f64() }
+        }
+        for c in 0..3 { map[i+c] = (sum[c]/all*loud).to_u8() }
+    }
+}
+
+fn in_world(mut l: Layer, s: Signals, w: std.json.Value, glow: f64) {
+    let pace = std.f64.max(0.05,std.f64.min(3.0,number(w,"pace",1.0)))
+    let answer = std.f64.max(0.0,std.f64.min(2.0,number(w,"answer",1.0)))
+    write(mut l.uniforms,2,[s.time*pace,s.place,s.travel*pace])
+    let levels = [s.mix,s.low,s.mid,s.high,s.drone,s.pad,s.texture,s.melodic,s.hits,s.cue,s.keys,s.input]
+    for i in 0..levels.len() { levels[i] = unit(levels[i]*answer) }
+    write(mut l.uniforms,5,levels)
+    write(mut l.uniforms,17,[unit(glow+number(w,"energy",0.0)),unit(s.space+number(w,"space",0.0)),unit(s.tone+number(w,"tone",0.0))])
+    for i in 0..16 { write(mut l.uniforms,27+i,[unit(s.bands[i].to_f64()*answer)]) }
+    let kinds = member(w,"kinds")
+    if kinds.len() == 5 {
+        let keep = unit(number(w,"keep",0.2))
+        let now = s.kind_colours.clone()
+        for k in 0..5 {
+            let .Some(value) = kinds.at_view(k) else { continue }
+            let to = rgb(value.as_str() ?? "")
+            for c in 0..3 {
+                let i = k*3+c
+                now[i] = (s.kind_colours[i].to_f64()*keep+to[c]*(1.0-keep)).to_f32()
+                l.uniforms.put_u32_le((44+k*4+c)*4,std.f32.to_bits(now[i]))
+            }
+        }
+        recolour(mut l.map,s.kind_colours,now,s.map_kinds)
+    }
+    let own = member(w,"own")
+    for i in 0..8 { write(mut l.uniforms,64+i,[std.f64.max(-1.0,std.f64.min(1.0,item(own,i)))]) }
+    write(mut l.uniforms,72,[1.0])
+    let at = member(w,"at")
+    let near = std.f64.max(0.3,std.f64.min(4.0,number(w,"near",1.0)))
+    write(mut l.uniforms,76,[number(w,"roll",0.0)*3.141592653589793/180.0,item(at,0),item(at,1),near])
+    write(mut l.uniforms,80,[std.f64.round(number(w,"fold",0.0)),number(w,"bow",0.0),number(w,"wave",0.0)])
+    let tones = member(w,"tones")
+    if tones.len() == 3 {
+        for k in 0..3 {
+            let .Some(value) = tones.at_view(k) else { continue }
+            write(mut l.uniforms,84+k*4,rgb(value.as_str() ?? ""))
+        }
+        write(mut l.uniforms,96,[number(w,"toned",0.7)])
+    }
+    write(mut l.uniforms,97,[number(w,"from",0.0),number(w,"edge",0.0)])
+    write(mut l.uniforms,100,[number(w,"light",0.0),number(w,"contrast",0.0),number(w,"vivid",0.0),number(w,"flip",0.0)])
+    let mist = text(w,"mist")
+    if mist != "" {
+        write(mut l.uniforms,104,rgb(mist))
+        write(mut l.uniforms,107,[number(w,"misted",0.4)])
+    }
+}

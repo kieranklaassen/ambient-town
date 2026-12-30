@@ -1,0 +1,15 @@
+#!/bin/zsh
+# Fails when the Mac app at rest uses more than a tenth of one processor core.
+# Usage: script/check-idle <the built app> <the folder of its sounds>
+set -e
+app=${1:?the built app}; sounds=${2:?the folder of its sounds}
+cd "${0:A:h}/../mac"
+TOWN_PIECE=../standalone/public/town.ambient TOWN_SOUNDS=$sounds $app >/dev/null 2>&1 &
+pid=$!
+trap 'kill $pid 2>/dev/null' EXIT
+used() { ps -o cputime= -p $pid | awk -F: '{ s = 0; for (i = 1; i <= NF; i++) s = s * 60 + $i; print s }' }
+sleep 25
+before=$(used)
+sleep 10
+after=$(used)
+awk -v a=$before -v b=$after 'BEGIN { p = (b - a) * 10; printf "At rest the app uses %.1f %% of one core.\n", p; exit !(b > a && p <= 10) }'

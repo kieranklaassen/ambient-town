@@ -1,0 +1,96 @@
+namespace town.tools
+
+fn rename_knob(key: str, kkf: str) -> KnobMap { KnobMap { key: key.clone(), kkf: kkf.clone() } }
+
+fn mapped_sound(id: str, file: str, maps: Vec<KnobMap>) -> SoundEntry {
+    SoundEntry { id: id.clone(), kkf_path: "$file.kkf", knob_maps: maps.clone(), bands: true }
+}
+
+pub fn instruments() -> Vec<SoundEntry> {
+    [
+        mapped_sound("acid-bass", "basses/acid_bass", [])
+        mapped_sound("fm-bass", "basses/fm_bass", [])
+        mapped_sound("ladder-bass", "basses/ladder_bass", [])
+        mapped_sound("string-bass", "basses/string_bass", [])
+        mapped_sound("sub-bass", "basses/sub_bass", [])
+
+        mapped_sound("bronze-vowels", "bells/bronze_vowels", [])
+        mapped_sound("climbing-gong", "bells/climbing_gong", [rename_knob("bend", "pull")])
+        mapped_sound("clock-room", "bells/clock_room", [])
+        mapped_sound("fm-glass", "bells/glass", [])
+        mapped_sound("ice", "bells/ice", [])
+        mapped_sound("mallets", "bells/mallets", [rename_knob("instrument", "bars")])
+        mapped_sound("slow-accord", "bells/slow_accord", [rename_knob("bend", "reach")])
+        mapped_sound("tierce-bells", "bells/tierce_bells", [])
+        mapped_sound("twin-bars", "bells/twin_bars", [rename_knob("bar", "material")])
+
+        mapped_sound("club-kit", "drums/club_kit", [])
+        mapped_sound("drum-kit", "drums/drum_kit", [])
+        mapped_sound("glitch-kit", "drums/glitch_kit", [])
+        mapped_sound("night-drum", "drums/night_drum", [rename_knob("bend", "skin_bend")])
+
+        mapped_sound("afterglow", "keys/afterglow", [])
+        mapped_sound("bent-blade", "keys/bent_blade", [rename_knob("bend", "curve")])
+        mapped_sound("flame-organ", "keys/flame_organ", [])
+        mapped_sound("glow-organ", "keys/glow_organ", [rename_knob("chord", "chord_kind"), rename_knob("age", "age_of_it"), rename_knob("spring", "spring_level")])
+        mapped_sound("graft", "keys/graft", [])
+        mapped_sound("magnet-piano", "keys/magnet_piano", [])
+        mapped_sound("prepared-piano", "keys/prepared_piano", [])
+        mapped_sound("organ", "keys/reed_organ", [])
+        mapped_sound("rewind", "keys/rewind", [])
+        mapped_sound("tine-piano", "keys/tine", [rename_knob("tremoloRate", "rate")])
+        mapped_sound("turned-time", "keys/turned_time", [rename_knob("turn", "turn_by")])
+
+        mapped_sound("aurora", "pads/aurora", [])
+        mapped_sound("binaural", "pads/binaural", [])
+        mapped_sound("breath-pacer", "pads/breath_pacer", [])
+        mapped_sound("common-air", "pads/common_air", [rename_knob("turn", "turns_in")])
+        mapped_sound("dry-brush", "pads/dry_brush", [])
+        mapped_sound("dusk", "pads/dusk", [])
+        mapped_sound("flock", "pads/flock", [rename_knob("from", "comes_from")])
+        mapped_sound("isochronic", "pads/isochronic", [])
+        mapped_sound("returning-wave", "pads/returning_wave", [rename_knob("place", "start_at"), rename_knob("return", "returns_in")])
+        mapped_sound("rose-window", "pads/rose_window", [rename_knob("bend", "stretch"), rename_knob("turn", "turns")])
+        mapped_sound("setting-glass", "pads/setting_glass", [rename_knob("when", "strikes_at"), rename_knob("turn", "blow_rate"), rename_knob("every", "remelt_every")])
+        mapped_sound("staircase", "pads/staircase", [])
+        mapped_sound("still-point", "pads/still_point", [])
+        mapped_sound("string-machine", "pads/string_machine", [rename_knob("low", "cello"), rename_knob("high", "violin")])
+        mapped_sound("tape-orchestra", "pads/tape_orchestra", [rename_knob("age", "wear")])
+        mapped_sound("thesis", "pads/thesis", [
+            rename_knob("mirrorEnabled", "mirror"), rename_knob("octaflipEnabled", "octaflip"), rename_knob("middleEnabled", "middle"),
+            rename_knob("mirrorMiddleEnabled", "mirror_middle"), rename_knob("centerEnabled", "center_too")
+        ])
+        mapped_sound("wind-harp", "pads/wind_harp", [])
+
+        mapped_sound("acoustic-guitar", "plucked/acoustic_guitar", [])
+        mapped_sound("chord-clock", "plucked/chord_clock", [rename_knob("pulse", "pulse_kind")])
+        mapped_sound("chord-harp", "plucked/chord_harp", [])
+        mapped_sound("feedback", "plucked/feedback", [rename_knob("gain", "loop_gain"), rename_knob("pick", "pick_strength")])
+        mapped_sound("guitar", "plucked/guitar", [])
+        mapped_sound("harp", "plucked/harp", [rename_knob("bend", "press")])
+        mapped_sound("pedal-steel", "plucked/pedal_steel", [rename_knob("pick", "pick_hardness")])
+        mapped_sound("ringing-order", "plucked/ringing_order", [])
+        mapped_sound("spun-wire", "plucked/spun_wire", [])
+        mapped_sound("tanpura", "plucked/tanpura", [])
+        mapped_sound("west-coast", "plucked/west_coast", [])
+        mapped_sound("wire-lantern", "plucked/wire_lantern", [rename_knob("true", "trueness"), rename_knob("pluck", "pluck_point"), rename_knob("touch", "touched_corner"), rename_knob("turn", "turning")])
+        mapped_sound("zither", "plucked/zither", [rename_knob("chord", "chord_shape")])
+
+        mapped_sound("bowed-string", "strings/bow", [])
+        mapped_sound("chamber-strings", "strings/chamber_strings", [])
+        mapped_sound("wheel-and-dog", "strings/wheel_and_dog", [rename_knob("noise", "bow_noise")])
+
+        mapped_sound("coloured-noise", "textures/coloured_noise", [])
+        mapped_sound("droplets", "textures/droplets", [])
+        mapped_sound("outdoors", "textures/outdoors", [])
+        mapped_sound("shortwave", "textures/shortwave", [])
+        mapped_sound("singing-sand", "textures/singing_sand", [])
+
+        mapped_sound("choir", "voices/choir", [rename_knob("voice", "tract")])
+        mapped_sound("fingertip", "voices/fingertip", [rename_knob("slide", "slide_time")])
+        mapped_sound("overtone", "voices/overtone", [])
+        mapped_sound("undervoice", "voices/undervoice", [])
+        mapped_sound("unsung-voice", "voices/unsung_voice", [rename_knob("glide", "glide_share"), rename_knob("second", "second_line")])
+        mapped_sound("walking-voices", "voices/walking_voices", [rename_knob("lag", "lag_time")])
+    ]
+}

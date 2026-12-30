@@ -2,59 +2,61 @@ namespace town.paint
 
 pub struct Frame {
     pub time: f32 = 0.0
-    pub layers: Vec<Vec<shader.V>> = []
+    pub layers: Vec<Layer> = []
     pub folds: u32 = 0
     pub strength: f32 = 1.0
     pub grain: f32 = 0.0
     pub ground: [u8; 3] = [0, 0, 0]
-    held: Vec<u8> = []
 }
 
 pub fn Frame.finish(f: Frame) -> bool { f.folds > 0 || f.strength < 1.0 || f.grain > 0.01 }
 
 pub fn folds(fold: f64) -> u32 { if fold > 0.6 { 2 } else if fold > 0.15 { 1 } else { 0 } }
 
-priv fn palette(id: str) -> shader.V {
+priv fn palette(id: str) -> [f64; 4] {
     match id {
-        "vivid" => shader.vf(4, 0.0, 0.0, 0.0, 0.0)
-        "faded" => shader.vf(4, 0.6, 0.0, 0.0, 0.0)
-        "black-and-white" => shader.vf(4, 1.0, 0.0, 0.0, 0.0)
-        "green-and-blue" => shader.vf(4, 0.35, 1.0, 0.455, 0.165)
-        "moss" => shader.vf(4, 0.45, 1.0, 0.3, 0.07)
-        "forest" => shader.vf(4, 0.4, 1.0, 0.37, 0.09)
-        "sea" => shader.vf(4, 0.35, 1.0, 0.53, 0.07)
-        "ice" => shader.vf(4, 0.6, 1.0, 0.56, 0.05)
-        "night" => shader.vf(4, 0.45, 1.0, 0.66, 0.07)
-        "lilac" => shader.vf(4, 0.5, 1.0, 0.76, 0.06)
-        "dusk" => shader.vf(4, 0.35, 1.0, 0.86, 0.13)
-        "rose" => shader.vf(4, 0.5, 1.0, 0.95, 0.05)
-        "ember" => shader.vf(4, 0.3, 1.0, 0.045, 0.06)
-        "sand" => shader.vf(4, 0.62, 1.0, 0.095, 0.04)
-        "earth" => shader.vf(4, 0.5, 1.0, 0.16, 0.15)
-        _ => shader.vf(4, 0.35, 0.0, 0.0, 0.0)
+        "vivid" => [0.0, 0.0, 0.0, 0.0]
+        "faded" => [0.6, 0.0, 0.0, 0.0]
+        "black-and-white" => [1.0, 0.0, 0.0, 0.0]
+        "green-and-blue" => [0.35, 1.0, 0.455, 0.165]
+        "moss" => [0.45, 1.0, 0.3, 0.07]
+        "forest" => [0.4, 1.0, 0.37, 0.09]
+        "sea" => [0.35, 1.0, 0.53, 0.07]
+        "ice" => [0.6, 1.0, 0.56, 0.05]
+        "night" => [0.45, 1.0, 0.66, 0.07]
+        "lilac" => [0.5, 1.0, 0.76, 0.06]
+        "dusk" => [0.35, 1.0, 0.86, 0.13]
+        "rose" => [0.5, 1.0, 0.95, 0.05]
+        "ember" => [0.3, 1.0, 0.045, 0.06]
+        "sand" => [0.62, 1.0, 0.095, 0.04]
+        "earth" => [0.5, 1.0, 0.16, 0.15]
+        _ => [0.35, 0.0, 0.0, 0.0]
     }
 }
 
-priv fn rgb(c: [f32], i: u64) -> shader.V { shader.vf(3, c[i], c[i+1], c[i+2], 0.0) }
-
-fn values(s: Signals, variation: f64, size: f64, glow: f64, hue: f64, grade: shader.V, level: f64, dots: bool) -> Vec<shader.V> {
-    [shader.vf1(s.travel.to_f32()), shader.vf1(s.mix.to_f32()), shader.vf1(s.low.to_f32()), shader.vf1(s.cue.to_f32()),
-     shader.vf1(s.drone.to_f32()), shader.vf1(s.pad.to_f32()), shader.vf1(s.texture.to_f32()), shader.vf1(s.melodic.to_f32()),
-     shader.vf1(s.hits.to_f32()), shader.vf1(variation.to_f32()), shader.vf1(size.to_f32()), shader.vf1(hue.to_f32()),
-     rgb(s.kind_colours, 0), rgb(s.kind_colours, 3), rgb(s.kind_colours, 6), rgb(s.kind_colours, 12), grade, shader.vf1(level.to_f32()),
-     shader.vf1(glow.to_f32()), shader.vf1(if dots { 1.0 } else { 0.0 })]
+pub struct Layer {
+    pub kind: str, pub level: f32 = 1.0
+    pub uniforms: Vec<u8> = Vec.filled(432,0u8), pub map: Vec<u8> = []
 }
 
-// Shader.schema is private in Blood 0.0.22. Pack Dusk's floats in declaration
-// order. Each colour starts on a 16-byte boundary, as does the final block.
-pub fn packed(layer: [shader.V]) -> Vec<u8> {
-    let bytes = Vec.filled(144, 0u8)
-    let at: u64 = 0
-    for v in layer {
-        for i in 0..v.n.to_u64() { bytes.put_u32_le(at + i*4, std.f32.to_bits(v.f(i.to_u8()))) }
-        at += if v.n == 1 { 4 } else { 16 }
-    }
-    bytes
+fn write(mut bytes: Vec<u8>, at: u64, values: [f64]) {
+    for i in 0..values.len() { bytes.put_u32_le((at+i)*4,std.f32.to_bits(values[i].to_f32())) }
+}
+
+// Offsets in floats in U. Each colour starts on a four-float boundary.
+pub fn layer(kind: str, s: Signals, variation: f64, size: f64, glow: f64, hue: f64, grade: str, level: f64, world: std.json.Value) -> Layer {
+    let l = Layer { kind: kind.clone(), level: level.to_f32(), map: s.map.clone() }
+    write(mut l.uniforms,2,[s.time,s.place,s.travel,s.mix,s.low,s.mid,s.high,s.drone,s.pad,s.texture,s.melodic,s.hits,s.cue,s.keys,s.input,glow,s.space,s.tone,size,hue])
+    write(mut l.uniforms,22,palette(grade))
+    write(mut l.uniforms,26,[variation])
+    for i in 0..16 { l.uniforms.put_u32_le((27+i)*4,std.f32.to_bits(s.bands[i])) }
+    for i in 0..15 { l.uniforms.put_u32_le((44+i/3*4+i%3)*4,std.f32.to_bits(s.kind_colours[i])) }
+    if !world.is_null() { in_world(mut l,s,world,glow) }
+    l
+}
+
+pub fn Layer.resolution(mut l: Layer, w: u64, h: u64) {
+    write(mut l.uniforms,0,[w.to_f64(),h.to_f64()])
 }
 
 fn presence(beat: f64, start: f64, beats: f64, paints: bool) -> f64 {
@@ -85,31 +87,37 @@ priv fn knob(v: std.json.Value, name: str, first: f64, s: Signals, stroke: f64) 
     unit(value * (0.15 + 1.35 * now))
 }
 
-pub fn has_picture(meta: Option<std.json.Value>) -> bool {
+pub fn Follower.has_picture(f: Follower, meta: Option<std.json.Value>) -> bool {
     let .Some(m) = meta else { return false }
     let .Some(set) = m.get_view("visuals") else { return false }
-    has(set,"dusk") || has(set,"dot-screen")
-}
-
-priv fn has(set: std.json.Value, kind: str) -> bool {
     let .Some(list) = set.get_view("list") else { return false }
     for i in 0..list.len() {
         let .Some(v) = list.at_view(i) else { continue }
-        if text(v, "kind") == kind { return true }
+        if f.styles.contains(text(v, "kind")) { return true }
     }
     false
 }
 
-fn frame(set: std.json.Value, s: Signals, beat: f64, levels: Map<str, f64>) -> Frame {
-    let picture = Frame { time: s.time.to_f32(), held: numbers(s), grain: unit(number(set,"grain",0.5)).to_f32() }
+pub fn Follower.world(f: Follower, kind: str, v: std.json.Value) -> std.json.Value {
+    let world = member(v,"world")
+    if !world.is_null() { return world }
+    let id = text(v,"preset")
+    if id == "" { return .Null }
+    let .Some(data) = f.presets.get_view("$kind/$id") else { return .Null }
+    let preset = std.json.Value.parse(data) catch { _ => return .Null }
+    member(preset,"world")
+}
+
+fn frame(set: std.json.Value, s: Signals, beat: f64, levels: Map<str, f64>, f: Follower) -> Frame {
+    let picture = Frame { time: s.time.to_f32(), grain: unit(number(set,"grain",0.5)).to_f32() }
     let .Some(list) = set.get_view("list") else { return picture }
-    let grade = palette(text(set, "palette"))
+    let grade = text(set, "palette")
     for lane in 0..4 {
         for i in 0..list.len() {
             let .Some(v) = list.at_view(i) else { continue }
             if number(v, "lane", 0.0) != lane.to_f64() { continue }
             let kind = text(v, "kind")
-            if kind != "dusk" && kind != "dot-screen" && kind != "mirror" { continue }
+            if !f.styles.contains(kind) && kind != "mirror" { continue }
             let id = text(v, "stroke")
             let stroke = levels.get(id) catch { _ => 0.0 }
             let here = if id != "" { unit(1.4 * stroke) } else { presence(beat, number(v, "beat", 0.0), number(v, "beats", 0.0), kind != "mirror") }
@@ -121,21 +129,27 @@ fn frame(set: std.json.Value, s: Signals, beat: f64, levels: Map<str, f64>) -> F
             }
             let level = knob(v, "level", 0.9, s, stroke) * here
             if level < 0.004 { continue }
-            picture.layers.push(values(s, number(v, "variation", 0.0), knob(v, "size", 0.5, s, stroke),
-                knob(v, "glow", 0.7, s, stroke), knob(v, "colour", 0.5, s, stroke) - 0.5, grade, level, kind == "dot-screen"))
+            picture.layers.push(layer(kind, s, number(v, "variation", 0.0), knob(v, "size", 0.5, s, stroke),
+                knob(v, "glow", 0.7, s, stroke), knob(v, "colour", 0.5, s, stroke) - 0.5, grade, level, f.world(kind,v)))
         }
     }
     picture
 }
 
-pub struct Follower { signals: Signals = Signals {}, hit_at: f64 = -1000.0, cue_at: f64 = -1000.0, flares: Vec<Flare> = [] }
+pub struct Follower {
+    pub styles: Map<str,bool> = Map.new(), pub presets: Map<str,str> = Map.new()
+    cue_serial: u64 = 0
+    signals: Signals = Signals {}, hit_at: f64 = -1000.0, cue_at: f64 = -1000.0, flares: Vec<Flare> = []
+}
 
 pub fn Follower.step(mut f: Follower, desk: town.desk.Town, went: f64) -> Frame {
     let score: view town.score.Score = desk.piece.session.score
     let .Some(meta) = score.meta else { return Frame {} }
     let .Some(set) = meta.get_view("visuals") else { return Frame {} }
-    let levels = follow(mut f.signals, mut f.hit_at, score, desk.at, desk.perform, went, f.flares, has(set,"dot-screen"))
+    let length = score.transport.brace.length_sec ?? 32.0
+    f.cue(desk.perform.cue_serial, if length > 0.0 { unit(desk.perform.cue_at / length) } else { 0.0 })
+    let levels = follow(mut f.signals, mut f.hit_at, score, desk.at, desk.perform, went, f.flares)
     f.signals.cue = std.f64.exp(-(f.signals.time-f.cue_at)/1.2)
     let bpm = if score.tempo.len() == 0 { 120.0 } else { score.tempo[0].bpm }
-    frame(set, f.signals, desk.at * bpm / 60.0, levels)
+    frame(set, f.signals, desk.at * bpm / 60.0, levels, f)
 }

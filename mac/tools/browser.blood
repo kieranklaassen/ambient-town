@@ -1,0 +1,253 @@
+namespace town.tools
+
+priv fn browser(id: str, path: str, maps: Vec<KnobMap>) -> SoundEntry {
+    SoundEntry { id: id.clone(), kkf_path: "effects/$path.kkf", knob_maps: maps.clone(), no_orig: true }
+}
+
+pub fn browser_effects() -> Vec<SoundEntry> {
+    let times: Vec<KnobMap> = [rename_knob("attackMs", "attack"), rename_knob("holdMs", "hold"), rename_knob("releaseMs", "release")]
+    let duck = times.clone()
+    duck.push(rename_knob("gainScale", "strength"))
+    duck.push(rename_knob("timeConstant", "easing"))
+    let bands: Vec<KnobMap> = []
+    for n in 1..5 {
+        bands.push(rename_knob("band${n}Freq", "band${n}_hz"))
+        bands.push(rename_knob("band${n}Q", "band${n}_width"))
+    }
+    [
+        browser("compressor", "mastering/compressor", [rename_knob("makeupDb", "makeup")])
+        browser("delay", "delays/delay", [rename_knob("timeSec", "time"), rename_knob("mix", "amount")])
+        browser("eq3", "filters/eq_three", [rename_knob("lowFreq", "low_hz"), rename_knob("midFreq", "mid_hz"), rename_knob("midQ", "mid_width"), rename_knob("highFreq", "high_hz")])
+        browser("filter", "filters/filter", [rename_knob("type", "shape"), rename_knob("frequency", "hz"), rename_knob("q", "resonance"), rename_knob("gain", "volume")])
+        browser("parametric-eq", "mastering/parametric_eq", bands)
+        browser("ducker", "dynamics/sidechain_ducker", duck)
+        browser("gate", "dynamics/gate", times)
+        browser("de-hum", "repair/de_hum", [])
+        browser("de-click", "repair/de_click", [rename_knob("lengthMs", "length")])
+        browser("de-plosive", "repair/de_plosive", [])
+        browser("de-noise", "repair/de_noise", [rename_knob("adaptSec", "adapt")])
+        browser("de-reverb", "repair/de_reverb", [rename_knob("tailSec", "tail"), rename_knob("earlyMs", "early")])
+        browser("de-ess", "repair/de_ess", [])
+    ]
+}
+
+priv fn log_param(key: str, name: str, least: f64, most: f64, start: f64, unit: str) -> DeviceParam {
+    DeviceParam { key: key.clone(), name: name.clone(), least, most, start, unit: unit.clone(), taper: "log" }
+}
+
+priv fn eq_bands() -> Vec<DeviceParam> {
+    let params: Vec<DeviceParam> = [log_param("lowCut", "Low cut", 20.0, 1000.0, 20.0, "Hz")]
+    let freq: f64 = 100.0
+    for n in 1..5 {
+        params.push(log_param("band${n}Freq", "Band $n freq", 20.0, 20000.0, freq, "Hz"))
+        params.push(param("band${n}Gain", "Band $n gain", -18.0, 18.0, 0.0, "dB"))
+        params.push(log_param("band${n}Q", "Band $n Q", 0.1, 10.0, 1.0, ""))
+        freq *= 4.0
+    }
+    params.push(log_param("highCut", "High cut", 2000.0, 20000.0, 20000.0, "Hz"))
+    params
+}
+
+pub fn browser_spec(id: str) -> Option<DeviceSpec> {
+    match id {
+        "compressor" => .Some(DeviceSpec {
+            id: id.clone(), name: "Compressor", kind: "node", category: "dynamics"
+            description: "General-purpose compressor, the one built into the browser, with make-up gain: evens out the level of a voice, an instrument or a bus."
+            params: [
+                param("threshold", "Threshold", -100.0, 0.0, -24.0, "dB")
+                param("knee", "Knee", 0.0, 40.0, 30.0, "dB")
+                log_param("ratio", "Ratio", 1.0, 20.0, 12.0, ":1")
+                log_param("attack", "Attack", 0.0001, 1.0, 0.003, "s")
+                log_param("release", "Release", 0.001, 1.0, 0.25, "s")
+                param("makeupDb", "Make-up", 0.0, 24.0, 0.0, "dB")
+            ]
+            presets: [
+                mk_preset("Gentle", [("threshold", -18.0), ("knee", 12.0), ("ratio", 2.0), ("attack", 0.02), ("release", 0.3), ("makeupDb", 5.51)])
+                mk_preset("Voice", [("threshold", -20.0), ("knee", 6.0), ("ratio", 4.0), ("attack", 0.005), ("release", 0.15), ("makeupDb", 11.85)])
+                mk_preset("Glue", [("threshold", -12.0), ("knee", 10.0), ("ratio", 1.5), ("attack", 0.03), ("release", 0.4), ("makeupDb", 2.35)])
+                mk_preset("Limit", [("threshold", -6.0), ("knee", 0.0), ("ratio", 20.0), ("attack", 0.0005), ("release", 0.05), ("makeupDb", 3.42)])
+            ]
+        })
+        "delay" => .Some(DeviceSpec {
+            id: id.clone(), name: "Delay", kind: "node", category: "delay"
+            description: "Feedback delay of up to four seconds with a low-pass in the loop, so repeats darken as they fade: slapback, echoes and long washes."
+            params: [
+                log_param("timeSec", "Time", 0.001, 4.0, 0.35, "s")
+                param("feedback", "Feedback", 0.0, 0.95, 0.35, "")
+                log_param("damping", "Damping", 500.0, 20000.0, 6000.0, "Hz")
+                param("mix", "Mix", 0.0, 1.0, 0.3, "")
+            ]
+            presets: [
+                mk_preset("Slapback", [("timeSec", 0.09), ("feedback", 0.05), ("damping", 8000.0), ("mix", 0.25)])
+                mk_preset("Quarter", [("timeSec", 0.5), ("feedback", 0.4), ("damping", 5000.0), ("mix", 0.3)])
+                mk_preset("Long tail", [("timeSec", 0.75), ("feedback", 0.65), ("damping", 3000.0), ("mix", 0.35)])
+                mk_preset("Wash", [("timeSec", 1.2), ("feedback", 0.8), ("damping", 2000.0), ("mix", 0.5)])
+            ]
+        })
+        "filter" => .Some(DeviceSpec {
+            id: id.clone(), name: "Filter", kind: "node", category: "eq"
+            description: "A single filter with eight shapes, from low-pass and high-pass to shelves, peak, notch and all-pass, for cutting or shaping one part of the spectrum."
+            params: [
+                choice("type", "Type", 0.0, ["Low pass", "High pass", "Band pass", "Low shelf", "High shelf", "Peak", "Notch", "All pass"])
+                log_param("frequency", "Frequency", 20.0, 20000.0, 1000.0, "Hz")
+                log_param("q", "Q", 0.1, 20.0, 0.7071067811865476, "")
+                param("gain", "Gain", -24.0, 24.0, 0.0, "dB")
+            ]
+            presets: [
+                mk_preset("Low-pass gentle", [("type", 0.0), ("frequency", 4000.0), ("q", 0.5)])
+                mk_preset("High-pass rumble", [("type", 1.0), ("frequency", 80.0), ("q", 0.7071067811865476)])
+                mk_preset("Band-pass telephone", [("type", 2.0), ("frequency", 1500.0), ("q", 2.0)])
+                mk_preset("Presence peak", [("type", 5.0), ("frequency", 3000.0), ("q", 1.0), ("gain", 4.0)])
+            ]
+        })
+        "eq3" => .Some(DeviceSpec {
+            id: id.clone(), name: "EQ Three", kind: "node", category: "eq"
+            description: "Three-band tone control: a low shelf, a sweepable mid bell and a high shelf, for quick broad shaping of a channel."
+            params: [
+                param("lowGain", "Low", -15.0, 15.0, 0.0, "dB")
+                log_param("lowFreq", "Low freq", 40.0, 1000.0, 200.0, "Hz")
+                param("midGain", "Mid", -15.0, 15.0, 0.0, "dB")
+                log_param("midFreq", "Mid freq", 200.0, 8000.0, 1000.0, "Hz")
+                log_param("midQ", "Mid Q", 0.3, 5.0, 1.0, "")
+                param("highGain", "High", -15.0, 15.0, 0.0, "dB")
+                log_param("highFreq", "High freq", 1000.0, 16000.0, 5000.0, "Hz")
+            ]
+            presets: [
+                mk_preset("Warm", [("lowGain", 3.0), ("lowFreq", 150.0), ("highGain", -2.0), ("highFreq", 8000.0)])
+                mk_preset("Air", [("highGain", 4.0), ("highFreq", 10000.0)])
+                mk_preset("Voice clarity", [("lowGain", -3.0), ("lowFreq", 120.0), ("midGain", 2.5), ("midFreq", 2500.0), ("midQ", 1.2)])
+                mk_preset("Under voice", [("midGain", -4.0), ("midFreq", 2000.0), ("midQ", 0.8), ("highGain", -3.0), ("highFreq", 6000.0)])
+            ]
+        })
+        "parametric-eq" => .Some(DeviceSpec {
+            id: id.clone(), name: "Parametric EQ", kind: "node", category: "eq", params: eq_bands()
+            description: "Channel EQ: a low cut, four bell bands with frequency, gain and width, and a high cut, for detailed correction of one track."
+            presets: [
+                mk_preset("Voice bed", [("lowCut", 60.0), ("band3Freq", 2500.0), ("band3Gain", -3.0), ("band3Q", 0.9), ("highCut", 12000.0)])
+                mk_preset("Mud cut", [("band1Freq", 250.0), ("band1Gain", -4.0), ("band1Q", 1.2)])
+                mk_preset("Sparkle", [("band4Freq", 9000.0), ("band4Gain", 3.0), ("band4Q", 0.7)])
+            ]
+        })
+        "ducker" => .Some(DeviceSpec {
+            id: id.clone(), name: "Sidechain Ducker", kind: "worklet", category: "dynamics"
+            description: "Turns a signal down while a key signal is sounding and lets it back up after, to keep music out of the way of a voice."
+            params: [
+                param("depth", "Depth", 0.0, 1.0, 0.68, "")
+                log_param("attackMs", "Attack", 1.0, 2000.0, 80.0, "ms")
+                param("holdMs", "Hold", 0.0, 5000.0, 0.0, "ms")
+                log_param("releaseMs", "Release", 1.0, 10000.0, 800.0, "ms")
+                log_param("gainScale", "Key scale", 0.1, 32.0, 4.0, "")
+                log_param("timeConstant", "Gain time constant", 0.001, 1.0, 0.08, "s")
+            ]
+            presets: [
+                mk_preset("Breathwork voice", [("depth", 0.68), ("attackMs", 80.0), ("releaseMs", 800.0)])
+                mk_preset("Gentle", [("depth", 0.4), ("attackMs", 120.0), ("releaseMs", 1200.0)])
+                mk_preset("Hard", [("depth", 0.85), ("attackMs", 40.0), ("releaseMs", 400.0)])
+            ]
+        })
+        "gate" => .Some(DeviceSpec {
+            id: id.clone(), name: "Gate", kind: "worklet", category: "dynamics"
+            description: "Turns a sound down while it is under a threshold, to take the room, a fan or breaths out of the pauses between words."
+            params: [
+                param("threshold", "Threshold", -90.0, 0.0, -50.0, "dB")
+                param("range", "Range", -90.0, 0.0, -12.0, "dB")
+                log_param("attackMs", "Attack", 0.1, 100.0, 2.0, "ms")
+                param("holdMs", "Hold", 0.0, 2000.0, 150.0, "ms")
+                log_param("releaseMs", "Release", 5.0, 2000.0, 200.0, "ms")
+                param("hysteresis", "Hysteresis", 0.0, 20.0, 4.0, "dB")
+            ]
+            presets: [
+                mk_preset("Voice, gentle", [])
+                mk_preset("Voice, firm", [("threshold", -45.0), ("range", -24.0), ("holdMs", 120.0), ("releaseMs", 150.0)])
+                mk_preset("Noisy room", [("threshold", -40.0), ("range", -18.0), ("holdMs", 200.0), ("releaseMs", 250.0)])
+                mk_preset("Hard gate", [("threshold", -40.0), ("range", -90.0), ("attackMs", 0.5), ("holdMs", 50.0), ("releaseMs", 80.0)])
+            ]
+        })
+        "de-hum" => .Some(DeviceSpec {
+            id: id.clone(), name: "De-hum", kind: "worklet", category: "repair"
+            description: "Takes the hum of the mains and its harmonics out of a recording, with cuts narrow enough to leave the voice beside them alone."
+            params: [
+                choice("mains", "Mains", 1.0, ["50 Hz", "60 Hz"])
+                param("harmonics", "Harmonics", 1.0, 8.0, 4.0, "")
+                log_param("width", "Width", 0.5, 20.0, 2.0, "Hz")
+                param("reduction", "Reduction", 0.0, 60.0, 30.0, "dB")
+            ]
+            presets: [
+                mk_preset("Hum, 60 Hz", [])
+                mk_preset("Hum, 50 Hz", [("mains", 0.0)])
+                mk_preset("Buzz, 60 Hz", [("harmonics", 8.0), ("width", 3.0)])
+                mk_preset("Buzz, 50 Hz", [("mains", 0.0), ("harmonics", 8.0), ("width", 3.0)])
+            ]
+        })
+        "de-click" => .Some(DeviceSpec {
+            id: id.clone(), name: "De-click", kind: "worklet", category: "repair"
+            description: "Finds the small clicks of a mouth and any tick as short, and draws the voice through where they were. Holds the sound about 6.5 ms."
+            params: [param("sensitivity", "Sensitivity", 0.0, 1.0, 0.5, ""), param("lengthMs", "Length", 0.5, 3.0, 1.5, "ms")]
+            presets: [
+                mk_preset("Mouth clicks", [])
+                mk_preset("Gentle", [("sensitivity", 0.3)])
+                mk_preset("Thorough", [("sensitivity", 0.75), ("lengthMs", 2.5)])
+            ]
+        })
+        "de-plosive" => .Some(DeviceSpec {
+            id: id.clone(), name: "De-plosive", kind: "worklet", category: "repair"
+            description: "Turns down the thump of a \"p\" or a \"b\" on the microphone, only while it lasts and only in the lows."
+            params: [
+                param("threshold", "Threshold", 0.0, 24.0, 6.0, "dB")
+                log_param("frequency", "Frequency", 60.0, 300.0, 150.0, "Hz")
+                param("range", "Range", 0.0, 36.0, 18.0, "dB")
+            ]
+            presets: [
+                mk_preset("Pops", [])
+                mk_preset("Gentle", [("threshold", 10.0), ("range", 12.0)])
+                mk_preset("Close microphone", [("threshold", 4.0), ("frequency", 200.0), ("range", 24.0)])
+            ]
+        })
+        "de-noise" => .Some(DeviceSpec {
+            id: id.clone(), name: "De-noise", kind: "worklet", category: "repair"
+            description: "Learns the steady noise under a voice (a fan, a computer, hiss, the air of a room) as it goes and turns it down, band by band. Holds the sound about 21 ms."
+            params: [
+                param("reduction", "Reduction", 0.0, 40.0, 12.0, "dB")
+                param("threshold", "Threshold", -10.0, 20.0, 0.0, "dB")
+                log_param("adaptSec", "Adapt", 0.5, 10.0, 2.0, "s")
+            ]
+            presets: [
+                mk_preset("Voice, gentle", [])
+                mk_preset("Voice, firm", [("reduction", 20.0), ("threshold", 3.0)])
+                mk_preset("Fan or air conditioning", [("reduction", 18.0), ("adaptSec", 1.0)])
+                mk_preset("Hiss", [("reduction", 15.0), ("adaptSec", 4.0)])
+            ]
+        })
+        "de-reverb" => .Some(DeviceSpec {
+            id: id.clone(), name: "De-reverb", kind: "worklet", category: "repair"
+            description: "Takes the echo and the reverb of a room off a voice, from how long the room rings. Holds the sound about 21 ms."
+            params: [
+                param("reduction", "Reduction", 0.0, 30.0, 10.0, "dB")
+                log_param("tailSec", "Tail", 0.1, 3.0, 0.6, "s")
+                param("earlyMs", "Early", 10.0, 120.0, 40.0, "ms")
+            ]
+            presets: [
+                mk_preset("Small room", [])
+                mk_preset("Light touch", [("reduction", 6.0)])
+                mk_preset("Echoey room", [("reduction", 14.0), ("tailSec", 1.0), ("earlyMs", 30.0)])
+                mk_preset("Large hall", [("reduction", 16.0), ("tailSec", 2.0), ("earlyMs", 30.0)])
+            ]
+        })
+        "de-ess" => .Some(DeviceSpec {
+            id: id.clone(), name: "De-ess", kind: "worklet", category: "repair"
+            description: "Turns down the hiss of an \"s\" or a \"sh\" while it lasts, judged against the voice around it so it works alike on a loud and a quiet recording."
+            params: [
+                param("threshold", "Threshold", -40.0, 0.0, -12.0, "dB")
+                log_param("frequency", "Frequency", 2000.0, 12000.0, 5500.0, "Hz")
+                param("range", "Range", 0.0, 24.0, 8.0, "dB")
+            ]
+            presets: [
+                mk_preset("Voice", [])
+                mk_preset("Deep voice", [("frequency", 4500.0)])
+                mk_preset("Bright voice", [("frequency", 7000.0)])
+                mk_preset("Firm", [("threshold", -18.0), ("range", 12.0)])
+            ]
+        })
+        _ => .None
+    }
+}

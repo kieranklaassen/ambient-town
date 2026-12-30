@@ -40,7 +40,7 @@ fn open(mut b: Browser, desk: town.desk.Town) needs { std.sys.Fs, std.sys.Env } 
     if town.paint.member(visuals(desk),"list").len() > 0 { b.tab = "In piece" }
 }
 
-fn draws(kind: str) -> bool { kind == "dusk" || kind == "dot-screen" || kind == "mirror" }
+fn draws(book: Book, kind: str) -> bool { kind == "mirror" || paints(book,kind) }
 
 fn matches(style: Style, words: [str]) -> bool {
     if words.len() == 0 { return true }
@@ -158,16 +158,11 @@ fn handle(mut b: Browser, mut strength: f32, desk: town.desk.Town, move msg: Msg
             }
         }
         .Dial(key,event) => {
-            if event is .Hover { .. } {
-                if key == "strength" { let _ = out.ask(.Say { title: "Strength", text: "Sets how strongly the picture shows behind the strokes." }) }
-                if key == "grain" { let _ = out.ask(.Say { title: "Grain", text: "Sets the film grain over the whole picture." }) }
-            }
             let value = if key == "strength" { strength.to_f64() } else { town.paint.number(set,"grain",0.5) }
             let first: f32 = if key == "strength" { 0.7 } else { 0.5 }
             let source = ""
             for spec in knobs(b.book,town.paint.text(v,"kind")) {
                 if spec.id == key {
-                    if event is .Hover { .. } { let _ = out.ask(.Say { title: spec.name.clone(), text: spec.what.clone() }) }
                     let (n,by) = settings(v,spec); value = n; source = move by; first = spec.first.to_f32()
                 }
             }
@@ -211,7 +206,7 @@ priv fn answer(mut b: Browser, mut strength: f32, set: std.json.Value, move e: t
             if group != "" && group != style.group { continue }
             if !matches(style,query) { continue }
             let row = rows.at(i) catch { _ => continue }
-            let entry = town.paint.put(row,"drawn",.Bool { value: draws(style.id) })
+            let entry = town.paint.put(row,"drawn",.Bool { value: draws(b.book,style.id) })
             if style.group == "bends" { bends.push(move entry) } else { items.push(move entry) }
         }
         all = town.paint.put(all,"bends",.List { items: move bends })

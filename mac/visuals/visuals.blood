@@ -6,6 +6,7 @@ pub enum Msg {
     /// Comes once, when the window opens.
     Begin
     Tick
+    Say(town.pro.Info)
     Tab(str), Search(str), Group(str), Style(str), Pick(u64), Variation(u64)
     Menu(str), Add, Remove, Place(str), Change(str, str)
     Title(str), Stars, Chance(str), Action(str,std.json.Value)
@@ -26,14 +27,35 @@ pub extern service Work {
     fn start(group: u64, queue: u64, context: u64, task: u64) = "dispatch_group_async_f"
     fn busy(group: u64, deadline: u64) -> i64 = "dispatch_group_wait"
     fn release(group: u64) = "dispatch_release"
-    @c_symbol("town_compile_dusk") fn task() -> std.ffi.CFn<fn(u64) -> ()>
+    @c_symbol("town_compile_style") fn task() -> std.ffi.CFn<fn(u64) -> ()>
 }
 
-@c_fn("town_compile_dusk")
+@derive(Copy)
+struct Job { rig: Rig, name: Object, pipeline: Object = NIL, reason: Object = NIL }
+
+struct Cached { kind: str, pipeline: Object, used: u64 }
+
+@c_fn("town_compile_style")
 pub fn prepare(context: u64) {
-    provide { std.Unsafe } { provide { Metal } {
-        std.ffi.MutPtr.from_raw<Rig>(context).write(compile())
-    } }
+    provide { std.Unsafe } { provide { Metal } { provide { std.sys.Host } {
+        let pool = Metal.pool()
+        defer Metal.drain(pool)
+        let j = std.ffi.Ptr.from_raw<Job>(context).read()
+        let borrowed = j.rig.device
+        defer borrowed.release()
+        if borrowed.empty() { j.rig = start_rig(mut j.reason) }
+        if !j.rig.queue.empty() {
+            let path = "${shader_folder()}/${j.name.message()}.wgsl"
+            let wgsl = std.sys.Fs.read_text(path) catch { _ => { j.reason = string("Cannot read $path"); "" } }
+            if j.reason.empty() {
+                let metal = town.paint.translate(wgsl) catch {
+                    town.paint.Unsupported { line, text } => { j.reason = string("$path:$line: $text"); "" }
+                }
+                if j.reason.empty() { j.pipeline = compile(j.rig.device,metal,true,mut j.reason) }
+            }
+        }
+        std.ffi.MutPtr.from_raw<Job>(context).write(j)
+    } } }
 }
 
 @derive(Copy)
@@ -47,6 +69,7 @@ pub struct State {
     due: bool = false, failed: bool = false, shown: bool = false
     group: u64 = 0, result: u64 = 0, last: u64 = 0
     rig: Rig = Rig {}
+    cache: Vec<Cached> = []
     w: u64 = 0, h: u64 = 0
     ring: [Target; 3] = [Target {}; 3]
     current: u64 = 0, buffer: Object = NIL, scratch: Object = NIL
@@ -68,12 +91,22 @@ pub fn draw(s: State, _desk: town.desk.Town, mut v: ui.View<Msg>) {
 
 pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Env } {
     match move msg {
-        .Begin => open(mut s.browser,desk)
+        .Begin => {
+            open(mut s.browser,desk)
+            for style in s.browser.book.styles {
+                if style.group != "bends" { s.follower.styles.insert(style.id.clone(),true) }
+            }
+            for p in s.browser.presets { s.follower.presets.insert("${p.kind}/${p.id}",p.data.clone()) }
+        }
         .Tick => s.ticking = false
+        .Say(info) => {
+            let _ = out.ask(.Say { title: move info.title, text: move info.text })
+            return
+        }
         other => handle(mut s.browser,mut s.strength,desk,move other,mut out)
     }
     if !s.ticking && !s.failed {
-        if !town.paint.has_picture(desk.piece.session.score.meta) { s.shown = false; return }
+        if !s.follower.has_picture(desk.piece.session.score.meta) { s.shown = false; return }
         s.ticking = true
         s.due = true
         cmds.after(std.time.millis(33), .Tick)
@@ -86,22 +119,41 @@ priv fn stop(mut s: State, why: str) needs { std.sys.Stdio } {
     s.shown = false
 }
 
-priv fn ready(mut s: State) -> bool needs { Metal, Work, std.Unsafe, std.sys.Stdio } {
-    if !s.rig.queue.empty() { return true }
-    if s.group == 0 {
-        s.result = Work.alloc(1, std.mem.size_of<Rig>())
-        if s.result == 0 { stop(mut s, "no memory for the Dusk compiler"); return false }
+priv fn ready(mut s: State, frame: town.paint.Frame, mut pipelines: Vec<Object>) -> bool needs { Metal, Work, std.Unsafe, std.sys.Stdio } {
+    if s.group != 0 {
+        if Work.busy(s.group,0) != 0 { return false }
+        let j = std.ffi.Ptr.from_raw<Job>(s.result).read()
+        Work.release(s.group); Work.free(s.result); s.group = 0
+        s.rig = j.rig
+        let kind = j.name.message()
+        j.name.release()
+        defer j.reason.release()
+        if s.rig.queue.empty() { stop(mut s,j.reason.message()); return false }
+        if j.pipeline.empty() { std.sys.Stdio.eprintln("$kind: ${j.reason.message()}") }
+        // A piece holds at most 24 visuals. Keep a few recent styles beside it.
+        if s.cache.len() == 32 {
+            let oldest: u64 = 0
+            for i in 1..s.cache.len() { if s.cache[i].used < s.cache[oldest].used { oldest = i } }
+            s.cache[oldest].pipeline.release()
+            let _ = s.cache.remove(oldest) catch { _ => return false }
+        }
+        s.cache.push(Cached { kind: move kind, pipeline: j.pipeline, used: s.last })
+    }
+    for layer in frame.layers {
+        let found = false
+        for i in 0..s.cache.len() {
+            if s.cache[i].kind != layer.kind { continue }
+            s.cache[i].used = s.last
+            pipelines.push(s.cache[i].pipeline)
+            found = true; break
+        }
+        if found { continue }
+        s.result = Work.alloc(1,std.mem.size_of<Job>())
+        if s.result == 0 { stop(mut s,"no memory for the shader compiler"); return false }
+        if !s.rig.device.empty() { let _ = Metal.keep(s.rig.device) }
+        std.ffi.MutPtr.from_raw<Job>(s.result).write(Job { rig: s.rig, name: string(layer.kind) })
         s.group = Work.group()
         Work.start(s.group, Work.queue(0, 0), s.result, Work.task().raw())
-        return false
-    }
-    if Work.busy(s.group, 0) != 0 { return false }
-    s.rig = std.ffi.Ptr.from_raw<Rig>(s.result).read()
-    Work.release(s.group); Work.free(s.result)
-    s.group = 0
-    if s.rig.queue.empty() {
-        let why = s.rig.reason.message()
-        stop(mut s, why)
         return false
     }
     true
@@ -116,12 +168,15 @@ pub fn close(s: State) needs { Metal, Work, std.Unsafe } {
     if s.group != 0 {
         // On quit the compiler may still own its result. Never join it here.
         if Work.busy(s.group, 0) == 0 {
-            std.ffi.Ptr.from_raw<Rig>(s.result).read().close()
+            let j = std.ffi.Ptr.from_raw<Job>(s.result).read()
+            if s.rig.device.empty() { j.rig.close() }
+            j.name.release(); j.reason.release(); j.pipeline.release()
             Work.free(s.result)
         }
         Work.release(s.group)
     }
     s.buffer.release()
+    for entry in s.cache { entry.pipeline.release() }
     release_targets(s)
     s.rig.close()
 }
@@ -130,7 +185,7 @@ pub fn close(s: State) needs { Metal, Work, std.Unsafe } {
 pub fn show<Parent>(mut s: State, desk: town.desk.Town, scene: ui.Scene<Parent>, mut sh: ui.Window) needs { Metal, Work, std.Unsafe, ui.WindowHost, ui.MacUnsafeHost, std.sys.Clock, std.sys.Stdio } {
     if !s.due || s.failed { return }
     s.due = false
-    let paper = ui.Id.root().child("window").child("town").child("middle").child("paper")
+    let paper = ui.key("window").child("town").child("middle").child("right").child("upper").child("paper")
     let .Some(area) = scene.rect_of(paper) else { return }
     if area.w < 1.0 || area.h < 1.0 { return }
     let .Some(slot) = ui.ExternalSlot.new(1) else { return }
@@ -142,9 +197,18 @@ pub fn show<Parent>(mut s: State, desk: town.desk.Town, scene: ui.Scene<Parent>,
         if s.shown { sh.clear_external(slot); s.shown = false }
         return
     }
-    if !ready(mut s) { return }
     let pool = Metal.pool()
     defer Metal.drain(pool)
+    let pipelines: Vec<Object> = []
+    if !ready(mut s,frame,mut pipelines) { return }
+    let count = pipelines.len()
+    for n in 0..count {
+        let i = count-1-n
+        if !pipelines[i].empty() { continue }
+        let _ = pipelines.remove(i) catch { _ => return }
+        let _ = frame.layers.remove(i) catch { _ => return }
+    }
+    if pipelines.is_empty() { s.shown = false; return }
     if !s.buffer.empty() {
         let status = Metal.status(s.buffer)
         if status < 4 { return }
@@ -190,7 +254,8 @@ pub fn show<Parent>(mut s: State, desk: town.desk.Town, scene: ui.Scene<Parent>,
         stop(mut s, "could not make a Metal target"); return
     }
     s.current = next
-    s.buffer = submit(s.rig, frame, w, h, target.image, s.scratch)
+    for i in 0..frame.layers.len() { frame.layers[i].resolution(w,h) }
+    s.buffer = submit(s.rig, frame, pipelines, target.image, s.scratch)
     if s.buffer.empty() { stop(mut s, "could not encode the picture") }
 }
 

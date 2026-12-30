@@ -64,11 +64,11 @@ pub fn resolve_maybe_new(path: str) -> str needs { std.sys.Fs } fails { std.sys.
     std.path.normalize(resolved)
 }
 
-/// Walks up from `start` to find the repository root (containing `.git`).
+/// The Mac mirror has the workspace but no Git metadata.
 pub fn find_repo_root(start: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let cur = std.path.resolve(start)?
     loop {
-        if std.sys.Fs.exists(std.path.join(cur, ".git"))? {
+        if std.sys.Fs.exists(std.path.join(cur, "mac/workspace.blood"))? || std.sys.Fs.exists(std.path.join(cur, ".git"))? {
             return .Some(cur)
         }
         let parent = std.path.parent(cur) catch { _ => return .None }
@@ -108,6 +108,9 @@ pub fn target_compile_flags() -> Vec<str> {
 /// Reads git HEAD commit and whether the checkout has any uncommitted or untracked changes.
 pub fn git_status(repo_dir: str) -> RepoStatus needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
     let abs = std.path.resolve(repo_dir)?
+    if !std.sys.Fs.exists(std.path.join(abs, ".git"))? {
+        return RepoStatus { path: abs, commit: "unknown", dirty: false }
+    }
     let commit = run_cmd(abs, "git", ["rev-parse", "HEAD"])?.trim()
     let porcelain = run_cmd(abs, "git", ["status", "--porcelain"])?.trim()
     RepoStatus { path: abs, commit, dirty: !porcelain.is_empty() }
@@ -197,6 +200,29 @@ pub fn compile_cpp_original(
     let _ = run_cmd(live_mix_dir, "clang++", args)?
 }
 
+/// Check the manifests even for a partial build, so a new original cannot silently disappear.
+priv fn check_manifests(root: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let all = sound_entries()
+    for folder in ["devices", "faust"] {
+        let dir = "$root/cpp/$folder"
+        for file in std.sys.Fs.list(dir)? {
+            let path = "$dir/${file.name}"
+            if folder == "devices" {
+                path = "$path/device.json"
+                if !std.sys.Fs.exists(path)? { continue }
+            } else if !file.name.ends_with(".device.json") { continue }
+            let text = read_utf8(path)?
+            let cursor = std.json.Cursor.new(std.bytes.of_str(text))
+            let id = try { cursor.field("id")?.as_str()? } catch {
+                _ => fail Problem { message: "$path: missing or invalid device id" }
+            }
+            if id != "zone-sampler" && find_entry(all, id).is_none() {
+                fail Problem { message: "$path: no sound or missing reason for $id" }
+            }
+        }
+    }
+}
+
 /// Selects the requested ids (or all mapped entries if `ids` is empty).
 pub fn select_entries(ids: [str]) -> Vec<SoundEntry> fails { Problem } {
     let all = sound_entries()
@@ -209,6 +235,30 @@ pub fn select_entries(ids: [str]) -> Vec<SoundEntry> fails { Problem } {
         picked.push(move e)
     }
     picked
+}
+
+/// KKF's sample_bytes already interleaves and pads. The rate is in the generated
+/// initializer, not in the raw file or the JSON. Never silently relabel it.
+pub fn recording_name(id: str, sample: KkfSample, data: [u8], code: str) -> str fails { Problem } {
+    let stem = sample.name.strip_suffix(".f32") ?? ""
+    if stem.is_empty() || stem.contains("/") || (sample.channels != 1 && sample.channels != 2) {
+        fail Problem { message: "$id: invalid recording ${sample.name}" }
+    }
+    let stride = sample.channels * 4
+    let guard = stride * 4
+    if data.len() <= guard * 2 || data.len() % stride != 0 {
+        fail Problem { message: "$id: invalid frame count in ${sample.name}" }
+    }
+    for i in 0..guard {
+        if data[i] != 0 || data[data.len() - 1 - i] != 0 {
+            fail Problem { message: "$id: missing guard frames in ${sample.name}" }
+        }
+    }
+    let frames = data.len() / stride - 8
+    if !code.contains("${stem}_file + ${sample.channels * 4}, $frames, ${SAMPLE_RATE}f);") {
+        fail Problem { message: "$id: expected $frames frames at $SAMPLE_RATE Hz in ${sample.name}; check the recording and KKF initializer" }
+    }
+    if sample.channels == 2 { "$id-$stem.stereo.f32" } else { "$id-$stem.f32" }
 }
 
 /// Builds libraries, `catalog.json`, and `sources.json` into `out_dir` (refusing paths inside `repo_root`).
@@ -230,6 +280,7 @@ pub fn build_sounds(
     let plugins_abs = std.path.resolve(plugins_dir)?
     let live_abs = std.path.resolve(live_mix_dir)?
     let lang_abs = resolve_lang_dir(plugins_abs, lang_dir_opt)?
+    check_manifests(live_abs)?
 
     std.sys.Fs.make_dir_all(out_abs)?
     std.sys.Fs.make_dir_all(scratch_abs)?
@@ -237,24 +288,24 @@ pub fn build_sounds(
     let entries = select_entries(ids)?
     let sounds: Vec<town.sound.About> = []
     for entry in entries {
-        let spec = load_device_spec(live_abs, entry.id)?
         if entry.kkf_path.is_empty() {
+            let spec = load_device_spec(live_abs, entry.id)?
             sounds.push(build_missing_about(spec, entry))
             std.sys.Stdio.eprintln("skip  ${entry.id} (${entry.missing})")
             continue
         }
         let compiled = run_kkf_compile(plugins_abs, entry.kkf_path, scratch_abs, entry.id)?
+        let spec = if entry.kkf_only { wind_spec(entry, compiled.info) } else { load_device_spec(live_abs, entry.id)? }
         let lib_name = "${entry.id}${lib_suffix()}"
         let lib_path = std.path.join(out_abs, lib_name)
         compile_kkf_library(compiled.plugin_dir, lib_path)?
 
         let sample_names: Vec<str> = []
+        let code = if compiled.info.samples.is_empty() { "" } else { read_utf8(std.path.join(compiled.plugin_dir, "kkout.c"))? }
         for s in compiled.info.samples {
-            let dest_name = "${entry.id}-${s.name}"
-            let _ = std.sys.Fs.copy_file(
-                std.path.join(compiled.plugin_dir, s.name),
-                std.path.join(out_abs, dest_name),
-            )?
+            let data = std.sys.Fs.read(std.path.join(compiled.plugin_dir, s.name))?
+            let dest_name = recording_name(entry.id, s, data, code)?
+            std.sys.Fs.write_atomic(std.path.join(out_abs, dest_name), data)?
             sample_names.push(dest_name)
         }
 

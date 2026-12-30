@@ -1,0 +1,38 @@
+namespace town.tools
+
+pub fn unavailable_sounds() -> Vec<SoundEntry> {
+    let wind = "The KKF version sounds different from the original instrument."
+    let pattern = "KKF cannot yet play a pattern from the keys you hold."
+    let pressure = "This sound needs pressure changes while you hold a key."
+    let waves = "This instrument's stored waves have not been brought over yet."
+    let recording = "This instrument needs a recording you choose, but KKF uses fixed recordings."
+    let bow = "The KKF instrument has different bow strokes and playing controls, so it cannot play the original settings."
+    [
+        SoundEntry { id: "solo-violin", missing: bow.clone() }
+        SoundEntry { id: "solo-viola", missing: bow.clone() }
+        SoundEntry { id: "solo-cello", missing: bow.clone() }
+        SoundEntry { id: "double-bass", missing: bow }
+        SoundEntry { id: "pitch-shifter", missing: "The two-voice pitch shifter has not been brought over to KKF." }
+        SoundEntry { id: "sine-shadow", missing: "KKF does not yet have this effect that follows the sound with sine waves." }
+        SoundEntry { id: "string-section", missing: "KKF cannot yet build all forty players together." }
+        SoundEntry { id: "flute", missing: wind.clone() }
+        SoundEntry { id: "clarinet", missing: wind.clone() }
+        SoundEntry { id: "hand-horn", missing: wind.clone() }
+        SoundEntry { id: "horns", missing: wind }
+        SoundEntry { id: "step-line", missing: pattern.clone() }
+        SoundEntry { id: "ensemble-poly", missing: pattern.clone() }
+        SoundEntry { id: "two-gates", missing: pattern.clone() }
+        SoundEntry { id: "struck-filters", missing: pattern }
+        SoundEntry { id: "three-waves", missing: pressure.clone() }
+        SoundEntry { id: "ribbon", missing: pressure }
+        SoundEntry { id: "modal-bells", missing: "Bells is a KKF example, not yet part of the sound library." }
+        SoundEntry { id: "handpan", missing: "These notes need to respond to one another faster than KKF allows." }
+        SoundEntry { id: "closed-eyes", missing: "KKF forgets how tired a key is once the note ends." }
+        SoundEntry { id: "deep-roots", missing: "The chord needs to start notes of its own, which KKF cannot do yet." }
+        SoundEntry { id: "wavetable", missing: waves.clone() }
+        SoundEntry { id: "ridge-lines", missing: waves.clone() }
+        SoundEntry { id: "standing-water", missing: waves }
+        SoundEntry { id: "sampler", missing: recording.clone() }
+        SoundEntry { id: "grain-synth", missing: recording }
+    ]
+}
