@@ -1,0 +1,79 @@
+namespace town.panels
+
+priv fn light(alpha: f32) -> ui.Color { ui.Color.srgb(255, 255, 255, alpha) }
+priv fn shade(alpha: f32) -> ui.Color { ui.Color.srgb(0, 0, 0, alpha) }
+
+priv fn disc(mut c: ui.canvas.Ctx, p: ui.canvas.Pt, r: f32, ink: ui.Color) {
+    c.arc(p, r*0.5, 0.0, 6.283185, ui.canvas.StrokeStyle { width: r, ink })
+}
+
+// Only cover the cap. Pro still paints the value ring and takes the gesture.
+fn studio_cap(mut v: ui.View<Msg>, place: f32, l: town.pro.Look) {
+    v.canvas("cap", ui.Size { w: 52.0, h: 36.0 }) { mut c, _ =>
+        let mid = ui.canvas.Pt.new(26.0, 18.0)
+        for i in 0u64..4 {
+            let offset = i.to_f32()
+            disc(mut c, mid.translate(1.8, 2.6), 11.5-offset, shade(0.1))
+        }
+        disc(mut c, mid.translate(0.0, 0.8), 9.8, town.pro.ink(0x171a1e))
+        disc(mut c, mid, 9.4, ui.Color.mix_srgb(l.raised, town.pro.ink(0x111418), 0.42))
+        c.arc(mid, 8.8, -3.2, -0.3, ui.canvas.StrokeStyle { width: 1.0, ink: light(0.68) })
+        let top = mid.translate(-0.3, -0.7)
+        disc(mut c, top, 7.9, l.raised)
+        // Opposite reflections across the brushed metal face.
+        for angle in [-2.05f32, 1.09159] {
+            for i in 0u64..4 {
+                let span = 0.64f32 - 0.15*i.to_f32()
+                c.arc(top, 3.8, angle-span, angle+span, ui.canvas.StrokeStyle { width: 7.6, ink: light(0.12) })
+            }
+        }
+        c.arc(top, 7.6, 0.1, 2.8, ui.canvas.StrokeStyle { width: 0.9, ink: shade(0.36) })
+        let angle = -4.014257f32 + 4.886922*ui.clamp01(place)
+        let x = std.f32.cos(angle)
+        let y = std.f32.sin(angle)
+        c.line(top.translate(x*1.6,y*1.6), top.translate(x*8.6,y*8.6), ui.canvas.StrokeStyle { width: 1.9, ink: l.text, caps: ui.CAP_ROUND })
+    }
+}
+
+fn studio_lamp(mut v: ui.View<Msg>, on: bool, l: town.pro.Look) {
+    v.canvas("power", ui.Size { w: 21.0, h: l.row }) { mut c, _ =>
+        let p = ui.canvas.Pt.new(10.5, l.row*0.5)
+        disc(mut c, p.translate(0.6, 1.0), 8.1, shade(0.4))
+        disc(mut c, p, 7.5, town.pro.ink(0x737477))
+        c.arc(p, 6.8, -3.1, -0.4, ui.canvas.StrokeStyle { width: 1.1, ink: light(0.86) })
+        disc(mut c, p, 5.6, town.pro.ink(0x272226))
+        if on { disc(mut c, p, 9.5, ui.Color.srgb(255, 83, 24, 0.16)) }
+        disc(mut c, p, 4.4, if on { town.pro.ink(0xff4326) } else { town.pro.ink(0x643631) })
+        if on { disc(mut c, p, 2.8, town.pro.ink(0xffb260)) }
+        disc(mut c, p.translate(-1.0, -1.6), 1.4, light(if on { 0.95 } else { 0.32 }))
+    }
+}
+
+fn studio_edges(mut v: ui.View<Msg>, width: f32) {
+    v.canvas("sheen", ui.Size { w: width, h: 112.0 }) { mut c, _ =>
+        let a = ui.canvas.Pt.new(3.0, 4.0)
+        let b = ui.canvas.Pt.new(width-3.0, 4.0)
+        let d = ui.canvas.Pt.new(3.0, 112.0)
+        c.tri(a, b, d, light(0.16), light(0.04), light(0.0), 0)
+        c.tri(b, ui.canvas.Pt.new(width-3.0, 112.0), d, light(0.04), light(0.0), light(0.0), 0)
+    }
+    v.col("bevel", ui.Box { h: .Fill }) { mut v =>
+        for upper in [true, false] {
+            if !upper { v.spacer("middle", .Fill, .Fill) }
+            v.canvas(if upper { "top" } else { "bottom" }, ui.Size { w: width, h: 6.0 }) { mut c, _ =>
+                for i in 0u64..5 {
+                    let t = i.to_f32()
+                    let y = if upper { t+0.8 } else { 5.2-t }
+                    let x = 6.0-t
+                    let ink = if upper { light(0.32-t*0.07) } else { shade(0.36-t*0.08) }
+                    c.line(ui.canvas.Pt.new(x,y), ui.canvas.Pt.new(width-x,y), ui.canvas.StrokeStyle { width: 1.3, ink })
+                }
+            }
+        }
+    }
+    v.row("sides", ui.Box { h: .Fill, pad: ui.Insets.xy(0.0, 5.0) }) { mut v =>
+        v.rect("left", ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(light(0.18)) }) })
+        v.spacer("middle", .Fill, .Fill)
+        v.rect("right", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(shade(0.2)) }) })
+    }
+}

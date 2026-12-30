@@ -15,7 +15,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Have audio running; try again when it failed to start | start_audio | part | On macOS 27 start_audio returned live at 48 kHz. A failed output retries the system default, not the last device. Not tested with a failed device on Mac. |
 | Click or press a key once so the browser lets sound through |  | yes | The native window starts audio without a browser gesture. |
 | Change the colour scheme | set_theme | yes | Nine schemes in Settings. Graphite to Paper and back on macOS 27. Agent handles set_theme. |
-| Change how the effects and instruments are drawn: studio (3D, photographed from above) or flat | set_plate_look | no | Flat only. The catalog gives a category, not the original plate colours. |
+| Change how the effects and instruments are drawn: studio (3D, photographed from above) or flat | set_plate_look | part | Settings and the tool switch Studio and Flat on macOS 27. Studio draws raised dials, lamps and bevels in Blood, not a 3D scene. The choice lasts until quit. Colours follow the catalog category. |
 | Resize the browser, the bottom bar and the docked agent pane | set_layout | no | The window sets fixed pane sizes. |
 | Switch the bottom bar between the chain and the mix | set_layout | part | Mix draws the strips (macOS 27). Sound shows the picked chain or a list of sounds (Linux preview). |
 | Jump to the mixer along the bottom, and put it away again | set_layout | part | Mix and M work on macOS 27. Linux tests check the separate Focus bar and Escape. The window still needs to mount the bar in Focus. |
@@ -71,7 +71,7 @@ excludes separate plug-in hosts. Agent owns get_performance.
 |---|---|---|---|
 | Show the chain of another channel: a sound, the Keys, the Mic or the Master | show_channel | part | Chain of, tabs and strip arrows. Sound and Master have sideways page buttons. Keys scrolls beside Play. Mic shows the strip and chain beside Takes on macOS 27. |
 | Open the effects of the sound a stroke or a sample plays | show_channel | part | Sound follows the selection or brush. Merged sounds share a chain. |
-| Read a channel's instrument and effects | get_channel | part | Flat plates use the catalog. Missing libraries and devices the engine could not load show why they are silent. On macOS 27 get_channel reported the Mic's Chorus settings, including its LFO. |
+| Read a channel's instrument and effects | get_channel | part | Both looks use the catalog. Missing libraries and devices the engine could not load show why they are silent. On macOS 27 get_channel reported the Mic's Chorus settings, including its LFO. |
 | Turn the instrument's knobs | set_instrument_params | yes | Keys shows the chain after Play. On macOS 27 I switched Sine to Drone and separately checked Sine gain at 0.61 through the tool. |
 | Turn an effect's knobs, bypass it | update_effect | yes | Drag, Shift, typed values, choices and the lamp. On macOS 27 the tool bypassed Chorus and set depth to 27 in one edit. |
 | Put an LFO on a knob of an effect, so the knob's value swings by itself | set_knob_lfo | part | Click the knob name. A right-click did not open the menu on macOS 27. Audible modulation not verified. |
