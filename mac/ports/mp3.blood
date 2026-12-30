@@ -12,7 +12,7 @@ priv fn side_info(mut b: Bits, s: Spectrum) {
     b.put(s.plan.bits, 12)
     b.put(s.plan.big / 2, 9)
     b.put(s.gain, 8)
-    b.put(if s.plan.bits > 0 { 15 } else { 0 }, 4)
+    b.put(s.compress, 4)
     if s.kind == 0 {
         b.put(0, 1)
         for book in s.plan.books { b.put(book, 5) }
@@ -100,7 +100,8 @@ priv fn Encoder.frame(mut e: Encoder, sound: town.sound.Frames, at: u64, mut b: 
         if s.plan.bits == 0 { continue }
         let split: u64 = if s.kind == 2 { 18 } else { 11 }
         let count: u64 = if s.kind == 2 { 36 } else { 21 }
-        for i in 0..count { b.put(s.bands[i].scale, if i < split { 4 } else { 3 }) }
+        let widths = SCALE_WIDTHS[s.compress]
+        for i in 0..count { b.put(s.bands[i].scale, if i < split { widths / 4 } else { widths % 4 }) }
         b.spectrum(s.plan, s.q, s.lines)
     }
     if b.used != 0 { b.put(0, 8 - b.used) }
