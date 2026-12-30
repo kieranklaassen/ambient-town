@@ -57,9 +57,9 @@ Kieran wrote his own sound language, KKF, and his app cannot use it. The app als
 - KTD3. **One owner of the piece.** `app/main.blood` alone changes the piece and speaks to the engine. A part sees `Town` and asks with an `Ask`. A hand, the agent and a station ask for the same things. Each ask has a number, and its answer says whether it was done. While one part's hand moves, what another part asks waits.
 - KTD4. **The piece's JSON stays as it is.** `score` names every field and operation as today's file does, and keeps what it does not read as JSON values.
 - KTD5. **Network requests go through the Mac's own network code, called from Blood.** Blood's own TLS says it is not for production.
-- KTD6. **Visuals are fragment shaders in WGSL, if Kieran agrees.** Blood's `shader` package turns WGSL into Metal's language but runs nothing, and takes no textures. The unit first draws one style behind the real field and bends an earlier layer, and says what that took. The other styles wait for that and for Kieran.
+- KTD6. **Visuals are fragment shaders in WGSL, on this branch.** Blood's `shader` package turns WGSL into Metal's language but runs nothing, and takes no textures. The unit first draws one style behind the real field and bends an earlier layer, and says what that took. The other styles follow, and the ones Blood's package cannot handle are listed for Kieran.
 - KTD7. **A plug-in runs in a program of its own, written in Blood.** It is called through its C interface: Audio Units have one in macOS, and VST3 is called through its tables of functions. The engine and that program share one piece of memory (`sound/link.blood`), and the engine never waits, so a plug-in answers one block late. The unit proves one Audio Unit and one VST3 through that memory, and kills the helper while it plays, before the rest.
-- KTD8. **A part never waits on the window's thread.** It starts slow work elsewhere and looks for the result with `cmds.after` while it waits.
+- KTD8. **A part never waits on the window's thread.** It gives a bench of jobs and results, which `main` runs on a thread of its own, and looks for the result with `cmds.after`. `mac/README.md` says how.
 
 ### The seams between units
 

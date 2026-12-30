@@ -58,17 +58,23 @@ pub fn Engine.hush(mut _e: town.engine.Engine) needs { std.Unsafe } {}
 
 pub fn Engine.levels(_e: town.engine.Engine, mut _into: Map<str, town.desk.Level>) needs { std.Unsafe } {}
 
-/// Starts to keep what comes from there, and hands it back at the end.
-pub fn Engine.record(mut _e: town.engine.Engine, _from: town.desk.From) needs { std.Unsafe } {}
-pub fn Engine.record_stop(mut _e: town.engine.Engine) -> town.sound.Frames needs { std.Unsafe } { nothing() }
-/// The last seconds that sounded there.
-pub fn Engine.last(_e: town.engine.Engine, _from: town.desk.From, _sec: f64) -> town.sound.Frames needs { std.Unsafe } { nothing() }
+/// What to listen to from now on, in place of what it was.
+pub fn Engine.listen(mut _e: town.engine.Engine, _from: [town.desk.From]) needs { std.Unsafe } {}
+/// Opens an input, 0 or 1, or closes it when no device is named. macOS may take a while to allow it.
+pub fn Engine.input(mut _e: town.engine.Engine, _slot: u32, _device: Option<str>, _channels: town.desk.Channels) needs { std.Unsafe } {}
+pub fn Engine.input_set(mut _e: town.engine.Engine, _slot: u32, _gain: f64, _over: bool) needs { std.Unsafe } {}
+pub fn Engine.input_state(_e: town.engine.Engine, _slot: u32) -> town.desk.Input needs { std.Unsafe } { .Off }
+/// Picks where the sound goes and its buffer, and says what the device gave.
+pub fn Engine.output(mut _e: town.engine.Engine, _device: Option<str>, _frames: Option<u32>) -> town.desk.Output needs { std.Unsafe } { town.desk.Output {} }
+
+/// What came since the last call.
+pub fn Engine.heard(mut _e: town.engine.Engine) -> Vec<town.desk.Heard> needs { std.Unsafe } { [] }
 
 /// Says where the plug-in for a device of the piece is reached (`town.sound.link_play`), or that it is gone.
 pub fn Engine.plug(mut _e: town.engine.Engine, _device: str, _link: Option<u64>) needs { std.Unsafe } {}
 
-/// Plays a stretch faster than it sounds: these strokes alone, or everything when none is named.
-pub fn Engine.bounce(_e: town.engine.Engine, _score: town.score.Score, _clips: [str], _from: f64, _to: f64) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } { nothing() }
+/// Plays a stretch faster than it sounds: these strokes alone, or everything when none is named. `links` are copies of the plug-ins made for this bounce, by device.
+pub fn Engine.bounce(_e: town.engine.Engine, _score: town.score.Score, _clips: [str], _from: f64, _to: f64, _pass: town.desk.Pass, _links: Map<str, u64>) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } { nothing() }
 
 priv fn nothing() -> town.sound.Frames { town.sound.Frames { rate: RATE, left: [], right: [] } }
 
