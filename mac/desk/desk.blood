@@ -18,6 +18,10 @@ pub struct Town {
     pub playing: town.desk.Playing = .Stopped
     /// Where the piece is, in seconds.
     pub at: f64 = 0.0
+    /// Which round of the loop it is, counted from 0. Stop goes back to the first.
+    pub pass: u64 = 0
+    /// How far a bounce is, from 0 to 1, while one runs.
+    pub bounce: Option<f64> = .None
     pub hand: town.desk.Hand = .Nothing
     pub levels: Map<str, town.desk.Level>
     /// By source. A source whose shape is not worked out yet has none.
@@ -74,7 +78,7 @@ pub enum Sheet {
 pub enum Scheme { Graphite, Water, Dusk, Night, Paper, Sand, Groovebox, Chalk, Mist }
 
 /// What a performance lays over the piece. Nothing of it is saved with the piece.
-pub struct Perform { pub scene: Option<str> = .None, pub levels: Map<str, f64>, pub energy: f64 = 0.0, pub space: f64 = 0.0, pub tone: f64 = 0.0 }
+pub struct Perform { pub scene: Option<str> = .None, pub levels: Map<str, f64>, pub energy: f64 = 1.0, pub space: f64 = 0.5, pub tone: f64 = 0.5 }
 
 /// A note that sounds. `id` is the hand's or the finger's, so that two notes on one key stay apart, and `hz` is what the tuning made of the key.
 @derive(Copy)
@@ -161,13 +165,16 @@ pub enum Ask {
     Undo, Redo
     Play, Stop
     Seek { sec: f64 }
+    /// Goes to another round of the loop, where the playhead is.
+    Round { pass: u64 }
     /// How fast the tape runs, where 1 is as written.
     Tape { speed: f64 }
     Take(town.desk.Hand)
     /// Plays a sound by its address beside the piece, or stops what is heard.
     Hear { url: str }, Hush
     NoteOn { track: str, note: town.desk.Note }
-    Bend { track: str, id: u32, hz: f32, press: f32 }
+    /// `slide` is how far up the key the finger is, from 0 to 1.
+    Bend { track: str, id: u32, hz: f32, press: f32, slide: f32 = 0.0 }
     NoteOff { track: str, id: u32 }
     Lay(town.desk.Perform)
     /// What `takes` wants to hear from now on, in place of what it heard before. It comes as `Heard`, also while the piece stands still.
@@ -199,7 +206,10 @@ pub enum Ask {
     Render { source: str, clips: Vec<str>, from: f64, to: f64 }
     /// Everything, into a WAV of 32-bit floats on disk. The answer comes when the file is whole.
     Bounce { path: str, from: f64, to: f64, pass: town.desk.Pass }
-    New, Open { path: str }, Save, SaveAs { path: str }
+    /// Calls off the bounce that runs.
+    CallOff
+    /// Without a path the Mac asks the person for one. `Refused` with no `why` is a person who thought better of it.
+    New, Open { path: Option<str> }, Save, SaveAs { path: Option<str> }
     /// Puts a piece that came from the account or a station in place of this one.
     Replace(town.score.Document)
     Show(town.desk.Sheet), Turn(town.desk.Tab), Side(town.desk.Side)

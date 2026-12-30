@@ -1,0 +1,635 @@
+/// Computer keyboard and on-screen keyboard, plus the Keys tab controls (Latch, Scale lock, Key, Scale, Tuning).
+/// Port of `app/frontend/pages/live/keymap.ts` (computer keyboard layout & octave helpers),
+/// `app/frontend/pages/live/keyboard.tsx`, and `app/frontend/pages/live/play-tools-bar.tsx`.
+namespace town.play
+
+/// One key in the computer keyboard's playable row.
+@derive(Eq)
+pub struct ComputerKey {
+    pub note: u32
+    /// Lowercase ASCII scalar of the key letter.
+    pub letter: u32
+    pub key: str
+    pub black: bool
+}
+
+/// The computer keyboard's layout: the home row is the white keys from C, the row above it the black ones.
+/// Offset 0 puts A on C3 (MIDI 48) through P on D#4 (MIDI 63).
+pub const COMPUTER_KEYS: [town.play.ComputerKey; 16] = [
+    town.play.ComputerKey { note: 48, letter: 97, key: "a", black: false }
+    town.play.ComputerKey { note: 49, letter: 119, key: "w", black: true }
+    town.play.ComputerKey { note: 50, letter: 115, key: "s", black: false }
+    town.play.ComputerKey { note: 51, letter: 101, key: "e", black: true }
+    town.play.ComputerKey { note: 52, letter: 100, key: "d", black: false }
+    town.play.ComputerKey { note: 53, letter: 102, key: "f", black: false }
+    town.play.ComputerKey { note: 54, letter: 116, key: "t", black: true }
+    town.play.ComputerKey { note: 55, letter: 103, key: "g", black: false }
+    town.play.ComputerKey { note: 56, letter: 121, key: "y", black: true }
+    town.play.ComputerKey { note: 57, letter: 104, key: "h", black: false }
+    town.play.ComputerKey { note: 58, letter: 117, key: "u", black: true }
+    town.play.ComputerKey { note: 59, letter: 106, key: "j", black: false }
+    town.play.ComputerKey { note: 60, letter: 107, key: "k", black: false }
+    town.play.ComputerKey { note: 61, letter: 111, key: "o", black: true }
+    town.play.ComputerKey { note: 62, letter: 108, key: "l", black: false }
+    town.play.ComputerKey { note: 63, letter: 112, key: "p", black: true }
+]
+
+/// Offset 0 is the default C3-D#4 computer-keyboard range (MIDI 48-63).
+pub const KEYBOARD_OCTAVE_MIN: i32 = -4
+pub const KEYBOARD_OCTAVE_MAX: i32 = 5
+
+priv const PITCH_CLASS_NAMES: [str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+/// Shift the computer-keyboard octave offset, clamped to the playable MIDI range.
+pub fn shift_keyboard_octave(offset: i32, delta: i32) -> i32 {
+    let next = offset + delta
+    if next < KEYBOARD_OCTAVE_MIN { KEYBOARD_OCTAVE_MIN }
+    else if next > KEYBOARD_OCTAVE_MAX { KEYBOARD_OCTAVE_MAX }
+    else { next }
+}
+
+/// MIDI note for a layout key at the given octave offset, clamped to 0-127.
+pub fn apply_keyboard_octave(base_note: u32, octave_offset: i32) -> u32 {
+    let n = base_note.to_i32() + octave_offset * 12
+    if n < 0 { 0u32 }
+    else if n > 127 { 127u32 }
+    else { n.to_u32() }
+}
+
+/// Display name for a MIDI note (MIDI 60 = C4), using ASCII `#` as `keymap.ts`.
+pub fn keyboard_note_label(midi_note: f64) -> str {
+    let rounded = js_round(midi_note).to_i32()
+    let clamped = if rounded < 0 { 0 } else if rounded > 127 { 127 } else { rounded }
+    let pc = (clamped % 12).to_u64()
+    let octave = (clamped / 12) - 1
+    "${PITCH_CLASS_NAMES[pc]}${octave}"
+}
+
+/// Lowercases an ASCII uppercase letter; leaves other scalars unchanged.
+pub fn lower_ascii(ch: u32) -> u32 {
+    if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
+}
+
+priv fn is_upper_ascii(ch: u32) -> bool {
+    ch >= 65u32 && ch <= 90u32
+}
+
+priv fn single_ascii(text: str) -> Option<u32> {
+    if text.len() == 1 {
+        let b = text.byte(0)
+        if b < 128u8 { .Some(b.to_u32()) } else { .None }
+    } else {
+        .None
+    }
+}
+
+/// Base MIDI note (at octave offset 0) for a lowercase ASCII letter, or None if not a note key.
+pub fn computer_key_base_note(letter: u32) -> Option<u32> {
+    let lo = lower_ascii(letter)
+    for i in 0u64..16u64 {
+        if COMPUTER_KEYS[i].letter == lo {
+            return .Some(COMPUTER_KEYS[i].note)
+        }
+    }
+    .None
+}
+
+/// True when a letter is one of the computer keyboard's playable note keys.
+pub fn is_note_key(letter: u32) -> bool {
+    computer_key_base_note(letter) is .Some(_)
+}
+
+/// Letters that carry a Shift+letter shortcut in `resolveShortcutAction` (`pages/live/keymap.ts`):
+/// Shift+F (`view.fullScreen`), Shift+P (`view.perform`), Shift+M (`marker.set`).
+priv fn is_shift_letter_shortcut(letter: u32) -> bool {
+    letter == 102u32 || letter == 112u32 || letter == 109u32
+}
+
+/// True when the Keys instrument is a bass (`playsLow` in `audio/families.ts`), so the keys lie an octave lower.
+pub fn plays_low(desk: town.desk.Town) -> bool {
+    let inst = instrument_id_of(desk.piece.session.score)
+    if inst == "three-waves" || inst == "double-bass" { return true }
+    if desk.catalog.find(inst) is .Some(about) {
+        return about.category == "bass" || about.category == "Bass"
+    }
+    false
+}
+
+/// Which inline dropdown list is open in the Keys tab.
+@derive(Copy, Eq)
+pub enum KeysMenu {
+    None
+    KeyRoot
+    Scale
+    Tuning
+    TuningRoot
+}
+
+/// Local state of the computer keyboard, on-screen keyboard and Play block toggles.
+pub struct KeysState {
+    /// On: the letters A-L and the row above play notes and Z/X shift the octave. Off: letters are shortcuts.
+    pub computer_keys: bool = true
+    /// User's octave shift from Z/X (`KEYBOARD_OCTAVE_MIN..=KEYBOARD_OCTAVE_MAX`).
+    pub octave_offset: i32 = 0
+    /// Whether the scale lock snaps played notes to the piece's key and scale.
+    pub scale_on: bool = false
+    /// Open inline picker in the Keys tab.
+    pub menu: town.play.KeysMenu = .None
+    /// Computer keys currently held down: lowercase ASCII letter -> MIDI note started at key-down.
+    pub held_keys: Map<u32, u32> = Map.new()
+    /// On-screen keys currently held by the pointer: index in `COMPUTER_KEYS` -> MIDI note started.
+    pub held_pointer: Map<u64, u32> = Map.new()
+}
+
+pub fn KeysState.effective_octave(k: town.play.KeysState, desk: town.desk.Town) -> i32 {
+    if plays_low(desk) { shift_keyboard_octave(k.octave_offset, -1) } else { k.octave_offset }
+}
+
+priv fn hears_letter_down(s: town.play.State, letter: u32, shifted: bool, repeat: bool) -> ui.Reply<town.play.Msg> {
+    // Z and X shift the octave when bare (not shifted).
+    if letter == 122u32 || letter == 120u32 {
+        if shifted { return .Pass }
+        if repeat { return .Take }
+        return .Send(.OctaveStep { delta: if letter == 122u32 { -1 } else { 1 } })
+    }
+    if is_note_key(letter) {
+        // Ignore repeats of an already held note key, even if Shift went down while held.
+        if s.keys.held_keys.contains(letter) { return .Take }
+        // A note letter with Shift that is a shortcut (Shift+F, Shift+P) passes to shortcuts.
+        if shifted && is_shift_letter_shortcut(letter) { return .Pass }
+        if repeat { return .Take }
+        return .Send(.ComputerKeyDown { letter })
+    }
+    .Pass
+}
+
+/// Decides at once which window keyboard events belong to the computer keyboard.
+/// Called by `town.play.hears` from the window's outer column.
+pub fn hears_keys(s: town.play.State, _desk: town.desk.Town, move event: ui.InputEvent) -> ui.Reply<town.play.Msg> {
+    let mods = event.mods
+    match event.kind {
+        // Key-up must end the note its key-down started even if computer keys were switched off
+        // or a modifier went down in between.
+        .KeyUp { key: .Char { ch } } => {
+            let letter = lower_ascii(ch)
+            if s.keys.held_keys.contains(letter) {
+                .Send(.ComputerKeyUp { letter })
+            } else {
+                .Pass
+            }
+        }
+        // Blur lets go of every note the computer keys hold, leaving latched and pointer notes alone.
+        .Blur => {
+            if !s.keys.held_keys.is_empty() {
+                .Send(.ComputerKeysBlur)
+            } else {
+                .Pass
+            }
+        }
+        // Printable keys arrive as `Text` on macOS (without a repeat flag).
+        .Text { text } => {
+            if !s.keys.computer_keys || mods.cmd || mods.ctrl || mods.opt { return .Pass }
+            let .Some(ch) = single_ascii(text) else { return .Pass }
+            let shifted = mods.shift || is_upper_ascii(ch)
+            let letter = lower_ascii(ch)
+            hears_letter_down(s, letter, shifted, false)
+        }
+        // Character keys can also arrive as `Key { key: .Char { ch }, repeat }`.
+        // Space arrives as `KeyIn.Space` and falls through to `_ => .Pass`.
+        .Key { key: .Char { ch }, repeat } => {
+            if !s.keys.computer_keys || mods.cmd || mods.ctrl || mods.opt { return .Pass }
+            let shifted = mods.shift || is_upper_ascii(ch)
+            let letter = lower_ascii(ch)
+            hears_letter_down(s, letter, shifted, repeat)
+        }
+        _ => .Pass
+    }
+}
+
+priv fn key_held_or_latched(s: town.play.State, index: u64, sounding: u32, latched: Vec<u32>) -> bool {
+    if s.keys.held_pointer.contains(index) { return true }
+    let letter = COMPUTER_KEYS[index].letter
+    if s.keys.held_keys.contains(letter) { return true }
+    for n in latched {
+        if n == sounding { return true }
+    }
+    false
+}
+
+priv fn is_latched_note(sounding: u32, latched: Vec<u32>) -> bool {
+    for n in latched {
+        if n == sounding { return true }
+    }
+    false
+}
+
+priv fn draw_open_menu(
+    s: town.play.State,
+    desk: town.desk.Town,
+    l: town.pro.Look,
+    mut v: ui.View<town.play.Msg>,
+) {
+    let score = desk.piece.session.score
+    let scale = key_of(score)
+    let piece_tuning = tunings_of(score).piece.tuning
+    let explicit_root = piece_tuning_root_of(score)
+    let info = desk.info.clone()
+
+    let title = match s.keys.menu {
+        .None => return
+        .KeyRoot => "Key"
+        .Scale => "Scale"
+        .Tuning => "Tunings"
+        .TuningRoot => "Root of the tuning"
+    }
+    v.col("menu", ui.Box {
+        w: .Fixed { pt: 220.0 }
+        h: .Fill
+        gap: 4.0
+        style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(l.space) })
+    }) { mut v =>
+        v.row("menu-head", ui.Box { h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("menu-title", title, v.style(l.words(l.muted, l.label_size)))
+            small_button(
+                mut v,
+                "menu-close",
+                "×",
+                l,
+                info.clone(),
+                "Close",
+                "Closes this list.",
+                .ToggleMenu { menu: .None },
+            )
+        }
+        v.scroll("menu-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+            match s.keys.menu {
+                .None => {}
+                .KeyRoot => {
+                    for root_u in 0u64..12u64 {
+                        let root = root_u.to_i32()
+                        let name = note_name(root)
+                        menu_row(
+                            mut v,
+                            "root-${root}",
+                            name,
+                            scale.root == root,
+                            l,
+                            info.clone(),
+                            "Key",
+                            "The note the scale starts on. The scale lock snaps to this key and the chords are built in it. It is saved with the arrangement, and a change is one undo step.",
+                            .SetKeyRoot { root },
+                        )
+                    }
+                }
+                .Scale => {
+                    for sc_ix in 0u64..10u64 {
+                        let sc = ALL_SCALES[sc_ix]
+                        menu_row(
+                            mut v,
+                            "scale-${sc.id()}",
+                            sc.label(),
+                            scale.scale == sc,
+                            l,
+                            info.clone(),
+                            "Scale",
+                            "Which notes belong to the key: the ones the scale lock lets through and the chords are made of. A five-note scale gives the chords the seven-note scale it is cut from.",
+                            .SetScale { scale: sc },
+                        )
+                    }
+                }
+                .Tuning => {
+                    for k_ix in 0u64..6u64 {
+                        let kind = ALL_TUNING_KINDS[k_ix]
+                        v.text("kind-${kind.id()}", kind.label(), v.style(l.words(l.muted, l.hint_size)))
+                        hover_info(mut v, info.clone(), kind.label(), "Heads one kind of tuning: ${kind.about()}.")
+                        for t in kind.tunings() {
+                            let loaded = t == piece_tuning
+                            let row_info = "${t.label()}. ${t.about()} ${if loaded { "It is what the piece is in now." } else { "A click takes it for the piece." }}"
+                            menu_row(
+                                mut v,
+                                "tuning-${t.id()}",
+                                t.label(),
+                                loaded,
+                                l,
+                                info.clone(),
+                                "Tuning",
+                                row_info,
+                                .SetTuning { tuning: t },
+                            )
+                        }
+                    }
+                }
+                .TuningRoot => {
+                    let follow_label = "${note_name(scale.root)}, the key"
+                    let root_info = "The note the tuning is built on: the picture starts there, and chords near it are the purest. The key, on top, goes along with the key of the piece."
+                    menu_row(
+                        mut v,
+                        "troot-key",
+                        follow_label,
+                        explicit_root is .None,
+                        l,
+                        info.clone(),
+                        "Root",
+                        root_info,
+                        .SetTuningRoot { root: .None },
+                    )
+                    for root_u in 0u64..12u64 {
+                        let root = root_u.to_i32()
+                        let name = note_name(root)
+                        menu_row(
+                            mut v,
+                            "troot-${root}",
+                            name,
+                            explicit_root == .Some(root),
+                            l,
+                            info.clone(),
+                            "Root",
+                            root_info,
+                            .SetTuningRoot { root: .Some(root) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Draws the `Keys` tab in the bottom bar: the Play block (Key, Scale, Tuning, Latch, Scale lock,
+/// Computer keys switch) beside the on-screen keyboard.
+pub fn draw_keys_tab(s: town.play.State, desk: town.desk.Town, mut v: ui.View<town.play.Msg>) {
+    let l = town.pro.Look.own()
+    let score = desk.piece.session.score
+    let inst = instrument_id_of(score)
+    let unlocked = is_kit_instrument(inst)
+    let scale = key_of(score)
+    let lock: Option<town.play.ScaleLock> = if s.keys.scale_on && !unlocked { .Some(scale) } else { .None }
+    let piece_tuning = tunings_of(score).piece.tuning
+    let explicit_root = piece_tuning_root_of(score)
+    let now_root = explicit_root ?? scale.root
+    let tuning_label = tuning_name(piece_tuning, explicit_root)
+    let latched = s.router.latched()
+    let octave_offset = s.keys.effective_octave(desk)
+    let info = desk.info.clone()
+
+    v.row("keys-tab", ui.Box { h: .Fixed { pt: 200.0 }, gap: 1.0, style: v.style(ui.Style { bg: .Some(l.line) }) }) { mut v =>
+        // Play block: Key, Scale, Tuning, Latch, Scale lock, Computer keys.
+        v.col("play-block", ui.Box {
+            w: .Fixed { pt: 280.0 }
+            h: .Fill
+            gap: 6.0
+            style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(l.space) })
+        }) { mut v =>
+            v.text("play-title", "Play", v.style(l.words(l.muted, l.label_size)))
+
+            // Key + Scale row.
+            v.row("key-row", ui.Box { h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.text("key-label", "Key", v.style(l.words(l.muted, l.label_size)))
+                dropdown_cell(
+                    mut v,
+                    "scale-root",
+                    note_name(scale.root),
+                    s.keys.menu == .KeyRoot,
+                    l,
+                    info.clone(),
+                    "Key",
+                    "The note the scale starts on. The scale lock snaps to this key and the chords are built in it. It is saved with the arrangement, and a change is one undo step.",
+                    .ToggleMenu { menu: .KeyRoot },
+                )
+                dropdown_cell(
+                    mut v,
+                    "scale-name",
+                    scale.scale.label(),
+                    s.keys.menu == .Scale,
+                    l,
+                    info.clone(),
+                    "Scale",
+                    "Which notes belong to the key: the ones the scale lock lets through and the chords are made of. A five-note scale gives the chords the seven-note scale it is cut from.",
+                    .ToggleMenu { menu: .Scale },
+                )
+            }
+
+            // Tuning + optional Root row.
+            v.row("tuning-row", ui.Box { h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.text("tuning-label", "Tuning", v.style(l.words(l.muted, l.label_size)))
+                let tuning_info = "The piece is in ${tuning_name(piece_tuning, .Some(now_root))}. ${piece_tuning.about()} A press opens the list of tunings, where each can be heard before it is taken. What has a tuning of its own keeps it."
+                dropdown_cell(
+                    mut v,
+                    "scale-tuning",
+                    tuning_label,
+                    s.keys.menu == .Tuning,
+                    l,
+                    info.clone(),
+                    "Tuning",
+                    tuning_info,
+                    .ToggleMenu { menu: .Tuning },
+                )
+                if piece_tuning != .Equal {
+                    let root_cell_label = match explicit_root {
+                        .Some(r) => note_name(r)
+                        .None => note_name(scale.root)
+                    }
+                    dropdown_cell(
+                        mut v,
+                        "tuning-root",
+                        root_cell_label,
+                        s.keys.menu == .TuningRoot,
+                        l,
+                        info.clone(),
+                        "Root",
+                        "The note the tuning is built on: the picture starts there, and chords near it are the purest. The key, on top, goes along with the key of the piece.",
+                        .ToggleMenu { menu: .TuningRoot },
+                    )
+                }
+            }
+
+            // Latch and Scale lock ticks.
+            v.row("ticks-row", ui.Box { h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                let latch_info = if s.router.latch {
+                    "On: a note played on the keys, MIDI or a Push goes on sounding until its key is pressed again. Turning the latch off lets go of everything it holds. Notes the latch holds are part of an export."
+                } else {
+                    "Keeps a note sounding after its key is let go, until the same key is pressed again: a way to lay a drone under the field. It holds what the keys, MIDI and a Push play, not the chords. Notes the latch holds are part of an export."
+                }
+                tick_button(
+                    mut v,
+                    "latch-toggle",
+                    "Latch",
+                    s.router.latch,
+                    l,
+                    info.clone(),
+                    "Latch",
+                    latch_info,
+                    .ToggleLatch,
+                )
+                let lock_info = if s.keys.scale_on && unlocked {
+                    "On, and left alone by this instrument: its keys are drums, not notes, so every key plays its own. An instrument with notes plays only those of the key and scale above."
+                } else if s.keys.scale_on {
+                    "On: the keys, MIDI and a Push play only notes of the key and scale above. A key outside the scale plays its nearest note in it, and is dimmed on the keyboard. Off, every key plays its own note."
+                } else {
+                    "Snaps what the keys, MIDI and a Push play to the key and scale above: a key outside the scale plays its nearest note in it. The chords are in that key whether the lock is on or off."
+                }
+                tick_button(
+                    mut v,
+                    "scale-toggle",
+                    "Keep to the scale",
+                    s.keys.scale_on,
+                    l,
+                    info.clone(),
+                    "Scale lock",
+                    lock_info,
+                    .ToggleScaleLock,
+                )
+            }
+
+            // Computer keyboard switch.
+            v.row("computer-row", ui.Box { h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                let ck_info = if s.keys.computer_keys {
+                    "On: the letters A to L and the row above them play the instrument, and Z and X move the octave. Turn it off and those letters are shortcuts: A the automate tool, S solo, W the whole loop. Key: N."
+                } else {
+                    "Off: the letters are shortcuts (A the automate tool, S solo, W the whole loop) and play no notes. Turn it on to play the instrument from the computer keyboard. Key: N."
+                }
+                tick_button(
+                    mut v,
+                    "computer-keys-toggle",
+                    if s.keys.computer_keys { "Computer keys" } else { "Computer keys off" },
+                    s.keys.computer_keys,
+                    l,
+                    info.clone(),
+                    "Computer keys",
+                    ck_info,
+                    .ToggleComputerKeys,
+                )
+            }
+        }
+        hover_info(
+            mut v,
+            info.clone(),
+            "Play",
+            "Where the Keys channel starts: what is played on the computer's keys, MIDI or a Push comes in here, and with Voice ticked what you sing. Latch holds it, and the scale lock snaps it to the key and scale chosen here, which is also the key the chords are in. Set up inputs opens the sheet of what plays.",
+        )
+
+        // Inline picker list when Key, Scale, Tuning or Root is open.
+        if s.keys.menu != .None {
+            draw_open_menu(s, desk, l, mut v)
+        }
+
+        // Keyboard block: header with octave controls + 16 playable keys.
+        v.col("keyboard-block", ui.Box {
+            w: .Fill
+            h: .Fill
+            gap: 8.0
+            style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(l.space) })
+        }) { mut v =>
+            let low_label = keyboard_note_label(apply_keyboard_octave(COMPUTER_KEYS[0].note, octave_offset).to_f64())
+            let high_label = keyboard_note_label(apply_keyboard_octave(COMPUTER_KEYS[15].note, octave_offset).to_f64())
+            v.row("kb-head", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("kb-title", "Keyboard", v.style(l.words(l.muted, l.label_size)))
+                v.text("kb-range", "${low_label}–${high_label}", v.style(l.words(l.text, l.label_size)))
+                small_button(
+                    mut v,
+                    "oct-down",
+                    "−",
+                    l,
+                    info.clone(),
+                    "Octave down",
+                    "Moves the keyboard down an octave. Key: Z.",
+                    .OctaveStep { delta: -1 },
+                )
+                small_button(
+                    mut v,
+                    "oct-up",
+                    "+",
+                    l,
+                    info.clone(),
+                    "Octave up",
+                    "Moves the keyboard up an octave. Key: X.",
+                    .OctaveStep { delta: 1 },
+                )
+            }
+
+            // Row of 16 keys (C3..D#4 at offset 0).
+            v.row("kb-keys", ui.Box { w: .Fill, h: .Fill, gap: 2.0, align: .End }) { mut v =>
+                for idx in 0u64..16u64 {
+                    let ck = COMPUTER_KEYS[idx]
+                    let sounding = apply_keyboard_octave(ck.note, octave_offset)
+                    let plays = snap_to_scale(sounding.to_i32(), lock).to_u32()
+                    let lit = key_held_or_latched(s, idx, sounding, latched.clone())
+                    let is_latched = is_latched_note(sounding, latched.clone())
+                    let moved = plays != sounding
+                    let note_label = keyboard_note_label(plays.to_f64())
+                    let sounding_label = keyboard_note_label(sounding.to_f64())
+                    let key_h: f32 = if ck.black { 82.0 } else { 122.0 }
+                    let key_bg = if lit {
+                        l.accent
+                    } else if ck.black {
+                        if moved { l.panel } else { l.sunken }
+                    } else {
+                        if moved { l.muted } else { l.text }
+                    }
+                    let key_ink = if lit {
+                        l.on_accent
+                    } else if ck.black {
+                        if s.keys.computer_keys { l.muted } else { l.off }
+                    } else {
+                        if s.keys.computer_keys { l.sunken } else { l.off }
+                    }
+                    let note_ink = if lit {
+                        l.on_accent
+                    } else if ck.black {
+                        l.off
+                    } else {
+                        l.panel
+                    }
+                    let key_title = if is_latched { sounding_label.clone() } else { note_label.clone() }
+                    let base_info = if is_latched {
+                        "The latch is holding ${sounding_label} from this key. Press it again to let the note go."
+                    } else if plays == sounding {
+                        "Plays ${note_label} on the instrument while it is held down, or with Latch on until it is pressed again."
+                    } else {
+                        "Plays ${note_label}: ${sounding_label} is not in the scale, and the scale lock moves this key to the nearest note that is."
+                    }
+                    let upper_ch = std.text.from_scalar(ck.letter - 32u32)
+                    let key_info = if s.keys.computer_keys {
+                        "${base_info} Key: ${upper_ch}."
+                    } else {
+                        base_info
+                    }
+                    let same_info = match info.clone() {
+                        .Some((t, b)) => t == key_title && b == key_info
+                        .None => false
+                    }
+                    v.col("k-${ck.key}", ui.Box {
+                        w: .Fixed { pt: if ck.black { 30.0 } else { 38.0 } }
+                        h: .Fixed { pt: key_h }
+                        gap: 2.0
+                        align: .Center
+                        justify: .End
+                        style: v.style(ui.Style {
+                            bg: .Some(key_bg)
+                            border_w: 1.0
+                            border: .Some(if lit { l.accent } else { l.line })
+                            radius: 2.0
+                            pad: ui.Insets.xy(2.0, 4.0)
+                        })
+                    }) { mut v =>
+                        v.text("letter", ck.key, v.style(l.words(key_ink, l.label_size)))
+                        v.text("note", note_label, v.style(l.words(note_ink, l.hint_size)))
+                    }
+                    v.on_input { move e =>
+                        match e.kind {
+                            .Down { button: .Left, .. } => .Send(.PointerKeyDown { index: idx })
+                            .Up { button: .Left } | .Cancel => .Send(.PointerKeyUp { index: idx })
+                            .Move => if same_info { .Take } else { .Send(.Say { title: key_title.clone(), text: key_info.clone() }) }
+                            _ => .Pass
+                        }
+                    }
+                }
+            }
+        }
+        hover_info(
+            mut v,
+            info,
+            "Keyboard",
+            "A note source of the Keys channel: an octave of keys to press with the pointer or with fingers, several at once, or to play from the computer keyboard by the letter on each key. A bass lies an octave lower than the rest. Two more keys move the row an octave down or up. Key: Z / X.",
+        )
+    }
+}

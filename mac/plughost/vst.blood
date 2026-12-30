@@ -1,0 +1,193 @@
+namespace town.plughost
+
+@repr(transparent) struct Object { priv raw: u64 }
+
+extern service Mac {
+    @objc_class("NSApplication") fn application() -> Object
+    @objc("sharedApplication") fn shared(cls: Object) -> Object
+    fn string(allocator: u64, text: std.ffi.CStr, encoding: u32) -> u64 = "CFStringCreateWithCString"
+    fn url(allocator: u64, path: u64, style: i64, directory: u8) -> u64 = "CFURLCreateWithFileSystemPath"
+    fn bundle(allocator: u64, url: u64) -> u64 = "CFBundleCreate"
+    fn load(bundle: u64) -> u8 = "CFBundleLoadExecutable"
+    fn symbol(bundle: u64, name: u64) -> u64 = "CFBundleGetFunctionPointerForName"
+    fn pump(mode: u64, seconds: f64, once: u8) -> i32 = "CFRunLoopRunInMode"
+    fn pool() -> u64 = "objc_autoreleasePoolPush"
+    fn drain(pool: u64) = "objc_autoreleasePoolPop"
+}
+
+extern service Vst {
+    @indirect fn enter(fp: u64, bundle: u64) -> u8
+    @indirect fn factory(fp: u64) -> u64
+    @indirect fn query(fp: u64, obj: u64, iid: u64, out: u64) -> i32
+    @indirect fn number(fp: u64, obj: u64) -> i32
+    @indirect fn info(fp: u64, obj: u64, index: i32, out: u64) -> i32
+    @indirect fn make(fp: u64, obj: u64, cid: u64, iid: u64, out: u64) -> i32
+    @indirect fn call(fp: u64, obj: u64, arg: u64) -> i32
+    @indirect fn enable(fp: u64, obj: u64, on: u8) -> i32
+    @indirect fn arrange(fp: u64, obj: u64, inputs: u64, ni: i32, outputs: u64, no: i32) -> i32
+    @indirect fn buses(fp: u64, obj: u64, media: i32, direction: i32) -> i32
+    @indirect fn layout(fp: u64, obj: u64, media: i32, direction: i32, index: i32, info: u64) -> i32
+    @indirect fn assignment(fp: u64, obj: u64, bus: i32, channel: i16, cc: i16, id: u64) -> i32
+    @indirect fn bus(fp: u64, obj: u64, media: i32, direction: i32, index: i32, on: u8) -> i32
+}
+
+priv fn method(obj: u64, index: u64) -> u64 needs { std.Unsafe } { word(word(obj) + 8 * index) }
+
+priv fn ask(obj: u64, id: u64, out: u64) -> u64 needs { Vst, std.Unsafe } {
+    put(out, 0)
+    if Vst.query(method(obj, 0), obj, id, out) != 0 { return 0 }
+    word(out)
+}
+
+struct Setup { code: i32, step: str }
+
+fn vst(p: u64, path: std.ffi.CStr, cid: str, link: u64) needs { Mac, Tables, Vst, Changes, std.Unsafe } fails { Setup } {
+    let url = Mac.url(0, Mac.string(0, path, 0x08000100), 0, 1)
+    if url == 0 { fail Setup { code: -1, step: "CFURLCreateWithFileSystemPath" } }
+    let bundle = Mac.bundle(0, url)
+    if bundle == 0 { fail Setup { code: -2, step: "CFBundleCreate" } }
+    if Mac.load(bundle) == 0 { fail Setup { code: -3, step: "CFBundleLoadExecutable" } }
+    let entry = Mac.symbol(bundle, Mac.string(0, c"bundleEntry", 0x08000100))
+    if entry == 0 { fail Setup { code: -4, step: "find bundleEntry" } }
+    if Vst.enter(entry, bundle) == 0 { fail Setup { code: -5, step: "bundleEntry" } }
+    let get = Mac.symbol(bundle, Mac.string(0, c"GetPluginFactory", 0x08000100))
+    if get == 0 { fail Setup { code: -6, step: "find GetPluginFactory" } }
+    setup(p, Vst.factory(get), cid, link)?
+}
+
+// PClassInfo has a 16-byte cid and a 4-byte cardinality before category[32].
+fn audio_class(info: u64) -> bool needs { std.Unsafe } {
+    let category: [u8] = "Audio Module Class"
+    for i in 0..category.len {
+        if std.ffi.MutPtr.from_raw<u8>(info + 20 + i).read() != category[i] { return false }
+    }
+    std.ffi.MutPtr.from_raw<u8>(info + 20 + category.len).read() == 0
+}
+
+fn setup(p: u64, f: u64, cid: str, link: u64) needs { Tables, Changes, Vst, std.Unsafe } fails { Setup } {
+    if f == 0 { fail Setup { code: -7, step: "GetPluginFactory" } }
+    let wanted = std.text.from_hex(cid) catch { std.Malformed { .. } => { fail Setup { code: -27, step: "invalid VST3 class id" } } }
+    if wanted.len() != 0 && wanted.len() != 16 { fail Setup { code: -27, step: "expected 16 class bytes" } }
+    let host = p + 3072
+    let handler = host + 96
+    host_tables(host, handler, p + EVENTS)
+    change_tables(p + CHANGES)
+    let info = p + 2304
+    let iid = p + 2432
+    let out = iid + 16
+    let classes = Vst.number(method(f, 4), f)
+    if classes <= 0 { fail Setup { code: -8, step: "countClasses" } }
+    let component: u64 = 0
+    for i in 0..classes.to_u64() {
+        if Vst.info(method(f, 5), f, i.to_i32(), info) != 0 { fail Setup { code: -9, step: "getClassInfo($i)" } }
+        if !audio_class(info) { continue }
+        let matches = true
+        for j in 0..wanted.len() {
+            if std.ffi.MutPtr.from_raw<u8>(info + j).read() != wanted[j] { matches = false }
+        }
+        if !matches { continue }
+        let _ = uid(iid, 0xE831FF31F2D54301, 0x928EBBEE25697802)
+        if Vst.make(method(f, 6), f, info, iid, out) != 0 || word(out) == 0 { fail Setup { code: -11, step: "createInstance(IComponent)" } }
+        component = word(out)
+        break
+    }
+    if component == 0 { fail Setup { code: -10, step: "no Audio Module Class among $classes classes" } }
+    if Vst.call(method(component, 3), component, host) != 0 { fail Setup { code: -12, step: "IComponent.initialize" } }
+    let processor = ask(component, uid(iid, 0x42043F99B7DA453C, 0xA569E79D9AAEC33D), out)
+    if processor == 0 { fail Setup { code: -13, step: "query IAudioProcessor" } }
+    let controller = ask(component, uid(iid, 0xDCD7BBE37742448D, 0xA874AACC979C759E), out)
+    let separate = controller == 0
+    if separate {
+        if Vst.call(method(component, 5), component, info) != 0 { fail Setup { code: -14, step: "getControllerClassId" } }
+        if Vst.make(method(f, 6), f, info, iid, out) != 0 || word(out) == 0 { fail Setup { code: -15, step: "createInstance(IEditController)" } }
+        controller = word(out)
+        if Vst.call(method(controller, 3), controller, host) != 0 { fail Setup { code: -16, step: "IEditController.initialize" } }
+    }
+    if Vst.call(method(controller, 16), controller, handler) != 0 { fail Setup { code: -17, step: "setComponentHandler" } }
+    if separate {
+        let a = ask(component, uid(iid, 0x70A4156F6E6E4026, 0x989148BFAA60D8D1), out)
+        let b = ask(controller, iid, out)
+        if a == 0 { fail Setup { code: -18, step: "component IConnectionPoint" } }
+        if b == 0 { fail Setup { code: -19, step: "controller IConnectionPoint" } }
+        if Vst.call(method(a, 3), a, b) != 0 { fail Setup { code: -20, step: "component.connect" } }
+        if Vst.call(method(b, 3), b, a) != 0 { fail Setup { code: -21, step: "controller.connect" } }
+    }
+    put(p + COMPONENT, component)
+    put(p + CONTROLLER, controller)
+    let scratch = p + SCRATCH
+    let knobs = Vst.number(method(controller, 8), controller)
+    if knobs < 0 || knobs.to_u64() > MAX_KNOBS { fail Setup { code: -28, step: "getParameterCount: $knobs" } }
+    put(p + KNOB_COUNT, knobs.to_u64())
+    for i in 0..knobs.to_u64() {
+        if Vst.info(method(controller, 9), controller, i.to_i32(), scratch) != 0 { fail Setup { code: -29, step: "getParameterInfo($i)" } }
+        int(p + KNOBS + i * 16, uint(scratch))
+    }
+    let mapping = ask(controller, uid(iid, 0xDF0FF9F749B74669, 0xB63AB7327ADBF5E5), out)
+    if mapping != 0 && Vst.assignment(method(mapping, 3), mapping, 0, 0, 129, out) == 0 {
+        put(p + PITCH, uint(out).to_u64() + 1)
+    }
+    let ni = Vst.buses(method(component, 7), component, 0, 0)
+    let no = Vst.buses(method(component, 7), component, 0, 1)
+    if ni < 0 || ni > 64 || no < 1 || no > 64 { fail Setup { code: -30, step: "input/output bus counts $ni/$no" } }
+    for i in 0..128 { put(scratch + i * 8, 0) }
+    put(scratch, 3)
+    put(scratch + 512, 3)
+    let _ = Vst.arrange(method(processor, 3), processor, scratch, ni, scratch + 512, no)
+    // ProcessSetup: realtime, float, maximum block size, sample rate.
+    put(info, 0)
+    put(info + 8, 128)
+    real(info + 16, 48000.0)
+    if Vst.call(method(processor, 7), processor, info) != 0 { fail Setup { code: -22, step: "setupProcessing" } }
+    let data = p + 2056
+    for media in 0..2 {
+        for dir in 0..2 {
+            let count = Vst.buses(method(component, 7), component, media.to_i32(), dir.to_i32())
+            if count < 0 || count > 64 { fail Setup { code: -31, step: "getBusCount" } }
+            for i in 0..count.to_u64() {
+                let active = i == 0 && (media == 0 || dir == 0)
+                let result = Vst.bus(method(component, 10), component, media.to_i32(), dir.to_i32(), i.to_i32(), if active { 1 } else { 0 })
+                if active && result != 0 { fail Setup { code: -23, step: "activateBus($media,$dir,$i)" } }
+            }
+            if count == 0 { continue }
+            if media == 1 {
+                if dir == 0 { put(p + MIDI, 1); put(data + 56, p + EVENTS) }
+                continue
+            }
+            if Vst.layout(method(component, 8), component, 0, dir.to_i32(), 0, scratch) != 0 { fail Setup { code: -24, step: "getBusInfo($dir)" } }
+            let channels = uint(scratch + 8)
+            if channels < 1 || channels > 2 { fail Setup { code: -32, step: "expected mono or stereo, got $channels" } }
+            put(p + INPUTS + dir * 8, channels.to_u64())
+            let bus = p + BUSES + dir * 64 * 24
+            let planes = data + 80 + dir * 16
+            int(data + 12 + dir * 4, count.to_u32())
+            put(data + 24 + dir * 8, bus)
+            int(bus, channels)
+            put(bus + 16, planes)
+            put(planes, p + dir * 1024)
+            put(planes + 8, p + dir * 1024 + 512)
+        }
+    }
+    if Vst.enable(method(component, 11), component, 1) != 0 { fail Setup { code: -25, step: "setActive" } }
+    // Steinberg's base AudioEffect returns kNotImplemented for this notification.
+    let status = Vst.enable(method(processor, 8), processor, 1)
+    if status != 0 && status != 3 { fail Setup { code: -26, step: "setProcessing returned $status" } }
+    town.sound.link_latency(link, Vst.number(method(processor, 6), processor).to_u32())
+    put(p + 2048, processor)
+    put(data + 40, p + CHANGES)
+}
+
+fn process(p: u64, n: u64) -> i32 needs { Vst, std.Unsafe } {
+    let processor = word(p + 2048)
+    let data = p + 2056
+    int(data + 8, n.to_u32())
+    put(p + BUSES + 8, 0)
+    put(p + BUSES + 64 * 24 + 8, 0)
+    for i in 0..n {
+        sample(p + 1024 + i * 4, 0.0)
+        sample(p + 1536 + i * 4, 0.0)
+    }
+    let code = Vst.call(method(processor, 9), processor, data)
+    put(p + EVENTS + 24, 0)
+    put(p + CHANGES + 24, 0)
+    code
+}

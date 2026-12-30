@@ -1,26 +1,31 @@
 /// The piece as it is saved. Names and shapes are those of the file, so a piece made in the browser opens here and the other way round.
 namespace town.score
 
-@std.Json(tag: "kind", rename_all: "lowercase") @derive(std.Json, Eq)
-pub enum Destination { Master, Group { id: str } }
+/// Fields a newer writer knows. They travel with the record, not with its position in a list.
+@derive(Eq)
+pub struct Extra { pub fields: Map<str, std.json.Value> = Map.new() }
 
-@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+@derive(Eq)
+pub enum Destination { Master { extra: Extra = Extra {} }, Group { id: str, extra: Extra = Extra {} } }
+
+@derive(Eq)
 pub struct Device {
     pub id: str
     pub device_id: str
-    @std.Json(omit_empty) pub preset: Option<str> = .None
+    pub preset: Option<str> = .None
     pub params: Map<str, f64>
     pub bypass: bool = false
     /// What a plug-in keeps, as it wrote it.
-    @std.Json(omit_empty) pub state: Option<str> = .None
-    @std.Json(omit_empty) pub tuning: Option<str> = .None
+    pub state: Option<str> = .None
+    pub tuning: Option<str> = .None
+    pub extra: Extra = Extra {}
 }
 
 /// How much of a strip goes to a return. With no level it passes at full level.
-@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
-pub struct Send { pub target: str, pub level: Option<f64> }
+@derive(Eq)
+pub struct Send { pub target: str, pub level: Option<f64>, pub extra: Extra = Extra {} }
 
-@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+@derive(Eq)
 pub struct Strip {
     pub level: f64 = 1.0
     pub pan: f64 = 0.0
@@ -30,18 +35,20 @@ pub struct Strip {
     pub solo_safe: bool = false
     pub inserts: Vec<town.score.Device>
     pub sends: Vec<town.score.Send>
+    pub extra: Extra = Extra {}
 }
 
-@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+@derive(Eq)
 pub struct Source {
     pub id: str
-    @std.Json(omit_empty) pub url: Option<str> = .None
-    @std.Json(omit_empty) pub duration_sec: Option<f64> = .None
-    @std.Json(omit_empty) pub analysis: Option<std.json.Value> = .None
-    @std.Json(omit_empty) pub meta: Option<std.json.Value> = .None
+    pub url: Option<str> = .None
+    pub duration_sec: Option<f64> = .None
+    pub analysis: Option<std.json.Value> = .None
+    pub meta: Option<std.json.Value> = .None
+    pub extra: Extra = Extra {}
 }
 
-@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+@derive(Eq)
 pub struct Clip {
     pub id: str
     pub source_id: str
@@ -52,67 +59,68 @@ pub struct Clip {
     pub fade_out_sec: f64
     pub fade_curve: str
     pub gain_db: f64
-    @std.Json(rename: "loop", omit_empty) pub looped: Option<bool> = .None
-    @std.Json(omit_empty) pub loop_start_sec: Option<f64> = .None
-    @std.Json(omit_empty) pub loop_end_sec: Option<f64> = .None
-    @std.Json(omit_empty) pub warp: Option<std.json.Value> = .None
-    @std.Json(omit_empty) pub semitones: Option<f64> = .None
-    @std.Json(omit_empty) pub muted: Option<bool> = .None
-    @std.Json(omit_empty) pub reversed: Option<bool> = .None
-    @std.Json(omit_empty) pub chance: Option<f64> = .None
-    @std.Json(omit_empty) pub turns: Option<std.json.Value> = .None
-    @std.Json(omit_empty) pub pan: Option<f64> = .None
-    @std.Json(omit_empty) pub lowpass_hz: Option<f64> = .None
-    @std.Json(omit_empty) pub space_db: Option<f64> = .None
-    @std.Json(omit_empty) pub meta: Option<std.json.Value> = .None
+    pub looped: Option<bool> = .None
+    pub loop_start_sec: Option<f64> = .None
+    pub loop_end_sec: Option<f64> = .None
+    pub warp: Option<std.json.Value> = .None
+    pub semitones: Option<f64> = .None
+    pub muted: Option<bool> = .None
+    pub reversed: Option<bool> = .None
+    pub chance: Option<f64> = .None
+    pub turns: Option<std.json.Value> = .None
+    pub pan: Option<f64> = .None
+    pub lowpass_hz: Option<f64> = .None
+    pub space_db: Option<f64> = .None
+    pub meta: Option<std.json.Value> = .None
+    pub extra: Extra = Extra {}
 }
 
-@std.Json(tag: "kind", rename_all: "lowercase", rename_all_fields: "camelCase") @derive(std.Json, Eq)
+@derive(Eq)
 pub enum Track {
     Audio {
         id: str, name: str, destination: town.score.Destination, strip: town.score.Strip
-        @std.Json(omit_empty) lookahead_sec: Option<f64>, @std.Json(omit_empty) preload_sec: Option<f64>
-        @std.Json(omit_empty) stretch: Option<bool>, @std.Json(omit_empty) loop_length_sec: Option<f64>
-        clips: Vec<town.score.Clip>
+        lookahead_sec: Option<f64>, preload_sec: Option<f64>
+        stretch: Option<bool>, loop_length_sec: Option<f64>
+        clips: Vec<town.score.Clip>, extra: Extra = Extra {}
     }
-    Live { id: str, name: str, destination: town.score.Destination, strip: town.score.Strip }
-    Instrument { id: str, name: str, destination: town.score.Destination, strip: town.score.Strip, device: town.score.Device }
+    Live { id: str, name: str, destination: town.score.Destination, strip: town.score.Strip, extra: Extra = Extra {} }
+    Instrument { id: str, name: str, destination: town.score.Destination, strip: town.score.Strip, device: town.score.Device, extra: Extra = Extra {} }
 }
 
-@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
-pub struct Group { pub id: str, pub name: str, pub destination: town.score.Destination, pub strip: town.score.Strip }
+@derive(Eq)
+pub struct Group { pub id: str, pub name: str, pub destination: town.score.Destination, pub strip: town.score.Strip, pub extra: Extra = Extra {} }
 
-@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
-pub struct Return { pub id: str, pub name: str, pub destination: town.score.Destination, pub strip: town.score.Strip, pub device: town.score.Device }
+@derive(Eq)
+pub struct Return { pub id: str, pub name: str, pub destination: town.score.Destination, pub strip: town.score.Strip, pub device: town.score.Device, pub extra: Extra = Extra {} }
 
-@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
-pub struct Master { pub level: f64, pub inserts: Vec<town.score.Device> }
+@derive(Eq)
+pub struct Master { pub level: f64, pub inserts: Vec<town.score.Device>, pub extra: Extra = Extra {} }
 
-@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
-pub struct Loop { pub enabled: bool, pub length_sec: Option<f64> }
+@derive(Eq)
+pub struct Loop { pub enabled: bool, pub length_sec: Option<f64>, pub extra: Extra = Extra {} }
 
-@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
-pub struct Transport { @std.Json(rename: "loop") pub brace: town.score.Loop, pub quantize: str, @std.Json(omit_empty) pub seed: Option<f64> = .None }
+@derive(Eq)
+pub struct Transport { pub brace: town.score.Loop, pub quantize: std.json.Value, pub seed: Option<f64> = .None, pub extra: Extra = Extra {} }
 
-@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
-pub struct Tempo { pub at_sec: f64, pub bpm: f64, @std.Json(omit_empty) pub beats_per_bar: Option<f64> = .None }
+@derive(Eq)
+pub struct Tempo { pub at_sec: f64, pub bpm: f64, pub beats_per_bar: Option<f64> = .None, pub extra: Extra = Extra {} }
 
-@std.Json(tag: "kind", rename_all: "lowercase") @derive(std.Json, Eq)
-pub enum Target { Strip { owner: str, param: str }, Device { device: str, param: str } }
+@derive(Eq)
+pub enum Target { Strip { owner: str, param: str, extra: Extra = Extra {} }, Device { device: str, param: str, extra: Extra = Extra {} } }
 
-@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
-pub struct Breakpoint { pub time_sec: f64, pub value: f64, @std.Json(omit_empty) pub curve: Option<str> = .None }
+@derive(Eq)
+pub struct Breakpoint { pub time_sec: f64, pub value: f64, pub curve: Option<str> = .None, pub extra: Extra = Extra {} }
 
-@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
-pub struct Lane { pub id: str, pub target: town.score.Target, @std.Json(omit_empty) pub default_value: Option<f64> = .None, pub breakpoints: Vec<town.score.Breakpoint> }
+@derive(Eq)
+pub struct Lane { pub id: str, pub target: town.score.Target, pub default_value: Option<f64> = .None, pub breakpoints: Vec<town.score.Breakpoint>, pub extra: Extra = Extra {} }
 
-@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
-pub struct Route { pub id: str, pub source: str, pub target: town.score.Target, pub depth: f64, pub polarity: str }
+@derive(Eq)
+pub struct Route { pub id: str, pub source: str, pub target: town.score.Target, pub depth: f64, pub polarity: str, pub extra: Extra = Extra {} }
 
-@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
-pub struct Scene { pub id: str, pub name: str }
+@derive(Eq)
+pub struct Scene { pub id: str, pub name: str, pub extra: Extra = Extra {} }
 
-@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+@derive(Eq)
 pub struct Score {
     pub format: u64 = 3
     pub id: str
@@ -130,11 +138,12 @@ pub struct Score {
     pub routes: Vec<town.score.Route>
     pub scenes: Vec<town.score.Scene>
     pub slots: Vec<std.json.Value>
-    @std.Json(omit_empty) pub meta: Option<std.json.Value> = .None
+    pub meta: Option<std.json.Value> = .None
+    pub extra: Extra = Extra {}
 }
 
 /// Everything in a session file but the audio beside it.
-@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+@derive(Eq)
 pub struct Session {
     pub format: str
     pub version: u64
@@ -143,7 +152,8 @@ pub struct Session {
     pub score: town.score.Score
     pub made: std.json.Value
     pub takes: std.json.Value
-    @std.Json(omit_empty) pub files: Option<std.json.Value> = .None
+    pub files: Option<std.json.Value> = .None
+    pub extra: Extra = Extra {}
 }
 
 pub enum Unreadable { NotASession, TooNew { version: u64 } }

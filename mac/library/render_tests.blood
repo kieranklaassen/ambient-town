@@ -36,7 +36,7 @@ priv fn doc_with_meta(meta_json: str) -> town.score.Document {
             score: town.score.Score {
                 id: "t"
                 name: "Test"
-                transport: town.score.Transport { brace: town.score.Loop { enabled: false, length_sec: .None }, quantize: "off" }
+                transport: town.score.Transport { brace: town.score.Loop { enabled: false, length_sec: .None }, quantize: .Str { value: "off" } }
                 tempo: []
                 master: town.score.Master { level: 1.0, inserts: [] }
                 sources: []

@@ -1,0 +1,207 @@
+/// The engine plays the clip. The field reads the brush, row and the user's own gain and fades from meta.paint.
+namespace town.agent
+
+fn paint(clip: town.score.Clip) -> std.json.Value { field(clip.meta ?? .Null, "paint") }
+
+fn fields(v: std.json.Value) -> Map<str, std.json.Value> {
+    let m: Map<str, std.json.Value> = Map.new()
+    if v is .Object { keys, values } { for i in 0..keys.len() { m.insert(keys[i].clone(), values[i].clone()) } }
+    m
+}
+
+fn describe(clip: town.score.Clip, sound: i64, name: str) -> str {
+    let p = paint(clip)
+    let row = number(p, "row", 0.0)
+    let rows = number(p, "rows", 2.0)
+    let body = "{\"strokeId\":${quote(clip.id)},\"soundId\":$sound,\"name\":${quote(name)},\"row\":$row,\"rows\":$rows,\"startSec\":${clip.start_sec},\"durationSec\":${clip.duration_sec},\"endSec\":${clip.start_sec + clip.duration_sec}"
+    for (key, saved) in [("gainDb", "gain"), ("fadeInSec", "fadeIn"), ("fadeOutSec", "fadeOut"), ("phaseSec", "phase"), ("automation", "auto")] {
+        if p.get_view(saved) is .Some(v) { body.push(",\"$key\":${v.encode()}") }
+    }
+    let offset = number(p, "off", clip.offset_sec)
+    if offset > 0.0 { body.push(",\"offsetSec\":$offset") }
+    if flag(p, "mute") { body.push(",\"muted\":true") }
+    if clip.reversed ?? false { body.push(",\"reversed\":true") }
+    if clip.looped ?? false { body.push(",\"repeats\":true") }
+    if clip.chance is .Some(chance) { body.push(",\"chance\":$chance") }
+    body.push("}")
+    body
+}
+
+fn stroke_result(c: Call, score: town.score.Score) -> str {
+    let total = count(score)
+    if c.name == "clear_strokes" || c.name == "remove_strokes" { return "{\"removed\":${c.ids.len()},\"total\":$total}" }
+    let rows: Vec<str> = []
+    let by_id: Map<str, str> = Map.new()
+    for tr in score.tracks {
+        let .Audio { id, name, clips, .. } = tr else { continue }
+        if !id.starts_with("brush-") { continue }
+        let sound = std.text.parse_i64(id[6..id.len()]) catch { _ => continue }
+        if (field(c.args, "soundId").as_i64() ?? sound) != sound { continue }
+        for clip in clips {
+            if flag(paint(clip), "gone") { continue }
+            if c.name == "list_strokes" {
+                if clip.start_sec + clip.duration_sec <= number(c.args, "fromSec", -1.0) || clip.start_sec >= number(c.args, "toSec", 1e20) { continue }
+                rows.push(describe(clip, sound, name))
+            } else if c.ids.contains(clip.id) { by_id.insert(clip.id.clone(), describe(clip, sound, name)) }
+        }
+    }
+    if c.name == "list_strokes" { return "{\"total\":${rows.len()},\"bpm\":${tempo(score)},\"loopLengthSec\":${length(score)},\"fieldRows\":24,\"strokes\":${array(rows)}}" }
+    for i in 0..c.ids.len() {
+        let id = c.ids[i]
+        if c.name == "split_strokes" {
+            if i % 2 == 1 { continue }
+            let left = by_id.get_cloned(id) ?? "null"
+            let right = by_id.get_cloned(c.ids[i + 1]) ?? "null"
+            rows.push("{\"strokeId\":${quote(id)},\"splitAtSec\":${field(c.args, "atSec").encode()},\"pieces\":[$left,$right]}")
+        } else if by_id.get_cloned(id) is .Some(row) { rows.push(move row) }
+    }
+    if c.name == "update_strokes" { return "{\"strokes\":${array(rows)}}" }
+    let key = if c.name == "add_strokes" { "painted" } else if c.name == "duplicate_strokes" { "copies" } else { "split" }
+    "{\"$key\":${array(rows)},\"total\":$total}"
+}
+
+fn duration(score: town.score.Score, id: str) -> f64 {
+    for source in score.sources { if source.id == id { return source.duration_sec ?? 0.0 } }
+    0.0
+}
+
+/// Reads the requested paint. Piece will turn the whole arrangement into operations.
+fn changed(mut clip: town.score.Clip, args: std.json.Value, score: town.score.Score, snap: bool, z: u64) fails { Refusal } {
+    let p = paint(clip)
+    let next = fields(p)
+    let end = length(score)
+    let beat = 60.0 / tempo(score)
+    if end < 0.05 { fail Refusal { why: "The piece is too short." } }
+    if field(args, "startSec").as_f64() is .Some(start) {
+        if start > end { fail Refusal { why: "startSec is past the end of the piece." } }
+        clip.start_sec = if snap { (start / beat).round().min(((end - 0.05) / beat).floor()) * beat } else { start.min(end - 0.05) }
+    }
+    if field(args, "durationSec").as_f64() is .Some(sec) {
+        if sec > end { fail Refusal { why: "durationSec is longer than the piece." } }
+        clip.duration_sec = if snap { (sec / beat).round().max(1.0) * beat } else { sec }
+        next.insert("fixed", .Bool { value: true })
+    }
+    clip.duration_sec = clip.duration_sec.min(end - clip.start_sec)
+    let rows = number(args, "rows", number(p, "rows", 2.0)).clamp(1.0, 4.0)
+    let row = number(args, "row", number(p, "row", 0.0)).clamp(0.0, 24.0 - rows)
+    next.insert("rows", std.json.Value.from_f64(rows))
+    next.insert("row", std.json.Value.from_f64(row))
+    if z != 0 { next.insert("z", std.json.Value.from_u64(z)) }
+    let gain = (number(args, "gainDb", number(p, "gain", 0.0)) * 10.0).round() / 10.0
+    if z != 0 || args.get_view("row") is .Some || args.get_view("rows") is .Some || args.get_view("gainDb") is .Some {
+        if gain != 0.0 { next.insert("gain", std.json.Value.from_f64(gain)) } else { let _ = next.remove("gain") }
+    }
+    if field(args, "muted").as_bool() is .Some(muted) {
+        clip.muted = .Some(muted)
+        if muted { next.insert("mute", .Bool { value: true }) } else { let _ = next.remove("mute") }
+    }
+    if field(args, "chance").as_f64() is .Some(chance) { clip.chance = .Some(chance) }
+    if args.get_view("reversed") is .Some || args.get_view("phaseSec") is .Some || args.get_view("automation") is .Some { fail Refusal { why: MISSING } }
+    if args.get_view("offsetSec") is .Some || args.get_view("durationSec") is .Some || z != 0 {
+        if (clip.reversed ?? false) || p.get_view("phase") is .Some { fail Refusal { why: MISSING } }
+        clip.offset_sec = number(args, "offsetSec", clip.offset_sec)
+        let source = duration(score, clip.source_id)
+        if source <= clip.offset_sec { fail Refusal { why: "offsetSec is outside the sound or its duration is unknown." } }
+        if clip.duration_sec > source - clip.offset_sec {
+            clip.looped = .Some(true)
+            clip.loop_start_sec = .Some(clip.offset_sec)
+            clip.loop_end_sec = .Some(source)
+        } else if clip.looped ?? false { clip.looped = .Some(false) }
+    }
+    for (key, saved) in [("fadeInSec", "fadeIn"), ("fadeOutSec", "fadeOut")] {
+        if field(args, key).as_f64() is .Some(value) {
+            let fade = value.min(clip.duration_sec)
+            next.insert(saved.clone(), std.json.Value.from_f64(fade))
+            if key == "fadeInSec" { clip.fade_in_sec = fade } else { clip.fade_out_sec = fade }
+        }
+    }
+    let meta = fields(clip.meta ?? .Null)
+    meta.insert("paint", json(std.json.encode(next)))
+    clip.meta = .Some(json(std.json.encode(meta)))
+}
+
+fn requested(mut c: Call, score: town.score.Score, serial: u64) -> Vec<town.score.Clip> fails { Refusal } {
+    let clips_wanted: Vec<town.score.Clip> = []
+    let snap = field(c.args, "snap").as_bool() ?? true
+    let top: u64 = 0
+    let all: Map<str, str> = Map.new()
+    for tr in score.tracks {
+        if tr is .Audio { id, clips, .. } && id.starts_with("brush-") {
+            for clip in clips {
+                if flag(paint(clip), "gone") { continue }
+                all.insert(clip.id.clone(), id.clone())
+                top = std.num.max(top, field(paint(clip), "z").as_u64() ?? 0)
+            }
+        }
+    }
+    if top > std.u64.MAX - 1024 { fail Refusal { why: "The stack of strokes is too high." } }
+    let prefix = "region-agent-$serial"
+    for id in all.keys_view() { if id.starts_with(prefix) { prefix.push("x") } }
+    if field(c.args, "strokes") is .List { items } {
+        for i in 0..items.len() {
+            let source = field(items[i], "soundId").encode()
+            let track = "brush-$source"
+            if strip_of(score, track) is .None { fail Refusal { why: "soundId has no brush track in this piece." } }
+            let sec = duration(score, source)
+            let clip = town.score.Clip { id: "$prefix-$i", source_id: source, start_sec: 0.0, duration_sec: sec, offset_sec: 0.0, gain_db: 0.0, fade_in_sec: 0.0, fade_out_sec: 0.0, fade_curve: "linear" }
+            changed(mut clip, items[i], score, snap, top + i + 1)?
+            c.ids.push(clip.id.clone())
+            clips_wanted.push(move clip)
+        }
+        return clips_wanted
+    }
+    let named = field(c.args, "strokeIds")
+    let updates = field(c.args, "updates")
+    let wanted: Vec<str> = []
+    if named is .List { items } { for i in 0..items.len() { wanted.push(items[i].as_str() ?? "") } }
+    else if updates is .List { items } { for i in 0..items.len() { wanted.push(text(items[i], "strokeId")) } }
+    else { wanted = all.keys() }
+    for i in 0..wanted.len() {
+        let id = wanted[i]
+        let .Some(track) = all.get_cloned(id) else { fail Refusal { why: "No stroke with that strokeId is in the piece." } }
+        if c.args.get_view("soundId") is .Some(sound) && track != "brush-${sound.encode()}" { continue }
+        if c.name == "remove_strokes" || c.name == "clear_strokes" {
+            if !c.ids.contains(id) { c.ids.push(id.clone()) }
+            continue
+        }
+        for tr in score.tracks {
+            let .Audio { id: owner, clips, .. } = tr else { continue }
+            if owner != track { continue }
+            for before in clips {
+                if before.id != id { continue }
+                let next = before.clone()
+                if c.name == "update_strokes" {
+                    if c.ids.contains(id) { fail Refusal { why: "Give each strokeId once." } }
+                    changed(mut next, updates.at(i) ?? .Null, score, snap, 0)?
+                    clips_wanted.push(move next)
+                    c.ids.push(id.clone())
+                    continue
+                }
+                next.id = "$prefix-$i"
+                if c.name == "split_strokes" {
+                    let at = number(c.args, "atSec", 0.0)
+                    let left = at - before.start_sec
+                    let right = before.duration_sec - left
+                    if left < 0.05 || right < 0.05 { continue }
+                    if (before.looped ?? false) || (before.reversed ?? false) || paint(before).get_view("auto") is .Some { fail Refusal { why: MISSING } }
+                    let first = before.clone()
+                    changed(mut first, json("{\"durationSec\":$left,\"fadeOutSec\":0}"), score, false, 0)?
+                    clips_wanted.push(move first)
+                    c.ids.push(id.clone())
+                    changed(mut next, json("{\"startSec\":$at,\"durationSec\":$right,\"offsetSec\":${before.offset_sec + left},\"fadeInSec\":0}"), score, false, 0)?
+                } else {
+                    let placed = c.args.get_view("shiftSec") is .Some || c.args.get_view("shiftRows") is .Some
+                    let start = before.start_sec + number(c.args, "shiftSec", if placed { 0.0 } else { before.duration_sec })
+                    let last = (length(score) - before.duration_sec).max(0.0)
+                    next.start_sec = if !placed && start > last { 0.0 } else { start.clamp(0.0, last) }
+                    let row = number(paint(before), "row", 0.0) + number(c.args, "shiftRows", 0.0)
+                    changed(mut next, json("{\"row\":$row}"), score, false, 0)?
+                }
+                c.ids.push(next.id.clone())
+                clips_wanted.push(move next)
+            }
+        }
+    }
+    if c.name == "split_strokes" && clips_wanted.is_empty() { fail Refusal { why: "Nothing was split. No stroke can be cut there." } }
+    clips_wanted
+}

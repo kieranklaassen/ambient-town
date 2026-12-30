@@ -1,0 +1,701 @@
+namespace town.play
+
+priv const C_MAJOR: town.play.ScaleLock = town.play.ScaleLock { root: 0, scale: .Major }
+
+priv fn fmt_sound(s: town.play.Sound) -> str {
+    match s {
+        .On { id, hz: freq, gain, share } => {
+            assert std.f64.abs(freq - hz(id.to_f64())) < 1e-6
+            let g = match gain {
+                .Some(v) => "${v}"
+                .None => if share == 1.0 { "key" } else { "key*${share}" }
+            }
+            "on ${id} ${g}"
+        }
+        .Off { id } => "off ${id}"
+        .Finger { id, axis, value } => {
+            let a = match axis {
+                .Bend => "bend"
+                .Press => "press"
+                .Slide => "slide"
+            }
+            "${a} ${id} ${value}"
+        }
+    }
+}
+
+priv fn fmt_all(sounds: Vec<town.play.Sound>) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in sounds { out.push(fmt_sound(s)) }
+    out
+}
+
+priv fn close(a: f64, b: f64, eps: f64) -> bool {
+    std.f64.abs(a - b) <= eps
+}
+
+priv fn hertz_over(cents: f64, from: f64) -> f64 {
+    from * std.f64.pow(2.0, cents / 1200.0)
+}
+
+priv fn cents_of_ratio(r: f64) -> f64 {
+    1200.0 * std.f64.log2(r)
+}
+
+test "router shares one voice between two inputs holding the same pitch" {
+    let r = town.play.NoteRouter.new()
+    let out: Vec<town.play.Sound> = []
+    let _ = r.press_key("keys", 60, .None, mut out)
+    let _ = r.press_key("midi", 60, .Some(0.5), mut out)
+    r.release("keys", 60, mut out)
+    assert fmt_all(out.clone()) == ["on 60 key"]
+    r.release("midi", 60, mut out)
+    assert fmt_all(out.clone()) == ["on 60 key", "off 60"]
+    r.release("midi", 60, mut out)
+    assert out.len() == 2
+}
+
+test "router snaps to the lock, and two keys landing on one note share it" {
+    let r = town.play.NoteRouter.new()
+    let out: Vec<town.play.Sound> = []
+    r.lock = .Some(C_MAJOR)
+    let _ = r.press_key("keys", 49, .None, mut out)
+    let _ = r.press_key("keys", 48, .None, mut out)
+    assert fmt_all(out.clone()) == ["on 48 key"]
+    r.release("keys", 48, mut out)
+    assert fmt_all(out.clone()) == ["on 48 key"]
+    r.release("keys", 49, mut out)
+    assert fmt_all(out.clone()) == ["on 48 key", "off 48"]
+}
+
+test "router ends the note a key started even if the scale changed while it was down" {
+    let r = town.play.NoteRouter.new()
+    let out: Vec<town.play.Sound> = []
+    r.lock = .Some(C_MAJOR)
+    let _ = r.press_key("keys", 49, .None, mut out)
+    r.lock = .Some(town.play.ScaleLock { root: 1, scale: .Major })
+    let _ = r.press_key("midi", 49, .Some(0.3), mut out)
+    r.lock = .None
+    r.release("keys", 49, mut out)
+    r.release("midi", 49, mut out)
+    assert fmt_all(out) == ["on 48 key", "on 49 0.3", "off 48", "off 49"]
+}
+
+test "router latches: a press toggles its note and the release does nothing" {
+    let r = town.play.NoteRouter.new()
+    let out: Vec<town.play.Sound> = []
+    r.set_latch(true, mut out)
+    let _ = r.press_key("keys", 48, .None, mut out)
+    r.release("keys", 48, mut out)
+    let _ = r.press_key("midi", 55, .Some(0.6), mut out)
+    r.release("midi", 55, mut out)
+    assert fmt_all(out.clone()) == ["on 48 key", "on 55 0.6"]
+    assert r.latched() == [48u32, 55u32]
+    let _ = r.press_key("keys", 48, .None, mut out)
+    r.release("keys", 48, mut out)
+    assert fmt_all(out) == ["on 48 key", "on 55 0.6", "off 48"]
+    assert r.latched() == [55u32]
+    assert r.latched_rev == 3
+}
+
+test "router latches the snapped note, so a neighbouring key lets go of it" {
+    let r = town.play.NoteRouter.new()
+    let out: Vec<town.play.Sound> = []
+    r.lock = .Some(C_MAJOR)
+    r.set_latch(true, mut out)
+    let _ = r.press_key("keys", 48, .None, mut out)
+    r.release("keys", 48, mut out)
+    let _ = r.press_key("keys", 49, .None, mut out)
+    r.release("keys", 49, mut out)
+    assert fmt_all(out) == ["on 48 key", "off 48"]
+    assert r.latched() == []
+}
+
+test "router lists what the latch holds with the level each was played at, lowest first" {
+    let r = town.play.NoteRouter.new()
+    let out: Vec<town.play.Sound> = []
+    r.set_latch(true, mut out)
+    let _ = r.press_key("midi", 55, .Some(0.9), mut out)
+    let _ = r.press_key("keys", 48, .None, mut out)
+    assert r.latched_notes() == [
+        town.play.LatchedNote { note: 48, gain: .None, hand: .None }
+        town.play.LatchedNote { note: 55, gain: .Some(0.9), hand: .None }
+    ]
+    let _ = r.press_key("keys", 48, .None, mut out)
+    assert r.latched_notes() == [
+        town.play.LatchedNote { note: 55, gain: .Some(0.9), hand: .None }
+    ]
+}
+
+test "router lets go of a note latched before the scale moved away from it, from its own key" {
+    let r = town.play.NoteRouter.new()
+    let out: Vec<town.play.Sound> = []
+    r.lock = .Some(C_MAJOR)
+    r.set_latch(true, mut out)
+    let _ = r.press_key("keys", 52, .None, mut out)
+    r.release("keys", 52, mut out)
+    r.lock = .Some(town.play.ScaleLock { root: 0, scale: .Minor })
+    assert r.latched() == [52u32]
+    let _ = r.press_key("keys", 52, .None, mut out)
+    r.release("keys", 52, mut out)
+    assert fmt_all(out.clone()) == ["on 52 key", "off 52"]
+    assert r.latched() == []
+    let _ = r.press_key("keys", 52, .None, mut out)
+    r.release("keys", 52, mut out)
+    assert fmt_all(out) == ["on 52 key", "off 52", "on 51 key"]
+    assert r.latched() == [51u32]
+    // Its own pitch still comes first when both are held.
+    let out2: Vec<town.play.Sound> = []
+    r.lock = .None
+    let _ = r.press_key("midi", 52, .Some(0.5), mut out2)
+    r.lock = .Some(town.play.ScaleLock { root: 0, scale: .Minor })
+    let _ = r.press_key("keys", 52, .None, mut out2)
+    assert r.latched() == [51u32]
+    let _ = r.press_key("keys", 52, .None, mut out2)
+    assert r.latched() == []
+}
+
+test "router keeps a latched note sounding while a key held from before is let go" {
+    let r = town.play.NoteRouter.new()
+    let out: Vec<town.play.Sound> = []
+    let _ = r.press_key("keys", 60, .None, mut out)
+    r.set_latch(true, mut out)
+    let _ = r.press_key("midi", 60, .Some(0.5), mut out)
+    r.release("midi", 60, mut out)
+    r.release("keys", 60, mut out)
+    assert fmt_all(out.clone()) == ["on 60 key"]
+    r.set_latch(false, mut out)
+    assert fmt_all(out) == ["on 60 key", "off 60"]
+    assert r.latched() == []
+}
+
+test "turning the latch off releases what it holds and bumps latched_rev once" {
+    let r = town.play.NoteRouter.new()
+    let out: Vec<town.play.Sound> = []
+    r.set_latch(true, mut out)
+    let _ = r.press_key("keys", 48, .None, mut out)
+    let _ = r.press_key("keys", 52, .None, mut out)
+    let rev_before = r.latched_rev
+    out.clear()
+    r.set_latch(false, mut out)
+    assert fmt_all(out) == ["off 48", "off 52"]
+    assert r.latched_rev == rev_before + 1
+    let out2: Vec<town.play.Sound> = []
+    r.set_latch(false, mut out2)
+    r.release_latched(mut out2)
+    assert r.latched_rev == rev_before + 1
+    assert out2.is_empty()
+}
+
+test "router hands latched notes to a new instrument and forgets keys that were down" {
+    let r = town.play.NoteRouter.new()
+    let out: Vec<town.play.Sound> = []
+    let _ = r.press_key("keys", 50, .None, mut out)
+    r.set_latch(true, mut out)
+    let _ = r.press_key("keys", 48, .None, mut out)
+    let _ = r.press_key("midi", 55, .Some(0.6), mut out)
+    out.clear()
+    r.hand_over(mut out)
+    assert fmt_all(out.clone()) == ["on 48 key", "on 55 0.6"]
+    r.release("keys", 50, mut out)
+    r.release("keys", 48, mut out)
+    assert out.len() == 2
+    let _ = r.press_key("keys", 48, .None, mut out)
+    assert fmt_all(out.clone()) == ["on 48 key", "on 55 0.6", "off 48"]
+    r.set_latch(false, mut out)
+    assert fmt_all(out) == ["on 48 key", "on 55 0.6", "off 48", "off 55"]
+}
+
+test "router plays the app's own notes past the lock and latch, sharing voices with keys" {
+    let r = town.play.NoteRouter.new()
+    let out: Vec<town.play.Sound> = []
+    r.lock = .Some(C_MAJOR)
+    r.set_latch(true, mut out)
+    r.start(49, 0.3, .None, "app", false, mut out)
+    r.start(49, 0.9, .None, "app", false, mut out)
+    assert fmt_all(out.clone()) == ["on 49 key*0.3"]
+    assert r.latched() == []
+    r.stop(49, "app", mut out)
+    r.stop(49, "app", mut out)
+    assert fmt_all(out.clone()) == ["on 49 key*0.3", "off 49"]
+    let _ = r.press_key("keys", 48, .None, mut out)
+    r.start(48, 0.3, .None, "app", false, mut out)
+    let _ = r.press_key("keys", 48, .None, mut out)
+    assert fmt_all(out.clone()) == ["on 49 key*0.3", "off 49", "on 48 key"]
+    r.stop(48, "app", mut out)
+    assert fmt_all(out.clone()) == ["on 49 key*0.3", "off 49", "on 48 key", "off 48"]
+    r.set_latch(false, mut out)
+    let _ = r.press_key("keys", 52, .None, mut out)
+    r.stop(52, "app", mut out)
+    assert out.len() == 5
+}
+
+test "router lets two players of one note each hold it: neither ends the other's" {
+    let r = town.play.NoteRouter.new()
+    let out: Vec<town.play.Sound> = []
+    r.start(60, 0.3, .None, "app", false, mut out)
+    r.start(60, 0.8, .Some(60.0), "sing", false, mut out)
+    assert fmt_all(out.clone()) == ["on 60 key*0.3"]
+    r.stop(60, "sing", mut out)
+    assert fmt_all(out.clone()) == ["on 60 key*0.3"]
+    r.stop(60, "app", mut out)
+    assert fmt_all(out.clone()) == ["on 60 key*0.3", "off 60"]
+
+    out.clear()
+    r.start(62, 0.8, .Some(62.0), "sing", false, mut out)
+    r.start(62, 0.3, .None, "app", false, mut out)
+    r.stop(62, "app", mut out)
+    assert fmt_all(out.clone()) == ["on 62 key*0.8"]
+    r.stop(62, "app", mut out)
+    assert fmt_all(out.clone()) == ["on 62 key*0.8"]
+    r.stop(62, "sing", mut out)
+    assert fmt_all(out.clone()) == ["on 62 key*0.8", "off 62"]
+
+    out.clear()
+    r.start(64, 0.3, .None, "app", false, mut out)
+    r.start(64, 0.8, .Some(64.0), "sing", false, mut out)
+    out.clear()
+    r.hand_over(mut out)
+    assert fmt_all(out.clone()) == ["on 64 key*0.3"]
+    r.stop(64, "app", mut out)
+    assert fmt_all(out.clone()) == ["on 64 key*0.3"]
+    r.stop(64, "sing", mut out)
+    assert fmt_all(out) == ["on 64 key*0.3", "off 64"]
+}
+
+test "router plays a note between two keys at its own pitch, under a name no key has" {
+    let r = town.play.NoteRouter.new()
+    let out: Vec<town.play.Sound> = []
+    let _ = r.press_key("keys", 69, .None, mut out)
+    r.start(TUNED_NOTE_BASE, 1.0, .Some(69.5), "app", false, mut out)
+    assert out.len() == 2
+    assert out[0] == .On { id: 69, hz: 440.0, gain: .None, share: 1.0 }
+    if out[1] is .On { id, hz: freq, .. } {
+        assert id == TUNED_NOTE_BASE
+        assert close(freq, 440.0 * std.f64.pow(2.0, 0.5 / 12.0), 1e-9)
+    } else { assert false }
+    r.hand_over(mut out)
+    r.stop(TUNED_NOTE_BASE, "app", mut out)
+    assert out[out.len() - 1] == .Off { id: TUNED_NOTE_BASE }
+    r.start(TUNED_NOTE_BASE, 1.0, .Some(61.25), "app", false, mut out)
+    if out[out.len() - 1] is .On { id, hz: freq, .. } {
+        assert id == TUNED_NOTE_BASE
+        assert close(freq, 440.0 * std.f64.pow(2.0, (61.25 - 69.0) / 12.0), 1e-9)
+    } else { assert false }
+    r.start(64, 1.0, .None, "app", false, mut out)
+    if out[out.len() - 1] is .On { id, hz: freq, .. } {
+        assert id == 64
+        assert close(freq, 440.0 * std.f64.pow(2.0, (64.0 - 69.0) / 12.0), 1e-9)
+    } else { assert false }
+}
+
+test "router hands the app's own notes to a new instrument, once each, at their share of its level" {
+    let r = town.play.NoteRouter.new()
+    let out: Vec<town.play.Sound> = []
+    r.set_latch(true, mut out)
+    let _ = r.press_key("keys", 48, .None, mut out)
+    r.start(48, 0.3, .None, "app", false, mut out)
+    r.start(55, 0.4, .None, "app", false, mut out)
+    out.clear()
+    r.hand_over(mut out)
+    assert fmt_all(out.clone()) == ["on 48 key", "on 55 key*0.4"]
+    r.stop(55, "app", mut out)
+    r.stop(48, "app", mut out)
+    assert fmt_all(out.clone()) == ["on 48 key", "on 55 key*0.4", "off 55"]
+    r.set_latch(false, mut out)
+    assert fmt_all(out) == ["on 48 key", "on 55 key*0.4", "off 55", "off 48"]
+}
+
+test "sustain pedal keeps released notes until pedal comes up, and leaves held keys sounding" {
+    let r = town.play.NoteRouter.new()
+    let out: Vec<town.play.Sound> = []
+    r.pedal("midi", true, mut out)
+    let _ = r.press_key("midi", 60, .Some(0.5), mut out)
+    let _ = r.press_key("midi", 64, .Some(0.5), mut out)
+    r.release("midi", 60, mut out)
+    r.release("midi", 64, mut out)
+    assert fmt_all(out.clone()) == ["on 60 0.5", "on 64 0.5"]
+    r.pedal("midi", false, mut out)
+    assert fmt_all(out) == ["on 60 0.5", "on 64 0.5", "off 60", "off 64"]
+
+    let r2 = town.play.NoteRouter.new()
+    let out2: Vec<town.play.Sound> = []
+    let _ = r2.press_key("midi", 60, .Some(0.5), mut out2)
+    r2.pedal("midi", true, mut out2)
+    let _ = r2.press_key("midi", 64, .Some(0.5), mut out2)
+    r2.release("midi", 64, mut out2)
+    r2.pedal("midi", false, mut out2)
+    assert fmt_all(out2.clone()) == ["on 60 0.5", "on 64 0.5", "off 64"]
+    r2.release("midi", 60, mut out2)
+    assert fmt_sound(out2[out2.len() - 1]) == "off 60"
+}
+
+test "sustain pedal re-strikes key, spans inputs, handles two pedals, cut and hand_over" {
+    // Re-strike under pedal.
+    let r = town.play.NoteRouter.new()
+    let out: Vec<town.play.Sound> = []
+    r.pedal("midi", true, mut out)
+    let _ = r.press_key("midi", 60, .Some(0.4), mut out)
+    r.release("midi", 60, mut out)
+    let _ = r.press_key("midi", 60, .Some(0.9), mut out)
+    assert fmt_all(out.clone()) == ["on 60 0.4", "off 60", "on 60 0.9"]
+    r.release("midi", 60, mut out)
+    r.pedal("midi", false, mut out)
+    assert fmt_all(out) == ["on 60 0.4", "off 60", "on 60 0.9", "off 60"]
+
+    // Holds for every input, leaves latched notes and app's own alone.
+    let r2 = town.play.NoteRouter.new()
+    let out2: Vec<town.play.Sound> = []
+    r2.start(48, 0.5, .None, "app", false, mut out2)
+    r2.pedal("midi", true, mut out2)
+    let _ = r2.press_key("keys", 60, .None, mut out2)
+    r2.release("keys", 60, mut out2)
+    let _ = r2.press_key("push", 62, .Some(0.7), mut out2)
+    r2.release("push", 62, mut out2)
+    r2.pedal("midi", false, mut out2)
+    assert fmt_all(out2.clone()) == ["on 48 key*0.5", "on 60 key", "on 62 0.7", "off 60", "off 62"]
+    r2.set_latch(true, mut out2)
+    r2.pedal("midi", true, mut out2)
+    let _ = r2.press_key("keys", 65, .None, mut out2)
+    r2.release("keys", 65, mut out2)
+    r2.pedal("midi", false, mut out2)
+    assert r2.latched() == [65u32]
+    assert fmt_sound(out2[out2.len() - 1]) == "on 65 key"
+
+    // Holds until the last of two pedals comes up.
+    let r3 = town.play.NoteRouter.new()
+    let out3: Vec<town.play.Sound> = []
+    r3.pedal("midi", true, mut out3)
+    r3.pedal("push", true, mut out3)
+    let _ = r3.press_key("midi", 60, .Some(0.5), mut out3)
+    r3.release("midi", 60, mut out3)
+    r3.pedal("midi", false, mut out3)
+    assert r3.sustain()
+    assert fmt_all(out3.clone()) == ["on 60 0.5"]
+    r3.pedal("push", false, mut out3)
+    assert !r3.sustain()
+    assert fmt_all(out3.clone()) == ["on 60 0.5", "off 60"]
+    r3.pedal("midi", false, mut out3)
+    assert fmt_all(out3) == ["on 60 0.5", "off 60"]
+
+    // Cut ends press immediately even under pedal; forgets sustained on hand_over.
+    let r4 = town.play.NoteRouter.new()
+    let out4: Vec<town.play.Sound> = []
+    r4.pedal("push", true, mut out4)
+    let _ = r4.press_key("midi", 60, .Some(0.5), mut out4)
+    let _ = r4.press_key("midi", 64, .Some(0.5), mut out4)
+    r4.release("midi", 60, mut out4)
+    r4.cut("midi", 64, mut out4)
+    assert fmt_all(out4.clone()) == ["on 60 0.5", "on 64 0.5", "off 64"]
+    r4.cut("midi", 64, mut out4)
+    r4.release("midi", 64, mut out4)
+    r4.pedal("push", false, mut out4)
+    assert fmt_all(out4) == ["on 60 0.5", "on 64 0.5", "off 64", "off 60"]
+
+    let r5 = town.play.NoteRouter.new()
+    let out5: Vec<town.play.Sound> = []
+    r5.pedal("midi", true, mut out5)
+    let _ = r5.press_key("midi", 60, .Some(0.5), mut out5)
+    r5.release("midi", 60, mut out5)
+    r5.hand_over(mut out5)
+    r5.pedal("midi", false, mut out5)
+    assert fmt_all(out5) == ["on 60 0.5"]
+}
+
+test "cut_source ends a port's held notes and releases its pedal for MidiGone" {
+    let r = town.play.NoteRouter.new()
+    let out: Vec<town.play.Sound> = []
+    r.pedal("midi:p1", true, mut out)
+    let _ = r.press_key("midi:p1", 60, .Some(0.5), mut out)
+    let _ = r.press_key("midi:p1", 64, .Some(0.5), mut out)
+    let _ = r.press_key("keys", 67, .None, mut out)
+    r.release("midi:p1", 60, mut out) // sustained by p1's pedal
+    r.cut_source("midi:p1", mut out)
+    // 64 cut immediately, then p1 pedal up ends sustained 60; keys 67 still sounds.
+    assert fmt_all(out) == ["on 60 0.5", "on 64 0.5", "on 67 key", "off 64", "off 60"]
+    assert !r.sustain()
+    assert r.holds("keys", 67)
+    assert !r.holds("midi:p1", 64)
+}
+
+test "router told late that the instrument was swapped" {
+    // 1. Ends a key pressed on the new instrument before hand_over.
+    let r1 = town.play.NoteRouter.new()
+    r1.instrument = .Some("first")
+    let out1: Vec<town.play.Sound> = []
+    let _ = r1.press_key("keys", 60, .None, mut out1)
+    r1.instrument = .Some("second")
+    let _ = r1.press_key("keys", 64, .None, mut out1)
+    r1.hand_over(mut out1)
+    r1.release("keys", 64, mut out1)
+    assert fmt_all(out1.clone()) == ["on 60 key", "on 64 key", "off 64"]
+    r1.release("keys", 60, mut out1)
+    assert out1.len() == 3
+
+    // 2. Starts what the latch and app hold when told, once each, whatever came through before.
+    let r2 = town.play.NoteRouter.new()
+    r2.instrument = .Some("first")
+    let out2: Vec<town.play.Sound> = []
+    r2.set_latch(true, mut out2)
+    let _ = r2.press_key("keys", 48, .None, mut out2)
+    r2.start(55, 0.4, .None, "app", false, mut out2)
+    out2.clear()
+    r2.instrument = .Some("second")
+    r2.start(57, 0.4, .None, "app", false, mut out2)
+    assert fmt_all(out2.clone()) == ["on 57 key*0.4"]
+    r2.hand_over(mut out2)
+    assert fmt_all(out2.clone()) == ["on 57 key*0.4", "on 48 key", "on 55 key*0.4"]
+    r2.hand_over(mut out2)
+    assert out2.len() == 3
+    out2.clear()
+    r2.stop(55, "app", mut out2)
+    r2.stop(57, "app", mut out2)
+    r2.set_latch(false, mut out2)
+    assert fmt_all(out2) == ["off 55", "off 57", "off 48"]
+
+    // 3. Does not start or end on the new instrument a note that ended before it was told.
+    let r3 = town.play.NoteRouter.new()
+    r3.instrument = .Some("first")
+    let out3: Vec<town.play.Sound> = []
+    let _ = r3.press_key("midi", 60, .Some(0.5), mut out3)
+    r3.set_latch(true, mut out3)
+    let _ = r3.press_key("keys", 50, .None, mut out3)
+    r3.start(55, 0.4, .None, "app", false, mut out3)
+    out3.clear()
+    r3.instrument = .Some("second")
+    r3.stop(55, "app", mut out3)
+    r3.release("midi", 60, mut out3)
+    let _ = r3.press_key("keys", 50, .None, mut out3)
+    r3.hand_over(mut out3)
+    assert out3.is_empty()
+    assert r3.latched() == []
+
+    // 4. Leaves a key its note when the app ends the same note it never started on the new instrument.
+    let r4 = town.play.NoteRouter.new()
+    r4.instrument = .Some("first")
+    let out4: Vec<town.play.Sound> = []
+    r4.start(55, 0.4, .None, "app", false, mut out4)
+    out4.clear()
+    r4.instrument = .Some("second")
+    let _ = r4.press_key("keys", 55, .None, mut out4)
+    r4.stop(55, "app", mut out4)
+    r4.hand_over(mut out4)
+    assert fmt_all(out4.clone()) == ["on 55 key"]
+    r4.release("keys", 55, mut out4)
+    assert fmt_all(out4) == ["on 55 key", "off 55"]
+
+    // 5. Hands over when told where no note came through since the swap.
+    let r5 = town.play.NoteRouter.new()
+    r5.instrument = .Some("first")
+    let out5: Vec<town.play.Sound> = []
+    r5.set_latch(true, mut out5)
+    let _ = r5.press_key("keys", 48, .None, mut out5)
+    out5.clear()
+    r5.instrument = .Some("second")
+    r5.hand_over(mut out5)
+    r5.hand_over(mut out5)
+    assert fmt_all(out5) == ["on 48 key"]
+}
+
+test "router in a tuning: Equal, Just, By ear, again, sung pitches, voice counts" {
+    // Equal sends exact midi frequencies.
+    let r = town.play.NoteRouter.new()
+    r.tuning = town.play.KeyTuning { tuning: .Equal, root: 3, chord_root: .None }
+    for note in 0u32..128u32 {
+        let out: Vec<town.play.Sound> = []
+        let _ = r.press_key("keys", note, .None, mut out)
+        assert out == [.On { id: note, hz: hz(note.to_f64()), gain: .None, share: 1.0 }]
+        r.release("keys", note, mut out)
+    }
+
+    // Just sends a pure third over the root.
+    let r2 = town.play.NoteRouter.new()
+    r2.tuning = town.play.KeyTuning { tuning: .Just, root: 0, chord_root: .None }
+    let out2: Vec<town.play.Sound> = []
+    let _ = r2.press_key("keys", 64, .None, mut out2)
+    if out2[0] is .On { hz: freq, .. } {
+        assert close(freq, hertz_over(cents_of_ratio(5.0 / 4.0), hz(60.0)), 1e-6)
+    } else { assert false }
+
+    // By ear: held note stays when chord changes, re-tunes when struck again.
+    let r3 = town.play.NoteRouter.new()
+    r3.tuning = town.play.KeyTuning { tuning: .ByEar, root: 0, chord_root: .Some(0) }
+    let out3: Vec<town.play.Sound> = []
+    let _ = r3.press_key("keys", 69, .None, mut out3)
+    let over_c = if out3[0] is .On { hz: f, .. } { f } else { 0.0 }
+    assert close(over_c, hertz_over(cents_of_ratio(5.0 / 3.0), hz(60.0)), 1e-6)
+    r3.tuning = town.play.KeyTuning { tuning: .ByEar, root: 0, chord_root: .Some(2) }
+    let _ = r3.press_key("midi", 69, .None, mut out3)
+    assert out3.len() == 1
+    r3.release("keys", 69, mut out3)
+    r3.release("midi", 69, mut out3)
+    let _ = r3.press_key("keys", 69, .None, mut out3)
+    if out3[out3.len() - 1] is .On { hz: f, .. } {
+        assert close(f, hertz_over(cents_of_ratio(27.0 / 16.0), hz(60.0)), 1e-6)
+    } else { assert false }
+
+    // By ear: root at its own pitch over any chord; no chord behaves as Just.
+    let r4 = town.play.NoteRouter.new()
+    r4.tuning = town.play.KeyTuning { tuning: .ByEar, root: 0, chord_root: .Some(2) }
+    let out4: Vec<town.play.Sound> = []
+    let _ = r4.press_key("keys", 60, .None, mut out4)
+    assert out4[0] == .On { id: 60, hz: hz(60.0), gain: .None, share: 1.0 }
+    r4.tuning = town.play.KeyTuning { tuning: .ByEar, root: 0, chord_root: .None }
+    let _ = r4.press_key("keys", 64, .None, mut out4)
+    if out4[1] is .On { hz: f, .. } {
+        assert close(f, hertz_over(cents_of_ratio(5.0 / 4.0), hz(60.0)), 1e-6)
+    } else { assert false }
+
+    // By ear with `again`: keeps pitch across chord change, tunes fresh when tuning/root changes.
+    let r5 = town.play.NoteRouter.new()
+    r5.tuning = town.play.KeyTuning { tuning: .ByEar, root: 0, chord_root: .Some(5) }
+    let out5: Vec<town.play.Sound> = []
+    r5.start(65, 0.5, .None, "app", false, mut out5)
+    r5.start(69, 0.5, .None, "app", false, mut out5)
+    r5.start(72, 0.5, .None, "app", false, mut out5)
+    let a_hz = if out5[1] is .On { hz: f, .. } { f } else { 0.0 }
+    r5.tuning = town.play.KeyTuning { tuning: .ByEar, root: 0, chord_root: .Some(2) }
+    r5.stop(65, "app", mut out5)
+    r5.stop(69, "app", mut out5)
+    r5.stop(72, "app", mut out5)
+    out5.clear()
+    r5.start(62, 0.5, .None, "app", false, mut out5)
+    r5.start(65, 0.5, .Some(65.0), "app", true, mut out5)
+    r5.start(69, 0.5, .Some(69.0), "app", true, mut out5)
+    if out5[2] is .On { hz: f, .. } { assert f == a_hz } else { assert false }
+    r5.stop(69, "app", mut out5)
+    out5.clear()
+    r5.start(69, 0.5, .None, "app", false, mut out5)
+    if out5[0] is .On { hz: f, .. } {
+        assert close(f, hertz_over(cents_of_ratio(27.0 / 16.0), hz(60.0)), 1e-6)
+    } else { assert false }
+
+    // Tuning or root changed since last sounded -> `again` tunes afresh.
+    r5.stop(69, "app", mut out5)
+    r5.tuning = town.play.KeyTuning { tuning: .Equal, root: 0, chord_root: .None }
+    out5.clear()
+    r5.start(69, 0.5, .Some(69.0), "app", true, mut out5)
+    assert out5[0] == .On { id: 69, hz: hz(69.0), gain: .None, share: 0.5 }
+    r5.stop(69, "app", mut out5)
+    r5.tuning = town.play.KeyTuning { tuning: .Just, root: 2, chord_root: .None }
+    out5.clear()
+    r5.start(69, 0.5, .Some(69.0), "app", true, mut out5)
+    if out5[0] is .On { hz: f, .. } {
+        assert close(f, hz(62.0) * 1.5, 1e-6)
+    } else { assert false }
+
+    // Sung pitch between keys passes through untouched.
+    let r6 = town.play.NoteRouter.new()
+    r6.tuning = town.play.KeyTuning { tuning: .Just, root: 0, chord_root: .None }
+    let out6: Vec<town.play.Sound> = []
+    r6.start(TUNED_NOTE_BASE, 1.0, .Some(64.3), "sing", false, mut out6)
+    assert out6[0] == .On { id: TUNED_NOTE_BASE, hz: hz(64.3), gain: .None, share: 1.0 }
+
+    // Voice count returns to 0 across pitch changes.
+    let r7 = town.play.NoteRouter.new()
+    let pitches: Vec<f64> = []
+    let sounding_count: i32 = 0
+    for chord_r in [0i32, 2i32, 0i32] {
+        r7.tuning = town.play.KeyTuning { tuning: .ByEar, root: 0, chord_root: .Some(chord_r) }
+        let out7: Vec<town.play.Sound> = []
+        let _ = r7.press_key("keys", 69, .None, mut out7)
+        r7.release("keys", 69, mut out7)
+        for ev in out7 {
+            match ev {
+                .On { hz: f, .. } => { pitches.push(f); sounding_count += 1 }
+                .Off { .. } => sounding_count -= 1
+                .Finger { .. } => {}
+            }
+        }
+    }
+    assert pitches.len() == 3
+    assert pitches[1] != pitches[0]
+    assert pitches[2] == pitches[0]
+    assert sounding_count == 0
+}
+
+test "finger voices and tuned_bend match finger-hands.test.ts" {
+    // tuned_bend basics.
+    let eq = town.play.KeyTuning { tuning: .Equal, root: 0, chord_root: .None }
+    let just = town.play.KeyTuning { tuning: .Just, root: 0, chord_root: .None }
+    assert tuned_bend(60.0, 1.37, eq, .None) == 1.37
+    assert tuned_bend(63.0, 0.0, just, .None) == 0.0
+    let step = tune_key(61.0, just) - tune_key(60.0, just)
+    assert close(tuned_bend(60.0, 0.5, just, .None), step / 2.0, 1e-9)
+    assert close(tuned_bend(127.0, 3.0, just, .None), 3.0, 1e-9)
+
+    // Sets out from struck pitch and settles on tuning of now a key further on.
+    let struck = 64.0
+    assert close(tuned_bend(64.0, 0.001, just, .Some(struck)), 0.001, 0.01)
+    assert close(struck + tuned_bend(64.0, 1.0, just, .Some(struck)), tune_key(65.0, just), 1e-9)
+    assert close(struck + tuned_bend(64.0, -4.0, just, .Some(struck)), tune_key(60.0, just), 1e-9)
+    let j64 = tune_key(64.0, just)
+    assert close(j64 + tuned_bend(64.0, 2.0, eq, .Some(j64)), 66.0, 1e-9)
+
+    // Settles on the tuned key in every tuning there is, from every key.
+    for t_ix in 0u64..24u64 {
+        let ctx = town.play.KeyTuning { tuning: ALL_TUNINGS[t_ix], root: 2, chord_root: .None }
+        for k in 60i32..72i32 {
+            let kf = k.to_f64()
+            for steps in [-7i32, -2i32, -1i32, 1i32, 3i32, 5i32] {
+                let sf = steps.to_f64()
+                assert close(tune_key(kf, ctx) + tuned_bend(kf, sf, ctx, .None), tune_key(kf + sf, ctx), 1e-9)
+            }
+        }
+    }
+
+    // Two fingers on one key get separate voices and bend independently.
+    let r = town.play.NoteRouter.new()
+    let out: Vec<town.play.Sound> = []
+    let f1 = FINGER_NOTE_BASE + 1
+    let f2 = FINGER_NOTE_BASE + 2
+    assert r.press("glass", 60, .None, .Some(f1), 1.0, mut out) == .Some(f1)
+    assert r.press("glass", 60, .None, .Some(f2), 1.0, mut out) == .Some(f2)
+    r.finger(f2, .Bend, 1.5, mut out)
+    r.finger(f1, .Press, 0.4, mut out)
+    assert out.len() == 4
+    assert out[2] == .Finger { id: f2, axis: .Bend, value: 1.5 }
+    assert out[3] == .Finger { id: f1, axis: .Press, value: 0.4 }
+    assert r.key_of(f1) == .Some(60)
+    r.release("glass", 60, mut out)
+    r.release("glass", 60, mut out)
+    assert r.key_of(f1) == .None
+
+    // Latched finger note keeps hand across hand_over.
+    let r2 = town.play.NoteRouter.new()
+    r2.instrument = .Some("one")
+    let out2: Vec<town.play.Sound> = []
+    r2.set_latch(true, mut out2)
+    let _ = r2.press("glass", 60, .None, .Some(f1), 1.0, mut out2)
+    r2.finger(60, .Bend, 0.5, mut out2)
+    r2.finger(60, .Press, 0.8, mut out2)
+    r2.release("glass", 60, mut out2)
+    assert r2.latched_notes() == [
+        town.play.LatchedNote {
+            note: 60
+            gain: .None
+            hand: .Some(town.play.Hand { bend: .Some(0.5), press: .Some(0.8), slide: .None })
+        }
+    ]
+    out2.clear()
+    r2.instrument = .Some("two")
+    r2.hand_over(mut out2)
+    assert out2 == [
+        .On { id: 60, hz: hz(60.0), gain: .None, share: 1.0 }
+        .Finger { id: 60, axis: .Bend, value: 0.5 }
+        .Finger { id: 60, axis: .Press, value: 0.8 }
+    ]
+
+    // Re-striking a key under sustain pedal releases sustained finger voices still on that key.
+    let r3 = town.play.NoteRouter.new()
+    let out3: Vec<town.play.Sound> = []
+    r3.pedal("midi", true, mut out3)
+    let _ = r3.press("glass", 60, .None, .Some(f1), 1.0, mut out3)
+    r3.release("glass", 60, mut out3)
+    let _ = r3.press("glass", 60, .None, .Some(f2), 1.0, mut out3)
+    r3.release("glass", 60, mut out3)
+    assert out3.len() == 3
+    assert out3[1] == .Off { id: f1 }
+    r3.pedal("midi", false, mut out3)
+    assert out3[3] == .Off { id: f2 }
+}

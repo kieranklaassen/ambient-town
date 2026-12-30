@@ -62,7 +62,7 @@ fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
     if jump { at = (request >> 1) & 0x7FFFFFFFFFFF }
     let graph = heard(e, NEXT)
     if graph != 0 {
-        at = mix(graph, at, l, r, n, (request & 1) != 0, jump)
+        at = mix(graph, at, l, r, n, if (request & 1) != 0 { Motion.Play } else { Motion.Hold }, jump)
     } else {
         for i in 0..n { write(l, i, 0.0); write(r, i, 0.0) }
     }

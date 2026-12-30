@@ -13,7 +13,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Merge the selected strokes into one stroke of one new sound | merge_strokes | no |  |
+| Merge the selected strokes into one stroke of one new sound | merge_strokes | no | Checks the selection and the span of the sounding strokes, then refuses without rendering or editing. `Render` cannot return the audio for the take yet. |
 
 ## Instrument and effects
 
@@ -43,13 +43,13 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Record takes with or without the input's effects; let earlier layers fade each pass | set_input_source | no |  |
-| Record the live input onto the field, in time with the loop; on and off while the loop plays | set_recording | no | Cutting, naming and laying a take are written and tested. No button or tool starts them, and the engine does not hand over sound yet. |
-| Read why Record did not start, and go to the Mic tab from there | set_recording, get_live_input, show_channel | no |  |
-| Keep everything that was just played as strokes, with nothing armed | keep_played | no | The buffer, the sections and their strokes are written and tested. No key or tool starts them, and the engine does not hand over sound yet. |
-| See what is being played on the field, notes and sound, and press a section to keep it | set_keep_source, keep_played | no |  |
-| Keep what was just played into the live input, with nothing recording | keep_played, set_keep_source | no |  |
-| Choose what Keep listens to: everything played, the keys, the mic, all painted sound, or the mix | set_keep_source | no |  |
+| Record takes with or without the input's effects; let earlier layers fade each pass | set_input_source | no | Tests switch taps mid-pass and remember the device, channels, effects and layer fade. The engine has no input or device list yet. |
+| Record the live input onto the field, in time with the loop; on and off while the loop plays | set_recording | no | `set_recording` opens the input, records and lays each pass, in tests with made-up sound. The engine has no input yet, and the app still refuses `Store` and `Edit`. |
+| Read why Record did not start, and go to the Mic tab from there | set_recording, get_live_input, show_channel | no | `set_recording` says why. The Mic tab is not drawn yet. |
+| Keep everything that was just played as strokes, with nothing armed | keep_played | no | `keep_played` keeps each section, in tests with made-up sound. The engine hands over no sound yet, and the app still refuses `Store` and `Edit`. The notes that were played are not kept yet. |
+| See what is being played on the field, notes and sound, and press a section to keep it | set_keep_source, keep_played | no | The ghosts are published for the field to draw, without notes. No sound comes to make them from yet. |
+| Keep what was just played into the live input, with nothing recording | keep_played, set_keep_source | no | Tests keep the dry input in place of the wet one. The engine hands over no sound yet. |
+| Choose what Keep listens to: everything played, the keys, the mic, all painted sound, or the mix | set_keep_source | no | `set_keep_source` changes it and answers in the app on a Mac. Tests restore the choice from `takes.json` in memory on Linux. The engine hands over no sound yet. |
 | Go into a way of recording in the Record panel, see which ways are at work, and go back to the list of them | set_record_mode | no |  |
 | Sing, hum or whistle a line in and have it play the instrument as notes | set_sing | no |  |
 | Play the Keys with the voice, from where the Keys are played | set_sing, set_record_mode | no |  |
@@ -132,5 +132,5 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Name the instrument and make it from what is kept | pull_instrument | no |  |
 | Close Pull instrument without making anything, zoom its wave, and read what was found | pull_instrument | no |  |
 | Browse the takes and paint with one | list_sounds, set_brush, set_layout | no |  |
-| Save a take as a WAV file | save_take | no |  |
-| Delete a take | delete_take | no |  |
+| Save a take as a WAV file | save_take | no | Checks the take and its audio. There is no ask for the app to open the save panel. |
+| Delete a take | delete_take | no | Refuses a take with strokes. There is no ask yet to remove an unused take. |

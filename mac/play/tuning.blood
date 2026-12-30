@@ -1,0 +1,740 @@
+/// All 24 tunings, `tune_key`, `hz`, and reading/writing piece and own tunings in `Score.meta`.
+namespace town.play
+
+/// The track the Keys play, matching `SYNTH_TRACK` in `arrangement-score.ts`.
+pub const SYNTH_TRACK: str = "synth"
+/// The built-in sine core's device id.
+pub const BUILT_IN_INSTRUMENT: str = "sine"
+/// Meta entry names in `Score.meta`.
+pub const KEY_META: str = "key"
+pub const TUNING_META: str = "tuning"
+pub const TUNINGS_META: str = "tunings"
+/// What the Keys' own tuning is kept under.
+pub const KEYS_TUNED: str = "synth"
+
+/// Gain for a key press without velocity (`audio/key-gain.ts`).
+pub const SINE_KEY_GAIN: f64 = 0.4
+pub const INSTRUMENT_KEY_GAIN: f64 = 0.8
+pub const SINE_GAIN: f64 = 0.2
+
+/// Under this fraction, a key's offset is one of Equal's own corrections and the tuning places it itself.
+pub const OWN_OFFSET: f64 = 0.025
+
+/// The 24 tunings in `KEY_TUNINGS` order.
+@derive(Copy, Eq, Hash)
+pub enum TuningId {
+    Equal
+    ByEar
+    Just
+    Pythagorean
+    Meantone
+    Slendro
+    Pelog
+    Rast
+    Bayati
+    LongPiano
+    Blue
+    Sevens
+    Neutral
+    Overtones
+    Undertones
+    Well
+    SixthComma
+    ThirdComma
+    FiveEqual
+    SevenEqual
+    Hijaz
+    Saba
+    Sikah
+    Shur
+}
+
+pub const ALL_TUNINGS: [town.play.TuningId; 24] = [
+    .Equal, .ByEar, .Just, .Pythagorean, .Meantone, .Slendro, .Pelog, .Rast,
+    .Bayati, .LongPiano, .Blue, .Sevens, .Neutral, .Overtones, .Undertones, .Well,
+    .SixthComma, .ThirdComma, .FiveEqual, .SevenEqual, .Hijaz, .Saba, .Sikah, .Shur
+]
+
+/// The six kinds of tuning, matching `TUNING_KINDS` in `pages/live/tuning-info.ts`.
+@derive(Copy, Eq, Hash)
+pub enum TuningKind {
+    Everyday
+    Pure
+    Overtones
+    Keyboards
+    Steps
+    QuarterTones
+}
+
+pub const ALL_TUNING_KINDS: [town.play.TuningKind; 6] = [
+    .Everyday, .Pure, .Overtones, .Keyboards, .Steps, .QuarterTones
+]
+
+pub fn TuningKind.id(k: town.play.TuningKind) -> str {
+    match k {
+        .Everyday => "everyday"
+        .Pure => "pure"
+        .Overtones => "overtones"
+        .Keyboards => "keyboards"
+        .Steps => "steps"
+        .QuarterTones => "quarter-tones"
+    }
+}
+
+pub fn TuningKind.label(k: town.play.TuningKind) -> str {
+    match k {
+        .Everyday => "Everyday"
+        .Pure => "Pure"
+        .Overtones => "From the overtones"
+        .Keyboards => "Old keyboards"
+        .Steps => "Other steps"
+        .QuarterTones => "Maqam and dastgah"
+    }
+}
+
+pub fn TuningKind.short_label(k: town.play.TuningKind) -> str {
+    match k {
+        .Overtones => "Overtones"
+        .QuarterTones => "Maqam"
+        _ => k.label()
+    }
+}
+
+pub fn TuningKind.about(k: town.play.TuningKind) -> str {
+    match k {
+        .Everyday => "the ones that suit any piece: twelve even steps, and pure chords that move"
+        .Pure => "built of pure fifths, thirds and sevenths above one root, which stand still where Equal beats"
+        .Overtones => "read off the overtones of one tone, or bent towards them"
+        .Keyboards => "what organs and plucked keyboards were tuned in before Equal: sweet near the root, sharper far from it"
+        .Steps => "five or seven steps to the octave in place of twelve, even ones and those of the gamelan"
+        .QuarterTones => "melodic scales of the east with their quarter tones, to be played as a line over a drone"
+    }
+}
+
+pub fn TuningKind.tunings(k: town.play.TuningKind) -> Vec<town.play.TuningId> {
+    match k {
+        .Everyday => [.Equal, .ByEar]
+        .Pure => [.Just, .Pythagorean, .LongPiano, .Sevens, .Neutral]
+        .Overtones => [.Overtones, .Undertones, .Blue]
+        .Keyboards => [.Meantone, .Well, .SixthComma, .ThirdComma]
+        .Steps => [.FiveEqual, .SevenEqual, .Slendro, .Pelog]
+        .QuarterTones => [.Rast, .Bayati, .Hijaz, .Saba, .Sikah, .Shur]
+    }
+}
+
+pub fn TuningId.id(t: town.play.TuningId) -> str {
+    match t {
+        .Equal => "equal"
+        .ByEar => "by-ear"
+        .Just => "just"
+        .Pythagorean => "pythagorean"
+        .Meantone => "meantone"
+        .Slendro => "slendro"
+        .Pelog => "pelog"
+        .Rast => "rast"
+        .Bayati => "bayati"
+        .LongPiano => "long-piano"
+        .Blue => "blue"
+        .Sevens => "sevens"
+        .Neutral => "neutral"
+        .Overtones => "overtones"
+        .Undertones => "undertones"
+        .Well => "well"
+        .SixthComma => "sixth-comma"
+        .ThirdComma => "third-comma"
+        .FiveEqual => "five-equal"
+        .SevenEqual => "seven-equal"
+        .Hijaz => "hijaz"
+        .Saba => "saba"
+        .Sikah => "sikah"
+        .Shur => "shur"
+    }
+}
+
+pub fn TuningId.from_id(id: str) -> Option<town.play.TuningId> {
+    if id == "equal" { .Some(.Equal) }
+    else if id == "by-ear" { .Some(.ByEar) }
+    else if id == "just" { .Some(.Just) }
+    else if id == "pythagorean" { .Some(.Pythagorean) }
+    else if id == "meantone" { .Some(.Meantone) }
+    else if id == "slendro" { .Some(.Slendro) }
+    else if id == "pelog" { .Some(.Pelog) }
+    else if id == "rast" { .Some(.Rast) }
+    else if id == "bayati" { .Some(.Bayati) }
+    else if id == "long-piano" { .Some(.LongPiano) }
+    else if id == "blue" { .Some(.Blue) }
+    else if id == "sevens" { .Some(.Sevens) }
+    else if id == "neutral" { .Some(.Neutral) }
+    else if id == "overtones" { .Some(.Overtones) }
+    else if id == "undertones" { .Some(.Undertones) }
+    else if id == "well" { .Some(.Well) }
+    else if id == "sixth-comma" { .Some(.SixthComma) }
+    else if id == "third-comma" { .Some(.ThirdComma) }
+    else if id == "five-equal" { .Some(.FiveEqual) }
+    else if id == "seven-equal" { .Some(.SevenEqual) }
+    else if id == "hijaz" { .Some(.Hijaz) }
+    else if id == "saba" { .Some(.Saba) }
+    else if id == "sikah" { .Some(.Sikah) }
+    else if id == "shur" { .Some(.Shur) }
+    else { .None }
+}
+
+pub fn TuningId.label(t: town.play.TuningId) -> str {
+    match t {
+        .Equal => "Equal"
+        .ByEar => "By ear"
+        .Just => "Just"
+        .Pythagorean => "Pythagorean"
+        .Meantone => "Meantone"
+        .Slendro => "Slendro"
+        .Pelog => "Pelog"
+        .Rast => "Rast"
+        .Bayati => "Bayati"
+        .LongPiano => "Long piano"
+        .Blue => "Blue"
+        .Sevens => "Sevens"
+        .Neutral => "Neutral"
+        .Overtones => "Overtones"
+        .Undertones => "Undertones"
+        .Well => "Old organ"
+        .SixthComma => "Sixth comma"
+        .ThirdComma => "Third comma"
+        .FiveEqual => "Five equal"
+        .SevenEqual => "Seven equal"
+        .Hijaz => "Hijaz"
+        .Saba => "Saba"
+        .Sikah => "Sikah"
+        .Shur => "Shur"
+    }
+}
+
+pub fn TuningId.kind(t: town.play.TuningId) -> town.play.TuningKind {
+    match t {
+        .Equal | .ByEar => .Everyday
+        .Just | .Pythagorean | .LongPiano | .Sevens | .Neutral => .Pure
+        .Overtones | .Undertones | .Blue => .Overtones
+        .Meantone | .Well | .SixthComma | .ThirdComma => .Keyboards
+        .FiveEqual | .SevenEqual | .Slendro | .Pelog => .Steps
+        .Rast | .Bayati | .Hijaz | .Saba | .Sikah | .Shur => .QuarterTones
+    }
+}
+
+/// The scale a tuning that is laid on some of the keys puts the piece in (`KEY_TUNING_SCALES`).
+pub fn TuningId.scale(t: town.play.TuningId) -> Option<town.play.ScaleId> {
+    match t {
+        .Slendro | .FiveEqual => .Some(.MajorPentatonic)
+        .Pelog | .Bayati | .Sikah | .Shur => .Some(.Minor)
+        .Rast | .SevenEqual => .Some(.Major)
+        _ => .None
+    }
+}
+
+/// The keys above the root that a set tuning is laid on (`KEY_TUNING_KEYS`); `.None` for 12-key tunings.
+pub fn TuningId.laid_keys(t: town.play.TuningId) -> Option<Vec<i32>> {
+    match t {
+        .Slendro | .FiveEqual => .Some([0, 2, 4, 7, 9])
+        .Pelog | .Sikah => .Some([0, 2, 3, 5, 7, 8, 10])
+        .SevenEqual => .Some([0, 2, 4, 5, 7, 9, 11])
+        .Shur => .Some([0, 2, 3, 5, 6, 7, 8, 10])
+        _ => .None
+    }
+}
+
+pub fn TuningId.about(t: town.play.TuningId) -> str {
+    match t {
+        .Equal => "Twelve even steps, so every key and every chord is as good as any other. For pieces that go through many keys."
+        .ByEar => "Every note is pure above the root of the chord that sounds, as singers tune, and the root of the piece stays where it is. For slow chords that change."
+        .Just => "Pure fifths and pure thirds above the root, so the chord on it stands still. For drones and pieces that stay at home."
+        .Pythagorean => "Made of pure fifths alone, with major thirds that are wide and bright (81/64). For open fifths and single lines."
+        .Meantone => "Pure major thirds, for fifths that are 5 c narrow. For chords in keys near the root."
+        .Slendro => "Five nearly even steps of a gamelan, on the keys of a major pentatonic. One representative set: every gamelan has its own. For gongs, bars and bells."
+        .Pelog => "Seven uneven steps of a gamelan, on the keys of a minor scale in order. One representative set: every gamelan has its own. For gongs, bars and bells."
+        .Rast => "A third and a seventh that lie a quarter tone low, on a major scale. One representative set: players differ. For a melody over a drone."
+        .Bayati => "A second that lies a quarter tone low, on a minor scale. One representative set: players differ. For a melody over a drone."
+        .LongPiano => "Pure thirds and fifths, with a flat seventh two pure fourths up (16/9). For a piano that rings long, and patterns that turn slowly over a low root."
+        .Blue => "A flat third, a flat fifth and a flat seventh from the seventh overtone (7/6, 7/5, 7/4), beside a pure major third. For riffs, and for seventh chords that stand still."
+        .Sevens => "Made of threes and sevens alone, so it has no pure major third (5/4). It is not in order of pitch: a run up the keys turns back twice, at the fifth key above the root and at the tenth. For long tones and clusters on a piano."
+        .Neutral => "A third, a sixth and a seventh between major and minor (11/9, 18/11, 11/6). For slow melodies that are to be neither bright nor dark."
+        .Overtones => "Each key is an overtone of one low root, from the 16th to the 30th. For bright chords that melt into one tone over a drone."
+        .Undertones => "The overtones turned upside down: each key is a whole part of one high tone. Dark, with a pure fourth and a fifth that is 27 c wide. For low pads and bells."
+        .Well => "Four of its fifths are 6 c narrow and the others pure, so all keys can be played and each has a colour: calm near the root, sharp far from it. For organs, plucked keys and pieces that wander."
+        .SixthComma => "Fifths that are 4 c narrow and major thirds that are 7 c wide: about half way from Meantone to Equal. For chords in keys near the root."
+        .ThirdComma => "Pure minor thirds and pure major sixths, for fifths that are 7 c narrow. For soft minor chords near the root."
+        .FiveEqual => "Five even steps of 240 c, on the keys of a major pentatonic, so no note leans towards another. For bells, bars and patterns."
+        .SevenEqual => "Seven even steps of 171 c, on the keys of a major scale, with thirds between major and minor. For bars, plucked strings and patterns."
+        .Hijaz => "A narrow step, a wide one and a narrow one under a pure fourth, on the keys 0 1 4 5 7 8 10 above the root. One representative set: players differ. For a melody over a drone."
+        .Saba => "A low second and a fourth so low that it is nearly a major third, on the keys 0 2 3 4 7 8 10 above the root. One representative set: players differ. For a slow melody over a drone."
+        .Sikah => "A second, a third, a fourth, a sixth and a seventh that lie between the keys of a piano, on the keys of a minor scale. One representative set: players differ. For a melody over a drone."
+        .Shur => "A low second and a third a little under the minor one, as singers were measured, on the keys of a minor scale with a raised fourth beside it. One representative set: players differ. For free, slow lines."
+    }
+}
+
+/// What a key is tuned against: the tuning, the root pitch class (0..11), and for By ear the chord root.
+@derive(Copy, Eq)
+pub struct KeyTuning {
+    pub tuning: town.play.TuningId = .Equal
+    pub root: i32 = 0
+    pub chord_root: Option<i32> = .None
+}
+
+pub const EQUAL_TUNING: town.play.KeyTuning = town.play.KeyTuning { tuning: .Equal, root: 0, chord_root: .None }
+
+/// JavaScript `Math.round`: rounds halves towards +infinity.
+pub fn js_round(x: f64) -> f64 {
+    let f = std.f64.floor(x)
+    if x - f >= 0.5 { f + 1.0 } else { f }
+}
+
+priv fn cents(ratio: f64) -> f64 { 1200.0 * std.f64.log2(ratio) }
+
+priv const FIFTHS: [i32; 12] = [0, 7, 2, -3, 4, -1, 6, 1, 8, 3, -2, 5]
+
+priv fn tempered_cents(share: f64, degree: i32) -> f64 {
+    let fifths = FIFTHS[degree.to_u64()].to_f64()
+    let up = fifths * (cents(3.0 / 2.0) - share * cents(81.0 / 80.0))
+    up - 1200.0 * std.f64.floor(up / 1200.0)
+}
+
+priv fn ratio_cents(t: town.play.TuningId, degree: i32) -> f64 {
+    let (over, under): (f64, f64) = match t {
+        .Just | .ByEar => match degree {
+            0 => (1.0, 1.0), 1 => (16.0, 15.0), 2 => (9.0, 8.0), 3 => (6.0, 5.0)
+            4 => (5.0, 4.0), 5 => (4.0, 3.0), 6 => (45.0, 32.0), 7 => (3.0, 2.0)
+            8 => (8.0, 5.0), 9 => (5.0, 3.0), 10 => (9.0, 5.0), _ => (15.0, 8.0)
+        }
+        .Pythagorean => match degree {
+            0 => (1.0, 1.0), 1 => (256.0, 243.0), 2 => (9.0, 8.0), 3 => (32.0, 27.0)
+            4 => (81.0, 64.0), 5 => (4.0, 3.0), 6 => (729.0, 512.0), 7 => (3.0, 2.0)
+            8 => (128.0, 81.0), 9 => (27.0, 16.0), 10 => (16.0, 9.0), _ => (243.0, 128.0)
+        }
+        .LongPiano => match degree {
+            0 => (1.0, 1.0), 1 => (16.0, 15.0), 2 => (9.0, 8.0), 3 => (6.0, 5.0)
+            4 => (5.0, 4.0), 5 => (4.0, 3.0), 6 => (64.0, 45.0), 7 => (3.0, 2.0)
+            8 => (8.0, 5.0), 9 => (5.0, 3.0), 10 => (16.0, 9.0), _ => (15.0, 8.0)
+        }
+        .Blue => match degree {
+            0 => (1.0, 1.0), 1 => (16.0, 15.0), 2 => (9.0, 8.0), 3 => (7.0, 6.0)
+            4 => (5.0, 4.0), 5 => (4.0, 3.0), 6 => (7.0, 5.0), 7 => (3.0, 2.0)
+            8 => (14.0, 9.0), 9 => (5.0, 3.0), 10 => (7.0, 4.0), _ => (15.0, 8.0)
+        }
+        .Sevens => match degree {
+            0 => (1.0, 1.0), 1 => (567.0, 512.0), 2 => (9.0, 8.0), 3 => (147.0, 128.0)
+            4 => (21.0, 16.0), 5 => (1323.0, 1024.0), 6 => (189.0, 128.0), 7 => (3.0, 2.0)
+            8 => (49.0, 32.0), 9 => (7.0, 4.0), 10 => (441.0, 256.0), _ => (63.0, 32.0)
+        }
+        .Neutral => match degree {
+            0 => (1.0, 1.0), 1 => (12.0, 11.0), 2 => (9.0, 8.0), 3 => (7.0, 6.0)
+            4 => (11.0, 9.0), 5 => (4.0, 3.0), 6 => (11.0, 8.0), 7 => (3.0, 2.0)
+            8 => (11.0, 7.0), 9 => (18.0, 11.0), 10 => (7.0, 4.0), _ => (11.0, 6.0)
+        }
+        .Overtones => match degree {
+            0 => (1.0, 1.0), 1 => (17.0, 16.0), 2 => (9.0, 8.0), 3 => (19.0, 16.0)
+            4 => (5.0, 4.0), 5 => (21.0, 16.0), 6 => (11.0, 8.0), 7 => (3.0, 2.0)
+            8 => (13.0, 8.0), 9 => (27.0, 16.0), 10 => (7.0, 4.0), _ => (15.0, 8.0)
+        }
+        _ => match degree {
+            0 => (1.0, 1.0), 1 => (16.0, 15.0), 2 => (8.0, 7.0), 3 => (32.0, 27.0)
+            4 => (16.0, 13.0), 5 => (4.0, 3.0), 6 => (32.0, 23.0), 7 => (32.0, 21.0)
+            8 => (8.0, 5.0), 9 => (32.0, 19.0), 10 => (16.0, 9.0), _ => (32.0, 17.0)
+        }
+    }
+    cents(over / under)
+}
+
+priv const MEANTONE_CENTS: [f64; 12] = [0.0, 76.0, 193.2, 310.3, 386.3, 503.4, 579.5, 696.6, 772.6, 889.7, 1006.8, 1082.9]
+priv const RAST_CENTS: [f64; 12] = [0.0, 100.0, 200.0, 300.0, 350.0, 500.0, 600.0, 700.0, 800.0, 900.0, 1000.0, 1050.0]
+priv const BAYATI_CENTS: [f64; 12] = [0.0, 100.0, 150.0, 300.0, 400.0, 500.0, 600.0, 700.0, 800.0, 900.0, 1000.0, 1100.0]
+priv const WELL_CENTS: [f64; 12] = [0.0, 90.225, 192.18, 294.135, 390.225, 498.045, 588.27, 696.09, 792.18, 888.27, 996.09, 1092.18]
+priv const HIJAZ_CENTS: [f64; 12] = [0.0, 113.2, 200.0, 300.0, 384.9, 498.0, 600.0, 702.0, 792.2, 900.0, 996.1, 1100.0]
+priv const SABA_CENTS: [f64; 12] = [0.0, 80.0, 160.0, 300.0, 395.0, 500.0, 600.0, 700.0, 800.0, 900.0, 1000.0, 1100.0]
+
+priv fn set_tone(degree: i32, keys: [i32], tones: [f64]) -> f64 {
+    for i in 0..keys.len {
+        if keys[i] == degree { return tones[i] }
+    }
+    let want = (degree * 100).to_f64()
+    let best = 0.0
+    for i in 0..tones.len {
+        if std.f64.abs(tones[i] - want) < std.f64.abs(best - want) { best = tones[i] }
+    }
+    if std.f64.abs(1200.0 - want) < std.f64.abs(best - want) { best = 1200.0 }
+    best
+}
+
+priv fn degree_cents(degree: i32, ctx: town.play.KeyTuning) -> f64 {
+    let i = degree.to_u64()
+    match ctx.tuning {
+        .Equal => (degree * 100).to_f64()
+        .ByEar => {
+            if degree == 0 { return 0.0 }
+            let chord_root = ctx.chord_root ?? ctx.root
+            let chord = mod12((chord_root - ctx.root).to_i64())
+            let interval = mod12((degree - chord).to_i64())
+            let octave_down = if chord + interval >= 12 { 1200.0 } else { 0.0 }
+            ratio_cents(.Just, chord) + ratio_cents(.Just, interval) - octave_down
+        }
+        .Just | .Pythagorean | .LongPiano | .Blue | .Sevens | .Neutral | .Overtones | .Undertones => ratio_cents(ctx.tuning, degree)
+        .Meantone => MEANTONE_CENTS[i]
+        .Rast => RAST_CENTS[i]
+        .Bayati => BAYATI_CENTS[i]
+        .Well => WELL_CENTS[i]
+        .SixthComma => tempered_cents(1.0 / 6.0, degree)
+        .ThirdComma => tempered_cents(1.0 / 3.0, degree)
+        .Hijaz => HIJAZ_CENTS[i]
+        .Saba => SABA_CENTS[i]
+        .Slendro => set_tone(degree, [0, 2, 4, 7, 9], [0.0, 231.0, 474.0, 717.0, 955.0])
+        .Pelog => set_tone(degree, [0, 2, 3, 5, 7, 8, 10], [0.0, 120.0, 258.0, 539.0, 675.0, 785.0, 943.0])
+        .FiveEqual => set_tone(degree, [0, 2, 4, 7, 9], [0.0, 240.0, 480.0, 720.0, 960.0])
+        .SevenEqual => set_tone(
+            degree,
+            [0, 2, 4, 5, 7, 9, 11],
+            [0.0, 1200.0 / 7.0, 2400.0 / 7.0, 3600.0 / 7.0, 4800.0 / 7.0, 6000.0 / 7.0, 7200.0 / 7.0]
+        )
+        .Sikah => set_tone(degree, [0, 2, 3, 5, 7, 8, 10], [0.0, 150.0, 350.0, 550.0, 700.0, 850.0, 1050.0])
+        .Shur => set_tone(degree, [0, 2, 3, 5, 6, 7, 8, 10], [0.0, 137.0, 285.0, 490.0, 626.0, 700.0, 775.0, 980.0])
+    }
+}
+
+/// The fractional key number `key` sounds at in `ctx`, matching `tuneKey` in `live-mix`.
+pub fn tune_key(key: f64, ctx: town.play.KeyTuning) -> f64 {
+    if ctx.tuning == .Equal { return key }
+    let whole = js_round(key)
+    let offset = key - whole
+    let degree = mod12(whole.to_i64() - ctx.root.to_i64())
+    let own = if std.f64.abs(offset) > OWN_OFFSET { offset } else { 0.0 }
+    whole - degree.to_f64() + degree_cents(degree, ctx) / 100.0 + own
+}
+
+/// MIDI key number (fractional) to Hz (A4 = 440 at 69), matching `midiToFrequency`.
+pub fn hz(key: f64) -> f64 {
+    440.0 * std.f64.pow(2.0, (key - 69.0) / 12.0)
+}
+
+/// Whether `device_id` is a drum kit whose keys pick drums rather than pitches.
+pub fn is_kit_instrument(device_id: str) -> bool {
+    device_id == "drum-kit" || device_id == "glitch-kit" || device_id == "club-kit"
+}
+
+/// Whether `device_id` plays whole keys only (`WHOLE_KEY_INSTRUMENTS`).
+pub fn is_whole_key_instrument(device_id: str) -> bool {
+    device_id == "felt-piano" || device_id == "thesis"
+}
+
+/// What a tuning does to something that plays (`Tunes` in `own-tuning.ts`).
+@derive(Copy, Eq)
+pub enum Tunes { Notes, WholeKeys, Drums, None }
+
+pub fn tunes_instrument(instrument_id: str, hosted: bool) -> town.play.Tunes {
+    if is_kit_instrument(instrument_id) { return .Drums }
+    if hosted || is_whole_key_instrument(instrument_id) { .WholeKeys } else { .Notes }
+}
+
+/// The instrument device on the `synth` track of `score`, if present.
+pub fn instrument_of(score: town.score.Score) -> Option<town.score.Device> {
+    for track in score.tracks {
+        if track is .Instrument { id, device, .. } && id == SYNTH_TRACK {
+            return .Some(device.clone())
+        }
+    }
+    .None
+}
+
+/// The device id the Keys play (`BUILT_IN_INSTRUMENT` when the score has no synth track yet).
+pub fn instrument_id_of(score: town.score.Score) -> str {
+    for track in score.tracks {
+        if track is .Instrument { id, device, .. } && id == SYNTH_TRACK {
+            return device.device_id.clone()
+        }
+    }
+    BUILT_IN_INSTRUMENT
+}
+
+/// Key press gain without velocity for the current Keys instrument (`live-engine.ts` `keyGain`).
+pub fn key_gain_of(score: town.score.Score) -> f64 {
+    if instrument_id_of(score) == BUILT_IN_INSTRUMENT { SINE_KEY_GAIN } else { INSTRUMENT_KEY_GAIN }
+}
+
+/// A tuning something has for itself (`OwnTuning` in `own-tuning.ts`).
+@derive(Copy, Eq)
+pub struct OwnTuning {
+    pub tuning: town.play.TuningId = .Equal
+    /// Pitch class it is set on; `.None` follows the piece's root.
+    pub root: Option<i32> = .None
+    /// Came with the loaded preset and goes when another preset is loaded.
+    pub preset: bool = false
+}
+
+/// A tuning as something is played in it (`TunedAs` in `own-tuning.ts`).
+@derive(Copy, Eq)
+pub struct TunedAs {
+    pub tuning: town.play.TuningId = .Equal
+    pub root: i32 = 0
+    pub chord_root: Option<i32> = .None
+    /// True when this is the holder's own tuning rather than the piece's.
+    pub own: bool = false
+}
+
+pub fn TunedAs.key_tuning(t: town.play.TunedAs) -> town.play.KeyTuning {
+    town.play.KeyTuning { tuning: t.tuning, root: t.root, chord_root: t.chord_root }
+}
+
+/// Everything a piece says about its tunings (`PieceTunings` in `own-tuning.ts`).
+pub struct PieceTunings {
+    pub piece: town.play.KeyTuning = EQUAL_TUNING
+    pub own: Map<str, town.play.OwnTuning> = Map.new()
+}
+
+pub fn PieceTunings.equal() -> town.play.PieceTunings {
+    town.play.PieceTunings { piece: EQUAL_TUNING, own: Map.new() }
+}
+
+/// Reads the piece's tuning name from `meta.tuning`: Equal for absent or unknown.
+pub fn tuning_from(entry: Option<view std.json.Value>) -> town.play.TuningId {
+    let .Some(v) = entry else { return .Equal }
+    if !v.is_object() { return .Equal }
+    let .Some(name_val) = v.get_view("name") else { return .Equal }
+    let .Some(name) = name_val.as_str() else { return .Equal }
+    town.play.TuningId.from_id(name) ?? .Equal
+}
+
+/// Reads the explicit root from a tuning entry: `.None` when absent or invalid.
+pub fn tuning_root_from(entry: Option<view std.json.Value>) -> Option<i32> {
+    let .Some(v) = entry else { return .None }
+    if !v.is_object() { return .None }
+    pitch_class_from(v.get_view("root"))
+}
+
+/// Reads `meta.tunings`: unknown tuning names are skipped when read, and kept on disk by `with_own_tuning`.
+pub fn own_tunings_from(entry: Option<view std.json.Value>) -> Map<str, town.play.OwnTuning> {
+    let read: Map<str, town.play.OwnTuning> = Map.new()
+    let .Some(v) = entry else { return read }
+    if v is .Object { keys, values } {
+        let count = std.num.min<u64>(keys.len(), values.len())
+        for i in 0..count {
+            let holder = keys.get(i)
+            let val = values.get(i)
+            if !val.is_object() { continue }
+            let .Some(name_val) = val.get_view("name") else { continue }
+            let .Some(name) = name_val.as_str() else { continue }
+            let .Some(tuning) = town.play.TuningId.from_id(name) else { continue }
+            let root = pitch_class_from(val.get_view("root"))
+            let preset = match val.get_view("preset") {
+                .Some(p) => p.as_bool() == .Some(true)
+                .None => false
+            }
+            read.insert(holder.clone(), town.play.OwnTuning { tuning, root, preset })
+        }
+    }
+    read
+}
+
+/// Reads `meta.key` from a `Score`.
+pub fn key_of(score: town.score.Score) -> town.play.ScaleLock {
+    let .Some(meta) = score.meta else { return DEFAULT_SCALE_LOCK }
+    scale_lock_from(meta.get_view(KEY_META))
+}
+
+/// Reads the piece's explicit tuning root from `meta.tuning`, or `.None` if it follows `meta.key`.
+pub fn piece_tuning_root_of(score: town.score.Score) -> Option<i32> {
+    let .Some(meta) = score.meta else { return .None }
+    tuning_root_from(meta.get_view(TUNING_META))
+}
+
+/// Reads the piece's tuning and all own tunings from a `Score` (`tuningsOf` in `own-tuning.ts`).
+pub fn tunings_of(score: town.score.Score) -> town.play.PieceTunings {
+    let .Some(meta) = score.meta else { return town.play.PieceTunings.equal() }
+    let entry = meta.get_view(TUNING_META)
+    let key = scale_lock_from(meta.get_view(KEY_META))
+    let piece = town.play.KeyTuning {
+        tuning: tuning_from(entry)
+        root: tuning_root_from(entry) ?? key.root
+        chord_root: .None
+    }
+    let own = own_tunings_from(meta.get_view(TUNINGS_META))
+    town.play.PieceTunings { piece, own }
+}
+
+/// The tuning of `holder`: its own (on its root or the piece's), else the piece's.
+pub fn tuned_as(tunings: town.play.PieceTunings, holder: str) -> town.play.TunedAs {
+    match tunings.own.get_view(holder) {
+        .Some(its) => town.play.TunedAs {
+            tuning: its.tuning
+            root: its.root ?? tunings.piece.root
+            chord_root: .None
+            own: true
+        }
+        .None => town.play.TunedAs {
+            tuning: tunings.piece.tuning
+            root: tunings.piece.root
+            chord_root: tunings.piece.chord_root
+            own: false
+        }
+    }
+}
+
+/// What the Keys are tuned against now (`keysTuning` in `play-tools.ts`). A kit is never tuned.
+pub fn keys_tuning(instrument_id: str, keys: town.play.KeyTuning, chord_root: Option<i32>) -> town.play.KeyTuning {
+    if is_kit_instrument(instrument_id) { EQUAL_TUNING } else { piece_tuning(keys, chord_root) }
+}
+
+/// A tuning on its root against the chord loop's root (`pieceTuning` in `play-tools.ts`).
+pub fn piece_tuning(keys: town.play.KeyTuning, chord_root: Option<i32>) -> town.play.KeyTuning {
+    town.play.KeyTuning { tuning: keys.tuning, root: keys.root, chord_root }
+}
+
+pub fn same_own_tuning(a: Option<town.play.OwnTuning>, b: Option<town.play.OwnTuning>) -> bool {
+    a == b
+}
+
+/// Whether two pieces tune everything alike, regardless of map insertion order.
+pub fn same_tunings(a: town.play.PieceTunings, b: town.play.PieceTunings) -> bool {
+    if a.piece.tuning != b.piece.tuning || a.piece.root != b.piece.root { return false }
+    if a.own.len() != b.own.len() { return false }
+    let keys = a.own.keys_view()
+    for i in 0..keys.len {
+        let holder = keys[i]
+        let va = a.own.get_view(holder)
+        let vb = b.own.get_view(holder)
+        match (va, vb) {
+            (.Some(x), .Some(y)) => { if x != y { return false } }
+            _ => return false
+        }
+    }
+    true
+}
+
+/// The JSON entry for `meta.tuning`: `.Null` for Equal (which has no entry), else `{ "name", "root"? }`.
+pub fn tuning_entry(tuning: town.play.TuningId, root: Option<i32>) -> std.json.Value {
+    if tuning == .Equal { return .Null }
+    let o = std.json.object()
+    o.push("name", std.json.Value.Str { value: tuning.id() })
+    if root is .Some(r) {
+        o.push("root", std.json.Value.from_i64(r.to_i64()))
+    }
+    o.finish()
+}
+
+/// Updates `holder` in `meta.tunings` to `next` (or removes it when `.None`), keeping all other entries untouched.
+/// Returns `.Null` when the resulting map is empty.
+pub fn with_own_tuning(entry: Option<view std.json.Value>, holder: str, next: Option<town.play.OwnTuning>) -> std.json.Value {
+    let o = std.json.object()
+    let count: u64 = 0
+    if entry is .Some(v) && v is .Object { keys, values } {
+        let n = std.num.min<u64>(keys.len(), values.len())
+        for i in 0..n {
+            let k = keys.get(i)
+            if k == holder { continue }
+            o.push(k.clone(), values.get(i).clone())
+            count += 1
+        }
+    }
+    if next is .Some(t) {
+        let item = std.json.object()
+        item.push("name", std.json.Value.Str { value: t.tuning.id() })
+        if t.root is .Some(r) { item.push("root", std.json.Value.from_i64(r.to_i64())) }
+        if t.preset { item.push("preset", std.json.Value.Bool { value: true }) }
+        o.push(holder.clone(), item.finish())
+        count += 1
+    }
+    if count == 0 { .Null } else { o.finish() }
+}
+
+/// Applies a `score.setMeta` patch to an existing `Score.meta`, preserving unknown entries and omitting keys patched to `Null`.
+pub fn meta_with_patch(meta: Option<std.json.Value>, patch: std.json.Value) -> Option<std.json.Value> {
+    let patch_keys: Vec<str> = []
+    let patch_vals: Vec<std.json.Value> = []
+    if patch is .Object { keys, values } {
+        let n = std.num.min<u64>(keys.len(), values.len())
+        for i in 0..n {
+            patch_keys.push(keys.get(i).clone())
+            patch_vals.push(values.get(i).clone())
+        }
+    }
+    let o = std.json.object()
+    let count: u64 = 0
+    if meta is .Some(m) && m is .Object { keys, values } {
+        let n = std.num.min<u64>(keys.len(), values.len())
+        for i in 0..n {
+            let k = keys.get(i)
+            let replaced = false
+            for j in 0..patch_keys.len() {
+                if patch_keys[j] == k { replaced = true; break }
+            }
+            if !replaced {
+                o.push(k.clone(), values.get(i).clone())
+                count += 1
+            }
+        }
+    }
+    for j in 0..patch_keys.len() {
+        if !(patch_vals[j] is .Null) {
+            o.push(patch_keys[j].clone(), patch_vals[j].clone())
+            count += 1
+        }
+    }
+    if count == 0 { .None } else { .Some(o.finish()) }
+}
+
+/// Produces the `Edit` for changing `meta.key` (`.None` if unchanged).
+pub fn set_key_edit(score: town.score.Score, key: town.play.ScaleLock) -> Option<town.score.Edit> {
+    let current = key_of(score)
+    if current == key { return .None }
+    let patch = std.json.object()
+    patch.push(KEY_META, key_entry(key))
+    .Some(town.score.Edit { operations: [.SetMeta { patch: patch.finish() }], label: "Change key" })
+}
+
+/// Produces the `Edit` for changing the piece's tuning and/or explicit root, matching `Arrangement.setTuning`.
+/// `root`: `.None` leaves the existing explicit root (unless switching to Equal, which clears it);
+/// `.Some(.None)` clears the explicit root (follows `meta.key`); `.Some(.Some(r))` sets explicit root `r`.
+pub fn set_tuning_edit(score: town.score.Score, tuning: town.play.TuningId, root: Option<Option<i32>>) -> Option<town.score.Edit> {
+    let now_tuning: town.play.TuningId = match score.meta { .Some(m) => tuning_from(m.get_view(TUNING_META)), .None => .Equal }
+    let now_root = piece_tuning_root_of(score)
+    let set_on: Option<i32> = if tuning == .Equal {
+        .None
+    } else {
+        match root {
+            .None => now_root
+            .Some(r) => r
+        }
+    }
+    let patch = std.json.object()
+    let changed = false
+    if now_tuning != tuning || now_root != set_on {
+        patch.push(TUNING_META, tuning_entry(tuning, set_on))
+        changed = true
+    }
+    let now_key = key_of(score)
+    let picked = (root is .None) || now_tuning != tuning
+    let next_scale = if picked { tuning.scale() ?? now_key.scale } else { now_key.scale }
+    if next_scale != now_key.scale {
+        patch.push(KEY_META, key_entry(town.play.ScaleLock { root: now_key.root, scale: next_scale }))
+        changed = true
+    }
+    if !changed { return .None }
+    .Some(town.score.Edit { operations: [.SetMeta { patch: patch.finish() }], label: "Change tuning" })
+}
+
+/// Produces the `Edit` for changing an instrument's or sound's own tuning (`Arrangement.setOwnTuning`).
+pub fn set_own_tuning_edit(score: town.score.Score, holder: str, next: Option<town.play.OwnTuning>) -> Option<town.score.Edit> {
+    let cur = tunings_of(score).own.get_cloned(holder)
+    if same_own_tuning(cur, next) { return .None }
+    let entry = match score.meta {
+        .Some(m) => with_own_tuning(m.get_view(TUNINGS_META), holder, next)
+        .None => with_own_tuning(.None, holder, next)
+    }
+    let patch = std.json.object()
+    patch.push(TUNINGS_META, entry)
+    let label = if next is .Some(_) { "Give a tuning of its own" } else { "Follow the piece's tuning" }
+    .Some(town.score.Edit { operations: [.SetMeta { patch: patch.finish() }], label })
+}
+
+/// A tuning and its root as read on screen: "Just on D", or "Equal".
+pub fn tuning_name(tuning: town.play.TuningId, root: Option<i32>) -> str {
+    let label = tuning.label()
+    if tuning == .Equal { return label }
+    match root {
+        .Some(r) => "$label on ${note_name(r)}"
+        .None => label
+    }
+}

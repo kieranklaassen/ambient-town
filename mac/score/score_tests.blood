@@ -20,3 +20,10 @@ test "a change is read as the web app writes it, and no length is not the same a
     let both = r#"{"type":"batch","ops":[{"type":"device.preset","device":"d","preset":null}]}"#
     assert std.json.encode(std.json.decode<town.score.Operation>(both)?) == both
 }
+
+test "a kind this reader does not know is named rather than read as a different kind" {
+    let unknown = r#"{"kind":"future","amount":3}"#
+    assert try { let _ = std.json.decode<town.score.Track>(unknown)?; false } catch { e => e.expected.contains("future") }
+    assert try { let _ = std.json.decode<town.score.Destination>(unknown)?; false } catch { e => e.expected.contains("future") }
+    assert try { let _ = std.json.decode<town.score.Target>(unknown)?; false } catch { e => e.expected.contains("future") }
+}
