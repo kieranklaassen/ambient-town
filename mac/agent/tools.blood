@@ -71,7 +71,10 @@ fn prepare(mut c: Call, desk: town.desk.Town, serial: u64, mut offers: Offers) -
         "save_now" => return .Some(.Recover)
         "ask_app_permission" => fail Refusal { why: "The Mac app cannot check or request microphone and folder permissions here yet." }
         "set_app_update" => fail Refusal { why: "This copy of the Mac app has no updater. Nothing was changed." }
-        "get_performance" => fail Refusal { why: "The Mac app does not report the audio load or memory use yet." }
+        "get_performance" => {
+            if desk.remote { fail Refusal { why: "Read performance on the main station." } }
+            return .None
+        }
         "render_audio_preview" => return .Some(preview(mut c, desk)?)
         "set_tape_speed" => {
             if !(desk.takes.recording is .Off) { fail Refusal { why: "The tape stays at its own speed while a take is being recorded and until that take has played through once. Stop the recording, or ask again when the loop has come round." } }
@@ -192,7 +195,10 @@ fn snapshot(desk: town.desk.Town, waiting: u64, loop_offer: std.json.Value, clou
     let score = desk.piece.session.score
     let rows = sounds(score, .None)
     let offer = if loop_offer.is_null() { "" } else { ",\"loopOffer\":${loop_offer.encode()}" }
-    let hints = if loop_offer.is_null() { "" } else { ",\"hints\":[${quote(LOOP_OFFER_HINT)}]" }
+    let notes: Vec<str> = []
+    if !loop_offer.is_null() { notes.push(LOOP_OFFER_HINT.clone()) }
+    if !desk.silent.is_empty() { notes.push("This Mac could not load these devices: ${std.text.join(desk.silent, ", ")}. Their settings stay in the piece. Do not replace them unless asked.") }
+    let hints = if notes.is_empty() { "" } else { ",\"hints\":${std.json.encode(notes)}" }
     let session = field(cloud, "session")
     let link = field(session, "saved")
     let saved = std.json.object()
@@ -213,7 +219,7 @@ fn snapshot(desk: town.desk.Town, waiting: u64, loop_offer: std.json.Value, clou
     details.push("unsavedChanges", json(std.json.encode(desk.unsaved)))
     details.push("saved", if link.is_null() && (!local || desk.file is .None) { .Null } else { saved.finish() })
     if local && !desk.recent.is_empty() { details.push("recentFiles", json(std.json.encode(desk.recent))) }
-    for key in ["account", "accountName", "canSignIn", "whose", "ended", "newerInAccount"] {
+    for key in ["account", "accountName", "canSignIn", "whose", "ended", "newerInAccount", "silentSounds"] {
         if session.get_view(key) is .Some(value) { details.push(key, value) }
     }
     let more = ""
@@ -232,6 +238,30 @@ fn result(c: Call, desk: town.desk.Town) -> str {
             "{\"${c.name}ne\":${c.steps},\"strokes\":${count(score)},\"canUndo\":${desk.undo.is_some()},\"canRedo\":${desk.redo.is_some()}$changed}"
         }
         "save_now" => r#"{"save":"saved"}"#
+        "get_performance" => {
+            let notes: Vec<str> = []
+            let load = "null"
+            let measures = "null"
+            if desk.load is .Some(share) {
+                load = std.json.encode((share * 1000.0).round() / 10.0)
+                measures = quote("the whole audio render")
+                notes.push("Load is measured across recent audio callbacks as a percentage of the time available.")
+            } else if desk.output.frames == 0 { notes.push("Audio has not started or no output is available.") }
+            else { notes.push("The audio engine has not measured its load yet.") }
+            let rate = if desk.output.frames > 0 || desk.load.is_some() { "48000" } else { "null" }
+            let latency = if desk.output.frames > 0 { std.json.encode((desk.output.latency_sec * 10000.0).round() / 10.0) } else { "null" }
+            if desk.output.frames == 0 { notes.push("The output has not reported its latency.") }
+            let mb = "null"
+            let system = "null"
+            if desk.resident_bytes is .Some(bytes) {
+                mb = std.json.encode((bytes.to_f64() * 10.0 / 1048576.0).round() / 10.0)
+                system = "{\"appMemoryMb\":$mb,\"appPercentOfOneCore\":null,\"pluginHost\":null,\"computer\":{\"cores\":null,\"percent\":null,\"memoryMb\":null,\"freeMemoryMb\":null}}"
+                notes.push("Memory is the Mac app's resident memory, excluding the separate plug-in host.")
+            } else { notes.push("The app's resident memory is unavailable.") }
+            notes.push("This Mac build does not measure peak load, dropouts, individual devices, memory by kind, process CPU or computer pressure.")
+            let audio = "{\"loadPercent\":$load,\"peakPercent\":null,\"measures\":$measures,\"dropouts\":null,\"dropoutSec\":null,\"sampleRate\":$rate,\"outputLatencyMs\":$latency}"
+            "{\"audio\":$audio,\"computerPressure\":null,\"devices\":[],\"memory\":{\"shownMb\":$mb,\"sounds\":null,\"soundsMb\":null,\"devicesMb\":null,\"pageScriptMb\":null},\"system\":$system,\"notes\":${std.json.encode(notes)}}"
+        }
         "open_session_file" | "save_session_file" => {
             let more = if c.name == "open_session_file" { ",\"strokes\":${count(score)},\"sounds\":${sounds(score, .None).len()}" } else { "" }
             "{\"name\":${quote(desk.piece.session.name)},\"file\":${std.json.encode(desk.file)}$more}"
