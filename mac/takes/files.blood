@@ -121,11 +121,16 @@ priv fn export_file(library: Option<str>, args: std.json.Value) -> InstrumentZip
     let format = text(args, "format")
     if format != "sfz" && format != "dspreset" { fail Problem { why: "Choose sfz or dspreset." } }
     let missing = Problem { why: "The recording that holds the sounds of “${r.name}” is not on this Mac, so there is nothing to write." }
+    let (_, audio) = read_recording(dir, book, r, move missing)?
+    instrument_zip(r, audio, format)?
+}
+
+fn read_recording(dir: str, book: Book, r: Recipe, move missing: Problem) -> (Vec<u8>, town.sound.Frames) needs { std.sys.Fs } fails { Problem } {
     if recording_rate(dir, book, r.id).is_none() { fail missing }
     let .Some(a) = book.audio.get_view(r.id) else { fail missing }
     let b = std.sys.Fs.read_regular_bounded_nofollow("$dir/${a.file}", 134217808) catch { _ => { fail missing } }
     let .Some(audio) = read_sample(b.view_of()) else { fail missing }
-    instrument_zip(r, audio, format)?
+    (b.into_vec(), move audio)
 }
 
 fn file_job(mut f: Files, library: Option<str>, q: Request, next: u64, mut imported: u64) -> Response needs { std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Problem } {

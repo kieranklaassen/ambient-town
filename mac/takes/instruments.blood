@@ -1,13 +1,19 @@
 namespace town.takes
 
-fn playing(piece: town.score.Document) -> Option<Named> {
+pub fn current_id(piece: town.score.Document) -> Option<str> {
     for t in piece.session.score.tracks {
         if t is .Instrument { id: "synth", device, .. } && device.device_id == "zone-sampler" {
             let .Some(meta) = piece.session.score.meta else { return .None }
-            return named(member(meta, "instrument"))
+            let id = text(meta.get_view("instrument")?, "id")
+            return if id == "" { .None } else { .Some(id) }
         }
     }
     .None
+}
+
+fn playing(piece: town.score.Document) -> Option<Named> {
+    let _ = current_id(piece)?
+    named(piece.session.score.meta?.get_view("instrument")?)
 }
 
 // Library take numbers belong to the piece they came from, not this one.
@@ -22,33 +28,88 @@ fn local_take(piece: town.score.Document, ref: Option<Named>) -> Option<u64> {
 
 // The window borrows the document. Pass only a bounded slice of the WAV
 // to the worker each turn, never a clone of the document or whole take.
-struct Transfer { raw: std.json.Value, file: str, rate: f64, offset: u64 = 0, save: Option<str> = .None }
-struct Part { bytes: Vec<u8>, last: Option<(std.json.Value, f64)> = .None, save: Option<str> = .None }
+struct Active { raw: std.json.Value, reference: std.json.Value, file: str, rate: f64, size: u64 }
+struct Transfer { file: str, offset: u64 = 0, save: Option<str> = .None, active: Option<Active> = .None, library: bool = false }
+struct Part { bytes: Vec<u8>, last: Option<Transfer> = .None }
 
-fn opening(piece: town.score.Document) -> Option<Transfer> {
-    let ref = playing(piece)?
+fn opening(piece: town.score.Document) -> Option<Active> {
+    let id = current_id(piece)?
+    let reference = member(piece.session.score.meta?, "instrument")
     for i in 0..piece.session.made.len() {
         let raw = piece.session.made.at_view(i)?
-        if text(raw, "id") != ref.id || text(raw, "kind") != "instrument" { continue }
+        if text(raw, "id") != id || text(raw, "kind") != "instrument" { continue }
         let take = number(raw, "take")?
         for j in 0..piece.session.takes.len() {
             let t = piece.session.takes.at_view(j)?
             if number(t, "sampleId") != .Some(take) { continue }
             let file = text(t, "file")
             let rate = number(t, "sampleRate") ?? 0.0
-            if rate > 0.0 && piece.assets.contains(file) { return .Some(Transfer { raw: raw.to_owned(), file, rate }) }
+            if piece.assets.get_view(file) is .Some(bytes) { return .Some(Active { raw: raw.to_owned(), reference, file, rate, size: bytes.len() }) }
         }
-        return .Some(Transfer { raw: raw.to_owned(), file: "", rate: 0.0 })
+        return .Some(Active { raw: raw.to_owned(), reference, file: "", rate: 0.0, size: 0 })
     }
     .None
 }
 
+// Compare the borrowed JSON, not just the id: a library refresh changes the
+// recipe and an undo can change only the piece's override (including []).
+fn matches(a: Active, piece: town.score.Document) -> bool {
+    let .Some(id) = current_id(piece) else { return false }
+    let .Some(meta) = piece.session.score.meta else { return false }
+    let .Some(ref) = meta.get_view("instrument") else { return false }
+    if ref != a.reference { return false }
+    for i in 0..piece.session.made.len() {
+        let .Some(raw) = piece.session.made.at_view(i) else { continue }
+        if text(raw, "id") != id || text(raw, "kind") != "instrument" { continue }
+        if raw != a.raw { return false }
+        for j in 0..piece.session.takes.len() {
+            let .Some(t) = piece.session.takes.at_view(j) else { continue }
+            if number(t, "sampleId") != number(raw, "take") { continue }
+            let file = text(t, "file")
+            if piece.assets.get_view(file) is .Some(bytes) {
+                return file == a.file && bytes.len() == a.size && (number(t, "sampleRate") ?? 0.0) == a.rate
+            }
+        }
+        return a.file == ""
+    }
+    false
+}
+
+fn prepare_active(mut s: State, piece: town.score.Document, library: bool) {
+    if s.preparing || s.transfer.is_some() { return }
+    if s.active is .Some(a) && matches(a, piece) { return }
+    s.sheet = .None
+    s.active = opening(piece)
+    if s.active is .Some(a) {
+        s.transfer = .Some(Transfer { file: a.file.clone(), active: s.active.clone(), library })
+        s.preparing = true
+    }
+}
+
+pub fn prepared(mut state: State, desk: town.desk.Town) -> Option<(str, town.zones.Sheet, town.sound.Frames)> {
+    let sheet = std.mem.replace(mut state.sheet, .None)?
+    if state.number != .Some(desk.piece.number) || !matches(state.active?, desk.piece) {
+        state.active = .None
+        return .None
+    }
+    .Some((current_id(desk.piece)?, move sheet.map, move sheet.frames))
+}
+
+fn prepare_sheet(a: Active, bytes: [u8]) -> Option<Sheet> {
+    if bytes.len() != a.size { return .None }
+    let r = played(recipe(a.raw)?, named(a.reference)?)
+    let take = read_sample(bytes)?
+    let sheet = lay_instrument(r, take) catch { _ => { return .None } }
+    .Some(move sheet)
+}
+
 fn part(mut s: State, piece: town.score.Document) -> Option<Part> {
     let .Some(t) = std.mem.replace(mut s.transfer, .None) else { return .None }
-    let .Some(bytes) = piece.assets.get_view(t.file) else { return .Some(Part { bytes: [], save: t.save, last: .Some((t.raw, 0.0)) }) }
+    let .Some(bytes) = piece.assets.get_view(t.file) else { return .Some(Part { bytes: [], last: .Some(move t) }) }
+    if t.offset > bytes.len() { return .Some(Part { bytes: [], last: .Some(move t) }) }
     let end = std.num.min(bytes.len(), t.offset + 1048576)
     let p = Part { bytes: bytes.slice(t.offset, end) }
-    if end == bytes.len() { p.last = .Some((t.raw, t.rate)); p.save = t.save }
+    if end == bytes.len() { p.last = .Some(move t) }
     else { t.offset = end; s.transfer = .Some(move t) }
     .Some(move p)
 }
@@ -66,7 +127,7 @@ fn recording_rate(dir: str, book: Book, id: str) -> Option<f64> needs { std.sys.
 }
 
 struct Request { e: town.desk.Errand, ref: Option<Named>, rollback: Option<(str, str)> = .None }
-struct Response { answer: std.json.Value, made: Option<std.json.Value> = .None, edit: Option<town.score.Edit> = .None, save: Option<InstrumentZip> = .None }
+struct Response { answer: std.json.Value, made: Option<std.json.Value> = .None, edit: Option<town.score.Edit> = .None, save: Option<InstrumentZip> = .None, load: Option<Loaded> = .None }
 struct Problem { why: str }
 
 priv fn read_book(dir: str) -> Book needs { std.sys.Fs } fails { Problem } {
@@ -154,6 +215,7 @@ fn instrument_job(library: Option<str>, q: Request) -> Response needs { std.sys.
         let i = find(book, text(q.e.with, "instrument"))?
         let .Some(r) = recipe(book.instruments[i]) else { fail Problem { why: "That instrument is not in the library." } }
         let active = q.ref is .Some(ref) && ref.id == r.id
+        if tool == "load_instrument" { return load_recording(dir, book, r)? }
         if tool == "delete_instrument" {
             if active { fail Problem { why: "\"${r.name}\" was not deleted: This piece plays it: pick another instrument first, then delete it." } }
             let _ = book.instruments.try_remove(i)

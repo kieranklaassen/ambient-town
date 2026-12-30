@@ -35,12 +35,14 @@ struct Job {
     files: Option<Vec<str>> = .None, next: u64 = 0
     part: Option<Part> = .None, instrument: Option<Request> = .None
     number: u64, bpm: f64, brace: Brace, playhead: f64, delay: f64
+    pin: Option<f64> = .None
     source: str, recording: Option<u64>, input: bool, tap: town.desk.From, action: Action
 }
 
 struct Batch { press: u64, keeping: bool, items: Vec<Ready> }
 
 struct Update {
+    prepared: bool = false, sheet: Option<Sheet> = .None
     merged: Option<Ready> = .None
     merge_failed: bool = false
     imported: u64 = 0
@@ -195,15 +197,21 @@ priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.s
     let result = Update { number: j.number }
     if j.part is .Some(p) {
         d.wav.append_move(move p.bytes)
-        if p.last is .Some((raw, rate)) {
-            if p.save is .Some(name) {
+        if p.last is .Some(t) {
+            if t.save is .Some(name) {
                 if read_sample(d.wav) is .Some(audio) {
                     let sample = Sample { name: name.clone(), raw: .Null, start: 0.0, frames: audio.left.len().to_f64(), channels: if audio.right.is_empty() { 1 } else { 2 }, edit: Change {} }
                     result.response = .Some(saving(InstrumentZip { name: "$name.wav", bytes: pcm16(audio, sample), report: [] }))
                 } else { result.problem = .Some("The audio of \"$name\" could not be read.") }
-            } else if j.dir is .Some(dir) {
-                add_instrument(dir, raw, rate, d.wav) catch { Problem { why } => result.warning = .Some(why) }
-            } else { result.warning = .Some("The instrument's recording could not be saved on this Mac.") }
+            } else if t.active is .Some(a) {
+                if t.library {
+                    if j.dir is .Some(dir) {
+                        add_instrument(dir, a.raw, a.rate, d.wav) catch { Problem { why } => result.warning = .Some(why) }
+                    } else { result.warning = .Some("The instrument's recording could not be saved on this Mac.") }
+                }
+                result.prepared = true
+                result.sheet = prepare_sheet(a, d.wav)
+            }
             d.wav = []
         }
     }
@@ -236,7 +244,7 @@ priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.s
             bake(mut result, id, false, [move p])
         }
         d.recording = j.recording
-        d.recorder = Recorder.new()
+        d.recorder = Recorder { pin: j.pin }
     }
     // Keep a shared channel when switching between played and a single tap.
     let taps = channels(j.source, j.input, j.tap)

@@ -67,6 +67,28 @@ test "Record divides a delayed pass inside a block and discards the lead after a
     assert after.audio.left.len() == 73 && after.audio.left[22] == -0.5 && after.audio.left[23] == 0.5
 }
 
+test "a nonzero start and a seek trim several blocks, joining mid-play trims nothing" {
+    let brace = Brace { end: 32.0 }
+    let r = Recorder { pin: .Some(30.0) }
+    let joining = Recorder.new()
+    for i in 0..8u64 {
+        let first = i * 40
+        let b = heard(.DryInput, first, .Some((if i < 4 { 29.915 } else { 7.915 }) + (first%160).to_f64()/1000.0), 1+i/4, 40, 0.25)
+        b.seek = i == 4; b.lag_frames = 85
+        for k in 0..40u64 { b.frames.left[k] = (first+k).to_f32() }
+        if i < 4 { assert joining.hear(b.clone(), 120.0, brace).is_none() }
+        let cut = r.hear(move b, 120.0, brace)
+        if i == 4 {
+            let .Some(p) = cut else { assert false; return }
+            assert std.f64.abs(p.spans[0].at-30.0) < 0.000001 && p.audio.left.len() == 75 && p.audio.left[0] == 85.0
+        } else { assert cut.is_none() }
+    }
+    let .Some(p) = r.finish(120.0, brace) else { assert false; return }
+    assert std.f64.abs(p.spans[0].at-8.0) < 0.000001 && p.audio.left.len() == 75 && p.audio.left[0] == 245.0
+    let .Some(other) = joining.finish(120.0, brace) else { assert false; return }
+    assert other.spans[0].at == 29.915 && other.audio.left.len() == 160
+}
+
 test "a tempo change moves the beat but does not stretch the source, and a seek splits turns" {
     let brace = Brace { end: 16.0 }
     let r = Recorder.new()

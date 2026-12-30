@@ -31,9 +31,12 @@ pub struct State {
     buttons: Map<u64, bool> = Map.new()
     deleting: Option<(u64, u64, str)> = .None
     merging: Option<Merge> = .None
+    active: Option<Active> = .None, preparing: bool = false, sheet: Option<Sheet> = .None
+    saving: Option<Transfer> = .None
     transfer: Option<Transfer> = .None
     picking: Option<u64> = .None
     instrument: Option<Request> = .None
+    loading: Option<Loading> = .None
     dispatched: bool = false
     writing: Option<(u64, std.json.Value)> = .None
     pub recording: bool = false
@@ -50,6 +53,7 @@ pub struct State {
     opening: Option<u64> = .None
     off_polls: u64 = 0
     playing: Option<u64> = .None
+    pin: Option<f64> = .None
     press: u64 = 0
     reports: Vec<u64> = []
     polling: bool = false
@@ -88,7 +92,7 @@ priv fn arm(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) {
         .On { .. } => {
             s.opening = .None
             s.off_polls = 0
-            if desk.playing is .Stopped { s.playing = .Some(out.ask(.Play)); return }
+            if desk.playing is .Stopped { s.pin = .Some(desk.at); s.playing = .Some(out.ask(.Play)); return }
             s.press = id
             s.recording = true
             s.arming = .None
@@ -130,6 +134,7 @@ priv fn errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out:
             else if s.arming.is_some() { refuse(mut out, id, "Recording is already being started. Ask again in a moment.") }
             else {
                 s.arming = .Some(id)
+                s.pin = .None
                 s.off_polls = 0
                 if desk.inputs[0] is .Off || desk.inputs[0] is .Refused { .. } {
                     let args: Map<str, bool> = Map.new()
@@ -185,8 +190,8 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         if s.merging is .Some(m) { refuse(mut out, m.to, why) }
         for id in s.reports { refuse(mut out, id, why) }
         s = State { number: .Some(desk.piece.number), source: s.source.clone(), listening: s.listening.clone(), sent: s.sent, polling: s.polling, layer_fade_db: s.layer_fade_db, shown: s.shown.clone(), input: s.input.clone() }
-        s.transfer = opening(desk.piece)
     }
+    prepare_active(mut s, desk.piece, changed)
     let before = s.recording
     if s.recording && desk.playing is .Stopped { s.recording = false }
     if s.recording {
@@ -240,6 +245,9 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
                     tell(mut out, to, answer)
                 }
                 s.deleting = .None
+            } else if s.loading.is_some() && s.writing is .Some((request, _)) && request == a.id && s.instrument is .Some(q) {
+                let to = q.e.id
+                load_answer(mut s, desk.piece.session.score, to, a.outcome, mut out)
             } else if s.writing is .Some((request, answer)) && request == a.id && s.instrument is .Some(q) {
                 let retry: Option<Request> = .None
                 if a.outcome is .Refused { why } {
@@ -285,19 +293,20 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         s.listening = taps.clone()
         let _ = out.ask(.Listen { from: move taps })
     }
+    if s.transfer.is_none() { s.transfer = std.mem.replace(mut s.saving, .None) }
     let chunk = part(mut s, desk.piece)
     let send = s.instrument.is_some() && s.picking.is_none() && !s.dispatched && s.transfer.is_none()
     if changed || listen || before != s.recording || !(action is .Sync) || chunk.is_some() || send || files.is_some() {
         let bpm = if desk.piece.session.score.tempo.is_empty() { 120.0 } else { desk.piece.session.score.tempo[0].bpm }
         // Env is not shareable. Only library jobs need the window to resolve HOME.
-        let library = files.is_some() || send || (chunk is .Some(p) && p.last.is_some() && p.save.is_none())
+        let library = files.is_some() || send || (chunk is .Some(p) && p.last is .Some(t) && t.library)
         let job = Job {
             dir: if library { folder() } else { .None }
             next: if files.is_some() || send { next_id(desk.piece.session.score, reserved(s, desk.piece.session)) } else { 0 }, files
             part: chunk, instrument: if send { s.instrument.clone() } else { .None }
             number: desk.piece.number, bpm, brace: bounds(desk.piece.session.score, bpm), playhead: desk.at
             source: s.source.clone(), recording: if s.recording { .Some(s.press) } else { .None }, input, tap, action
-            delay: round_trip(desk)
+            delay: round_trip(desk), pin: if !before && s.recording { s.pin } else { .None }
         }
         if bench.jobs.try_send(move job) is .Ok(_) { s.sent += 1; if send { s.dispatched = true } }
     }
@@ -305,6 +314,11 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     while bench.results.try_recv() is .Ok(update) {
         s.sent -= 1
         if update.number != desk.piece.number { continue }
+        if update.prepared {
+            s.preparing = false
+            if s.active is .Some(a) && matches(a, desk.piece) { s.sheet = move update.sheet }
+            else { s.active = .None; cmds.send(.Poll) }
+        }
         s.high = std.num.max(s.high, update.imported)
         if update.merge_failed { abandon_merge(mut s, desk, "The Mac could not give the take a new name.", mut out) }
         if update.merged is .Some(item) { store_merge(mut s, desk, move item, mut out) }
@@ -313,7 +327,9 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             let id = q.e.id
             if update.problem is .Some(why) { refuse(mut out, id, why) }
             else if update.response is .Some(r) {
-                if r.save is .Some(file) {
+                if r.load is .Some(item) {
+                    start_load(mut s, desk.piece, id, move item, move r.answer, mut out)
+                } else if r.save is .Some(file) {
                     s.writing = .Some((out.ask(.SaveFile { name: file.name, bytes: move file.bytes }), move r.answer))
                 } else if r.made is .Some(instrument) {
                     let take = local_take(desk.piece, q.ref)
@@ -347,7 +363,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     }
     advance(mut s, desk, mut out)
     publish(mut s, desk, redraw, mut out)
-    if !s.polling && (s.sent > 0 || s.transfer.is_some() || s.arming.is_some() || s.recording || s.listening.is_empty()) {
+    if !s.polling && (s.sent > 0 || s.transfer.is_some() || s.saving.is_some() || s.arming.is_some() || s.recording || s.listening.is_empty()) {
         cmds.after(std.time.millis(if s.sent > 0 { 8 } else { 33 }), .Poll)
         s.polling = true
     }
