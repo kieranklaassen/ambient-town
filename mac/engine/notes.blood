@@ -8,7 +8,7 @@ struct Keys { queue: u64, held: Map<u32, f32>, slide: Option<town.sound.Knob> = 
 enum Touch { Down, Bend, Up }
 
 @derive(Copy)
-struct Event { touch: Touch, id: u32, value: f32, force: f32, knob: i32 = -1, slide: f32 = 0.0 }
+struct Event { touch: Touch, id: u32, value: f32, force: f32, knob: i32 = -1, slide: f32 = 0.0, hz: f32 = 0.0 }
 
 fn keys(mut h: Heap, mut old: Heap, track: str, device: str) -> u64 needs { town.sound.Library } {
     let queue = h.keep(mut old, "keys:$track:$device", 16 + EVENTS * std.mem.size_of<Event>())
@@ -25,6 +25,7 @@ fn Keys.post(mut keys: Keys, touch: Touch, id: u32, hz: f32, force: f32, slide: 
     let end = word(q, 0)
     let used = end - heard(q, 1)
     let value = hz
+    let pitch = hz
     match touch {
         .Down => {
             if hz <= 0.0 || !std.f32.is_finite(hz) || used + keys.held.len() + 2 > EVENTS { return }
@@ -34,6 +35,7 @@ fn Keys.post(mut keys: Keys, touch: Touch, id: u32, hz: f32, force: f32, slide: 
             if used + keys.held.len() >= EVENTS { return }
             let base = keys.held.get_cloned(id) ?? 0.0
             if base <= 0.0 { return }
+            if hz <= 0.0 { pitch = base }
             value = if hz > 0.0 { 12.0 * (hz / base).log2() } else { 0.0 }
         }
         .Up => {
@@ -41,7 +43,7 @@ fn Keys.post(mut keys: Keys, touch: Touch, id: u32, hz: f32, force: f32, slide: 
             value = base
         }
     }
-    let event = Event { touch, id, value, force }
+    let event = Event { touch, id, value, force, hz: pitch }
     if touch is .Bend && keys.slide is .Some(k) {
         event.knob = k.index.to_i32()
         let travel = std.f64.max(0.0, std.f64.min(1.0, slide.to_f64()))
@@ -51,13 +53,20 @@ fn Keys.post(mut keys: Keys, touch: Touch, id: u32, hz: f32, force: f32, slide: 
     tell(q, 0, end + 1)
 }
 
-fn play_keys(q: u64, sound: Option<town.sound.Sound>, tap: u64) needs { std.Unsafe, town.sound.Dsp } {
+fn play_keys(q: u64, sound: Option<town.sound.Sound>, tap: u64, plug: u64) needs { std.Unsafe, town.sound.Dsp } {
     let end = heard(q, 0)
     let first = word(q, 1)
     if first == end { return }
     for i in first..end {
         let event = std.ffi.MutPtr.from_raw<Event>(q + 16).read_at(i % EVENTS)
         pressed(tap, event)
+        if plug != 0 {
+            match event.touch {
+                .Down => town.sound.link_note(plug, event.id, event.value, event.force, 0)
+                .Up => town.sound.link_note(plug, event.id, event.value, 0.0, 0)
+                .Bend => town.sound.link_bend(plug, event.id, event.hz, event.force, 0)
+            }
+        }
         let .Some(s) = sound else { continue }
         let id = if event.id <= 2147483647 { event.id.to_i32() } else { -1 - (4294967295u32 - event.id).to_i32() }
         match event.touch {

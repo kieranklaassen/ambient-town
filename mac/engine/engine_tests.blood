@@ -20,7 +20,7 @@ priv fn tone() -> Engine needs { town.sound.Library, town.sound.Dsp, std.Unsafe 
 }
 
 test "a clip starts on its sample, even inside the second block" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         e.give("tone", town.sound.Frames { rate: RATE, left: [0.5, 0.0], right: [] })
         let out = e.bounce(piece(137, false, false), [], 0.0, 0.01, town.desk.Pass {}, Map.new())
@@ -31,7 +31,7 @@ test "a clip starts on its sample, even inside the second block" {
 }
 
 test "a continuous tone has no step where the transport wraps inside a block" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         let out = e.bounce(piece(0, false, false), [], 0.0, 0.03, town.desk.Pass {}, Map.new())
         for i in 0..out.right.len() { assert out.right[i] == 0.5 * std.num.min(i, 240).to_f32() / 240.0 }
@@ -40,7 +40,7 @@ test "a continuous tone has no step where the transport wraps inside a block" {
 }
 
 test "a muted strip silences both the direct path and its room send" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         let out = e.bounce(piece(0, true, true), [], 0.0, 0.04, town.desk.Pass {}, Map.new())
         for x in out.left { assert x == 0.0 }
@@ -50,7 +50,7 @@ test "a muted strip silences both the direct path and its room send" {
 }
 
 test "two bounces have identical bits, including the seeded room after its predelay" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         let score = piece(0, false, true)
         let a = e.bounce(score, [], 0.0, 0.12, town.desk.Pass {}, Map.new())
@@ -143,7 +143,7 @@ priv fn track(id: str, strip: town.score.Strip, destination: town.score.Destinat
 }
 
 test "solo keeps its ancestors and descendants but not siblings, and safe does not defeat mute" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         let score = piece(0, false, false)
         let solo = plain(); solo.solo = true
@@ -174,7 +174,7 @@ test "the strip fader is still at its own level behind a closed mute gate" {
 }
 
 test "one third of a quarter sine is half the amplitude, on the way up and down" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         let score = piece(0, false, false)
         score.tracks = [track("a", plain(), .Master, "equalPower", 0.005)]
@@ -187,7 +187,7 @@ test "one third of a quarter sine is half the amplitude, on the way up and down"
 }
 
 test "a source at half the desk rate reads between frames, preserving a quadratic" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         e.give("tone", town.sound.Frames { rate: 24000.0, left: [0.0, 0.0625, 0.25, 0.5625, 1.0], right: [] })
         let out = e.bounce(piece(0, false, false), [], 0.0, 0.001, town.desk.Pass {}, Map.new())
@@ -197,7 +197,7 @@ test "a source at half the desk rate reads between frames, preserving a quadrati
 }
 
 test "nested groups and chained returns sum post-gate sends, independent of score order" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         let score = piece(0, false, false)
         let source = plain(); source.sends = [town.score.Send { target: "a", level: .Some(0.5) }]
@@ -277,7 +277,7 @@ test "latency through a send delays the dry impulse across a block boundary" {
 }
 
 test "a worker keeps the original audio while the window replaces and retires it" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.tasks.PoolTasks } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.tasks.PoolTasks, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         let score = piece(0, false, true)
         let pass = town.desk.Pass {}
@@ -310,7 +310,7 @@ test "a worker keeps the original audio while the window replaces and retires it
 }
 
 test "cancelling on the window discards a worker's partial file" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.tasks.PoolTasks } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.tasks.PoolTasks, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         let j = e.job(piece(0, false, false), [], 0.0, 10.0, town.desk.Pass {}, Map.new())
         assert j.progress() == 0.0
@@ -327,7 +327,7 @@ test "cancelling on the window discards a worker's partial file" {
 }
 
 test "a pass keeps the lead, continues a sounding clip and starts none in the tail" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         let score = piece(0, false, false)
         score.transport.brace.enabled = false
@@ -417,7 +417,7 @@ test "missing device kinds include failed libraries only once in piece order" {
 }
 
 test "live keys play while stopped through a compiled instrument or stay silent without it" {
-    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp, town.sound.Wake, town.sound.Sleep } {
         let folder = std.sys.Env.var("TOWN_KEYS") ?? ""
         let catalog = town.sound.Catalog { sounds: [] }
         if folder != "" { catalog = std.json.decode_bytes<town.sound.Catalog>(std.sys.Fs.read("$folder/notes.json")?)? }
@@ -878,7 +878,7 @@ test "chance hashes UTF-16 units and decimal passes as live-mix does" {
 }
 
 test "chance draws once per pass in an export, including an export starting on a later pass" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         let c = long_clip()
         c.chance = .Some(0.5)
@@ -893,7 +893,7 @@ test "chance draws once per pass in an export, including an export starting on a
 }
 
 test "a job pins all turns and a 7 ms lane counts independently of a 10 ms piece" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         e.give("other", held(480, -0.5))
         let c = long_clip()
@@ -938,7 +938,7 @@ test "go wakes the desk, travels with a seek, keeps the frame and changes the tu
 }
 
 test "reverse mirrors just the slice and runs backwards from the offset in a loop" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         e.give("tone", town.sound.Frames { rate: RATE, left: [0.0, 0.25, 0.5, -0.5, -0.25, 0.0, 0.25], right: [] })
         let c = long_clip()
@@ -956,7 +956,7 @@ test "reverse mirrors just the slice and runs backwards from the offset in a loo
 }
 
 test "a reversed slice of a round sound that does not itself come round eases both ends" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         let f = held(1440, 0.5)
         for i in 480..960 { f.left[i] = -0.5 }
@@ -972,7 +972,7 @@ test "a reversed slice of a round sound that does not itself come round eases bo
 }
 
 test "a whole reversed sound wraps its tail to the entry and adds up across both kinds of repeat" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         let f = held(960, 0.5)
         f.left[839] = 0.375
@@ -995,7 +995,7 @@ test "a whole reversed sound wraps its tail to the entry and adds up across both
 }
 
 test "a reversed cut with an offset reads on backwards under the release" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         let f = held(1440, 0.5)
         for i in 0..480 { f.left[i] = i.to_f32() / 1024.0 }
@@ -1010,7 +1010,7 @@ test "a reversed cut with an offset reads on backwards under the release" {
 }
 
 test "a looped stroke eases in and reads through its cut, including the wrap, unless given fades" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         let f = held(1440, 0.5)
         f.left[240] = 0.375; f.left[1199] = 0.375
@@ -1043,7 +1043,7 @@ test "a looped stroke eases in and reads through its cut, including the wrap, un
 }
 
 test "the low pass rings after a last-frame impulse, not at the next start" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         let f = held(480, 0.0); f.left[479] = 1.0
         e.give("tone", move f)
@@ -1060,7 +1060,7 @@ test "the low pass rings after a last-frame impulse, not at the next start" {
 }
 
 test "an inner loop cut across a ramp bridges both ways without losing time" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         let f = nothing()
         for i in 0..480 { f.left.push(i.to_f32() / 480.0 - 0.5) }
@@ -1081,7 +1081,7 @@ test "an inner loop cut across a ramp bridges both ways without losing time" {
 }
 
 test "a cut preserves a filtered wave bit for bit and a change of level crosses over 240 frames" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         e.give("tone", held(2048, 0.5))
         let a = long_clip()
@@ -1100,7 +1100,7 @@ test "a cut preserves a filtered wave bit for bit and a change of level crosses 
 }
 
 test "a stroke crossing the loop keeps its own turn until the next start inside a block" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone()
         let f = held(480, 0.0)
         f.left[0] = 0.5; f.left[100] = 0.25

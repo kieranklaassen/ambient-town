@@ -193,7 +193,7 @@ test "a wet take also subtracts the strip delay, but a named strip does not subt
 }
 
 test "both microphones join before the fader but neither gets into a bounce" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone(); let p = town.sound.Library.zeroed(BLOCK, 8)
         let s = monitor(false); e.show(s, town.sound.Catalog { sounds: [] })
         for i in 0..2u64 { let mic = port(e.clock, i); ready(mic, RATE); feed(mic, 0.25, 512) }

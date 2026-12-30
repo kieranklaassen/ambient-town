@@ -27,11 +27,13 @@ priv fn hand<T: ?Discard + std.Portable>(to: std.sync.Channel<T>, move item: T) 
     }
 }
 
-pub fn mix(m: town.Mixer) needs { std.sys.Fs, town.sound.Library, town.sound.Dsp, std.Unsafe } {
+pub fn mix(m: town.Mixer) needs { std.sys.Fs, std.sys.Clock, town.sound.Library, town.sound.Dsp, town.sound.Wake, town.sound.Sleep, std.Unsafe } {
     loop {
         let town.Bounce { job, path, id, by, .. } = m.jobs.recv() catch { _ => { return } }
         let sound = job.with { j => j.run() }
-        let outcome: town.desk.Outcome = if sound.left.is_empty() { .Refused { why: "Nothing was made." } } else {
+        let outcome: town.desk.Outcome = if job.with({ j => j.failed() }) {
+            .Refused { why: "A plug-in stopped responding during export. No audio was saved." }
+        } else if sound.left.is_empty() { .Refused { why: "Nothing was made." } } else {
             match path {
                 .None => .Rendered(move sound)
                 .Some(file) => if town.ports.write_float_wav(file, sound) { .Done } else { .Refused { why: "The file could not be made." } }
