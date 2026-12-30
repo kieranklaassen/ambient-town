@@ -167,7 +167,7 @@ priv fn item(mut v: ui.View<Msg>, s: State, l: town.pro.Look, name: str, text: s
 
 priv fn menu_box(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, left: f32, height: f32, from_on: bool, tune_on: bool, key_on: bool, l: town.pro.Look) {
     let rows = match s.menu {
-        .File => 4u64
+        .File => 5u64
         .KeepSource => 5u64
         .KeyRoot => 12u64
         .KeyScale => 10u64
@@ -187,6 +187,7 @@ priv fn menu_box(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, left: f32,
                     item(mut v, s, l, "Open…", "Opens a piece from a file.\nKey: ⌘+O.", .OpenPiece)
                     item(mut v, s, l, "Save", "Saves the piece to its file.\nKey: ⌘+S.", .SavePiece)
                     item(mut v, s, l, "Save As…", "Saves the piece to a file you pick.\nKey: ⇧+⌘+S.", .SaveAs)
+                    item(mut v, s, l, "Account…", "Opens your account: sign in, save this piece there, and open the pieces you saved there on any machine.", .OpenSheet { sheet: .Account, title: "Account" })
                 }
                 .KeepSource => {
                     for from in [town.desk.Kept.Played, .Keys, .Input, .Strokes, .Mix] {
@@ -287,7 +288,7 @@ pub fn top(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
                 v.text("label", "File", v.style(l.words(l.text, l.text_size)))
             }
             v.on_click(.ToggleMenu(.File))
-            about(mut v, s, "File", "New, Open and Save.")
+            about(mut v, s, "File", "New, Open and Save, and your account.")
             let label = if desk.unsaved { "Not saved" } else if desk.file is .None { "Untitled" } else { "Saved" }
             v.button_box("saved", label, .Fixed(59.0), .Fixed(l.row), v.style(ui.Style { font: l.font(l.label_size, .Regular, .Center), color: .Some(if desk.unsaved { l.accent } else { l.muted }), bg: .Some(ui.Color.clear()), hover_bg: .Some(l.quiet_over), pad: ui.Insets.zero() }), .SavePiece)
             let saved = match desk.file { .Some(path) => if desk.unsaved { "The piece has changed since it was saved to $path." } else { "Saved to $path." }, .None => "It is in no file yet: Save writes it to one you pick." }

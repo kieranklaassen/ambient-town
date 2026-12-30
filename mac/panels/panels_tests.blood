@@ -237,6 +237,22 @@ test "Escape at the window calls off a fader in the hand, and is left alone othe
     }
 }
 
+test "a menu is shut once the window turns, and the same button then opens it again" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        let _ = send(mut s, desk, .ToggleMenu(.File))
+        assert menu_open(s, desk)
+        desk.turns += 1
+        assert !menu_open(s, desk)
+        assert hears(s, desk, input(.Key { key: .Escape, repeat: false })) is .Pass
+        let _ = send(mut s, desk, .ToggleMenu(.File))
+        assert menu_open(s, desk)
+        let _ = send(mut s, desk, .ToggleMenu(.File))
+        assert !menu_open(s, desk)
+    }
+}
+
 test "File closes on a choice or Escape at the window, and Save As asks for a fresh path" {
     provide { std.sys.Host } {
         let desk = test_town()?

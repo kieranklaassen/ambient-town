@@ -87,6 +87,21 @@ fn mixer(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.Look) 
     }
 }
 
+/// Draws the strip of the Keys, 120 points wide with its line at the right, for the left end of the Keys tab.
+pub fn keys_strip(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.of(desk.scheme)
+    let rows = channels(desk)
+    let soloed = solo_count(desk.piece.session.score) > 0
+    for i in 0u64..rows.len() {
+        if !(rows[i].channel is .Keys) { continue }
+        v.row("keys", ui.Box { w: .Fixed(120.0), h: .Fixed(300.0), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
+            draw_strip(mut v, rows[i], i + 1, soloed, s, desk, l)
+            v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(l.line) }) })
+        }
+        return
+    }
+}
+
 priv fn Channel.info(c: Channel, title: str, text: str) -> Info {
     Info { key: "${c.owner}:$title", title: title.clone(), text: text.clone(), scroll: c.scroll }
 }
