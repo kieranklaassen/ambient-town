@@ -1,0 +1,196 @@
+/// The stock clip room, separate from the plate on the master. Each track keeps its own tail.
+namespace town.engine
+
+priv const TAIL: u64 = 240000
+priv const LEAD: u64 = 960
+
+@overflow(wrap)
+priv fn noise(mut seed: u32) -> f64 {
+    seed += 0x6D2B79F5
+    let t = seed
+    t = (t ^ (t >> 15)) * (t | 1)
+    t = t ^ (t + (t ^ (t >> 7)) * (t | 61))
+    (t ^ (t >> 14)).to_f64() / 2147483648.0 - 1.0
+}
+
+/// Match the power of a single sample in the band from 150 to 1500 Hz.
+priv fn energy(data: u64, n: u64) -> f64 needs { std.Unsafe } {
+    let high = std.f64.exp(-std.f64.TAU * 150.0 / RATE)
+    let low = 1.0 - std.f64.exp(-std.f64.TAU * 1500.0 / RATE)
+    let last = 0.0
+    let a = 0.0
+    let b = 0.0
+    let sum = 0.0
+    for i in 0..n {
+        let x = read(data, i).to_f64()
+        a = high * (a + x - last)
+        last = x
+        b += low * (a - b)
+        sum += b * b
+    }
+    sum
+}
+
+priv fn impulse(data: u64, side: u64) needs { std.Unsafe } {
+    write(data, 0, 1.0)
+    let unit = energy(data, 4800)
+    write(data, 0, 0.0)
+    let seed: u32 = 0x5EED + side.to_u32() * 0x9E3779B9
+    let cut = std.f64.exp(-std.f64.TAU * 160.0 / RATE)
+    let low = 0.0
+    let lower = 0.0
+    let last = 0.0
+    let high = 0.0
+    for i in 0..TAIL {
+        let t = i.to_f64() / TAIL.to_f64()
+        let hz = 7000.0 * std.f64.pow(900.0 / 7000.0, t)
+        let b = std.f64.exp(-std.f64.TAU * hz / RATE)
+        let a = 1.0 - b
+        low += a * (noise(mut seed) - low)
+        lower += a * (low - lower)
+        let d = 1.0 - b * b
+        let x = lower / std.f64.sqrt(a * a * a * a * (1.0 + b * b) / (d * d * d))
+        high = cut * (high + x - last)
+        last = x
+        let swell = 1.0 - std.f64.exp(-i.to_f64() / 640.0)
+        let decay = std.f64.pow(10.0, -3.0 * t) * std.f64.min(1.0, 10.0 * (1.0 - t))
+        write(data, LEAD + i, (high * swell * decay).to_f32())
+    }
+    let gain = std.f64.sqrt(unit / energy(data, TAIL + LEAD))
+    for i in LEAD..(TAIL + LEAD) { write(data, i, (read(data, i).to_f64() * gain).to_f32()) }
+}
+
+@derive(Copy)
+struct Pair { re: f32, im: f32 }
+
+/// Interleaved complex pairs. The inverse is left unscaled until the overlap is added.
+@overflow(wrap)
+priv fn transform(p: u64, table: u64, n: u64, sign: f32) needs { std.Unsafe } {
+    let j: u64 = 0
+    for i in 1..n {
+        let bit = n / 2
+        while (j & bit) != 0 { j = j ^ bit; bit /= 2 }
+        j = j ^ bit
+        if i < j {
+            let pair = word(p, i)
+            put(p, i, word(p, j)); put(p, j, pair)
+        }
+    }
+    let half: u64 = 1
+    while half < n {
+        let step = n / (half * 2)
+        let base: u64 = 0
+        while base < n {
+            for k in 0..half {
+                let a = std.ffi.MutPtr.from_raw<Pair>(p + (base + k) * 8)
+                let b = std.ffi.MutPtr.from_raw<Pair>(p + (base + k + half) * 8)
+                let w = std.ffi.MutPtr.from_raw<Pair>(table + k * step * 8).read()
+                let z = b.read()
+                let v = a.read()
+                let x = z.re * w.re - z.im * w.im * sign
+                let y = z.re * w.im * sign + z.im * w.re
+                a.write(Pair { re: v.re + x, im: v.im + y })
+                b.write(Pair { re: v.re - x, im: v.im - y })
+            }
+            base += 2 * half
+        }
+        half *= 2
+    }
+}
+
+@derive(Copy)
+struct Bank { hop: u64, count: u64, table: u64, ir: u64, past: u64, sum: u64, output: u64, cursor: u64 = 0, head: u64 = 0 }
+
+/// The first hop fits inside the predelay. The longer tail starts one large hop later.
+fn room(mut h: Heap, mut old: Heap, id: str, track: u64) -> u64 needs { town.sound.Library, std.Unsafe } {
+    let key = "room:$id"
+    let exists = old.states.contains(key)
+    let addr = h.keep(mut old, key, 4 * std.mem.size_of<Bank>())
+    for side in 0..2u64 {
+        let data = if exists { 0 } else { town.sound.Library.zeroed(TAIL + LEAD, 4) }
+        if !exists { impulse(data, side) }
+        for part in 0..2u64 {
+            let hop: u64 = if part == 0 { 512 } else { 4096 }
+            let n = hop * 2
+            let stop = if part == 0 { 4096 } else { TAIL + LEAD }
+            let count = (stop - 1) / hop
+            let index = side * 2 + part
+            let table = h.keep(mut old, "${key}:$index", (1 + 2 * count + 2) * n * 8)
+            if exists { continue }
+            let ir = table + n * 8
+            let past = ir + count * n * 8
+            let sum = past + count * n * 8
+            for i in 0..hop {
+                let a = std.f64.TAU * i.to_f64() / n.to_f64()
+                write(table, i * 2, std.f64.cos(a).to_f32()); write(table, i * 2 + 1, std.f64.sin(a).to_f32())
+            }
+            for j in 0..count {
+                let p = ir + j * n * 8
+                for k in 0..hop {
+                    let at = (j + 1) * hop + k
+                    if at < stop { write(p, 2 * k, read(data, at)) }
+                }
+                transform(p, table, n, -1.0)
+            }
+            // Stagger the transforms so the same callback never pays for every track's tail.
+            let cursor = ((track * 2 + side) * (hop / 8)) % hop
+            std.ffi.MutPtr.from_raw<Bank>(addr).write_at(index, Bank { hop, count, table, ir, past, sum, cursor, output: sum + n * 8 })
+        }
+        if !exists { town.sound.Library.free(data) }
+    }
+    addr
+}
+
+@overflow(wrap)
+priv fn convolve(mut b: Bank) needs { std.Unsafe } {
+    let n = b.hop * 2
+    let p = b.past + b.head * n * 8
+    for k in b.hop..n { put(p, k, 0) }
+    for k in 0..n { put(b.sum, k, 0) }
+    transform(p, b.table, n, -1.0)
+    for j in 0..b.count {
+        let x = b.past + ((b.head + b.count - j) % b.count) * n * 8
+        let y = b.ir + j * n * 8
+        for k in 0..(n / 4) {
+            let i = k * 16
+            let a = std.ffi.MutPtr.from_raw<simd<f32, 4>>(x + i).read()
+            let d = std.ffi.MutPtr.from_raw<simd<f32, 4>>(y + i).read()
+            let v = std.simd.f32x4.to_array(a)
+            let w = std.simd.f32x4.to_array(d)
+            let re = std.simd.f32x4.from_array([v[0], v[0], v[2], v[2]])
+            let im = std.simd.f32x4.from_array([-v[1], v[1], -v[3], v[3]])
+            let swapped = std.simd.f32x4.from_array([w[1], w[0], w[3], w[2]])
+            let z = std.ffi.MutPtr.from_raw<simd<f32, 4>>(b.sum + i)
+            z.write(z.read() + re * d + im * swapped)
+        }
+        write(b.sum, n, read(b.sum, n) + read(x, n) * read(y, n))
+    }
+    // A real input has conjugate bins on the other side of Nyquist.
+    for k in 1..b.hop {
+        write(b.sum, 2 * (n - k), read(b.sum, 2 * k))
+        write(b.sum, 2 * (n - k) + 1, -read(b.sum, 2 * k + 1))
+    }
+    transform(b.sum, b.table, n, 1.0)
+    for i in 0..b.hop {
+        write(b.output, i, read(b.output, b.hop + i) + read(b.sum, i * 2) / n.to_f32())
+        write(b.output, b.hop + i, read(b.sum, n + i * 2) / n.to_f32())
+    }
+    b.head = (b.head + 1) % b.count
+    b.cursor = 0
+}
+
+fn reflect(addr: u64, input: u64, out: u64, n: u64) needs { std.Unsafe } {
+    let banks = std.ffi.MutPtr.from_raw<Bank>(addr)
+    for j in 0..4u64 {
+        let b = banks.read_at(j)
+        for i in 0..n {
+            let k = i + (j / 2) * BLOCK
+            write(out, k, read(out, k) + read(b.output, b.cursor))
+            let slot = b.past + (b.head * b.hop * 2 + b.cursor) * 8
+            write(slot, 0, read(input, k)); write(slot, 1, 0.0)
+            b.cursor += 1
+            if b.cursor == b.hop { convolve(mut b) }
+        }
+        banks.write_at(j, b)
+    }
+}

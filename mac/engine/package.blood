@@ -1,6 +1,7 @@
 /// The engine: it plays a piece through its sounds, live or into a file, on a thread that takes no lock and asks for no memory.
 Package {
     name: "town.engine"
+    test_caps: [.Fs, .Env, .Stdio, .Clock]
     deps: [Dep { name: "town.sound", allow_ffi: true }, Dep { name: "town.desk" }, Dep { name: "town.score" }]
     ffi: Ffi {
         symbols: ["@indirect", "AudioComponent*", "AudioUnit*", "AudioOutputUnit*", "town_render"]

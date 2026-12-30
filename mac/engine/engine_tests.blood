@@ -1,0 +1,85 @@
+namespace town.engine
+
+priv fn piece(start: u64, muted: bool, wet: bool) -> town.score.Score {
+    let clip = town.score.Clip { id: "clip", source_id: "tone", start_sec: start.to_f64() / RATE, offset_sec: 0.0, duration_sec: 1.0, fade_in_sec: 0.0, fade_out_sec: 0.0, fade_curve: "linear", gain_db: 0.0, space_db: if wet { .Some(0.0) } else { .None } }
+    let strip = town.score.Strip { mute: muted, inserts: [], sends: [] }
+    let track = town.score.Track.Audio { id: "one", name: "One", destination: .Master, strip, clips: [clip], lookahead_sec: .None, preload_sec: .None, stretch: .None, loop_length_sec: .None }
+    town.score.Score {
+        id: "test", name: "Test", transport: town.score.Transport { brace: town.score.Loop { enabled: true, length_sec: .Some(0.01) }, quantize: "bar" }
+        tempo: [], master: town.score.Master { level: 1.0, inserts: [] }, sources: [town.score.Source { id: "tone" }], tracks: [track]
+        element_tracks: [], groups: [], returns: [], lanes: [], modulators: [], routes: [], scenes: [], slots: []
+    }
+}
+
+priv fn tone() -> Engine needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    let e = Engine.offline("", town.sound.Catalog { sounds: [] })
+    let samples: Vec<f32> = []
+    for _ in 0..480 { samples.push(0.5) }
+    e.give("tone", town.sound.Frames { rate: RATE, left: samples, right: [] })
+    move e
+}
+
+test "a clip starts on its sample, even inside the second block" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        e.give("tone", town.sound.Frames { rate: RATE, left: [0.5, 0.0], right: [] })
+        let out = e.bounce(piece(137, false, false), [], 0.0, 0.01, town.desk.Pass {}, Map.new())
+        assert out.left.len() == 480
+        assert out.left[136] == 0.0 && out.left[137] == 0.5
+        e.finish()
+    } }
+}
+
+test "a continuous tone has no step where the transport wraps inside a block" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let out = e.bounce(piece(0, false, false), [], 0.0, 0.03, town.desk.Pass {}, Map.new())
+        for i in 0..out.right.len() { assert out.right[i] == 0.5 * std.num.min(i, 240).to_f32() / 240.0 }
+        e.finish()
+    } }
+}
+
+test "a muted strip silences both the direct path and its room send" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let out = e.bounce(piece(0, true, true), [], 0.0, 0.04, town.desk.Pass {}, Map.new())
+        for x in out.left { assert x == 0.0 }
+        for x in out.right { assert x == 0.0 }
+        e.finish()
+    } }
+}
+
+test "two bounces have identical bits, including the seeded room after its predelay" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let score = piece(0, false, true)
+        let a = e.bounce(score, [], 0.0, 0.12, town.desk.Pass {}, Map.new())
+        let b = e.bounce(score, [], 0.0, 0.12, town.desk.Pass {}, Map.new())
+        assert a.left[1600] != a.right[1600]
+        for i in 0..a.left.len() {
+            assert std.f32.to_bits(a.left[i]) == std.f32.to_bits(b.left[i])
+            assert std.f32.to_bits(a.right[i]) == std.f32.to_bits(b.right[i])
+        }
+        e.finish()
+    } }
+}
+
+test "a master turn between slices starts at the old gain and eases over five milliseconds" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let score = piece(0, false, false)
+        let catalog = town.sound.Catalog { sounds: [] }
+        e.show(score, catalog)
+        e.play(0.005)
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        live(e.clock, p, p + BLOCK * 4, 57)
+        assert read(p, 56) == 0.5
+        score.master.level = 0.0
+        e.show(score, catalog)
+        live(e.clock, p, p + BLOCK * 4, 128)
+        assert read(p, 0) == 0.5
+        assert std.f32.abs(read(p, 120) - 0.5 * std.f32.exp(-0.5)) < 0.00001
+        town.sound.Library.free(p)
+        e.finish()
+    } }
+}

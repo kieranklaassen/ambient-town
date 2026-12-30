@@ -254,6 +254,15 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.
     }
 }
 
+// The list beside the sounds. Without it the app opens and stays silent.
+priv fn sounds_in(folder: str) -> town.sound.Catalog needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let list = std.sys.Fs.read("$folder/catalog.json")?
+        return std.json.decode_bytes<town.sound.Catalog>(list)?
+    } catch { _ => std.sys.Stdio.eprintln("There is no catalog.json to read in $folder, so nothing sounds") }
+    town.sound.Catalog { sounds: [] }
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let sounds = std.sys.Env.var("TOWN_SOUNDS") ?? "sounds"
     let piece = std.sys.Env.var("TOWN_PIECE") ?? "town.ambient"
@@ -264,7 +273,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     } {
         try {
             let document = town.score.Document.read(std.sys.Fs.read(piece)?)?
-            let catalog = town.sound.Catalog { sounds: [] }
+            let catalog = sounds_in(sounds)
             let engine = town.engine.Engine.new(sounds)?
             engine.show(document.session.score, catalog)
             let s = State {
