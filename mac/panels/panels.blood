@@ -47,6 +47,7 @@ pub enum Msg {
     Answer(town.desk.Answer)
     Do(town.desk.Errand)
     Play
+    PlayPlaced
     Stop
     ToggleLoop
     ToggleRecord
@@ -881,18 +882,13 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
             }
         }
         .Do(errand) => handle_errand(mut s, desk, errand, mut out)
-        .Play => if desk.playing is .Stopped { ask_named(mut s, mut out, "Play", .Play) } else { ask_named(mut s, mut out, "Pause", .Stop) }
+        .Play => if desk.playing is .Playing { ask_named(mut s, mut out, "Pause", .Pause) } else { ask_named(mut s, mut out, "Play", .Play) }
+        .PlayPlaced => ask_named(mut s, mut out, "Play", .PlayPlaced)
         .GoPass(pass) => {
             s.menu = .None
             ask_named(mut s, mut out, "Pass", .Round { pass })
         }
-        .Stop => {
-            if desk.playing is .Stopped {
-                ask_named(mut s, mut out, "Stop", .Seek { sec: 0.0 })
-            } else {
-                ask_named(mut s, mut out, "Stop", .Stop)
-            }
-        }
+        .Stop => ask_named(mut s, mut out, "Stop", .Stop)
         .ToggleLoop => {
             let brace = desk.piece.session.score.transport.brace
             let next = !brace.enabled

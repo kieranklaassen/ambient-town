@@ -15,7 +15,8 @@ fn commands(desk: town.desk.Town, query: str) -> Vec<Command> {
     if words.len() == 2 && figure(words[0], words[1]) is .Some(change) {
         add(mut rows, "Time", ("Set $q", ""), "Save this change with the piece. Undo brings the previous setting back.", .Sheets(.Change(change)))
     }
-    add(mut rows, "Transport", ("Play or stop", "Space"), "Start playing, or stop if already playing.", .Play)
+    add(mut rows, "Transport", ("Play or stop", "Space"), "Play from where the playhead was put, or stop and return to it.", if desk.playing is .Playing { .Stop } else { .PlayPlaced })
+    add(mut rows, "Transport", ("Continue play or pause", "Shift+Space"), "Resume or pause at the current playhead.", .Play)
     add(mut rows, "Transport", ("Record, or stop recording", ""), "Record the live input onto the field.", .ToggleRecord)
     add(mut rows, "Transport", ("Keep what was just played", "⌘+Shift+C"), "Keep a pass as a stroke, with nothing armed beforehand.", .KeepNow)
     add(mut rows, "Transport", ("Loop on or off", ""), "Switch the loop on or off.", .ToggleLoop)

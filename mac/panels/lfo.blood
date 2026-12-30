@@ -214,7 +214,16 @@ fn lfo_menu(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, l: town.pro.Loo
                 }
                 v.row("shape", ui.Box { h: .Fixed(32.0), align: .Center }) { mut v =>
                     for (id, short, label, text) in shapes {
-                        town.pro.chosen(mut v,id,short,town.pro.Press { on: id == wave.shape, fill: true },words_for(label,text),l,say_sheet,.Lfo(.Shape(id.clone())))
+                        let on = id == wave.shape
+                        v.button_box(id, short, .Fill, .Fixed(l.row), v.style(ui.Style {
+                            font: l.font(l.label_size, if on { .Medium } else { .Regular }, .Center)
+                            color: .Some(if on { l.on_accent } else { l.text })
+                            bg: .Some(if on { l.accent_fill } else { ui.Color.clear() })
+                            hover_bg: .Some(if on { l.accent_fill } else { l.quiet_over })
+                            radius: l.radius, pad: ui.Insets.zero()
+                        }), .Lfo(.Shape(id.clone())))
+                        if on { v.describe(ui.SELECTED, "") }
+                        attach_info(mut v, s.hovered_info, Info { key: "lfo:$id", title: label.clone(), text: text.clone() })
                     }
                 }
                 lfo_slider(mut v,s,.Rate,wave,l)
