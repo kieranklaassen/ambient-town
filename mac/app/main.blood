@@ -310,6 +310,7 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
 // Changes the piece, and lets the engine play what came of it.
 priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     let moving = ask is .Moving(_)
+    let restore = ask is .Undo || ask is .Redo
     let entry = town.cloud.entry_for(s.cloud, ask)
     try {
         match move ask {
@@ -365,6 +366,16 @@ priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs
         town.piece.Refused.NothingToRedo => { return .Refused { why: "There is nothing to redo." } }
         town.piece.Refused.DoesNotFit { why } => { return .Refused { why } }
     }
+    if restore && s.town.hand is .Clips { ids } {
+        let left: Vec<str> = []
+        for id in ids {
+            for track in s.town.piece.session.score.tracks {
+                let .Audio { clips, .. } = track else { continue }
+                for clip in clips { if clip.id == id { left.push(id.clone()); break } }
+            }
+        }
+        s.town.hand = if left.is_empty() { .Nothing } else { .Clips { ids: move left } }
+    }
     s.engine.show(s.town.piece.session.score, s.town.catalog)
     // This opens each library, which is too much for every step of a hand.
     if !moving { s.town.silent = s.engine.silent(s.town.piece.session.score) }
@@ -377,8 +388,9 @@ priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs
 
 // Move, rather than copy, the entire document and its history. Keep the local
 // audio slots, but put a silent graph in front of them, never the remote graph.
-priv fn switch_station(mut s: State, mut cmds: ui.Cmds<Msg>) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+priv fn switch_station(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, town.sound.Library, town.sound.Dsp, std.Unsafe } {
     if town.cloud.controlling(s.cloud) == s.town.remote { return }
+    if s.keep_pending && keep_local(mut s) is .Refused { why } { s.town.info = .Some(("Recovery", move why)) }
     s.round += 1
     s.engine.stop()
     s.engine.hush()
@@ -440,7 +452,7 @@ test "Play here returns the exact file, audio, unsaved mark and history, not the
     assert desk.piece.session.score.name == "Before"
 }
 
-priv fn from_station(mut s: State, move action: town.cloud.StationAction, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, ui.desktop.Host, town.sound.Library, town.sound.Dsp, std.Unsafe } {
+priv fn from_station(mut s: State, move action: town.cloud.StationAction, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.desktop.Host, town.sound.Library, town.sound.Dsp, std.Unsafe } {
     match move action {
         .Snapshot(score) => {
             if !s.town.remote { return }

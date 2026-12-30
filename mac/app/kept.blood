@@ -1,5 +1,13 @@
 namespace town
 
+// Session paths and recorded audio are for this account alone (0600).
+fn write_private(dir: str, name: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let file = std.sys.AtomicFile.create("$dir/$name", 384)?
+    file.write_all(bytes) catch { e => { file.abort(); fail e } }
+    file.commit()?
+}
+
 // The list grants access to session files, never to arbitrary paths from a tool.
 fn recent_files(dir: str) -> Vec<str> needs { std.sys.Fs } {
     let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/recent.json", 65536) catch { _ => return [] }
@@ -22,8 +30,7 @@ fn remember(mut s: State, path: str) needs { std.sys.Fs } {
         if other != path { recent.push(other.clone()) }
     }
     s.town.recent = move recent
-    std.sys.Fs.make_dir_all(s.kept) catch { _ => return }
-    let _ = try std.sys.Fs.write_atomic("${s.kept}/recent.json", std.bytes.of_str(std.json.encode(s.town.recent)))
+    let _ = try write_private(s.kept, "recent.json", std.bytes.of_str(std.json.encode(s.town.recent)))
 }
 
 // A recovered copy has no save target. Even if the original has since changed,
@@ -35,11 +42,11 @@ fn recover(dir: str) -> Option<town.score.Document> needs { std.sys.Fs } {
 }
 
 fn keep_local(mut s: State) -> town.desk.Outcome needs { std.sys.Fs } {
+    if s.town.remote { return .Refused { why: "Only the main station keeps this piece." } }
     s.keep_pending = false
     try {
         let bytes = s.town.piece.write()?
-        std.sys.Fs.make_dir_all(s.kept)?
-        std.sys.Fs.write_atomic("${s.kept}/recovery.ambient", bytes)?
+        write_private(s.kept, "recovery.ambient", bytes)?
         .Done
     } catch { _ => .Refused { why: "Could not keep a recovery copy. Save the piece to a file." } }
 }
