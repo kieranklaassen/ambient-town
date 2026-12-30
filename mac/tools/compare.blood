@@ -7,12 +7,17 @@ pub const BLOCK_SIZE: u64 = 128
 priv const MUSIC_WARM_BLOCKS: u64 = 375
 priv const MUSIC_MEAS_BLOCKS: u64 = 1500
 priv const MUSIC_TOTAL_BLOCKS: u64 = MUSIC_WARM_BLOCKS + MUSIC_MEAS_BLOCKS
-priv const SIL0_WARM_BLOCKS: u64 = 375
+priv const SWEEP_WARM_BLOCKS: u64 = 375
+priv const SWEEP_MEAS_BLOCKS: u64 = 750
+priv const SWEEP_TOTAL_BLOCKS: u64 = SWEEP_WARM_BLOCKS + SWEEP_MEAS_BLOCKS
+priv const SIL0_WARM_BLOCKS: u64 = 3750
 priv const SIL0_MEAS_BLOCKS: u64 = 750
-priv const SIL0_TOTAL_BLOCKS: u64 = SIL0_WARM_BLOCKS + SIL0_MEAS_BLOCKS
-priv const AFTER_SETTLE_BLOCKS: u64 = 1125
+priv const AFTER_MIN_SETTLE_BLOCKS: u64 = 3750
+priv const AFTER_STEP_BLOCKS: u64 = 375
+priv const AFTER_MAX_SETTLE_BLOCKS: u64 = 16875
 priv const AFTER_MEAS_BLOCKS: u64 = 750
 priv const ROUNDS: u64 = 5
+priv const SINE_PRE_STEAL_BLOCK: u64 = 1250
 
 priv const FFT_N: u64 = 2048
 priv const FFT_HOP: u64 = 1024
@@ -33,6 +38,8 @@ priv struct OrigHandle {
     set_param: u64
     in_left: u64
     in_right: u64
+    key_left: u64
+    key_right: u64
     out_left: u64
     out_right: u64
     process: u64
@@ -57,16 +64,19 @@ priv struct NoteEvent {
 pub struct CompareRow {
     pub id: str
     pub setting: str
-    pub orig_level_db: f64
+    pub orig_level_db: Option<f64>
     pub kkf_level_db: f64
-    pub diff_db: f64
-    pub max_diff: f64
+    pub diff_db: Option<f64>
+    pub max_diff: Option<f64>
     pub orig_music_ns: Option<f64>
-    pub kkf_music_ns: f64
+    pub kkf_music_ns: Option<f64>
     pub orig_silence_ns: Option<f64>
-    pub kkf_silence_ns: f64
+    pub kkf_silence_ns: Option<f64>
+    pub kkf_silence_gated_ns: Option<f64>
     pub orig_after_ns: Option<f64>
-    pub kkf_after_ns: f64
+    pub kkf_after_ns: Option<f64>
+    pub kkf_after_gated_ns: Option<f64>
+    pub notes_instrument: bool
     pub note: str
 }
 
@@ -99,7 +109,25 @@ priv fn load_orig_handle(path: str, notes: bool) -> OrigHandle needs { town.soun
         let _ = town.sound.Library.close(lib)
         fail Problem { message: "instrument original missing device_note_on/device_note_off in $path" }
     }
-    OrigHandle { lib, init, set_param, in_left, in_right, out_left, out_right, process, note_on, note_off }
+    let key_left = town.sound.Library.find(lib, c"device_key_left")
+    let key_right = town.sound.Library.find(lib, c"device_key_right")
+    OrigHandle { lib, init, set_param, in_left, in_right, key_left, key_right, out_left, out_right, process, note_on, note_off }
+}
+
+/// Deterministic pulsed stereo key signal for sidechain/keyed effects:
+/// 80 Hz / 120 Hz kick-like bursts every 0.5 s so a ducker actively pumps against the music input.
+pub fn key_signal(frames: u64) -> StereoSignal {
+    let left = Vec.with_capacity<f32>(frames)
+    let right = Vec.with_capacity<f32>(frames)
+    for n in 0..frames {
+        let t = n.to_f64() / SAMPLE_RATE
+        let phase = t.rem_euclid(0.5)
+        let env = if phase < 0.15 { std.f64.exp(-18.0 * phase) } else { 0.0 }
+        let s = std.f64.sin(std.f64.TAU * 90.0 * t) * env * 0.75
+        left.push(s.to_f32())
+        right.push((s * 0.9).to_f32())
+    }
+    StereoSignal { left, right }
 }
 
 /// Deterministic LCG in [-1, 1) used by the music-like stereo test input.
@@ -335,14 +363,23 @@ priv fn read_f32_f32(ptr: u64, i: u64) -> f32 needs { std.Unsafe } {
 
 priv fn run_kkf_block(
     s: town.sound.Sound, notes: bool, keyed: bool,
-    in_l: u64, in_r: u64, out_l: u64, out_r: u64, n: u64,
+    in_l: u64, in_r: u64, key_l: u64, key_r: u64, out_l: u64, out_r: u64, n: u64,
 ) needs { town.sound.Dsp, std.Unsafe } {
     if notes {
         town.sound.Dsp.play(s.run, s.state, out_l, n, out_r, n)
     } else if keyed {
-        town.sound.Dsp.keyed(s.run, s.state, in_l, n, in_r, n, in_l, n, in_r, n, out_l, n, out_r, n)
+        town.sound.Dsp.keyed(s.run, s.state, in_l, n, in_r, n, key_l, n, key_r, n, out_l, n, out_r, n)
     } else {
         town.sound.Dsp.through(s.run, s.state, in_l, n, in_r, n, out_l, n, out_r, n)
+    }
+}
+
+/// Runs an instrument block as `mac/engine/graph.blood` does: skips `kk_run` when `kk_active` returns 0.
+priv fn run_kkf_gated_block(
+    s: town.sound.Sound, out_l: u64, out_r: u64, n: u64,
+) needs { town.sound.Dsp, std.Unsafe } {
+    if s.active == 0 || town.sound.Dsp.active(s.active, s.state) != 0 {
+        town.sound.Dsp.play(s.run, s.state, out_l, n, out_r, n)
     }
 }
 
@@ -355,6 +392,15 @@ priv fn spec_setting_values(spec: DeviceSpec, preset: Option<town.sound.Preset>)
             if pr.params.lookup(p.key) is .Some(pv) { v = pv }
         }
         vals.push(v)
+    }
+    vals
+}
+
+/// Live-mix parameter values with one knob moved to `val` (all others at default).
+priv fn spec_sweep_values(spec: DeviceSpec, key: str, val: f64) -> Vec<f64> {
+    let vals: Vec<f64> = []
+    for p in spec.params {
+        vals.push(if p.key == key { val } else { p.start })
     }
     vals
 }
@@ -372,6 +418,15 @@ priv fn kkf_setting_values(about: town.sound.About, preset: Option<town.sound.Pr
     vals
 }
 
+/// Catalog knob values with one knob moved to `val` (all others at default).
+priv fn kkf_sweep_values(about: town.sound.About, key: str, val: f64) -> Vec<f64> {
+    let vals: Vec<f64> = []
+    for k in about.knobs {
+        vals.push(if k.key == key { val } else { k.start })
+    }
+    vals
+}
+
 priv fn reset_kkf_setting(
     s: town.sound.Sound,
     about: town.sound.About,
@@ -383,8 +438,19 @@ priv fn reset_kkf_setting(
     if s.song != 0 { town.sound.Dsp.song(s.song, s.state, 0.0) }
     for i in 0..about.knobs.len() {
         let k = about.knobs[i]
-        town.sound.Dsp.set(s.set, s.state, k.index, (vals[i] * k.scale).to_f32())
+        let real = town.sound.Knob.real(k, vals[i])
+        town.sound.Dsp.set(s.set, s.state, k.index, real.to_f32())
     }
+}
+
+priv fn block_peak(l: u64, r: u64, n: u64) -> f64 needs { std.Unsafe } {
+    let p = 0.0
+    for i in 0..n {
+        let a = std.f64.abs(read_f32_f32(l, i).to_f64())
+        let b = std.f64.abs(read_f32_f32(r, i).to_f64())
+        p = std.f64.max(p, std.f64.max(a, b))
+    }
+    p
 }
 
 priv fn reset_orig_setting(h: OrigHandle, vals: [f64]) needs { OrigAbi, std.Unsafe } {
@@ -417,6 +483,7 @@ priv fn append_note(mut note: str, part: str) {
 }
 
 /// Compares one setting of a C++-backed sound (interleaved 128-sample blocks, alternating order).
+/// When `sweep_only` is true, runs 1 round of 1 s warm + 2 s measured audio diff only (CPU times left `not measured`).
 priv fn compare_native_setting(
     about: town.sound.About,
     setting_name: str,
@@ -425,16 +492,23 @@ priv fn compare_native_setting(
     kkf: town.sound.Sound,
     orig: OrigHandle,
     signal: StereoSignal,
+    key_sig: StereoSignal,
     events: [NoteEvent],
-    chance: bool,
+    bands: bool,
+    diff_note: str,
     base_note: str,
+    sweep_only: bool,
 ) -> CompareRow needs { town.sound.Library, town.sound.Dsp, OrigAbi, std.sys.Clock, std.Unsafe } fails { Problem } {
     let kk_in_l = town.sound.Library.zeroed(BLOCK_SIZE, 4)
     let kk_in_r = town.sound.Library.zeroed(BLOCK_SIZE, 4)
+    let kk_key_l = town.sound.Library.zeroed(BLOCK_SIZE, 4)
+    let kk_key_r = town.sound.Library.zeroed(BLOCK_SIZE, 4)
     let kk_out_l = town.sound.Library.zeroed(BLOCK_SIZE, 4)
     let kk_out_r = town.sound.Library.zeroed(BLOCK_SIZE, 4)
     defer town.sound.Library.free(kk_in_l)
     defer town.sound.Library.free(kk_in_r)
+    defer town.sound.Library.free(kk_key_l)
+    defer town.sound.Library.free(kk_key_r)
     defer town.sound.Library.free(kk_out_l)
     defer town.sound.Library.free(kk_out_r)
 
@@ -442,11 +516,17 @@ priv fn compare_native_setting(
     let kkf_music_rounds: Vec<u64> = []
     let orig_after_rounds: Vec<u64> = []
     let kkf_after_rounds: Vec<u64> = []
+    let kkf_after_gated_rounds: Vec<u64> = []
     let orig_sil0_rounds: Vec<u64> = []
     let kkf_sil0_rounds: Vec<u64> = []
+    let kkf_sil0_gated_rounds: Vec<u64> = []
 
-    let meas_samples = MUSIC_MEAS_BLOCKS * BLOCK_SIZE
-    let orig_cap: u64 = if chance { meas_samples } else { 0 }
+    let warm_blocks = if sweep_only { SWEEP_WARM_BLOCKS } else { MUSIC_WARM_BLOCKS }
+    let total_blocks = if sweep_only { SWEEP_TOTAL_BLOCKS } else { MUSIC_TOTAL_BLOCKS }
+    let meas_samples = (total_blocks - warm_blocks) * BLOCK_SIZE
+    let music_rounds: u64 = if sweep_only { 1 } else { ROUNDS }
+
+    let orig_cap: u64 = if bands { meas_samples } else { 0 }
     let cap_orig_l = Vec.with_capacity<f32>(orig_cap)
     let cap_orig_r = Vec.with_capacity<f32>(orig_cap)
     let cap_kkf_l = Vec.with_capacity<f32>(orig_cap)
@@ -456,17 +536,24 @@ priv fn compare_native_setting(
     let kkf_sq = 0.0
     let diff_sq = 0.0
     let max_diff = 0.0
+    let pre_orig_sq = 0.0
+    let pre_diff_sq = 0.0
+    let pre_max_diff = 0.0
     let bad_sample = false
-    let after_orig_peak = 0.0
-    let after_kkf_peak = 0.0
+    let after_tail_active = false
+    let after_settled_s: u64 = 0
 
-    // Music + silence-after-music rounds.
-    for round in 0..ROUNDS {
+    let check_pre_steal = !sweep_only && about.id == "sine" && setting_name == "default"
+
+    // Music rounds (reset before every round).
+    for round in 0..music_rounds {
         reset_orig_setting(orig, orig_vals)
         reset_kkf_setting(kkf, about, kkf_vals)
 
         let orig_in_l = OrigAbi.buf(orig.in_left)
         let orig_in_r = OrigAbi.buf(orig.in_right)
+        let orig_key_l: u64 = if orig.key_left != 0 { OrigAbi.buf(orig.key_left) } else { 0 }
+        let orig_key_r: u64 = if orig.key_right != 0 { OrigAbi.buf(orig.key_right) } else { 0 }
         let orig_out_l = OrigAbi.buf(orig.out_left)
         let orig_out_r = OrigAbi.buf(orig.out_right)
 
@@ -474,7 +561,7 @@ priv fn compare_native_setting(
         let kkf_ns: u64 = 0
         let ev_idx: u64 = 0
 
-        for b in 0..MUSIC_TOTAL_BLOCKS {
+        for b in 0..total_blocks {
             if about.notes {
                 while ev_idx < events.len() && events[ev_idx].block == b {
                     let ev = events[ev_idx]
@@ -493,37 +580,45 @@ priv fn compare_native_setting(
                 write_f32_buf(orig_in_r, signal.right, off, BLOCK_SIZE)
                 write_f32_buf(kk_in_l, signal.left, off, BLOCK_SIZE)
                 write_f32_buf(kk_in_r, signal.right, off, BLOCK_SIZE)
+                if about.keyed {
+                    write_f32_buf(kk_key_l, key_sig.left, off, BLOCK_SIZE)
+                    write_f32_buf(kk_key_r, key_sig.right, off, BLOCK_SIZE)
+                    if orig_key_l != 0 && orig_key_r != 0 {
+                        write_f32_buf(orig_key_l, key_sig.left, off, BLOCK_SIZE)
+                        write_f32_buf(orig_key_r, key_sig.right, off, BLOCK_SIZE)
+                    }
+                }
             }
 
             if b % 2 == 0 {
                 let t0 = std.sys.Clock.now()
                 OrigAbi.process(orig.process, BLOCK_SIZE.to_i32())
                 let t1 = std.sys.Clock.now()
-                run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+                run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_key_l, kk_key_r, kk_out_l, kk_out_r, BLOCK_SIZE)
                 let t2 = std.sys.Clock.now()
-                if b >= MUSIC_WARM_BLOCKS {
+                if b >= warm_blocks {
                     orig_ns += t1 - t0
                     kkf_ns += t2 - t1
                 }
             } else {
                 let t0 = std.sys.Clock.now()
-                run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+                run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_key_l, kk_key_r, kk_out_l, kk_out_r, BLOCK_SIZE)
                 let t1 = std.sys.Clock.now()
                 OrigAbi.process(orig.process, BLOCK_SIZE.to_i32())
                 let t2 = std.sys.Clock.now()
-                if b >= MUSIC_WARM_BLOCKS {
+                if b >= warm_blocks {
                     kkf_ns += t1 - t0
                     orig_ns += t2 - t1
                 }
             }
 
-            if round == 0 && b >= MUSIC_WARM_BLOCKS {
+            if round == 0 && b >= warm_blocks {
                 for i in 0..BLOCK_SIZE {
                     let ol32 = read_f32_f32(orig_out_l, i)
                     let or32 = read_f32_f32(orig_out_r, i)
                     let kl32 = read_f32_f32(kk_out_l, i)
                     let kr32 = read_f32_f32(kk_out_r, i)
-                    if chance {
+                    if bands {
                         cap_orig_l.push(ol32)
                         cap_orig_r.push(or32)
                         cap_kkf_l.push(kl32)
@@ -541,7 +636,13 @@ priv fn compare_native_setting(
                         orig_sq += ol * ol + or_ * or_
                         kkf_sq += kl * kl + kr * kr
                         diff_sq += dl * dl + dr * dr
-                        max_diff = std.f64.max(max_diff, std.f64.max(std.f64.abs(dl), std.f64.abs(dr)))
+                        let ad = std.f64.max(std.f64.abs(dl), std.f64.abs(dr))
+                        max_diff = std.f64.max(max_diff, ad)
+                        if check_pre_steal && b < SINE_PRE_STEAL_BLOCK {
+                            pre_orig_sq += ol * ol + or_ * or_
+                            pre_diff_sq += dl * dl + dr * dr
+                            pre_max_diff = std.f64.max(pre_max_diff, ad)
+                        }
                     }
                 }
             }
@@ -549,99 +650,181 @@ priv fn compare_native_setting(
         orig_music_rounds.push(orig_ns)
         kkf_music_rounds.push(kkf_ns)
 
-        // Silence after music on the same live instances: settle tails, then measure.
-        zero_f32_buf(kk_in_l, BLOCK_SIZE)
-        zero_f32_buf(kk_in_r, BLOCK_SIZE)
-        let after_orig: u64 = 0
-        let after_kkf: u64 = 0
-        for b in 0..(AFTER_SETTLE_BLOCKS + AFTER_MEAS_BLOCKS) {
-            if !about.notes {
-                zero_f32_buf(orig_in_l, BLOCK_SIZE)
-                zero_f32_buf(orig_in_r, BLOCK_SIZE)
-            }
-            if b % 2 == 0 {
-                let t0 = std.sys.Clock.now()
-                OrigAbi.process(orig.process, BLOCK_SIZE.to_i32())
-                let t1 = std.sys.Clock.now()
-                run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_out_l, kk_out_r, BLOCK_SIZE)
-                let t2 = std.sys.Clock.now()
-                if b >= AFTER_SETTLE_BLOCKS {
-                    after_orig += t1 - t0
-                    after_kkf += t2 - t1
+        // Silence after music (after final music round so instances are live):
+        // settle >= 10 s and keep stepping 1 s up to 45 s until both sides peak <= 1e-6,
+        // then measure ROUNDS consecutive 2 s windows.
+        if !sweep_only && round == music_rounds - 1 {
+            zero_f32_buf(kk_in_l, BLOCK_SIZE)
+            zero_f32_buf(kk_in_r, BLOCK_SIZE)
+            zero_f32_buf(kk_key_l, BLOCK_SIZE)
+            zero_f32_buf(kk_key_r, BLOCK_SIZE)
+
+            let settled: u64 = 0
+            let peak_o: f64 = 1.0
+            let peak_k: f64 = 1.0
+            while settled < AFTER_MAX_SETTLE_BLOCKS {
+                let step = if settled < AFTER_MIN_SETTLE_BLOCKS { AFTER_MIN_SETTLE_BLOCKS - settled } else { AFTER_STEP_BLOCKS }
+                peak_o = 0.0
+                peak_k = 0.0
+                for _ in 0..step {
+                    if !about.notes {
+                        zero_f32_buf(orig_in_l, BLOCK_SIZE)
+                        zero_f32_buf(orig_in_r, BLOCK_SIZE)
+                        if orig_key_l != 0 && orig_key_r != 0 {
+                            zero_f32_buf(orig_key_l, BLOCK_SIZE)
+                            zero_f32_buf(orig_key_r, BLOCK_SIZE)
+                        }
+                    }
+                    OrigAbi.process(orig.process, BLOCK_SIZE.to_i32())
+                    run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_key_l, kk_key_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+                    peak_o = std.f64.max(peak_o, block_peak(orig_out_l, orig_out_r, BLOCK_SIZE))
+                    peak_k = std.f64.max(peak_k, block_peak(kk_out_l, kk_out_r, BLOCK_SIZE))
                 }
-            } else {
-                let t0 = std.sys.Clock.now()
-                run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_out_l, kk_out_r, BLOCK_SIZE)
-                let t1 = std.sys.Clock.now()
-                OrigAbi.process(orig.process, BLOCK_SIZE.to_i32())
-                let t2 = std.sys.Clock.now()
-                if b >= AFTER_SETTLE_BLOCKS {
-                    after_kkf += t1 - t0
-                    after_orig += t2 - t1
-                }
+                settled += step
+                if peak_o <= 1e-6 && peak_k <= 1e-6 { break }
             }
-            if round == 0 && b >= AFTER_SETTLE_BLOCKS {
-                for i in 0..BLOCK_SIZE {
-                    after_orig_peak = std.f64.max(after_orig_peak, std.f64.max(std.f64.abs(read_f32_f32(orig_out_l, i).to_f64()), std.f64.abs(read_f32_f32(orig_out_r, i).to_f64())))
-                    after_kkf_peak = std.f64.max(after_kkf_peak, std.f64.max(std.f64.abs(read_f32_f32(kk_out_l, i).to_f64()), std.f64.abs(read_f32_f32(kk_out_r, i).to_f64())))
+            after_settled_s = (settled * BLOCK_SIZE) / SAMPLE_RATE.to_u64()
+            if peak_o > 1e-6 || peak_k > 1e-6 { after_tail_active = true }
+
+            for _ in 0..ROUNDS {
+                let after_orig: u64 = 0
+                let after_kkf: u64 = 0
+                for b in 0..AFTER_MEAS_BLOCKS {
+                    if !about.notes {
+                        zero_f32_buf(orig_in_l, BLOCK_SIZE)
+                        zero_f32_buf(orig_in_r, BLOCK_SIZE)
+                        if orig_key_l != 0 && orig_key_r != 0 {
+                            zero_f32_buf(orig_key_l, BLOCK_SIZE)
+                            zero_f32_buf(orig_key_r, BLOCK_SIZE)
+                        }
+                    }
+                    if b % 2 == 0 {
+                        let t0 = std.sys.Clock.now()
+                        OrigAbi.process(orig.process, BLOCK_SIZE.to_i32())
+                        let t1 = std.sys.Clock.now()
+                        run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_key_l, kk_key_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+                        let t2 = std.sys.Clock.now()
+                        after_orig += t1 - t0
+                        after_kkf += t2 - t1
+                    } else {
+                        let t0 = std.sys.Clock.now()
+                        run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_key_l, kk_key_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+                        let t1 = std.sys.Clock.now()
+                        OrigAbi.process(orig.process, BLOCK_SIZE.to_i32())
+                        let t2 = std.sys.Clock.now()
+                        after_kkf += t1 - t0
+                        after_orig += t2 - t1
+                    }
+                }
+                orig_after_rounds.push(after_orig)
+                kkf_after_rounds.push(after_kkf)
+            }
+
+            if about.notes {
+                for _ in 0..ROUNDS {
+                    let gated_ns: u64 = 0
+                    for _ in 0..AFTER_MEAS_BLOCKS {
+                        let t0 = std.sys.Clock.now()
+                        run_kkf_gated_block(kkf, kk_out_l, kk_out_r, BLOCK_SIZE)
+                        let t1 = std.sys.Clock.now()
+                        gated_ns += t1 - t0
+                    }
+                    kkf_after_gated_rounds.push(gated_ns)
                 }
             }
         }
-        orig_after_rounds.push(after_orig)
-        kkf_after_rounds.push(after_kkf)
     }
 
-    // Silence from the start on fresh instances.
-    zero_f32_buf(kk_in_l, BLOCK_SIZE)
-    zero_f32_buf(kk_in_r, BLOCK_SIZE)
-    for _ in 0..ROUNDS {
+    // Long silence from start (>= 10 s warmup on fresh instances, then ROUNDS 2 s windows).
+    if !sweep_only {
+        zero_f32_buf(kk_in_l, BLOCK_SIZE)
+        zero_f32_buf(kk_in_r, BLOCK_SIZE)
+        zero_f32_buf(kk_key_l, BLOCK_SIZE)
+        zero_f32_buf(kk_key_r, BLOCK_SIZE)
         reset_orig_setting(orig, orig_vals)
         reset_kkf_setting(kkf, about, kkf_vals)
 
         let orig_in_l = OrigAbi.buf(orig.in_left)
         let orig_in_r = OrigAbi.buf(orig.in_right)
-        let sil_orig: u64 = 0
-        let sil_kkf: u64 = 0
-        for b in 0..SIL0_TOTAL_BLOCKS {
+        let orig_key_l: u64 = if orig.key_left != 0 { OrigAbi.buf(orig.key_left) } else { 0 }
+        let orig_key_r: u64 = if orig.key_right != 0 { OrigAbi.buf(orig.key_right) } else { 0 }
+
+        for _ in 0..SIL0_WARM_BLOCKS {
             if !about.notes {
                 zero_f32_buf(orig_in_l, BLOCK_SIZE)
                 zero_f32_buf(orig_in_r, BLOCK_SIZE)
+                if orig_key_l != 0 && orig_key_r != 0 {
+                    zero_f32_buf(orig_key_l, BLOCK_SIZE)
+                    zero_f32_buf(orig_key_r, BLOCK_SIZE)
+                }
             }
-            if b % 2 == 0 {
-                let t0 = std.sys.Clock.now()
-                OrigAbi.process(orig.process, BLOCK_SIZE.to_i32())
-                let t1 = std.sys.Clock.now()
-                run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_out_l, kk_out_r, BLOCK_SIZE)
-                let t2 = std.sys.Clock.now()
-                if b >= SIL0_WARM_BLOCKS {
+            OrigAbi.process(orig.process, BLOCK_SIZE.to_i32())
+            run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_key_l, kk_key_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+        }
+        for _ in 0..ROUNDS {
+            let sil_orig: u64 = 0
+            let sil_kkf: u64 = 0
+            for b in 0..SIL0_MEAS_BLOCKS {
+                if !about.notes {
+                    zero_f32_buf(orig_in_l, BLOCK_SIZE)
+                    zero_f32_buf(orig_in_r, BLOCK_SIZE)
+                    if orig_key_l != 0 && orig_key_r != 0 {
+                        zero_f32_buf(orig_key_l, BLOCK_SIZE)
+                        zero_f32_buf(orig_key_r, BLOCK_SIZE)
+                    }
+                }
+                if b % 2 == 0 {
+                    let t0 = std.sys.Clock.now()
+                    OrigAbi.process(orig.process, BLOCK_SIZE.to_i32())
+                    let t1 = std.sys.Clock.now()
+                    run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_key_l, kk_key_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+                    let t2 = std.sys.Clock.now()
                     sil_orig += t1 - t0
                     sil_kkf += t2 - t1
-                }
-            } else {
-                let t0 = std.sys.Clock.now()
-                run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_out_l, kk_out_r, BLOCK_SIZE)
-                let t1 = std.sys.Clock.now()
-                OrigAbi.process(orig.process, BLOCK_SIZE.to_i32())
-                let t2 = std.sys.Clock.now()
-                if b >= SIL0_WARM_BLOCKS {
+                } else {
+                    let t0 = std.sys.Clock.now()
+                    run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_key_l, kk_key_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+                    let t1 = std.sys.Clock.now()
+                    OrigAbi.process(orig.process, BLOCK_SIZE.to_i32())
+                    let t2 = std.sys.Clock.now()
                     sil_kkf += t1 - t0
                     sil_orig += t2 - t1
                 }
             }
+            orig_sil0_rounds.push(sil_orig)
+            kkf_sil0_rounds.push(sil_kkf)
         }
-        orig_sil0_rounds.push(sil_orig)
-        kkf_sil0_rounds.push(sil_kkf)
+        if about.notes {
+            for _ in 0..ROUNDS {
+                let gated_ns: u64 = 0
+                for _ in 0..SIL0_MEAS_BLOCKS {
+                    let t0 = std.sys.Clock.now()
+                    run_kkf_gated_block(kkf, kk_out_l, kk_out_r, BLOCK_SIZE)
+                    let t1 = std.sys.Clock.now()
+                    gated_ns += t1 - t0
+                }
+                kkf_sil0_gated_rounds.push(gated_ns)
+            }
+        }
     }
 
     let final_note = base_note.clone()
-    if chance {
-        append_note(mut final_note, "chance")
+    if sweep_only { append_note(mut final_note, "sweep") }
+    if !diff_note.is_empty() { append_note(mut final_note, diff_note) }
+    if bands {
         let ob = octave_band_levels(cap_orig_l, cap_orig_r)
         let kb = octave_band_levels(cap_kkf_l, cap_kkf_r)
         append_note(mut final_note, format_bands(ob, kb))
     }
-    if after_orig_peak > 1e-6 || after_kkf_peak > 1e-6 {
-        append_note(mut final_note, "after-music tail active")
+    if check_pre_steal {
+        let pre_db = fmt_db(rel_diff_db(pre_diff_sq, pre_orig_sq))
+        let pre_max = fmt_max(pre_max_diff)
+        append_note(mut final_note, "pre-steal(notes 1-8): diff=${pre_db}dB max=$pre_max")
+    }
+    if after_tail_active {
+        append_note(mut final_note, "after-music tail active (>${after_settled_s}s)")
+    } else if !sweep_only && after_settled_s > 10 {
+        append_note(mut final_note, "settled after ${after_settled_s}s")
     }
     if bad_sample {
         append_note(mut final_note, "nonfinite output")
@@ -650,16 +833,19 @@ priv fn compare_native_setting(
     CompareRow {
         id: about.id.clone()
         setting: setting_name.clone()
-        orig_level_db: rms_db(orig_sq, 2 * meas_samples)
+        orig_level_db: .Some(rms_db(orig_sq, 2 * meas_samples))
         kkf_level_db: rms_db(kkf_sq, 2 * meas_samples)
-        diff_db: rel_diff_db(diff_sq, orig_sq)
-        max_diff
-        orig_music_ns: .Some(median_ns(mut orig_music_rounds, meas_samples))
-        kkf_music_ns: median_ns(mut kkf_music_rounds, meas_samples)
-        orig_silence_ns: .Some(median_ns(mut orig_sil0_rounds, SIL0_MEAS_BLOCKS * BLOCK_SIZE))
-        kkf_silence_ns: median_ns(mut kkf_sil0_rounds, SIL0_MEAS_BLOCKS * BLOCK_SIZE)
-        orig_after_ns: .Some(median_ns(mut orig_after_rounds, AFTER_MEAS_BLOCKS * BLOCK_SIZE))
-        kkf_after_ns: median_ns(mut kkf_after_rounds, AFTER_MEAS_BLOCKS * BLOCK_SIZE)
+        diff_db: .Some(rel_diff_db(diff_sq, orig_sq))
+        max_diff: .Some(max_diff)
+        orig_music_ns: if sweep_only { .None } else { .Some(median_ns(mut orig_music_rounds, meas_samples)) }
+        kkf_music_ns: if sweep_only { .None } else { .Some(median_ns(mut kkf_music_rounds, meas_samples)) }
+        orig_silence_ns: if sweep_only { .None } else { .Some(median_ns(mut orig_sil0_rounds, SIL0_MEAS_BLOCKS * BLOCK_SIZE)) }
+        kkf_silence_ns: if sweep_only { .None } else { .Some(median_ns(mut kkf_sil0_rounds, SIL0_MEAS_BLOCKS * BLOCK_SIZE)) }
+        kkf_silence_gated_ns: if !sweep_only && about.notes { .Some(median_ns(mut kkf_sil0_gated_rounds, SIL0_MEAS_BLOCKS * BLOCK_SIZE)) } else { .None }
+        orig_after_ns: if sweep_only { .None } else { .Some(median_ns(mut orig_after_rounds, AFTER_MEAS_BLOCKS * BLOCK_SIZE)) }
+        kkf_after_ns: if sweep_only { .None } else { .Some(median_ns(mut kkf_after_rounds, AFTER_MEAS_BLOCKS * BLOCK_SIZE)) }
+        kkf_after_gated_ns: if !sweep_only && about.notes { .Some(median_ns(mut kkf_after_gated_rounds, AFTER_MEAS_BLOCKS * BLOCK_SIZE)) } else { .None }
+        notes_instrument: about.notes
         note: final_note
     }
 }
@@ -672,19 +858,29 @@ priv fn compare_computed_utility_setting(
     vals: [f64],
     kkf: town.sound.Sound,
     signal: StereoSignal,
+    sweep_only: bool,
 ) -> CompareRow needs { town.sound.Library, town.sound.Dsp, std.sys.Clock, std.Unsafe } {
     let kk_in_l = town.sound.Library.zeroed(BLOCK_SIZE, 4)
     let kk_in_r = town.sound.Library.zeroed(BLOCK_SIZE, 4)
+    let kk_key_l = town.sound.Library.zeroed(BLOCK_SIZE, 4)
+    let kk_key_r = town.sound.Library.zeroed(BLOCK_SIZE, 4)
     let kk_out_l = town.sound.Library.zeroed(BLOCK_SIZE, 4)
     let kk_out_r = town.sound.Library.zeroed(BLOCK_SIZE, 4)
     defer town.sound.Library.free(kk_in_l)
     defer town.sound.Library.free(kk_in_r)
+    defer town.sound.Library.free(kk_key_l)
+    defer town.sound.Library.free(kk_key_r)
     defer town.sound.Library.free(kk_out_l)
     defer town.sound.Library.free(kk_out_r)
 
     let kkf_music_rounds: Vec<u64> = []
     let kkf_after_rounds: Vec<u64> = []
     let kkf_sil0_rounds: Vec<u64> = []
+
+    let warm_blocks = if sweep_only { SWEEP_WARM_BLOCKS } else { MUSIC_WARM_BLOCKS }
+    let total_blocks = if sweep_only { SWEEP_TOTAL_BLOCKS } else { MUSIC_TOTAL_BLOCKS }
+    let meas_samples = (total_blocks - warm_blocks) * BLOCK_SIZE
+    let music_rounds: u64 = if sweep_only { 1 } else { ROUNDS }
 
     let orig_sq = 0.0
     let kkf_sq = 0.0
@@ -695,20 +891,20 @@ priv fn compare_computed_utility_setting(
     let width = vals[2]
     let polarity = vals[3]
 
-    for round in 0..ROUNDS {
+    for round in 0..music_rounds {
         reset_kkf_setting(kkf, about, vals)
 
         let kkf_ns: u64 = 0
-        for b in 0..MUSIC_TOTAL_BLOCKS {
+        for b in 0..total_blocks {
             let off = b * BLOCK_SIZE
             write_f32_buf(kk_in_l, signal.left, off, BLOCK_SIZE)
             write_f32_buf(kk_in_r, signal.right, off, BLOCK_SIZE)
             let t0 = std.sys.Clock.now()
-            run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+            run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_key_l, kk_key_r, kk_out_l, kk_out_r, BLOCK_SIZE)
             let t1 = std.sys.Clock.now()
-            if b >= MUSIC_WARM_BLOCKS { kkf_ns += t1 - t0 }
+            if b >= warm_blocks { kkf_ns += t1 - t0 }
 
-            if round == 0 && b >= MUSIC_WARM_BLOCKS {
+            if round == 0 && b >= warm_blocks {
                 for i in 0..BLOCK_SIZE {
                     let (ol, or_) = utility_expected(
                         gain_db, pan, width, polarity,
@@ -728,47 +924,232 @@ priv fn compare_computed_utility_setting(
         }
         kkf_music_rounds.push(kkf_ns)
 
+        if !sweep_only && round == music_rounds - 1 {
+            zero_f32_buf(kk_in_l, BLOCK_SIZE)
+            zero_f32_buf(kk_in_r, BLOCK_SIZE)
+            for _ in 0..AFTER_MIN_SETTLE_BLOCKS {
+                run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_key_l, kk_key_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+            }
+            for _ in 0..ROUNDS {
+                let after_kkf: u64 = 0
+                for _ in 0..AFTER_MEAS_BLOCKS {
+                    let t0 = std.sys.Clock.now()
+                    run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_key_l, kk_key_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+                    let t1 = std.sys.Clock.now()
+                    after_kkf += t1 - t0
+                }
+                kkf_after_rounds.push(after_kkf)
+            }
+        }
+    }
+
+    if !sweep_only {
         zero_f32_buf(kk_in_l, BLOCK_SIZE)
         zero_f32_buf(kk_in_r, BLOCK_SIZE)
-        let after_kkf: u64 = 0
-        for b in 0..(AFTER_SETTLE_BLOCKS + AFTER_MEAS_BLOCKS) {
-            let t0 = std.sys.Clock.now()
-            run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_out_l, kk_out_r, BLOCK_SIZE)
-            let t1 = std.sys.Clock.now()
-            if b >= AFTER_SETTLE_BLOCKS { after_kkf += t1 - t0 }
+        reset_kkf_setting(kkf, about, vals)
+        for _ in 0..SIL0_WARM_BLOCKS {
+            run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_key_l, kk_key_r, kk_out_l, kk_out_r, BLOCK_SIZE)
         }
-        kkf_after_rounds.push(after_kkf)
+        for _ in 0..ROUNDS {
+            let sil_kkf: u64 = 0
+            for _ in 0..SIL0_MEAS_BLOCKS {
+                let t0 = std.sys.Clock.now()
+                run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_key_l, kk_key_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+                let t1 = std.sys.Clock.now()
+                sil_kkf += t1 - t0
+            }
+            kkf_sil0_rounds.push(sil_kkf)
+        }
+    }
+
+    CompareRow {
+        id: about.id.clone()
+        setting: setting_name.clone()
+        orig_level_db: .Some(rms_db(orig_sq, 2 * meas_samples))
+        kkf_level_db: rms_db(kkf_sq, 2 * meas_samples)
+        diff_db: .Some(rel_diff_db(diff_sq, orig_sq))
+        max_diff: .Some(max_diff)
+        orig_music_ns: .None
+        kkf_music_ns: if sweep_only { .None } else { .Some(median_ns(mut kkf_music_rounds, meas_samples)) }
+        orig_silence_ns: .None
+        kkf_silence_ns: if sweep_only { .None } else { .Some(median_ns(mut kkf_sil0_rounds, SIL0_MEAS_BLOCKS * BLOCK_SIZE)) }
+        kkf_silence_gated_ns: .None
+        orig_after_ns: .None
+        kkf_after_ns: if sweep_only { .None } else { .Some(median_ns(mut kkf_after_rounds, AFTER_MEAS_BLOCKS * BLOCK_SIZE)) }
+        kkf_after_gated_ns: .None
+        notes_instrument: false
+        note: if sweep_only { "computed; sweep" } else { "computed" }
+    }
+}
+
+/// Measures a KKF sound with no native C++ original (browser AudioNode / JS worklet / KKF-only wind).
+priv fn compare_kkf_only_setting(
+    about: town.sound.About,
+    setting_name: str,
+    vals: [f64],
+    kkf: town.sound.Sound,
+    signal: StereoSignal,
+    key_sig: StereoSignal,
+    events: [NoteEvent],
+    note_tag: str,
+) -> CompareRow needs { town.sound.Library, town.sound.Dsp, std.sys.Clock, std.Unsafe } {
+    let kk_in_l = town.sound.Library.zeroed(BLOCK_SIZE, 4)
+    let kk_in_r = town.sound.Library.zeroed(BLOCK_SIZE, 4)
+    let kk_key_l = town.sound.Library.zeroed(BLOCK_SIZE, 4)
+    let kk_key_r = town.sound.Library.zeroed(BLOCK_SIZE, 4)
+    let kk_out_l = town.sound.Library.zeroed(BLOCK_SIZE, 4)
+    let kk_out_r = town.sound.Library.zeroed(BLOCK_SIZE, 4)
+    defer town.sound.Library.free(kk_in_l)
+    defer town.sound.Library.free(kk_in_r)
+    defer town.sound.Library.free(kk_key_l)
+    defer town.sound.Library.free(kk_key_r)
+    defer town.sound.Library.free(kk_out_l)
+    defer town.sound.Library.free(kk_out_r)
+
+    let kkf_music_rounds: Vec<u64> = []
+    let kkf_after_rounds: Vec<u64> = []
+    let kkf_after_gated_rounds: Vec<u64> = []
+    let kkf_sil0_rounds: Vec<u64> = []
+    let kkf_sil0_gated_rounds: Vec<u64> = []
+
+    let meas_samples = MUSIC_MEAS_BLOCKS * BLOCK_SIZE
+    let kkf_sq = 0.0
+    let bad_sample = false
+    let after_tail_active = false
+    let after_settled_s: u64 = 0
+
+    for round in 0..ROUNDS {
+        reset_kkf_setting(kkf, about, vals)
+        let kkf_ns: u64 = 0
+        let ev_idx: u64 = 0
+        for b in 0..MUSIC_TOTAL_BLOCKS {
+            if about.notes {
+                while ev_idx < events.len() && events[ev_idx].block == b {
+                    let ev = events[ev_idx]
+                    if ev.on { town.sound.Dsp.on(kkf.on, kkf.state, ev.id, ev.hz, ev.force) }
+                    else { town.sound.Dsp.off(kkf.off, kkf.state, ev.id) }
+                    ev_idx += 1
+                }
+            } else {
+                let off = b * BLOCK_SIZE
+                write_f32_buf(kk_in_l, signal.left, off, BLOCK_SIZE)
+                write_f32_buf(kk_in_r, signal.right, off, BLOCK_SIZE)
+                if about.keyed {
+                    write_f32_buf(kk_key_l, key_sig.left, off, BLOCK_SIZE)
+                    write_f32_buf(kk_key_r, key_sig.right, off, BLOCK_SIZE)
+                }
+            }
+            let t0 = std.sys.Clock.now()
+            run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_key_l, kk_key_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+            let t1 = std.sys.Clock.now()
+            if b >= MUSIC_WARM_BLOCKS { kkf_ns += t1 - t0 }
+            if round == 0 && b >= MUSIC_WARM_BLOCKS {
+                for i in 0..BLOCK_SIZE {
+                    let kl = read_f32_f32(kk_out_l, i).to_f64()
+                    let kr = read_f32_f32(kk_out_r, i).to_f64()
+                    if !kl.is_finite() || !kr.is_finite() { bad_sample = true }
+                    else { kkf_sq += kl * kl + kr * kr }
+                }
+            }
+        }
+        kkf_music_rounds.push(kkf_ns)
+
+        if round == ROUNDS - 1 {
+            zero_f32_buf(kk_in_l, BLOCK_SIZE)
+            zero_f32_buf(kk_in_r, BLOCK_SIZE)
+            zero_f32_buf(kk_key_l, BLOCK_SIZE)
+            zero_f32_buf(kk_key_r, BLOCK_SIZE)
+            let settled: u64 = 0
+            let peak_k: f64 = 1.0
+            while settled < AFTER_MAX_SETTLE_BLOCKS {
+                let step = if settled < AFTER_MIN_SETTLE_BLOCKS { AFTER_MIN_SETTLE_BLOCKS - settled } else { AFTER_STEP_BLOCKS }
+                peak_k = 0.0
+                for _ in 0..step {
+                    run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_key_l, kk_key_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+                    peak_k = std.f64.max(peak_k, block_peak(kk_out_l, kk_out_r, BLOCK_SIZE))
+                }
+                settled += step
+                if peak_k <= 1e-6 { break }
+            }
+            after_settled_s = (settled * BLOCK_SIZE) / SAMPLE_RATE.to_u64()
+            if peak_k > 1e-6 { after_tail_active = true }
+            for _ in 0..ROUNDS {
+                let after_kkf: u64 = 0
+                for _ in 0..AFTER_MEAS_BLOCKS {
+                    let t0 = std.sys.Clock.now()
+                    run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_key_l, kk_key_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+                    let t1 = std.sys.Clock.now()
+                    after_kkf += t1 - t0
+                }
+                kkf_after_rounds.push(after_kkf)
+            }
+            if about.notes {
+                for _ in 0..ROUNDS {
+                    let gated_ns: u64 = 0
+                    for _ in 0..AFTER_MEAS_BLOCKS {
+                        let t0 = std.sys.Clock.now()
+                        run_kkf_gated_block(kkf, kk_out_l, kk_out_r, BLOCK_SIZE)
+                        let t1 = std.sys.Clock.now()
+                        gated_ns += t1 - t0
+                    }
+                    kkf_after_gated_rounds.push(gated_ns)
+                }
+            }
+        }
     }
 
     zero_f32_buf(kk_in_l, BLOCK_SIZE)
     zero_f32_buf(kk_in_r, BLOCK_SIZE)
+    zero_f32_buf(kk_key_l, BLOCK_SIZE)
+    zero_f32_buf(kk_key_r, BLOCK_SIZE)
+    reset_kkf_setting(kkf, about, vals)
+    for _ in 0..SIL0_WARM_BLOCKS {
+        run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_key_l, kk_key_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+    }
     for _ in 0..ROUNDS {
-        reset_kkf_setting(kkf, about, vals)
         let sil_kkf: u64 = 0
-        for b in 0..SIL0_TOTAL_BLOCKS {
+        for _ in 0..SIL0_MEAS_BLOCKS {
             let t0 = std.sys.Clock.now()
-            run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_out_l, kk_out_r, BLOCK_SIZE)
+            run_kkf_block(kkf, about.notes, about.keyed, kk_in_l, kk_in_r, kk_key_l, kk_key_r, kk_out_l, kk_out_r, BLOCK_SIZE)
             let t1 = std.sys.Clock.now()
-            if b >= SIL0_WARM_BLOCKS { sil_kkf += t1 - t0 }
+            sil_kkf += t1 - t0
         }
         kkf_sil0_rounds.push(sil_kkf)
     }
+    if about.notes {
+        for _ in 0..ROUNDS {
+            let gated_ns: u64 = 0
+            for _ in 0..SIL0_MEAS_BLOCKS {
+                let t0 = std.sys.Clock.now()
+                run_kkf_gated_block(kkf, kk_out_l, kk_out_r, BLOCK_SIZE)
+                let t1 = std.sys.Clock.now()
+                gated_ns += t1 - t0
+            }
+            kkf_sil0_gated_rounds.push(gated_ns)
+        }
+    }
 
-    let meas_samples = MUSIC_MEAS_BLOCKS * BLOCK_SIZE
+    let final_note = note_tag.clone()
+    if after_tail_active { append_note(mut final_note, "after-music tail active (>${after_settled_s}s)") }
+    if bad_sample { append_note(mut final_note, "nonfinite output") }
+
     CompareRow {
         id: about.id.clone()
         setting: setting_name.clone()
-        orig_level_db: rms_db(orig_sq, 2 * meas_samples)
+        orig_level_db: .None
         kkf_level_db: rms_db(kkf_sq, 2 * meas_samples)
-        diff_db: rel_diff_db(diff_sq, orig_sq)
-        max_diff
+        diff_db: .None
+        max_diff: .None
         orig_music_ns: .None
-        kkf_music_ns: median_ns(mut kkf_music_rounds, meas_samples)
+        kkf_music_ns: .Some(median_ns(mut kkf_music_rounds, meas_samples))
         orig_silence_ns: .None
-        kkf_silence_ns: median_ns(mut kkf_sil0_rounds, SIL0_MEAS_BLOCKS * BLOCK_SIZE)
+        kkf_silence_ns: .Some(median_ns(mut kkf_sil0_rounds, SIL0_MEAS_BLOCKS * BLOCK_SIZE))
+        kkf_silence_gated_ns: if about.notes { .Some(median_ns(mut kkf_sil0_gated_rounds, SIL0_MEAS_BLOCKS * BLOCK_SIZE)) } else { .None }
         orig_after_ns: .None
-        kkf_after_ns: median_ns(mut kkf_after_rounds, AFTER_MEAS_BLOCKS * BLOCK_SIZE)
-        note: "computed"
+        kkf_after_ns: .Some(median_ns(mut kkf_after_rounds, AFTER_MEAS_BLOCKS * BLOCK_SIZE))
+        kkf_after_gated_ns: if about.notes { .Some(median_ns(mut kkf_after_gated_rounds, AFTER_MEAS_BLOCKS * BLOCK_SIZE)) } else { .None }
+        notes_instrument: about.notes
+        note: final_note
     }
 }
 
@@ -780,10 +1161,18 @@ priv fn fmt_db(x: f64) -> str {
     std.text.fmt_f64_fixed(x, 2)
 }
 
+priv fn fmt_opt_db(x: Option<f64>) -> str {
+    match x { .Some(v) => fmt_db(v), .None => "not measured" }
+}
+
 priv fn fmt_max(x: f64) -> str {
     if !x.is_finite() { return "nan" }
     if x == 0.0 { return "0.000000" }
     if x < 1e-4 { std.text.fmt_f64_sci(x, 3) } else { std.text.fmt_f64_fixed(x, 6) }
+}
+
+priv fn fmt_opt_max(x: Option<f64>) -> str {
+    match x { .Some(v) => fmt_max(v), .None => "not measured" }
 }
 
 priv fn fmt_ns(x: f64) -> str { std.text.fmt_f64_fixed(x, 2) }
@@ -792,37 +1181,61 @@ priv fn fmt_opt_ns(x: Option<f64>) -> str {
     match x { .Some(v) => fmt_ns(v), .None => "not measured" }
 }
 
-priv fn fmt_ratio(orig: Option<f64>, kkf: f64) -> str {
+priv fn fmt_gated_ns(x: Option<f64>, is_inst: bool) -> str {
+    if !is_inst { return "-" }
+    fmt_opt_ns(x)
+}
+
+priv fn fmt_ratio(orig: Option<f64>, kkf: Option<f64>) -> str {
     match orig {
-        .Some(o) => if o > 0.0 { std.text.fmt_f64_fixed(kkf / o, 3) } else { "inf" }
+        .Some(o) => match kkf {
+            .Some(k) => if o > 0.0 { std.text.fmt_f64_fixed(k / o, 3) } else { "inf" }
+            .None => "not measured"
+        }
         .None => "not measured"
     }
 }
 
+priv fn fmt_gated_ratio(orig: Option<f64>, kkf: Option<f64>, is_inst: bool) -> str {
+    if !is_inst { return "-" }
+    fmt_ratio(orig, kkf)
+}
+
 pub fn tsv_header() -> str {
-    "id\tsetting\torig_level_db\tkkf_level_db\tdiff_db\tmax_diff\torig_music_ns\tkkf_music_ns\tmusic_ratio\torig_silence_ns\tkkf_silence_ns\tsilence_ratio\torig_after_ns\tkkf_after_ns\tafter_ratio\tnote"
+    "id\tsetting\torig_level_db\tkkf_level_db\tdiff_db\tmax_diff\torig_music_ns\tkkf_music_ns\tmusic_ratio\torig_silence_ns\tkkf_silence_ns\tsilence_ratio\tkkf_silence_gated_ns\tsilence_gated_ratio\torig_after_ns\tkkf_after_ns\tafter_ratio\tkkf_after_gated_ns\tafter_gated_ratio\tnote"
 }
 
 pub fn format_row(r: CompareRow) -> str {
     let cols: Vec<str> = [
         r.id.clone()
         r.setting.clone()
-        fmt_db(r.orig_level_db)
+        fmt_opt_db(r.orig_level_db)
         fmt_db(r.kkf_level_db)
-        fmt_db(r.diff_db)
-        fmt_max(r.max_diff)
+        fmt_opt_db(r.diff_db)
+        fmt_opt_max(r.max_diff)
         fmt_opt_ns(r.orig_music_ns)
-        fmt_ns(r.kkf_music_ns)
+        fmt_opt_ns(r.kkf_music_ns)
         fmt_ratio(r.orig_music_ns, r.kkf_music_ns)
         fmt_opt_ns(r.orig_silence_ns)
-        fmt_ns(r.kkf_silence_ns)
+        fmt_opt_ns(r.kkf_silence_ns)
         fmt_ratio(r.orig_silence_ns, r.kkf_silence_ns)
+        fmt_gated_ns(r.kkf_silence_gated_ns, r.notes_instrument)
+        fmt_gated_ratio(r.orig_silence_ns, r.kkf_silence_gated_ns, r.notes_instrument)
         fmt_opt_ns(r.orig_after_ns)
-        fmt_ns(r.kkf_after_ns)
+        fmt_opt_ns(r.kkf_after_ns)
         fmt_ratio(r.orig_after_ns, r.kkf_after_ns)
+        fmt_gated_ns(r.kkf_after_gated_ns, r.notes_instrument)
+        fmt_gated_ratio(r.orig_after_ns, r.kkf_after_gated_ns, r.notes_instrument)
         r.note.clone()
     ]
     std.text.join(cols, "\t")
+}
+
+priv fn emit_row(move row: CompareRow, mut lines: Vec<str>, mut rows: Vec<CompareRow>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let line = format_row(row)
+    std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))?
+    lines.push(line)
+    rows.push(move row)
 }
 
 priv fn compare_one_entry(
@@ -834,6 +1247,7 @@ priv fn compare_one_entry(
     live_abs: str,
     repo_root: str,
     signal: StereoSignal,
+    key_sig: StereoSignal,
     events: [NoteEvent],
     mut lines: Vec<str>,
     mut rows: Vec<CompareRow>,
@@ -851,18 +1265,27 @@ priv fn compare_one_entry(
             fail Problem { message: "${entry.id}: no computed reference implemented" }
         }
         let def_vals = kkf_setting_values(about, .None)
-        let row = compare_computed_utility_setting(about, "default", def_vals, kkf_sound, signal)
-        let line = format_row(row)
-        std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))?
-        lines.push(line)
-        rows.push(move row)
+        emit_row(move compare_computed_utility_setting(about, "default", def_vals, kkf_sound, signal, false), mut lines, mut rows)?
         for p in about.presets {
             let p_vals = kkf_setting_values(about, .Some(p.clone()))
-            let prow = compare_computed_utility_setting(about, p.name.clone(), p_vals, kkf_sound, signal)
-            let pline = format_row(prow)
-            std.sys.Stdio.write_out(std.bytes.of_str("$pline\n"))?
-            lines.push(pline)
-            rows.push(move prow)
+            emit_row(move compare_computed_utility_setting(about, p.name.clone(), p_vals, kkf_sound, signal, false), mut lines, mut rows)?
+        }
+        for k in about.knobs {
+            let lo_vals = kkf_sweep_values(about, k.key, k.least)
+            emit_row(move compare_computed_utility_setting(about, "${k.key}=low", lo_vals, kkf_sound, signal, true), mut lines, mut rows)?
+            let hi_vals = kkf_sweep_values(about, k.key, k.most)
+            emit_row(move compare_computed_utility_setting(about, "${k.key}=high", hi_vals, kkf_sound, signal, true), mut lines, mut rows)?
+        }
+        return
+    }
+
+    if entry.no_orig || entry.kkf_only {
+        let tag = if entry.kkf_only { "kkf-only" } else { "no native orig" }
+        let def_vals = kkf_setting_values(about, .None)
+        emit_row(move compare_kkf_only_setting(about, "default", def_vals, kkf_sound, signal, key_sig, events, tag), mut lines, mut rows)?
+        for p in about.presets {
+            let p_vals = kkf_setting_values(about, .Some(p.clone()))
+            emit_row(move compare_kkf_only_setting(about, p.name.clone(), p_vals, kkf_sound, signal, key_sig, events, tag), mut lines, mut rows)?
         }
         return
     }
@@ -875,23 +1298,23 @@ priv fn compare_one_entry(
     let base_note = if spec.vector || entry.vector { "orig uses wasm simd128" } else { "" }
     let def_orig = spec_setting_values(spec, .None)
     let def_kkf = kkf_setting_values(about, .None)
-    let row = compare_native_setting(about, "default", def_orig, def_kkf, kkf_sound, orig_h, signal, events, entry.chance, base_note)?
-    let line = format_row(row)
-    std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))?
-    lines.push(line)
-    rows.push(move row)
+    emit_row(move compare_native_setting(about, "default", def_orig, def_kkf, kkf_sound, orig_h, signal, key_sig, events, entry.bands, entry.diff_note, base_note, false)?, mut lines, mut rows)?
     for p in about.presets {
         let p_orig = spec_setting_values(spec, .Some(p.clone()))
         let p_kkf = kkf_setting_values(about, .Some(p.clone()))
-        let prow = compare_native_setting(about, p.name.clone(), p_orig, p_kkf, kkf_sound, orig_h, signal, events, entry.chance, base_note)?
-        let pline = format_row(prow)
-        std.sys.Stdio.write_out(std.bytes.of_str("$pline\n"))?
-        lines.push(pline)
-        rows.push(move prow)
+        emit_row(move compare_native_setting(about, p.name.clone(), p_orig, p_kkf, kkf_sound, orig_h, signal, key_sig, events, entry.bands, entry.diff_note, base_note, false)?, mut lines, mut rows)?
+    }
+    for k in about.knobs {
+        let lo_orig = spec_sweep_values(spec, k.key, k.least)
+        let lo_kkf = kkf_sweep_values(about, k.key, k.least)
+        emit_row(move compare_native_setting(about, "${k.key}=low", lo_orig, lo_kkf, kkf_sound, orig_h, signal, key_sig, events, entry.bands, entry.diff_note, base_note, true)?, mut lines, mut rows)?
+        let hi_orig = spec_sweep_values(spec, k.key, k.most)
+        let hi_kkf = kkf_sweep_values(about, k.key, k.most)
+        emit_row(move compare_native_setting(about, "${k.key}=high", hi_orig, hi_kkf, kkf_sound, orig_h, signal, key_sig, events, entry.bands, entry.diff_note, base_note, true)?, mut lines, mut rows)?
     }
 }
 
-/// Runs the comparison across selected sounds (defaults and every preset), writes `tsv_path`, and prints the TSV.
+/// Runs the comparison across selected sounds (defaults, every preset, and knob-end sweeps), writes `tsv_path`, and prints the TSV.
 pub fn compare_sounds(
     plugins_dir: str,
     live_mix_dir: str,
@@ -925,6 +1348,7 @@ pub fn compare_sounds(
     std.sys.Fs.make_dir_all(scratch_abs)?
     let entries = select_entries(ids)?
     let signal = music_signal(MUSIC_TOTAL_BLOCKS * BLOCK_SIZE)
+    let key_sig = key_signal(MUSIC_TOTAL_BLOCKS * BLOCK_SIZE)
     let events = instrument_events()
 
     let rows: Vec<CompareRow> = []
@@ -939,8 +1363,12 @@ pub fn compare_sounds(
         if about.library.is_empty() {
             continue
         }
-        let spec = load_device_spec(live_abs, entry.id)?
-        compare_one_entry(entry, about, spec, out_abs, scratch_abs, live_abs, repo_root, signal, events, mut lines, mut rows)?
+        let spec = if entry.kkf_only {
+            DeviceSpec { id: about.id.clone(), name: about.name.clone(), kind: about.kind.clone(), category: about.category.clone(), notes: about.notes }
+        } else {
+            load_device_spec(live_abs, entry.id)?
+        }
+        compare_one_entry(entry, about, spec, out_abs, scratch_abs, live_abs, repo_root, signal, key_sig, events, mut lines, mut rows)?
     }
 
     if !tsv_path.is_empty() {

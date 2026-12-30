@@ -26,6 +26,19 @@ priv fn alike(a: std.json.Value, b: std.json.Value) -> bool {
     a == b
 }
 
+/// A stroke knows how to change a recipe, not what a newer player added to it.
+priv fn recipe(old: std.json.Value, move next: std.json.Value) -> std.json.Value {
+    if !old.is_object() { return move next }
+    let result = fields(old)
+    if next.get_view("sourceIds").is_some() { let _ = result.shift_remove("every") }
+    let changes = fields(next)
+    for pair in move changes.into_entries() {
+        let (key, data) = move pair
+        result.insert(move key, move data)
+    }
+    value(move result)
+}
+
 priv fn paint_data(s: Stroke, z: f64, bpm: f64, old: Option<std.json.Value>) -> std.json.Value fails { Refused } {
     let m = if old is .Some(x) { object(x)? } else { Map.new() }
     let p = object(entry(old, "paint")) catch { _ => Map.new() }
@@ -51,12 +64,12 @@ priv fn paint_data(s: Stroke, z: f64, bpm: f64, old: Option<std.json.Value>) -> 
     if phase > 0.0 { p.insert("phase", json(phase)?) }
     if s.source_duration_sec.is_none() { p.insert("pending", .Bool { value: true }) }
     if s.muted { p.insert("mute", .Bool { value: true }) }
-    if s.chords is .Some(c) { p.insert("chords", json(c)?) }
+    if s.chords is .Some(c) { p.insert("chords", recipe(field_of(entry(old, "paint"), "chords"), json(c)?)) }
     if s.stay is .Some(pass) {
         p.insert("stay", json(pass)?)
         if s.chance < 1.0 { p.insert("chance", json(std.f64.max(0.0, s.chance))?) }
     }
-    if s.way is .Some(w) { p.insert("way", json(w)?) }
+    if s.way is .Some(w) { p.insert("way", recipe(field_of(entry(old, "paint"), "way"), json(w)?)) }
     m.insert("paint", value(move p))
     value(move m)
 }
@@ -78,7 +91,7 @@ priv fn place(mut c: town.score.Clip, s: Stroke, amount: f64) {
     if space > -60.0 { c.space_db = .Some(nearest(space / 0.01) / 100.0) }
 }
 
-priv fn sounding(s: Stroke, audio: AudioIds, f: Fades, depth: f64) -> town.score.Clip fails { Refused } {
+priv fn sounding(s: Stroke, audio: town.score.AudioIds, f: Fades, depth: f64) -> town.score.Clip fails { Refused } {
     let c = town.score.Clip { id: s.id.clone(), source_id: audio.ids[0].clone(), start_sec: s.start_sec,
         duration_sec: s.duration_sec, offset_sec: s.offset_sec, fade_curve: "linear", fade_in_sec: f.fade_in_sec,
         fade_out_sec: f.fade_out_sec, gain_db: 6.0 * (std.num.clamp(s.rows, 1, 4).to_f64() / 2.0).log2() + s.gain_db }
@@ -138,7 +151,10 @@ priv fn differences(a: town.score.Clip, b: town.score.Clip, timed: bool) -> Opti
     if all || a.fade_out_sec != b.fade_out_sec { p.insert("fadeOutSec", json(b.fade_out_sec)?) }
     if a.gain_db != b.gain_db { p.insert("gainDb", json(b.gain_db)?) }
     if a.source_id != b.source_id { p.insert("sourceId", json(b.source_id)?) }
-    if !alike(a.turns ?? .Null, b.turns ?? .Null) { p.insert("turns", b.turns.clone() ?? .Null) }
+    if !alike(a.turns ?? .Null, b.turns ?? .Null) {
+        let turns: std.json.Value = if b.turns is .Some(t) { recipe(a.turns ?? .Null, t.clone()) } else { .Null }
+        if !alike(a.turns ?? .Null, turns) { p.insert("turns", move turns) }
+    }
     if a.pan != b.pan { p.insert("pan", json(b.pan)?) }
     if a.lowpass_hz != b.lowpass_hz { p.insert("lowpassHz", json(b.lowpass_hz)?) }
     if a.space_db != b.space_db { p.insert("spaceDb", json(b.space_db)?) }

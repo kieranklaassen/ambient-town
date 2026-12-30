@@ -6,7 +6,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Switch the browser between samples, presets and chains, and between its tabs | set_layout | no |  |
+| Switch the browser between samples, presets and chains, and between its tabs | set_layout | part | The five main tabs switch. The lists, their own tabs and set_layout are still to come. |
 | Turn Play on click on and off: whether a click on a browser row also plays it | set_layout | no |  |
 | Set the preview volume: how loud a browser row is heard | set_layout | no |  |
 

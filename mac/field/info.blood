@@ -5,12 +5,13 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
     let seconds = length.to_u64()
     let top = town.pro.Look.own().bar
     if y < top || s.more {
-        let (title, dx) = tool_at(w, s.more, meter(desk.piece.session.score).bpm, x, y)
+        let (title, dx) = tool_at(w, s, desk, x, y)
         if y < top || title != "" { return tool_info(s, title, dx, seconds) }
     }
     let p = pane(w - 40.0, h - top - 40.0, length, s.zoom, scroll_at(s, desk, w - 40.0))
     if x < 40.0 {
         if y < top + 20.0 { return ("Depth", "Heads the ruler down the left of the field: what a stroke's height does to its sound. Depth is at 100 percent, set with Depth in the toolbar.") }
+        if y < top + 40.0 && on_marker(desk) { return ("Remove marker", "The playhead stands on a marker. Removing markers is not built yet.") }
         if y < top + 40.0 { return ("Set marker", "Sets a marker where the playhead is: a place to send the playhead back to. Setting markers is not built yet.") }
         for i in 0u64..5 {
             let mark = top + 40.0 + p.y(1.0 + i.to_f32() * 5.5)
@@ -66,8 +67,17 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
     ("Select", "Drag a stroke to move it. Ends trim or loop, top corners fade, the line sets its level.\nA click on the open field lets go of the selection and puts the playhead there. A drag from the open field across strokes selects the part of each that lies inside it: whole strokes where it takes all of them. Ctrl+drag sketches a sound to be made instead.\nHeight is depth: a stroke at the top sounds near, and lower down it plays quieter, duller, off to a side and further into the room.")
 }
 
+fn size_at(dx: f32) -> u64 { std.num.min(4u64, 1 + (std.num.max(0.0f32, dx - 30.0) / 26.0).to_u64()) }
+
 fn tool_info(s: State, title: str, dx: f32, seconds: u64) -> (str, str) {
     let text = match title {
+        "Size" => return ("Brush size", "${size_at(dx)} rows tall. Two rows play at the sound's own level. With Select this also sizes the selected strokes.")
+        "Sound" => return ("Sound", if s.painting { "The sound painted by the brush." } else { "The sound of the selected stroke, or the number selected." })
+        "Mute" => return ("Mute", "Silences the selected strokes, or brings them back. Key: 0.")
+        "Delete" => return ("Delete", "Takes the selected strokes off the field. Key: Delete.")
+        "Duplicate" => return ("Duplicate", "Copies the selection after itself, or at the start if there is no room. Key: Command+D.")
+        "Reverse" => return ("Reverse", "Plays the selected strokes backwards, or forwards again. Key: R.")
+        "Level" | "Fades" | "Clean" | "Chords" => return (title.clone(), "Changing this here is not built yet.")
         "More" => return ("More", "Opens the rest of the tools under this row: what has no room in it as it stands. A wider window shows it in the row.")
         "Select" => return ("Select", "Drag a stroke to move it. Ends trim or loop.\nKey: 1.")
         "Paint" => return ("Paint", "Drag across the field to paint the brush. Bigger brush, louder. Lower, further away.\nPick a sound in the browser to paint with.\nKey: 2, or B.")

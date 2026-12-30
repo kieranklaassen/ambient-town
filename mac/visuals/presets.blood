@@ -1,0 +1,76 @@
+namespace town.visuals
+
+struct Preset { kind: str, id: str, name: str, what: str, search: str, data: str }
+
+fn word(value: str) -> std.json.Value { .Str { value: value.clone() } }
+
+fn style_name(book: Book, kind: str) -> str {
+    for s in book.styles { if s.id == kind { return s.name.clone() } }
+    ""
+}
+
+// Leave the worlds as text until a look is worn or saved.
+fn read_presets(book: Book) -> Vec<Preset> {
+    let all: Vec<Preset> = []
+    for line in PRESETS.split("\n") {
+        let x = line.split("|")
+        if x.len() != 5 { continue }
+        let search = "${x[0]} ${style_name(book,x[0])} ${x[2]} ${x[3]}".lower()
+        all.push(Preset { kind: x[0].clone(), id: x[1].clone(), name: x[2].clone(), what: x[3].clone(), search: move search, data: x[4].clone() })
+    }
+    all
+}
+
+fn contains_all(text: str, words: [str]) -> bool {
+    for word in words { if word != "" && !text.contains(word) { return false } }
+    true
+}
+
+fn preset(b: Browser, kind: str, id: str) -> std.json.Value {
+    for p in b.presets {
+        if p.kind == kind && p.id == id { return std.json.Value.parse(p.data) catch { _ => .Null } }
+    }
+    .Null
+}
+
+fn dress(book: Book, visual: std.json.Value, id: str, look: std.json.Value) -> std.json.Value {
+    let v = visual.clone()
+    if id == "none" && town.paint.text(v,"preset") == "" && town.paint.member(v,"world").is_null() { return v }
+    let saved = id == ""
+    let from = if saved { town.paint.member(look,"from") } else if id == "none" { std.json.Value.Null } else { word(id) }
+    v = town.paint.put(v,"preset",from)
+    for key in ["world","called"] { v = town.paint.put(v,key,if saved { town.paint.member(look,key) } else { .Null }) }
+    if !look.is_null() { v = town.paint.put(v,"variation",town.paint.member(look,"variation")) }
+    for spec in book.knobs {
+        if spec.id == "level" { continue }
+        let k = town.paint.member(look,spec.id)
+        let value = k.as_f64() ?? spec.first
+        let source = if k.is_null() { spec.follows.clone() } else { "" }
+        if k.at_view(0) is .Some(n) { value = n.as_f64() ?? spec.first }
+        if k.at_view(1) is .Some(s) { source = s.as_str() ?? "" }
+        v = town.paint.turned(v,spec.id,value,source)
+    }
+    v
+}
+
+fn as_look(b: Browser, v: std.json.Value) -> std.json.Value {
+    let kind = town.paint.text(v,"kind")
+    let id = town.paint.text(v,"preset")
+    let world = town.paint.member(v,"world")
+    if world.is_null() && id != "" { world = town.paint.member(preset(b,kind,id),"world"); if world.is_null() { return .Null } }
+    let o = std.json.object()
+    o.push("variation",.from_u64(town.paint.number(v,"variation",0.0).to_u64()))
+    o.push("world",if world.is_null() { std.json.object().finish() } else { world.clone() })
+    if id != "" { o.push("from",word(id)) }
+    for spec in b.book.knobs {
+        if spec.id == "level" { continue }
+        let (value,source) = settings(v,spec)
+        if source == "" || source == "stroke" { o.push(spec.id,.from_f64(value)) }
+        else {
+            let items = std.buf.new<std.json.Value>()
+            items.push(.from_f64(value)); items.push(word(source))
+            o.push(spec.id,.List { items: move items })
+        }
+    }
+    o.finish()
+}

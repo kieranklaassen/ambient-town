@@ -65,10 +65,9 @@ priv fn parse_cli(args: [str]) -> CliArgs fails { Problem } {
     CliArgs { cmd, plugins_dir, live_mix_dir, out_dir, lang_dir, scratch_dir, tsv_path, ids }
 }
 
-priv fn default_scratch(out_dir: str) -> str needs { std.sys.Env, std.sys.Process, std.sys.Clock } {
+priv fn default_scratch() -> str needs { std.sys.Env, std.sys.Process, std.sys.Clock } {
     let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
     let clean = if base.is_empty() { "/tmp" } else { base }
-    let _ = out_dir
     std.path.join(clean, "town-tools-scratch-${std.sys.Process.pid()}-${std.sys.Clock.now()}")
 }
 
@@ -91,7 +90,7 @@ pub fn main() -> u8 {
             _ => ""
         }
         let scratch = if parsed.scratch_dir.is_empty() {
-            default_scratch(parsed.out_dir)
+            default_scratch()
         } else {
             parsed.scratch_dir.clone()
         }

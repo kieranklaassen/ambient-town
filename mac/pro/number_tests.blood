@@ -1,0 +1,649 @@
+/// Tests for `town.pro` number model (`Range`, `Grip`, `Turned`, `Given`), `fader` and `knob`.
+namespace town.pro.number_tests
+
+@derive(Eq)
+priv enum LogEntry {
+    Moving { key: str, value: f32 }
+    Done { key: str, value: f32 }
+    Cancel { key: str, restored: f32 }
+}
+
+@derive(Eq)
+priv enum Msg {
+    Say(town.pro.Info)
+    Fader(town.pro.Turned)
+    FaderOff(town.pro.Turned)
+    Knob(town.pro.Turned)
+    Pan(town.pro.Turned)
+    KnobOff(town.pro.Turned)
+    OtherBtn
+    StealFocus
+}
+
+priv fn fader_range() -> town.pro.Range {
+    town.pro.Range { least: -60.0, most: 6.0, start: 0.0, step: 0.1, taper: .Db, by_step: true }
+}
+
+priv fn cutoff_range() -> town.pro.Range {
+    town.pro.Range { least: 20.0, most: 20000.0, start: 1000.0, step: 1.0, taper: .Log }
+}
+
+priv fn pan_range() -> town.pro.Range {
+    town.pro.Range { least: -1.0, most: 1.0, start: 0.0, step: 0.02, taper: .Linear }
+}
+
+priv struct Harness {
+    grip: town.pro.Grip = town.pro.Grip.new()
+    level: f32 = -6.0
+    level_off: f32 = -6.0
+    cutoff: f32 = 800.0
+    pan: f32 = -0.5
+    cutoff_off: f32 = 800.0
+    other_hits: u32 = 0u32
+    log: Vec<LogEntry> = []
+    said: Vec<town.pro.Info> = []
+}
+
+priv fn info_of(title: str, text: str) -> town.pro.Info {
+    town.pro.Info { title: title.clone(), text: text.clone() }
+}
+
+priv fn apply_number(mut grip: town.pro.Grip, mut log: Vec<LogEntry>, key: str, turned: town.pro.Turned, range: town.pro.Range, mut val: f32) {
+    match grip.take(key, turned, range, val) {
+        .Nothing => {}
+        .Moving { value } => {
+            val = value
+            log.push(.Moving { key: key.clone(), value })
+        }
+        .Done { value } => {
+            val = value
+            log.push(.Done { key: key.clone(), value })
+        }
+        .Cancel => {
+            val = grip.origin()
+            log.push(.Cancel { key: key.clone(), restored: val })
+        }
+    }
+}
+
+priv fn draw_all(s: Harness, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.of(.Graphite)
+    v.col("root", ui.Box { gap: 12.0, style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(12.0) }) }) { mut v =>
+        v.row("row", ui.Box { h: .Hug, gap: 16.0, align: .Start }) { mut v =>
+            town.pro.fader(
+                mut v, "fader",
+                town.pro.Fader { label: "Level", value: s.level, range: fader_range() },
+                s.grip, info_of("Level", "Channel output level."), l,
+                { move i => Msg.Say(move i) },
+                { t => Msg.Fader(t) },
+            )
+            town.pro.fader(
+                mut v, "fader_off",
+                town.pro.Fader { label: "Level", value: s.level_off, range: fader_range(), off: true },
+                s.grip, info_of("Level Off", "Disabled fader."), l,
+                { move i => Msg.Say(move i) },
+                { t => Msg.FaderOff(t) },
+            )
+            town.pro.fader_with_meter(
+                mut v, "fader_m",
+                town.pro.Fader { label: "Main", value: 0.0, range: fader_range(), height: 120.0 },
+                s.grip, info_of("Main", "Fader with meter."), l,
+                { move i => Msg.Say(move i) },
+                { t => Msg.Fader(t) },
+            ) { mut v =>
+                v.spacer("bar", .Fixed { pt: 12.0 }, .Fixed { pt: 120.0 })
+            }
+            town.pro.knob(
+                mut v, "knob",
+                town.pro.Knob { label: "Cutoff", value: s.cutoff, range: cutoff_range(), unit: "Hz" },
+                s.grip, info_of("Cutoff", "Filter frequency."), l,
+                { move i => Msg.Say(move i) },
+                { t => Msg.Knob(t) },
+            )
+            town.pro.knob(
+                mut v, "pan",
+                town.pro.Knob { label: "Pan", value: s.pan, range: pan_range(), unit: "pan" },
+                s.grip, info_of("Pan", "Stereo position."), l,
+                { move i => Msg.Say(move i) },
+                { t => Msg.Pan(t) },
+            )
+            town.pro.knob(
+                mut v, "knob_off",
+                town.pro.Knob { label: "Cutoff", value: s.cutoff_off, range: cutoff_range(), unit: "Hz", off: true },
+                s.grip, info_of("Cutoff Off", "Disabled knob."), l,
+                { move i => Msg.Say(move i) },
+                { t => Msg.KnobOff(t) },
+            )
+            town.pro.button(
+                mut v, "other", "Other", town.pro.Press {},
+                info_of("Other", "Another focusable control."), l,
+                { move i => Msg.Say(move i) }, .OtherBtn,
+            )
+        }
+        v.key(.Char { ch: 'f' }, ui.Mods {}, .StealFocus)
+    }
+}
+
+priv fn on_all(mut s: Harness, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Say(info) => { s.said.push(move info) }
+        .Fader(t) => apply_number(mut s.grip, mut s.log, "fader", t, fader_range(), mut s.level)
+        .FaderOff(t) => apply_number(mut s.grip, mut s.log, "fader_off", t, fader_range(), mut s.level_off)
+        .Knob(t) => apply_number(mut s.grip, mut s.log, "knob", t, cutoff_range(), mut s.cutoff)
+        .Pan(t) => apply_number(mut s.grip, mut s.log, "pan", t, pan_range(), mut s.pan)
+        .KnobOff(t) => apply_number(mut s.grip, mut s.log, "knob_off", t, cutoff_range(), mut s.cutoff_off)
+        .OtherBtn => { s.other_hits += 1u32 }
+        .StealFocus => { cmds.focus(ui.key("root").child("row").child("other").child("action")) }
+    }
+    cmds
+}
+
+priv fn rect_of(w: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
+    let .Some(ix) = w.slab.shown.find(id) else { assert false; return ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
+    w.slab.shown.presented[ix]
+}
+
+priv fn near(a: f32, b: f32, eps: f32) -> bool {
+    (a - b).abs() <= eps
+}
+
+priv fn count_done(log: [LogEntry], key: str) -> u32 {
+    let n: u32 = 0u32
+    for e in log {
+        if e is .Done { key: k, .. } && k == key { n += 1u32 }
+    }
+    n
+}
+
+priv fn count_moving(log: [LogEntry], key: str) -> u32 {
+    let n: u32 = 0u32
+    for e in log {
+        if e is .Moving { key: k, .. } && k == key { n += 1u32 }
+    }
+    n
+}
+
+priv fn count_cancel(log: [LogEntry], key: str) -> u32 {
+    let n: u32 = 0u32
+    for e in log {
+        if e is .Cancel { key: k, .. } && k == key { n += 1u32 }
+    }
+    n
+}
+
+test "Range tapers, snapping, stride and formatting match hand-worked web values" {
+    // Linear bipolar pan (-1..1, step 0.02):
+    let pr = pan_range()
+    assert near(pr.place(-1.0), 0.0, 1e-6)
+    assert near(pr.place(-0.5), 0.25, 1e-6)
+    assert near(pr.place(0.0), 0.5, 1e-6)
+    assert near(pr.place(1.0), 1.0, 1e-6)
+    assert near(pr.value(0.25), -0.5, 1e-6)
+    assert near(pr.zero(), 0.0, 1e-6)
+    assert near(pr.stride(), 0.02, 1e-6)
+
+    // Log cutoff (20..20000 Hz): ln(200/20)/ln(1000) = 1/3, ln(800/20)/ln(1000) = 0.534020.
+    let lr = cutoff_range()
+    assert near(lr.place(20.0), 0.0, 1e-6)
+    assert near(lr.place(200.0), 0.3333333, 1e-5)
+    assert near(lr.place(800.0), 0.5340200, 1e-5)
+    assert near(lr.place(2000.0), 0.6666667, 1e-5)
+    assert near(lr.place(20000.0), 1.0, 1e-6)
+    assert near(lr.value(0.5), 632.4555, 1e-2)
+    assert near(lr.zero(), 20.0, 1e-6)
+
+    // Log fallback when least * most <= 0 behaves as linear:
+    let bad_log = town.pro.Range { least: 0.0, most: 100.0, taper: .Log }
+    assert near(bad_log.place(25.0), 0.25, 1e-6)
+    assert near(bad_log.value(0.25), 25.0, 1e-6)
+
+    // dB fader (-60..6, gain(db) = 10^(db/60)):
+    // gain(-60)=0.1, gain(0)=1.0, gain(6)=1.2589254, gain(-6)=0.7943282, gain(-24)=0.3981072.
+    let dr = fader_range()
+    assert near(dr.place(-60.0), 0.0, 1e-6)
+    assert near(dr.place(-24.0), 0.2572272, 1e-5)
+    assert near(dr.place(-6.0), 0.5991138, 1e-5)
+    assert near(dr.place(0.0), 0.7765815, 1e-5)
+    assert near(dr.place(6.0), 1.0, 1e-6)
+    assert near(dr.value(0.5), -10.07006, 1e-3)
+    assert near(dr.zero(), -60.0, 1e-6)
+
+    // Long linear range stride: 1000 / 200 = 5.
+    let long_lin = town.pro.Range { least: 0.0, most: 1000.0, step: 1.0, taper: .Linear }
+    assert near(long_lin.stride(), 5.0, 1e-6)
+    assert near(long_lin.step_by(100.0, 1.0), 105.0, 1e-6)
+    assert near(long_lin.step_by(100.0, 10.0), 150.0, 1e-6)
+
+    // Formatting (minus sign is U+2212 `−`, pan is L25/C/R25, Hz -> kHz at 999.5):
+    let (fn0, fu0) = town.pro.format_number(-60.0, dr, "dB", true, "−∞")
+    assert fn0 == "−∞" && fu0 == "dB"
+    let (fn1, fu1) = town.pro.format_number(-6.0, dr, "dB", true, "−∞")
+    assert fn1 == "−6.0" && fu1 == "dB"
+    let (fn2, fu2) = town.pro.format_number(0.0, dr, "dB", true, "−∞")
+    assert fn2 == "0.0" && fu2 == "dB"
+    let (fn3, fu3) = town.pro.format_number(3.0, dr, "dB", true, "−∞")
+    assert fn3 == "+3.0" && fu3 == "dB"
+
+    let (kn0, ku0) = town.pro.format_number(800.0, lr, "Hz")
+    assert kn0 == "800" && ku0 == "Hz"
+    let (kn1, ku1) = town.pro.format_number(1000.0, lr, "Hz")
+    assert kn1 == "1.00" && ku1 == "kHz"
+    let (kn2, ku2) = town.pro.format_number(12500.0, lr, "Hz")
+    assert kn2 == "12.5" && ku2 == "kHz"
+
+    let (pn0, pu0) = town.pro.format_number(-0.5, pr, "pan")
+    assert pn0 == "L25" && pu0 == ""
+    let (pn1, pu1) = town.pro.format_number(0.0, pr, "pan")
+    assert pn1 == "C" && pu1 == ""
+    let (pn2, pu2) = town.pro.format_number(0.5, pr, "pan")
+    assert pn2 == "R25" && pu2 == ""
+}
+
+test "fader takes the cap wherever pressed; only a drag ending away from the start gives Done" {
+    let sh = ui.FakeShell {}
+    let app = Harness {}
+    let w = ui.Scene.open<Msg>(128u64, 800.0, 400.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+
+    let body_id = ui.key("root").child("row").child("fader").child("main").child("body")
+    let r = rect_of(w, body_id)
+    // Inner track runs from y = r.y + 10 to r.y + 134 (track_h = 124). At -6 dB, place = 0.5991138,
+    // so cap center is at r.y + 10 + (1 - 0.5991138) * 124 = r.y + 59.71.
+    let cx = r.x + 22.0
+    let cap_y = r.y + 10.0 + (1.0 - fader_range().place(-6.0)) * 124.0
+
+    // 1) Press directly on the cap moves nothing and sends no Done on release.
+    w.input_with(mut app, .Move { x: cx, y: cap_y }, draw_all, on_all)
+    w.input_with(mut app, .Down { x: cx, y: cap_y }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert app.grip.holding("fader")
+    assert near(app.level, -6.0, 1e-5)
+    assert count_moving(app.log.view_of(), "fader") == 0u32
+    w.input_with(mut app, .Up { x: cx, y: cap_y }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert !app.grip.active()
+    assert count_done(app.log.view_of(), "fader") == 0u32
+
+    // 2) Drag up and back to the end of the slop (shift x to avoid a double-click).
+    // Moving occurs, but Up emits NO Done.
+    app.log.clear()
+    let cx2 = cx + 6.0
+    w.input_with(mut app, .Down { x: cx2, y: cap_y }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    w.input_with(mut app, .Move { x: cx2, y: cap_y - 20.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert app.level > -6.0
+    w.input_with(mut app, .Move { x: cx2, y: cap_y - 4.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert near(app.level, -6.0, 1e-4)
+    w.input_with(mut app, .Up { x: cx2, y: cap_y - 4.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert count_moving(app.log.view_of(), "fader") >= 2u32
+    assert count_done(app.log.view_of(), "fader") == 0u32
+
+    assert count_cancel(app.log.view_of(), "fader") == 0u32
+    // 3) A press 40 points above the cap and a two-point move are still a click.
+    app.log.clear()
+    let top_y = cap_y - 40.0
+    w.input_with(mut app, .Down { x: cx, y: top_y }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert app.level == -6.0 && app.log.is_empty()
+    w.input_with(mut app, .Move { x: cx, y: top_y + 2.0 }, draw_all, on_all)
+    w.input_with(mut app, .Up { x: cx, y: top_y + 2.0 }, draw_all, on_all)
+    assert app.level == -6.0 && app.log.is_empty() && !app.grip.active()
+
+    // 4) Down 35 counts as 31/124 of the track. Gain falls from 0.79433 to 0.50460.
+    w.input_with(mut app, .Down { x: cx2, y: top_y }, draw_all, on_all)
+    w.input_with(mut app, .Move { x: cx2, y: top_y + 35.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert near(app.level, -17.8, 1e-4)
+    w.input_with(mut app, .Up { x: cx2, y: top_y + 35.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert count_moving(app.log.view_of(), "fader") == 1u32
+    assert count_done(app.log.view_of(), "fader") == 1u32
+    assert count_cancel(app.log.view_of(), "fader") == 0u32
+}
+
+test "Escape mid-drag with focus moved elsewhere gives one Cancel, restores origin, and emits no Done" {
+    let sh = ui.FakeShell {}
+    let app = Harness {}
+    let w = ui.Scene.open<Msg>(128u64, 800.0, 400.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+
+    let body_id = ui.key("root").child("row").child("fader").child("main").child("body")
+    let other_id = ui.key("root").child("row").child("other").child("action")
+    let r = rect_of(w, body_id)
+    let cx = r.x + 22.0
+    let cap_y = r.y + 10.0 + (1.0 - fader_range().place(-6.0)) * 124.0
+
+    // Start drag on the cap and move up.
+    w.input_with(mut app, .Down { x: cx, y: cap_y }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    w.input_with(mut app, .Move { x: cx, y: cap_y - 24.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    let moved_val = app.level
+    assert moved_val > -6.0
+
+    // Move focus to another control in the middle of the drag (as the app gives focus back to the window).
+    w.input_with(mut app, .Key { key: .Char { ch: 'f' } }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert w.focused() == other_id
+
+    // Drag still tracks pointer movement after focus moved away.
+    w.input_with(mut app, .Move { x: cx, y: cap_y - 36.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert app.level > moved_val
+
+    // Escape cancels the drag with one Cancel, restores -6.0, and later Move/Up emit no Done.
+    w.input_with(mut app, .Key { key: .Escape }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert !app.grip.active()
+    assert near(app.level, -6.0, 1e-5)
+    assert count_cancel(app.log.view_of(), "fader") == 1u32
+    assert count_done(app.log.view_of(), "fader") == 0u32
+
+    w.input_with(mut app, .Move { x: cx, y: cap_y - 10.0 }, draw_all, on_all)
+    w.input_with(mut app, .Up { x: cx, y: cap_y - 10.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert near(app.level, -6.0, 1e-5)
+    assert count_cancel(app.log.view_of(), "fader") == 1u32
+    assert count_done(app.log.view_of(), "fader") == 0u32
+}
+
+test "double click resets fader and knob to start value with one Done" {
+    let sh = ui.FakeShell {}
+    let app = Harness {}
+    let w = ui.Scene.open<Msg>(128u64, 800.0, 400.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+
+    // Double-click fader cap -> resets from -6.0 to start 0.0.
+    let body_id = ui.key("root").child("row").child("fader").child("main").child("body")
+    let fr = rect_of(w, body_id)
+    let fcx = fr.x + 22.0
+    let fcy = fr.y + 10.0 + (1.0 - fader_range().place(-6.0)) * 124.0
+    w.input_with(mut app, .Down { x: fcx, y: fcy }, draw_all, on_all)
+    w.input_with(mut app, .Up { x: fcx, y: fcy }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    w.input_with(mut app, .Down { x: fcx, y: fcy }, draw_all, on_all)
+    w.input_with(mut app, .Up { x: fcx, y: fcy }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert near(app.level, 0.0, 1e-5)
+    assert count_done(app.log.view_of(), "fader") == 1u32
+
+    // Double-click knob -> resets from 800.0 to start 1000.0.
+    let dial_id = ui.key("root").child("row").child("knob").child("dial")
+    let kr = rect_of(w, dial_id)
+    let kcx = kr.x + kr.w * 0.5
+    let kcy = kr.y + kr.h * 0.5
+    w.input_with(mut app, .Down { x: kcx, y: kcy }, draw_all, on_all)
+    w.input_with(mut app, .Up { x: kcx, y: kcy }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    w.input_with(mut app, .Down { x: kcx, y: kcy }, draw_all, on_all)
+    w.input_with(mut app, .Up { x: kcx, y: kcy }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert near(app.cutoff, 1000.0, 1e-4)
+    assert count_done(app.log.view_of(), "knob") == 1u32
+}
+
+test "keyboard arrows, Shift+arrows, Page keys, Home, End and Delete match web amounts" {
+    let sh = ui.FakeShell {}
+    let app = Harness {}
+    let w = ui.Scene.open<Msg>(128u64, 800.0, 400.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+
+    let shift = ui.Mods { shift: true }
+
+    // Tab 1 focuses fader (-6.0 dB, step 0.1, by_step: true).
+    w.input_with(mut app, .Key { key: .Tab }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    let body_id = ui.key("root").child("row").child("fader").child("main").child("body")
+    assert w.focused() == body_id
+
+    w.input_with(mut app, .Key { key: .Up }, draw_all, on_all)
+    assert near(app.level, -5.9, 1e-4)
+    w.input_with(mut app, .Key { key: .Right }, draw_all, on_all)
+    assert near(app.level, -5.8, 1e-4)
+    w.input_with(mut app, .Key { key: .Down }, draw_all, on_all)
+    assert near(app.level, -5.9, 1e-4)
+    w.input_with(mut app, .Key { key: .Left }, draw_all, on_all)
+    assert near(app.level, -6.0, 1e-4)
+    w.input_with(mut app, .Key { key: .Up, mods: shift }, draw_all, on_all)
+    assert near(app.level, -5.99, 1e-4)
+    w.input_with(mut app, .Key { key: .Down, mods: shift }, draw_all, on_all)
+    assert near(app.level, -6.0, 1e-4)
+    w.input_with(mut app, .Key { key: .PageUp }, draw_all, on_all)
+    assert near(app.level, -5.0, 1e-4)
+    w.input_with(mut app, .Key { key: .PageDown }, draw_all, on_all)
+    assert near(app.level, -6.0, 1e-4)
+    w.input_with(mut app, .Key { key: .Home }, draw_all, on_all)
+    assert near(app.level, -60.0, 1e-4)
+    w.input_with(mut app, .Key { key: .End }, draw_all, on_all)
+    assert near(app.level, 6.0, 1e-4)
+    w.input_with(mut app, .Key { key: .Delete }, draw_all, on_all)
+    assert near(app.level, 0.0, 1e-4)
+    assert count_done(app.log.view_of(), "fader") == 11u32
+
+    // Tab skips fader_off (disabled), lands on fader_m, then lands on knob (Cutoff = 800 Hz, Log).
+    w.input_with(mut app, .Key { key: .Tab }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    let fm_id = ui.key("root").child("row").child("fader_m").child("main").child("body")
+    assert w.focused() == fm_id
+
+    w.input_with(mut app, .Key { key: .Tab }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    let knob_id = ui.key("root").child("row").child("knob").child("dial")
+    assert w.focused() == knob_id
+
+    // Hand-worked Log steps from 800 Hz:
+    // +1% -> 800 * 1000^0.01 = 857.215 -> 857
+    w.input_with(mut app, .Key { key: .Up }, draw_all, on_all)
+    assert near(app.cutoff, 857.0, 1e-4)
+    // Reset to 800 to check Shift+Up, Down, PageUp, PageDown independently.
+    app.cutoff = 800.0
+    // +0.1% fine -> 800 * 1000^0.001 = 805.545 -> 805.5
+    w.input_with(mut app, .Key { key: .Up, mods: shift }, draw_all, on_all)
+    assert near(app.cutoff, 805.5, 1e-3)
+    app.cutoff = 800.0
+    // -1% -> 800 / 1.0715193 = 746.603 -> 747
+    w.input_with(mut app, .Key { key: .Down }, draw_all, on_all)
+    assert near(app.cutoff, 747.0, 1e-4)
+    app.cutoff = 800.0
+    // +10% -> 800 * 1000^0.1 = 1596.21 -> 1596
+    w.input_with(mut app, .Key { key: .PageUp }, draw_all, on_all)
+    assert near(app.cutoff, 1596.0, 1e-4)
+    app.cutoff = 800.0
+    // -10% -> 800 * 1000^-0.1 = 400.95 -> 401
+    w.input_with(mut app, .Key { key: .PageDown }, draw_all, on_all)
+    assert near(app.cutoff, 401.0, 1e-4)
+    w.input_with(mut app, .Key { key: .Home }, draw_all, on_all)
+    assert near(app.cutoff, 20.0, 1e-4)
+    w.input_with(mut app, .Key { key: .End }, draw_all, on_all)
+    assert near(app.cutoff, 20000.0, 1e-4)
+    w.input_with(mut app, .Key { key: .Backspace }, draw_all, on_all)
+    assert near(app.cutoff, 1000.0, 1e-4)
+
+    // Tab to Pan (-0.5, Linear -1..1, stride 0.02):
+    w.input_with(mut app, .Key { key: .Tab }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    w.input_with(mut app, .Key { key: .Up }, draw_all, on_all)
+    assert near(app.pan, -0.48, 1e-4)
+    w.input_with(mut app, .Key { key: .Up, mods: shift }, draw_all, on_all)
+    assert near(app.pan, -0.478, 1e-4)
+    w.input_with(mut app, .Key { key: .PageUp }, draw_all, on_all)
+    assert near(app.pan, -0.28, 1e-4)
+    w.input_with(mut app, .Key { key: .Delete }, draw_all, on_all)
+    assert near(app.pan, 0.0, 1e-4)
+}
+
+test "knob 200 pt drag (up and right are more) and Shift 10x finer from where Shift goes down" {
+    let sh = ui.FakeShell {}
+    let app = Harness {}
+    let w = ui.Scene.open<Msg>(128u64, 800.0, 400.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+
+    // Pan starts at -0.5 (place = 0.25) on -1..1.
+    let pan_id = ui.key("root").child("row").child("pan").child("dial")
+    let pr = rect_of(w, pan_id)
+    let cx = pr.x + pr.w * 0.5
+    let cy = pr.y + pr.h * 0.5
+
+    // Drag up 54 pt -> +50/200 = +0.25 -> place 0.50 -> pan 0.0.
+    // Then drag right 50 pt -> +50/200 = +0.25 -> place 0.75 -> pan +0.5.
+    w.input_with(mut app, .Down { x: cx, y: cy }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    w.input_with(mut app, .Move { x: cx, y: cy - 54.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert near(app.pan, 0.0, 1e-4)
+    w.input_with(mut app, .Move { x: cx + 50.0, y: cy - 54.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert near(app.pan, 0.5, 1e-4)
+    w.input_with(mut app, .Up { x: cx + 50.0, y: cy - 54.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert count_done(app.log.view_of(), "pan") == 1u32
+    assert count_cancel(app.log.view_of(), "pan") == 0u32
+
+    // Shift engaged mid-drag: 10x finer from the point Shift goes down, with no jump.
+    let g = town.pro.Grip.new()
+    let r = town.pro.Range { least: 0.0, most: 100.0, start: 0.0, step: 0.5, taper: .Linear }
+    let g0 = g.take("k", .Grab { x: 0.0, y: 104.0, travel: .Middle, shift: false, free: false }, r, 20.0)
+    assert g0 is .Nothing
+    // Move up 40 pt at normal speed -> +40/200 = +0.20 -> value 40.0.
+    let g1 = g.take("k", .Drag { x: 0.0, y: 60.0, shift: false, free: false }, r, 20.0)
+    assert g1 is .Moving { value: v1 } && near(v1, 40.0, 1e-5)
+    // Shift goes down at y = 60, then move up 20 pt -> +20*0.1/200 = +0.01 -> value 41.0 (not jumping back!).
+    let g2 = g.take("k", .Drag { x: 0.0, y: 40.0, shift: true, free: false }, r, 40.0)
+    assert g2 is .Moving { value: v2 } && near(v2, 41.0, 1e-5)
+    // Move up 2 pt more with Shift -> +0.001 -> +0.1 (fine step = 0.05) -> 41.1.
+    let g3 = g.take("k", .Drag { x: 0.0, y: 38.0, shift: true, free: false }, r, 41.0)
+    assert g3 is .Moving { value: v3 } && near(v3, 41.1, 1e-4)
+    let g4 = g.take("k", .Release, r, 41.1)
+    assert g4 is .Done { value: v4 } && near(v4, 41.1, 1e-4)
+}
+
+test "the fader keeps travel past the end but the middle of a knob answers at once" {
+    let g = town.pro.Grip.new()
+    let r = town.pro.Range { least: 0.0, most: 100.0 }
+    assert g.take("f", .Grab { x: 0.0, y: 0.0, travel: .Fader { length: 100.0 }, shift: false, free: false }, r, 50.0) is .Nothing
+    assert g.take("f", .Drag { x: 0.0, y: -2.0, shift: false, free: false }, r, 50.0) is .Nothing
+    assert g.take("f", .Drag { x: 0.0, y: -10.0, shift: false, free: false }, r, 50.0) == .Moving { value: 56.0 }
+    // 84 - 4 = 80 points up from 50, then 20 and 40 points back.
+    assert g.take("f", .Drag { x: 0.0, y: -84.0, shift: false, free: false }, r, 56.0) == .Moving { value: 100.0 }
+    assert g.take("f", .Drag { x: 0.0, y: -64.0, shift: false, free: false }, r, 100.0) is .Nothing
+    assert g.take("f", .Drag { x: 0.0, y: -44.0, shift: false, free: false }, r, 100.0) == .Moving { value: 90.0 }
+    assert g.take("f", .Release, r, 90.0) == .Done { value: 90.0 }
+    assert g.take("f", .Cancel, r, 90.0) is .Nothing
+
+    assert g.take("k", .Grab { x: 0.0, y: 0.0, travel: .Middle, shift: false, free: false }, r, 50.0) is .Nothing
+    assert g.take("k", .Drag { x: 134.0, y: 0.0, shift: false, free: false }, r, 50.0) == .Moving { value: 100.0 }
+    assert g.take("k", .Drag { x: 114.0, y: 0.0, shift: false, free: false }, r, 100.0) == .Moving { value: 90.0 }
+    assert g.take("k", .Release, r, 90.0) == .Done { value: 90.0 }
+    assert g.take("k", .Cancel, r, 90.0) is .Nothing
+}
+
+test "the ring takes the short way across the bottom and Shift turns it ten times finer" {
+    let sh = ui.FakeShell {}
+    let app = Harness {}
+    let w = ui.Scene.open<Msg>(128u64, 800.0, 400.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    let r = rect_of(w, ui.key("root").child("row").child("pan").child("dial"))
+    let cx = r.x + r.w * 0.5
+    let cy = r.y + r.h * 0.5
+    w.input_with(mut app, .Down { x: cx + 18.0, y: cy }, draw_all, on_all)
+    // Radius 18, 14 degrees either side of straight down. Only the second move turns it.
+    w.input_with(mut app, .Move { x: cx + 4.3546, y: cy + 17.4653 }, draw_all, on_all)
+    assert app.pan == -0.5 && app.log.is_empty()
+    w.input_with(mut app, .Move { x: cx - 4.3546, y: cy + 17.4653 }, draw_all, on_all)
+    assert near(app.pan, -0.3, 1e-5)
+    w.input_with(mut app, .Up { x: cx - 4.3546, y: cy + 17.4653 }, draw_all, on_all)
+    assert count_done(app.log.view_of(), "pan") == 1u32
+    assert count_cancel(app.log.view_of(), "pan") == 0u32
+
+    let g = town.pro.Grip.new()
+    let range = pan_range()
+    assert g.take("p", .Grab { x: 18.0, y: 0.0, travel: .Ring { size: 40.0 }, shift: false, free: false }, range, 0.0) is .Nothing
+    assert g.take("p", .Drag { x: -18.0, y: 0.0, shift: false, free: false }, range, 0.0) is .Nothing
+    assert g.take("p", .Drag { x: 0.0, y: -4.0, shift: false, free: false }, range, 0.0) is .Nothing
+    // From twelve o'clock, 28 degrees with Shift adds 2 * 28 / 280 / 10.
+    let fine = g.take("p", .Drag { x: 8.4505, y: -15.8931, shift: true, free: false }, range, 0.0)
+    assert fine is .Moving { value: n } && near(n, 0.02, 1e-5)
+    assert g.take("p", .Cancel, range, 0.02) is .Cancel
+    assert g.take("p", .Release, range, 0.02) is .Nothing
+}
+
+test "the ring keeps at most forty degrees past an end" {
+    let g = town.pro.Grip.new()
+    let r = town.pro.Range { least: 0.0, most: 280.0 }
+    assert g.take("k", .Grab { x: -18.0, y: 0.0, travel: .Ring { size: 40.0 }, shift: false, free: false }, r, 270.0) is .Nothing
+    assert g.take("k", .Drag { x: 0.0, y: -18.0, shift: false, free: false }, r, 270.0) is .Nothing
+    // From twelve to three would reach 360. It stops at 320, so 30 back is still past the end.
+    assert g.take("k", .Drag { x: 18.0, y: 0.0, shift: false, free: false }, r, 270.0) == .Moving { value: 280.0 }
+    assert g.take("k", .Drag { x: 15.5885, y: -9.0, shift: false, free: false }, r, 280.0) is .Nothing
+    assert g.take("k", .Drag { x: 0.0, y: -18.0, shift: false, free: false }, r, 280.0) == .Moving { value: 230.0 }
+    assert g.take("k", .Release, r, 230.0) == .Done { value: 230.0 }
+    assert g.take("k", .Cancel, r, 230.0) is .Nothing
+}
+
+test "disabled fader and knob send nothing for press, drag or key; info is told once on enter; meter slot sits beside fader" {
+    let sh = ui.FakeShell {}
+    let app = Harness {}
+    let w = ui.Scene.open<Msg>(128u64, 800.0, 400.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+
+    // Disabled fader: press, drag, release send nothing.
+    let fo_id = ui.key("root").child("row").child("fader_off").child("main").child("body")
+    let fr = rect_of(w, fo_id)
+    w.input_with(mut app, .Move { x: fr.x + 20.0, y: fr.y + 20.0 }, draw_all, on_all)
+    w.input_with(mut app, .Down { x: fr.x + 20.0, y: fr.y + 20.0 }, draw_all, on_all)
+    w.input_with(mut app, .Move { x: fr.x + 20.0, y: fr.y + 80.0 }, draw_all, on_all)
+    w.input_with(mut app, .Up { x: fr.x + 20.0, y: fr.y + 80.0 }, draw_all, on_all)
+    w.input_with(mut app, .Key { key: .Up }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert near(app.level_off, -6.0, 1e-5)
+    assert app.log.is_empty()
+
+    // Disabled knob: press, drag, release send nothing.
+    let ko_id = ui.key("root").child("row").child("knob_off").child("dial")
+    let kr = rect_of(w, ko_id)
+    w.input_with(mut app, .Move { x: kr.x + 20.0, y: kr.y + 20.0 }, draw_all, on_all)
+    w.input_with(mut app, .Down { x: kr.x + 20.0, y: kr.y + 20.0 }, draw_all, on_all)
+    w.input_with(mut app, .Move { x: kr.x + 20.0, y: kr.y - 40.0 }, draw_all, on_all)
+    w.input_with(mut app, .Up { x: kr.x + 20.0, y: kr.y - 40.0 }, draw_all, on_all)
+    w.input_with(mut app, .Key { key: .Up }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert near(app.cutoff_off, 800.0, 1e-5)
+    assert app.log.is_empty()
+
+    // Info told once on pointer entering an enabled fader, not on each Move inside it.
+    app.said.clear()
+    let f_id = ui.key("root").child("row").child("fader").child("main").child("body")
+    let efr = rect_of(w, f_id)
+    w.input_with(mut app, .Move { x: efr.x + 20.0, y: efr.y + 40.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    w.input_with(mut app, .Move { x: efr.x + 22.0, y: efr.y + 42.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    w.input_with(mut app, .Move { x: efr.x + 24.0, y: efr.y + 44.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert app.said.len() == 1u64 && app.said[0u64].title == "Level"
+
+    // Same for enabled knob.
+    let k_id = ui.key("root").child("row").child("knob").child("dial")
+    let ekr = rect_of(w, k_id)
+    w.input_with(mut app, .Move { x: ekr.x + 20.0, y: ekr.y + 20.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    w.input_with(mut app, .Move { x: ekr.x + 22.0, y: ekr.y + 22.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert app.said.len() == 2u64 && app.said[1u64].title == "Cutoff"
+
+    // Meter slot sits beside fader_m's body with the fader's height (120 pt).
+    let fm_body = rect_of(w, ui.key("root").child("row").child("fader_m").child("main").child("body"))
+    let fm_meter = rect_of(w, ui.key("root").child("row").child("fader_m").child("main").child("meter"))
+    assert fm_meter.x > fm_body.x + fm_body.w - 1.0
+    assert near(fm_meter.h, 120.0, 1.0)
+}

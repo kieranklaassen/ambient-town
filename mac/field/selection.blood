@@ -1,0 +1,123 @@
+namespace town.field
+
+@derive(Copy, Eq)
+pub enum Action { Copy, Cut, Paste, Duplicate, Nudge(i64, i64), Mute, Reverse, Quantize, Split, Size(u64), Delete }
+
+struct After {
+    id: u64, hand: Option<town.desk.Hand> = .None, seek: Option<f64> = .None
+    job: Option<town.desk.Errand> = .None, ids: Vec<str> = []
+}
+
+fn chosen(desk: town.desk.Town) -> Vec<town.piece.Stroke> {
+    let result: Vec<town.piece.Stroke> = []
+    if desk.hand is .Clips { track, ids } {
+        let all = town.piece.strokes(desk.piece.session.score)
+        for id in ids {
+            if all.find_index({ c => c.id == id && "brush-${c.source}" == track }) is .Some(i) { result.push(all[i].clone()) }
+        }
+    }
+    result
+}
+
+fn stroke_ids(group: Vec<town.piece.Stroke>) -> Vec<str> {
+    let ids: Vec<str> = []
+    for c in group { ids.push(c.id.clone()) }
+    ids
+}
+
+fn in_hand(group: Vec<town.piece.Stroke>) -> town.desk.Hand {
+    if group.is_empty() { return .Nothing }
+    .Clips { track: "brush-${group[0].source}", ids: stroke_ids(group) }
+}
+
+// Request numbers start over when a saved piece is opened in a new process.
+fn fresh_id(all: Vec<town.piece.Stroke>, serial: u64, index: u64) -> str {
+    let id = "region-$serial-$index"
+    while all.find_index({ c => c.id == id }) is .Some(_) { id = "${id}-copy" }
+    id
+}
+
+fn split_at(all: Vec<town.piece.Stroke>, ids: Vec<str>, at: f64, serial: u64) -> (Vec<town.piece.Stroke>, Vec<town.piece.Stroke>) {
+    let next: Vec<town.piece.Stroke> = []
+    let right: Vec<town.piece.Stroke> = []
+    for c in all {
+        if ids.find_index({ id => id == c.id }) is .None { next.push(c.clone()); continue }
+        let pair = c.split(at, fresh_id(all, serial, right.len()))
+        if pair.len() == 2 { right.push(pair[1].clone()) }
+        next.append_move(pair)
+    }
+    (move next, move right)
+}
+
+fn act(mut s: State, desk: town.desk.Town, action: Action, mut out: town.desk.Asks) fails { town.piece.Refused } {
+    if s.drag.is_some() || s.after.is_some() { return }
+    let score = desk.piece.session.score
+    let length = score.transport.brace.length_sec ?? 32.0
+    let grid = snap_grid(meter(score), beat(score), beat(score))
+    let group = if action == .Paste { s.copied.clone() } else { chosen(desk) }
+    if action is .Size(n) {
+        s.rows = n
+        if s.painting { return }
+    }
+    if group.is_empty() && action != .Split { return }
+    if action == .Copy || action == .Cut {
+        s.copied = group.clone()
+        if action == .Copy { return }
+    }
+    let from = length
+    let to = 0.0f64
+    for c in group { from = std.f64.min(from, c.start_sec); to = std.f64.max(to, c.start_sec + c.duration_sec) }
+    let after = After { id: out.next }
+    let edit = match action {
+        .Delete | .Cut => {
+            after.hand = .Some(.Nothing)
+            town.piece.erase(score, stroke_ids(group), if action == .Cut { "Cut strokes" } else { "Delete strokes" })?
+        }
+        .Paste | .Duplicate => {
+            let width = to - from
+            let start = if action == .Paste { std.f64.min(grid.nearest(desk.at), std.f64.max(0.0, length - width)) } else if to + width <= length + 0.000001 { to } else { 0.0 }
+            let copies: Vec<town.piece.Stroke> = []
+            let all = town.piece.strokes(score)
+            for c in group {
+                let id = fresh_id(all, out.next, copies.len())
+                copies.push(if action == .Duplicate && group.len() == 1 { c.duplicate(length, id) } else { c.repeat(start - from, id) })
+            }
+            after.hand = .Some(in_hand(copies))
+            if action == .Paste && desk.playing is .Stopped && start + width < length { after.seek = .Some(start + width) }
+            town.piece.paint(score, copies, [], if action == .Paste { "Paste strokes" } else { "Duplicate strokes" })?
+        }
+        .Split => {
+            let all = town.piece.strokes(score)
+            let ids = if group.is_empty() { stroke_ids(all) } else { stroke_ids(group) }
+            let (next, right) = split_at(all, ids, desk.at, out.next)
+            if right.is_empty() { return }
+            if !group.is_empty() { after.hand = .Some(in_hand(right)) }
+            town.piece.arrange(score, next, [], "Split strokes")?
+        }
+        .Nudge(x, y) => {
+            let delta = if x == 0 { 0.0 } else if grid.restart == 0.0 { grid.nearest(from + x.to_f64() * grid.step) - from } else {
+                let (a, b) = grid.around(from - (if x < 0 { 0.000001 } else { 0.0 }))
+                (if x < 0 { a } else { b }) - from
+            }
+            town.piece.change(score, together(group, delta, y, length), [], "Move strokes")?
+        }
+        _ => {
+            let muted = !group[group.len() - 1].muted
+            let changed: Vec<town.piece.Stroke> = []
+            for c in group {
+                match action {
+                    .Mute => { let x = c.clone(); x.muted = muted; changed.push(move x) }
+                    .Reverse => changed.push(c.reverse())
+                    .Size(n) => changed.push(c.resize(c.row, n))
+                    .Quantize => { if !meter(score).bpm { return }; changed.push(c.quantize(grid.step, length)) }
+                    _ => return
+                }
+            }
+            town.piece.change(score, changed, [], "Edit strokes")?
+        }
+    }
+    if edit.operations.is_empty() { return }
+    if desk.playing is .Playing { s.held = s.follow }
+    after.id = out.ask(.Edit(edit))
+    s.after = .Some(move after)
+}
