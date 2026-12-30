@@ -62,6 +62,27 @@ test "Record skips lost takes named by a cue, a made sound and an instrument" {
     }
 }
 
+test "Record resumes here after Pause and finishes on the next Pause" {
+    provide { std.sys.Host } {
+        let b = Bench.new(); defer b.release()
+        let r = rig()?
+        r.desk.inputs[0] = live()
+        r.desk.at = 3.25; r.desk.placed_sec = 1.0; r.desk.playing = .Paused
+        r.send(b, .Begin); r.drain(b); r.out.all.clear()
+        r.send(b, order(1, "set_recording", r#"{"recording":true}"#))
+        assert r.out.all[0].ask is .Play && !r.state.recording
+        r.desk.playing = .Playing
+        r.send(b, done(r.out.all[0].id))
+        r.send(b, .Heard([heard(.Input, 0, .Some(3.2), 1, 500, 0.5)]))
+        r.drain(b)
+        assert r.state.ghosts[0].start_sec == 3.25
+        r.desk.playing = .Paused; r.desk.at = 3.7; r.out.all.clear()
+        r.send(b, order(2, "set_recording", r#"{"recording":false}"#))
+        assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && member(v, "transport").as_str() == .Some("paused") && member(v, "playheadSec").as_f64() == .Some(3.7)
+        assert r.state.finishing && !r.state.recording
+    }
+}
+
 test "Record waits for the input and Play; stopping the piece finishes the take" {
     provide { std.sys.Host } {
         let b = Bench.new()

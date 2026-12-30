@@ -2,6 +2,8 @@
 namespace town.takes
 
 pub enum Msg {
+    Ways
+    VoiceAmount(str, town.pro.NumberEvent)
     Wave(WaveMsg)
     Say(town.pro.Info)
     Monitor(bool)
@@ -29,6 +31,7 @@ pub struct Ghost {
 }
 
 pub struct State {
+    sing: Sing = Sing {}
     wave: Wave = Wave {}
     buttons: Map<u64, bool> = Map.new()
     deleting: Option<(u64, u64, str)> = .None
@@ -77,6 +80,11 @@ fn channels(source: str, input: bool, tap: town.desk.From) -> Vec<town.desk.From
     taps
 }
 
+fn keep_channels(source: str, input: bool, tap: town.desk.From, voice: VoiceSettings) -> Vec<town.desk.From> {
+    if voice.keys_only() { return channels(source, input && source == "input", .DryInput) }
+    channels(source, input, tap)
+}
+
 fn refuse(mut out: town.desk.Asks, id: u64, why: str) {
     let _ = out.ask(.Reply { to: id, outcome: .Refused { why: why.clone() } })
 }
@@ -95,7 +103,7 @@ priv fn arm(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) {
         .On { .. } => {
             s.opening = .None
             s.off_polls = 0
-            if desk.playing is .Stopped { s.pin = .Some(desk.at); s.playing = .Some(out.ask(.Play)); return }
+            if !(desk.playing is .Playing) { s.pin = .Some(desk.at); s.playing = .Some(out.ask(.Play)); return }
             s.press = id
             s.recording = true
             s.arming = .None
@@ -108,6 +116,7 @@ priv fn errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out:
     let id = e.id
     let from = member(e.with, "from").as_str() ?? ""
     match e.tool {
+        "set_record_mode" | "set_sing" => sing_order(mut s.sing, desk, e, mut out)
         "open_instrument" => {
             if s.instrument.is_some() || s.transfer.is_some() { refuse(mut out, id, "The last instrument change is still finishing. Ask again in a moment."); return .Sync }
             s.instrument = .Some(Request { e: e.clone(), ref: playing(desk.piece) })
@@ -154,7 +163,8 @@ priv fn errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out:
             s.reports.push(id)
             return .Report(id)
         }
-        "keep_played" => {
+        "keep_played" | "keep_sung" => {
+            if e.tool == "keep_sung" && s.source != "played" && s.source != "keys" { refuse(mut out, id, "Choose the keys or everything played in Keep before singing."); return .Sync }
             let value = member(e.with, "at")
             let at = value.as_f64()
             if s.keeping.is_some() { refuse(mut out, id, "A section is already being kept.") }
@@ -186,6 +196,8 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     let changed = s.number != .Some(desk.piece.number)
     if changed {
         let why = "Another piece was opened before this could finish."
+        s.sing.release(mut out)
+        if s.sing.opening is .Some((_, id, _)) { refuse(mut out, id, why) }
         if s.arming is .Some(id) { refuse(mut out, id, why) }
         if s.keeping is .Some(id) { refuse(mut out, id, why) }
         if s.instrument is .Some(q) { refuse(mut out, q.e.id, why) }
@@ -196,7 +208,12 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     }
     prepare_active(mut s, desk.piece, changed)
     let before = s.recording
-    if s.recording && desk.playing is .Stopped { s.recording = false }
+    let was_keys = s.sing.settings.keys_only()
+    if s.sing.settings.on && (desk.inputs[0] is .Off || desk.inputs[0] is .Refused { .. }) {
+        let off = s.sing.settings.clone(); off.on = false
+        s.sing.change(move off, mut out)
+    }
+    if s.recording && !(desk.playing is .Playing) { s.recording = false }
     if s.recording {
         let lost: Option<str> = match desk.inputs[0] {
             .Off => .Some("The live input closed.")
@@ -211,6 +228,8 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     let action: Action = .Sync
     let files: Option<Vec<str>> = .None
     match move msg {
+        .Ways => s.sing.view = false
+        .VoiceAmount(key, event) => voice_amount(mut s.sing, key, move event, mut cmds)
         .Wave(m) => wave_on(mut s.wave, move m, mut out, mut cmds)
         .Say(info) => { let _ = out.ask(.Say { title: info.title, text: info.text }) }
         .Monitor(on) => {
@@ -228,7 +247,12 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             if s.arming.is_some() && s.opening.is_none() && desk.inputs[0] is .Off { s.off_polls += 1 }
         }
         .Answer(a) => {
-            if s.wave.wait == .Some(a.id) {
+            if s.sing.opening is .Some((ask, id, next)) && ask == a.id {
+                let settings = next.clone()
+                s.sing.opening = .None
+                if a.outcome is .Refused { why } { refuse(mut out, id, why); let _ = out.ask(.Turn(.Mic)); s.sing.view = true }
+                else { s.sing.change(move settings, mut out); voice_reply(s.sing, id, mut out) }
+            } else if s.wave.wait == .Some(a.id) {
                 wave_answer(mut s.wave, move a.outcome, desk.sheet is .Wave, mut out)
             } else if s.buttons.remove(a.id).is_some() {
                 if a.outcome is .Refused { why } { let _ = out.ask(.Say { title: "Mic", text: why }) }
@@ -276,7 +300,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
                 s.instrument = move retry
                 s.dispatched = false
             } else if s.opening == .Some(a.id) || s.playing == .Some(a.id) {
-                let stopped = s.playing == .Some(a.id) && desk.playing is .Stopped
+                let stopped = s.playing == .Some(a.id) && !(desk.playing is .Playing)
                 s.opening = .None
                 s.playing = .None
                 if a.outcome is .Refused { why } && s.arming is .Some(id) {
@@ -294,8 +318,11 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     arm(mut s, desk, mut out)
     if before && !s.recording { s.finishing = true }
     let input = desk.inputs[0] is .On { .. }
-    let tap: town.desk.From = if s.input.record_wet { .Input } else { .DryInput }
-    let taps = channels(s.source, input, tap)
+    let voice = s.sing.settings
+    if was_keys != voice.keys_only() && action is .Sync { action = .Repatch }
+    let tap: town.desk.From = if voice.keys_only() { .Keys } else if s.input.record_wet { .Input } else { .DryInput }
+    let taps = keep_channels(s.source, input, tap, voice)
+    if voice.on && input && !taps.contains(.DryInput) { taps.push(.DryInput) }
     if (s.recording || (s.finishing && input)) && !taps.contains(tap) { taps.push(tap.clone()) }
     let listen = taps != s.listening
     if listen {
@@ -310,6 +337,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         // Env is not shareable. Only library jobs need the window to resolve HOME.
         let library = files.is_some() || send || (chunk is .Some(p) && p.last is .Some(t) && t.library)
         let job = Job {
+            voice: voice.clone(), generation: s.sing.generation
             dir: if library { folder() } else { .None }
             next: if files.is_some() || send { next_id(desk.piece.session.score, reserved(s, desk.piece.session)) } else { 0 }, files
             part: chunk, instrument: if send { s.instrument.clone() } else { .None }
@@ -323,6 +351,16 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     while bench.results.try_recv() is .Ok(update) {
         s.sent -= 1
         if update.number != desk.piece.number { continue }
+        if update.generation == s.sing.generation && s.sing.settings.on {
+            for edge in update.edges { s.sing.play(edge, mut out) }
+            if update.voice_clock is .Some((now, rate)) {
+                while !s.sing.heard.is_empty() {
+                    let at = s.sing.heard[0].at
+                    if at <= now && now-at <= (6.0*rate).to_u64() { break }
+                    let _ = s.sing.heard.try_remove(0)
+                }
+            }
+        }
         if update.prepared {
             s.preparing = false
             if s.active is .Some(a) && matches(a, desk.piece) { s.sheet = move update.sheet }

@@ -50,7 +50,8 @@ fn take_list(desk: town.desk.Town) -> Vec<OnField> {
 fn recording_reply(s: State, desk: town.desk.Town, id: u64, mut out: town.desk.Asks) {
     let takes = take_list(desk)
     tell(mut out, id, RecordingReport {
-        recording: s.recording, records: "the live input", transport: if desk.playing is .Stopped { "stopped" } else { "playing" }
+        recording: s.recording, records: if s.sing.settings.keys_only() { "what the voice plays" } else { "the live input" }
+        transport: match desk.playing { .Stopped => "stopped", .Paused => "paused", .Playing => "playing" }
         playhead_sec: rounded(desk.at, 100.0), takes
     })
 }

@@ -1,0 +1,48 @@
+namespace town.takes
+
+test "Sing plays the settled note, leaves the voice out of Keep, and releases on input loss" {
+    provide { std.sys.Host } {
+        let b = Bench.new(); defer b.release()
+        let r = rig()?
+        r.desk.inputs[0] = live()
+        r.send(b, .Begin)
+        r.send(b, order(1, "set_record_mode", r#"{"mode":"sing"}"#))
+        assert r.state.sing.view && !r.state.sing.settings.on
+        r.send(b, order(2, "set_sing", r#"{"on":true,"pitch":"keys","pull":0.5,"dynamics":0}"#))
+        r.send(b, .Ways)
+        assert !r.state.sing.view && r.state.shown.plays_keys
+        r.out.all.clear()
+        r.send(b, .Heard([sung(0, 5600, 48000.0, 446.4, 0.4)]))
+        r.drain(b)
+        assert r.deck.windows.len() == 1 && r.deck.windows[0].from == .Keys
+        let played = false
+        for q in r.out.all {
+            if q.ask is .Have { part: .Play, tool: "sung_note", with } {
+                assert std.f64.abs((member(with, "pitch").as_f64() ?? 0.0) - 69.125) < 0.01
+                assert member(with, "force").as_f64() == .Some(1.0)
+                played = true
+            }
+        }
+        assert played
+        r.out.all.clear()
+        r.desk.inputs[0] = .Off
+        r.send(b, .Changed)
+        assert !r.state.shown.plays_keys && r.out.all[0].ask is .Have { part: .Play, tool: "sung_note", with } && fields(with).len() == 0
+    }
+}
+
+test "Sing ignores a note still in the worker when listening stops" {
+    provide { std.sys.Host } {
+        let b = Bench.new(); defer b.release()
+        let r = rig()?
+        r.send(b, .Begin)
+        r.send(b, order(1, "set_sing", r#"{"on":true}"#))
+        let .Some((ask, _, _)) = r.state.sing.opening else { assert false; return }
+        r.desk.inputs[0] = live()
+        r.send(b, done(ask))
+        r.send(b, .Heard([sung(0, 6200, 48000.0, 330.0, 0.4)]))
+        r.send(b, order(2, "set_sing", r#"{"on":false}"#))
+        r.drain(b)
+        for q in r.out.all { assert !(q.ask is .Have { part: .Play, .. }) }
+    }
+}
