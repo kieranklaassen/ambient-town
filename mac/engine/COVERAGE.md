@@ -20,15 +20,15 @@ stroke that runs over the loop edge. A job pins all its turns. The tests
 also cover a reversed slice, loops within a stroke in both directions, and
 edits to chance, turn and direction on a sounding wave. A cut with unchanged
 placement keeps one filter and gives the bits of the uncut stroke. Two
-different levels cross over five milliseconds. These checks have not run
-on a Mac yet.
+different levels cross over five milliseconds. These checks also
+pass on macOS 27.
 
 ## Output and listening
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Pick the output device and buffer | set_audio_output, get_audio_output | part | The device worker has a Linux test with a blocked open, two more choices, a failed start and a disappearing device. CoreAudio itself needs a Mac check. The app has to poll `output_state` and show `output_error`. |
-| See how much of its time the sound thread uses | get_performance | part | `load` measures the callback as a fraction of its period. Tested with a 2,048-frame call on Linux. The app has to read it. |
+| Pick the output device and buffer | set_audio_output, get_audio_output | part | The device worker has a Linux test with a blocked open, two more choices, a failed start and a disappearing device. On macOS 27 with a virtual device, no frame was lost through two buffer sizes, a change of device and the loss of that device. No other hardware was tried. When a chosen device cannot be opened and the buffer differs too, the message names only the buffer. While macOS asks for the microphone this thread waits, not the window's, but the app's own list of devices still holds the window then. The app has to poll `output_state` and show `output_error`. |
+| See how much of its time the sound thread uses | get_performance | part | `load` measures the callback as a fraction of its period. Tested with a 2,048-frame call on Linux, and read on macOS 27: about 0.025 with the town playing. The app has to read it. |
 | Record the live input | set_recording | no | No input unit or clock correction yet. The two input taps get silence. |
 
 On Linux, `listen` and `heard` carry ten seconds per source. When full,
@@ -38,8 +38,9 @@ and finger events with and without a compiled instrument. `Painted` listens
 to the `clips` group. Strip taps hear the fader before mute. `Master` hears
 the mix before the first active limiter with auto gain, or after the last
 insert otherwise. Each tap subtracts the delay up to that point. Speed is
-one until tape is wired. These are callback tests, not a recording made in
-the Mac app.
+one until tape is wired. On macOS 27, `Master` and
+`Painted` came without a gap for half a minute, through a seek and changes of
+device. No take has been recorded in the app yet.
 
 ## Mixer
 
