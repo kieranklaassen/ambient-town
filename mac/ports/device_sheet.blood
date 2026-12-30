@@ -73,8 +73,9 @@ priv fn input_status(mut v: ui.View<Msg>, l: town.pro.Look, key: str, answer: st
     }
 }
 
-fn device_rows(mut v: ui.View<Msg>, l: town.pro.Look, s: State, desk: town.desk.Town) {
+priv fn audio_rows(mut v: ui.View<Msg>, l: town.pro.Look, s: State, desk: town.desk.Town) {
     let a = s.audio
+    if !a.sent_inputs { note(mut v, l, "reading", a.waiting(), a.watch_error); return }
     let c = a.choices
     let input = a.describe_input(desk)
     let output = a.describe_output(desk.output)
@@ -107,6 +108,10 @@ fn device_rows(mut v: ui.View<Msg>, l: town.pro.Look, s: State, desk: town.desk.
     if output.get_view("notes") is .Some(notes) {
         for i in 0..notes.len() { if notes.at_view(i) is .Some(n) && n.as_str() is .Some(words) { note(mut v, l, "note-$i", words) } }
     }
+}
+
+fn device_rows(mut v: ui.View<Msg>, l: town.pro.Look, s: State, desk: town.desk.Town) {
+    audio_rows(mut v, l, s, desk)
     let keyboards: Vec<Entry> = [Entry { label: "None", selected: s.input is .None, action: .Choose(.None) }, Entry { label: "All", selected: s.input is .All, action: .Choose(.All) }]
     for source in s.sources {
         keyboards.push(Entry { label: source.name.clone(), selected: s.input is .Named(n) && n == source.name, action: .Choose(.Named(source.name.clone())) })

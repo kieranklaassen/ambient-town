@@ -1,0 +1,610 @@
+/// Account and saved-session data, JSON and multipart encoding.
+namespace town.cloud
+
+/// Default server origin when `TOWN_SERVER` is not set.
+pub const DEFAULT_SERVER: str = "https://ambient.town"
+
+/// User-Agent sent on every request to the account server.
+pub const USER_AGENT: str = "Ambient Town desktop"
+
+/// Maximum name length accepted by the server (`Arrangement::NAME_LENGTH`).
+pub const SESSION_NAME_LENGTH: u64 = 80u64
+
+/// Maximum WAV size of one recorded take (`Take::MAX_FILE_SIZE`, 96 MiB).
+pub const TAKE_BYTES_MAX: u64 = 96u64 * 1024u64 * 1024u64
+
+/// Maximum size of one carried audio file (`SoundFile::MAX_FILE_SIZE`, 200 MiB).
+pub const SOUND_FILE_BYTES_MAX: u64 = 200u64 * 1024u64 * 1024u64
+
+/// Who is signed in, without any secret.
+@derive(Eq)
+pub struct Account {
+    pub email: str
+    pub name: Option<str> = .None
+    pub id: Option<str> = .None
+    pub invites: bool = false
+}
+
+/// Who made the last save of a piece, as the server tells whoever asks.
+@derive(Eq)
+pub struct SavedBy {
+    pub name: Option<str> = .None
+    pub you: bool = false
+}
+
+/// One of the account's own saved sessions as listed by the server.
+@derive(Eq)
+pub struct SavedSummary {
+    pub id: i64
+    pub name: str
+    pub updated_at: str
+    pub revision: Option<i64> = .None
+    pub saved_by: Option<SavedBy> = .None
+    pub shared_with: i64 = 0i64
+}
+
+/// One piece shared with this account by someone else.
+@derive(Eq)
+pub struct SharedSummary {
+    pub id: i64
+    pub name: str
+    pub updated_at: str
+    pub revision: Option<i64> = .None
+    pub saved_by: Option<SavedBy> = .None
+    pub by: str
+    pub opened: bool = false
+}
+
+/// The open piece's link to the account, mirroring `session-link.ts`.
+@derive(Eq)
+pub struct SessionLink {
+    pub score_hash: str
+    pub id: Option<i64> = .None
+    pub name: str = ""
+    pub revision: Option<i64> = .None
+    pub account: Option<str> = .None
+    pub shared_by: Option<str> = .None
+    pub edited: bool = false
+    pub behind: bool = false
+}
+
+/// A newer save in the account that the person must choose between.
+@derive(Eq)
+pub struct NewerSave {
+    pub theirs: SavedSummary
+    pub mine: bool = false
+    /// `.Some(.Some(name))` or `.Some(.None)` when another person saved; `.None` for this account's own save.
+    pub saved_by: Option<Option<str>> = .None
+    pub named: bool = false
+}
+
+/// A sound whose audio was missing (404) when a saved session was opened.
+@derive(Eq)
+pub struct SilentSound {
+    pub name: str
+    pub why: str
+}
+
+/// The piece on the field was someone else's and is no longer shared with this account.
+@derive(Eq)
+pub struct ShareEndedInfo {
+    pub by: str
+    pub name: str
+}
+
+/// One audio item queued for upload or download.
+@derive(Eq)
+pub struct AudioAsset {
+    pub uid: str
+    pub name: str
+    pub file: str
+    pub media_type: str
+    pub bytes: Vec<u8>
+}
+
+/// A decoded piece downloaded from the account, before its audio is fetched.
+pub struct DecodedPiece {
+    pub id: i64
+    pub name: str
+    pub updated_at: str
+    pub revision: Option<i64>
+    pub shared_by: Option<str>
+    pub score: town.score.Score
+    pub made: std.json.Value
+    pub takes: std.json.Value
+    pub files: std.json.Value
+    /// Unique `(uid, name)` of takes listed in `takes`.
+    pub take_refs: Vec<(str, str)>
+    /// Unique `(uid, name, file, media_type)` of carried audio files listed in `files`.
+    pub file_refs: Vec<(str, str, str, str)>
+}
+
+/// A save queued locally because the server could not be reached, surviving restarts.
+pub struct PendingSave {
+    pub key: str
+    // Document numbers and edit marks belong to this run only.
+    pub number: Option<u64> = .None
+    pub mark: u64 = 0u64
+    pub name: str
+    pub over_id: Option<i64> = .None
+    pub over_revision: Option<i64> = .None
+    pub over_account: Option<str> = .None
+    pub shared_by: Option<str> = .None
+    pub is_copy: bool = false
+}
+
+/// Normalizes a server address to `scheme://host[:port]`, or `.None` when empty or disallowed.
+pub fn server_origin(raw: str) -> Option<str> {
+    let s = trim_ascii(raw)
+    if s.is_empty() { return .None }
+    let sep = find_str(s, "://")
+    let .Some(idx) = sep else { return .None }
+    let scheme = ascii_lower_str(slice_str(s, 0u64, idx))
+    if scheme != "https" && scheme != "http" { return .None }
+    let auth_start = idx + 3u64
+    if auth_start >= s.len() { return .None }
+    let auth_end: u64 = s.len()
+    for i in auth_start..s.len() {
+        let b = s.byte(i)
+        if b == 47u8 || b == 63u8 || b == 35u8 {
+            auth_end = i
+            break
+        }
+    }
+    if auth_end <= auth_start { return .None }
+    let auth = slice_str(s, auth_start, auth_end)
+    let origin = "$scheme://$auth"
+    if !town.net.url_allowed(origin) { return .None }
+    .Some(origin)
+}
+
+/// Host (and port if given) of a normalized server origin, as shown to a person.
+pub fn server_name(origin: str) -> str {
+    match find_str(origin, "://") {
+        .Some(idx) => slice_str(origin, idx + 3u64, origin.len())
+        .None => origin.clone()
+    }
+}
+
+/// Collapses runs of whitespace to one space, trims, and caps at `SESSION_NAME_LENGTH` code points.
+pub fn session_name(typed: str) -> Option<str> {
+    let out: str = ""
+    let at: u64 = 0u64
+    let count: u64 = 0u64
+    let in_ws = true
+    while at < typed.len() {
+        let ch = std.text.decode_char(typed, at)
+        at += ch.len
+        let is_ws = ch.c == 32u32 || ch.c == 9u32 || ch.c == 10u32 || ch.c == 13u32
+            || ch.c == 11u32 || ch.c == 12u32 || ch.c == 0x00A0u32
+        if is_ws {
+            if !in_ws { in_ws = true }
+            continue
+        }
+        if in_ws && !out.is_empty() {
+            if count >= SESSION_NAME_LENGTH { break }
+            out.push(" ")
+            count += 1u64
+        }
+        if count >= SESSION_NAME_LENGTH { break }
+        out.push_char(ch.c)
+        count += 1u64
+        in_ws = false
+    }
+    let trimmed = trim_ascii(out)
+    if trimmed.is_empty() { .None } else { .Some(trimmed) }
+}
+
+/// Picks `base`, or `"base 2"`, `"base 3"`, ... not in `taken`, fitting `SESSION_NAME_LENGTH`.
+pub fn free_name(base: str, taken: [str]) -> str {
+    let clean = session_name(base) ?? "Untitled"
+    if !str_in_list(taken, clean) { return clean }
+    let n: u64 = 2u64
+    while n < 10000u64 {
+        let suf = " $n"
+        let max_stem = if SESSION_NAME_LENGTH > suf.len() { SESSION_NAME_LENGTH - suf.len() } else { 1u64 }
+        let stem = trim_ascii(take_chars(clean, max_stem))
+        let cand = "$stem$suf"
+        if !str_in_list(taken, cand) { return cand }
+        n += 1u64
+    }
+    clean
+}
+
+/// Sentence when a recorded take exceeds the server's 96 MB limit.
+pub fn take_too_large_error(name: str, size: u64) -> str {
+    let mb = (size + 1_048_575u64) / 1_048_576u64
+    "“$name” could not be stored. It comes to $mb MB as a recording, and the account takes none over 96 MB."
+}
+
+/// Checks a recorded take's byte size against the 96 MB account limit before uploading.
+pub fn check_take_size(name: str, size: u64) -> Result<(), str> {
+    if size > TAKE_BYTES_MAX {
+        return .Err(take_too_large_error(name, size))
+    }
+    .Ok(())
+}
+
+/// One-line summary of silent sounds after opening a piece, matching `unreadSoundsNote`.
+pub fn unread_sounds_note(silent: [SilentSound]) -> Option<str> {
+    if silent.len() == 0u64 { return .None }
+    if silent.len() == 1u64 {
+        let w = strip_trailing_dot(silent[0].why)
+        return .Some("“${silent[0].name}” is silent here: $w.")
+    }
+    let shown = if silent.len() < 3u64 { silent.len() } else { 3u64 }
+    let out: str = "${silent.len()} sounds are silent here. "
+    for i in 0..shown {
+        if i > 0u64 { out.push(". ") }
+        let w = strip_trailing_dot(silent[i].why)
+        out.push("“${silent[i].name}”: $w")
+    }
+    out.push(".")
+    if silent.len() > shown {
+        let more = silent.len() - shown
+        out.push(" And $more more.")
+    }
+    .Some(out)
+}
+
+/// Use the offset at the save, which need not be today's offset.
+pub fn saved_when(iso: str, now: std.time.Timestamp) -> str needs { std.sys.Clock } {
+    let stamp = std.time.parse_rfc3339(iso) catch { _ => return "" }
+    let saved = std.time.local(stamp) catch { _ => return "" }
+    let today = std.time.local(now) catch { _ => return "" }
+    if saved.date == today.date { return slice_str("${saved.time}", 0u64, 5u64) }
+    let mon = month_short(saved.date.month.to_u64())
+    let dy = saved.date.day.to_u64()
+    let yr = saved.date.year
+    if yr == today.date.year {
+        "$dy $mon"
+    } else {
+        "$dy $mon $yr"
+    }
+}
+
+/// Builds a `multipart/form-data` body with one text field `uid` and one file field `audio`.
+pub fn multipart_upload(boundary: str, uid: str, file_name: str, file_type: str, file_bytes: [u8]) -> (str, Vec<u8>) {
+    let safe_name = sanitize_header_param(file_name)
+    let safe_type = sanitize_header_param(if file_type.is_empty() { "application/octet-stream" } else { file_type })
+    let part1 = "--$boundary\r\nContent-Disposition: form-data; name=\"uid\"\r\n\r\n$uid\r\n"
+    let part2 = "--$boundary\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"$safe_name\"\r\nContent-Type: $safe_type\r\n\r\n"
+    let tail = "\r\n--$boundary--\r\n"
+    let p1: [u8] = part1
+    let p2: [u8] = part2
+    let pt: [u8] = tail
+    let body: Vec<u8> = Vec.with_capacity_u8(p1.len + p2.len + file_bytes.len + pt.len)
+    body.push_bytes(p1)
+    body.push_bytes(p2)
+    body.push_bytes(file_bytes)
+    body.push_bytes(pt)
+    ("multipart/form-data; boundary=$boundary", move body)
+}
+
+/// Generates a random multipart boundary string.
+pub fn random_boundary() -> str needs { std.sys.Random } {
+    let fallback: Vec<u8> = [0xabu8, 0xcdu8, 0xefu8, 0x12u8, 0x34u8, 0x56u8, 0x78u8, 0x9au8, 0xbcu8, 0xdeu8, 0xf0u8, 0x11u8]
+    let raw: Vec<u8> = std.sys.Random.bytes(12u64) catch { _ => fallback }
+    let hex = hex_encode(raw.view_of())
+    "----ambient-town-$hex"
+}
+
+/// Builds a `std.json.Value.List` from a `Vec<std.json.Value>`.
+pub fn json_list(items: Vec<std.json.Value>) -> std.json.Value {
+    let b = std.buf.new<std.json.Value>()
+    for item in items { b.push(item.clone()) }
+    .List { items: b }
+}
+
+/// Returns a copy of `takes` (JSON array) with the local-only `"file"` key removed from each entry,
+/// preserving every other field (including unknown ones).
+pub fn strip_take_file_fields(takes: std.json.Value) -> std.json.Value {
+    match takes {
+        .List { items } => {
+            let out = std.buf.new<std.json.Value>()
+            for i in 0..items.len() {
+                out.push(remove_json_key(items.get(i), "file"))
+            }
+            .List { items: out }
+        }
+        other => other.clone()
+    }
+}
+
+/// Sets or replaces `key` on a JSON object while keeping every other key intact.
+pub fn set_json_key(obj: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    match obj {
+        .Object { keys, values } => {
+            let n = std.num.min<u64>(keys.len(), values.len())
+            let ob = std.json.object()
+            let replaced = false
+            for i in 0..n {
+                let k = keys.get(i)
+                if k == key {
+                    ob.push(k, value)
+                    replaced = true
+                } else {
+                    ob.push(k, values.get(i))
+                }
+            }
+            if !replaced {
+                ob.push(key, value)
+            }
+            ob.finish()
+        }
+        other => other.clone()
+    }
+}
+
+/// Removes `key` from a JSON object while keeping every other key intact.
+pub fn remove_json_key(obj: std.json.Value, key: str) -> std.json.Value {
+    match obj {
+        .Object { keys, values } => {
+            let n = std.num.min<u64>(keys.len(), values.len())
+            let ob = std.json.object()
+            for i in 0..n {
+                let k = keys.get(i)
+                if k != key {
+                    ob.push(k, values.get(i))
+                }
+            }
+            ob.finish()
+        }
+        other => other.clone()
+    }
+}
+
+/// Reads an optional string field from a JSON object.
+pub fn json_str_field(v: std.json.Value, key: str) -> Option<str> {
+    match v.get_view(key) {
+        .Some(inner) => inner.as_str()
+        .None => .None
+    }
+}
+
+/// Reads an optional i64 field from a JSON object.
+pub fn json_i64_field(v: std.json.Value, key: str) -> Option<i64> {
+    match v.get_view(key) {
+        .Some(inner) => inner.as_i64()
+        .None => .None
+    }
+}
+
+/// Reads an optional bool field from a JSON object.
+pub fn json_bool_field(v: std.json.Value, key: str) -> Option<bool> {
+    match v.get_view(key) {
+        .Some(inner) => inner.as_bool()
+        .None => .None
+    }
+}
+
+/// Builds a `NewerSave` following `newerSave` in `session-link.ts`:
+/// a save by another person is never opened silently (`mine = true`).
+pub fn make_newer_save(theirs: SavedSummary, mine: bool, shared: bool) -> NewerSave {
+    match theirs.saved_by {
+        .Some(by) => {
+            if by.you {
+                NewerSave { theirs: theirs.clone(), mine, saved_by: .None, named: false }
+            } else {
+                NewerSave { theirs: theirs.clone(), mine: true, saved_by: .Some(by.name.clone()), named: false }
+            }
+        }
+        .None => {
+            if !shared {
+                NewerSave { theirs: theirs.clone(), mine, saved_by: .None, named: false }
+            } else {
+                NewerSave { theirs: theirs.clone(), mine: true, saved_by: .Some(.None), named: false }
+            }
+        }
+    }
+}
+
+/// What a server's `account` object decodes to, taking only `email`, `name`, `id`, `invites`.
+pub fn account_from_json(v: std.json.Value) -> Option<Account> {
+    let .Some(email) = json_str_field(v, "email") else { return .None }
+    let name = json_str_field(v, "name")
+    let id = json_str_field(v, "id")
+    let invites = json_bool_field(v, "invites") ?? false
+    .Some(Account { email, name, id, invites })
+}
+
+/// Decodes one `SavedSummary` from the server's JSON row.
+pub fn summary_from_json(v: std.json.Value) -> Option<SavedSummary> {
+    let .Some(id) = json_i64_field(v, "id") else { return .None }
+    let .Some(name) = json_str_field(v, "name") else { return .None }
+    let updated_at = json_str_field(v, "updated_at") ?? ""
+    // Own rows carry `latest` (true count) beside `revision` (owner's last save).
+    let revision: Option<i64> = match json_i64_field(v, "latest") {
+        .Some(r) => .Some(r)
+        .None => json_i64_field(v, "revision")
+    }
+    let saved_by: Option<SavedBy> = match v.get_view("saved_by") {
+        .Some(sb) => {
+            if sb.is_object() {
+                .Some(SavedBy {
+                    name: json_str_field(sb, "name")
+                    you: json_bool_field(sb, "you") ?? false
+                })
+            } else {
+                .None
+            }
+        }
+        .None => .None
+    }
+    let shared_with = json_i64_field(v, "shared_with") ?? 0i64
+    .Some(SavedSummary { id, name, updated_at, revision, saved_by, shared_with })
+}
+
+/// Decodes one `SharedSummary` from the server's `shared` JSON array.
+pub fn shared_from_json(v: std.json.Value) -> Option<SharedSummary> {
+    let .Some(base) = summary_from_json(v) else { return .None }
+    let by = json_str_field(v, "by") ?? ""
+    let opened = json_bool_field(v, "opened") ?? false
+    .Some(SharedSummary {
+        id: base.id
+        name: base.name
+        updated_at: base.updated_at
+        revision: base.revision
+        saved_by: base.saved_by
+        by
+        opened
+    })
+}
+
+/// Extracts string list from a JSON object key (e.g. `takes` or `sound_files`).
+pub fn json_str_list_field(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(arr) = v.get_view(key) else { return out }
+    match arr {
+        .List { items } => {
+            for i in 0..items.len() {
+                if items.get(i).as_str() is .Some(s) { out.push(move s) }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Strips trailing `.` from a sentence when embedding it in a larger sentence.
+pub fn strip_trailing_dot(s: str) -> str {
+    if s.len() > 0u64 && s.byte(s.len() - 1u64) == 46u8 {
+        slice_str(s, 0u64, s.len() - 1u64)
+    } else {
+        s.clone()
+    }
+}
+
+/// Checks whether `needle` appears as a substring of `haystack`.
+pub fn contains_str(haystack: str, needle: str) -> bool {
+    find_str(haystack, needle) is .Some(_)
+}
+
+/// Extension for a carried sound file from its media type or name.
+pub fn sound_file_ext(media_type: str, name: str) -> str {
+    let lower_type = ascii_lower_str(media_type)
+    if lower_type == "audio/mpeg" || lower_type == "audio/mp3" { return "mp3" }
+    if lower_type == "audio/wav" || lower_type == "audio/x-wav" || lower_type == "audio/wave" { return "wav" }
+    if lower_type == "audio/flac" || lower_type == "audio/x-flac" { return "flac" }
+    if lower_type == "audio/ogg" { return "ogg" }
+    if lower_type == "audio/aac" || lower_type == "audio/mp4" || lower_type == "audio/x-m4a" { return "m4a" }
+    if lower_type == "audio/aiff" || lower_type == "audio/x-aiff" { return "aiff" }
+    // Fall back to extension in `name`, if short ASCII alphanumeric.
+    let dot: Option<u64> = .None
+    for i in 0..name.len() {
+        if name.byte(i) == 46u8 { dot = .Some(i) }
+    }
+    if dot is .Some(d) && d + 1u64 < name.len() && name.len() - d - 1u64 <= 6u64 {
+        let ok = true
+        for i in (d + 1u64)..name.len() {
+            let b = name.byte(i)
+            let alnum = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+            if !alnum { ok = false; break }
+        }
+        if ok { return ascii_lower_str(slice_str(name, d + 1u64, name.len())) }
+    }
+    "bin"
+}
+
+// --- Internal string & date helpers ---
+
+pub fn trim_ascii(s: str) -> str {
+    let lo: u64 = 0u64
+    let hi: u64 = s.len()
+    while lo < hi && is_ascii_ws(s.byte(lo)) { lo += 1u64 }
+    while hi > lo && is_ascii_ws(s.byte(hi - 1u64)) { hi -= 1u64 }
+    slice_str(s, lo, hi)
+}
+
+priv fn is_ascii_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+pub fn slice_str(s: str, from: u64, to: u64) -> str {
+    if to <= from || from >= s.len() { return "" }
+    let end = if to > s.len() { s.len() } else { to }
+    s[from..end].clone()
+}
+
+pub fn find_str(hay: str, needle: str) -> Option<u64> {
+    if needle.len() == 0u64 { return .Some(0u64) }
+    if hay.len() < needle.len() { return .None }
+    let limit = hay.len() - needle.len() + 1u64
+    for i in 0..limit {
+        let ok = true
+        for j in 0..needle.len() {
+            if hay.byte(i + j) != needle.byte(j) { ok = false; break }
+        }
+        if ok { return .Some(i) }
+    }
+    .None
+}
+
+priv fn ascii_lower_str(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let lb = if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+        out.push_char(std.text.Char(lb.to_u32()))
+    }
+    out
+}
+
+priv fn take_chars(s: str, max_chars: u64) -> str {
+    let out: str = ""
+    let at: u64 = 0u64
+    let count: u64 = 0u64
+    while at < s.len() && count < max_chars {
+        let ch = std.text.decode_char(s, at)
+        at += ch.len
+        out.push_char(ch.c)
+        count += 1u64
+    }
+    out
+}
+
+priv fn str_in_list(xs: [str], want: str) -> bool {
+    for x in xs {
+        if x == want { return true }
+    }
+    false
+}
+
+priv fn sanitize_header_param(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 34u8 || b == 13u8 || b == 10u8 || b >= 128u8 { out.push("_") }
+        else { out.push_char(std.text.Char(b.to_u32())) }
+    }
+    out
+}
+
+priv fn hex_encode(bytes: [u8]) -> str {
+    let digits: [u8] = "0123456789abcdef"
+    let out: str = ""
+    for i in 0..bytes.len {
+        let b = bytes[i]
+        out.push_char(std.text.Char(digits[(b >> 4u8).to_u64()].to_u32()))
+        out.push_char(std.text.Char(digits[(b & 15u8).to_u64()].to_u32()))
+    }
+    out
+}
+
+priv fn month_short(m: u64) -> str {
+    match m {
+        1u64 => "Jan"
+        2u64 => "Feb"
+        3u64 => "Mar"
+        4u64 => "Apr"
+        5u64 => "May"
+        6u64 => "Jun"
+        7u64 => "Jul"
+        8u64 => "Aug"
+        9u64 => "Sep"
+        10u64 => "Oct"
+        11u64 => "Nov"
+        12u64 => "Dec"
+        _ => ""
+    }
+}

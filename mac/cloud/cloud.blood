@@ -1,85 +1,1064 @@
-/// The account: signing in, saving pieces to it, stations, sharing and publishing.
+/// The account, saved sessions, clashes, offline queue and agent errands for Ambient Town.
 namespace town.cloud
 
-@derive(Eq)
-pub enum Msg {
-    /// Comes once, when the window opens.
-    Begin
-    /// Comes once for each `out.ask(..)`, with the number that gave.
-    Answer(town.desk.Answer)
-    /// Something another part or an agent has this part do. It asks a `Reply`.
-    Do(town.desk.Errand)
-    /// Checks how the trial request stands.
-    TryLook
+/// What long-running cloud work is currently under way for the Account sheet.
+@derive(Copy, Eq)
+pub enum Busy {
+    Idle
+    SigningIn
+    RenamingAccount
+    Saving
+    Opening
+    Deleting
 }
 
+/// An inline confirmation shown in the Account sheet before a destructive action.
+@derive(Copy, Eq)
+pub enum Confirm {
+    OpenOwn { id: i64 }
+    OpenShared { id: i64 }
+    DeleteOwn { id: i64 }
+}
+
+/// In-flight `PATCH /account` rename request.
+pub struct RenameInFlight {
+    pub req_id: u64
+    pub era: u64
+    pub was: Option<str>
+    pub errand_id: Option<u64>
+}
+
+/// In-flight `GET /arrangements` list request.
+pub struct ListInFlight {
+    pub may_open: bool = false
+    pub req_id: u64
+    pub era: u64
+}
+
+/// In-flight `DELETE /arrangements/:id` request.
+pub struct DeleteInFlight {
+    pub req_id: u64
+    pub era: u64
+    pub id: i64
+    pub errand_id: Option<u64>
+}
+
+/// Current step of a save pipeline.
+pub enum SaveStage {
+    Checking { req_id: u64, take: bool }
+    Packing { seq: u64, take: bool }
+    Uploading { req_id: u64, take: bool }
+    Keeping { seq: u64 }
+    Preparing { bench_seq: u64 }
+    WritingPiece { req_id: u64 }
+}
+
+/// In-flight save pipeline (audio dedupe/upload, then POST or PATCH arrangement).
+pub struct SavePipe {
+    pub era: u64
+    pub save: PendingSave
+    pub rescued: Option<str> = .None
+    pub from_settle_mine: bool = false
+    pub errand_id: Option<u64> = .None
+    pub prepared: Option<PreparedSave> = .None
+    pub missing: Vec<AudioAsset> = []
+    pub stage: SaveStage
+}
+
+/// Current step of an open pipeline.
+pub enum OpenStage {
+    FetchingPiece { req_id: u64 }
+    Decoding { bench_seq: u64 }
+    FetchingTake { req_id: u64, index: u64 }
+    FetchingFile { req_id: u64, index: u64 }
+    Assembling { bench_seq: u64 }
+}
+
+/// In-flight open pipeline (fetch metadata, decode, fetch takes/files, assemble, Replace).
+pub struct OpenPipe {
+    pub era: u64
+    pub start_doc_number: u64
+    pub mark: u64
+    pub id: i64
+    pub shared_by: Option<str>
+    pub errand_id: Option<u64>
+    pub from_settle_theirs: bool
+    pub decoded: Option<DecodedPiece>
+    pub fetched_takes: Vec<(str, Vec<u8>)>
+    pub fetched_files: Vec<(str, str, Vec<u8>)>
+    pub silent: Vec<SilentSound>
+    pub stage: OpenStage
+}
+
+/// Open pipeline waiting for the app to answer `Ask.Replace`.
+pub struct PendingReplace {
+    pub ask_id: u64
+    pub era: u64
+    pub id: i64
+    pub name: str
+    pub updated_at: str
+    pub revision: Option<i64>
+    pub shared_by: Option<str>
+    pub score_hash: str
+    pub score: town.score.Score
+    pub silent: Vec<SilentSound>
+    pub errand_id: Option<u64>
+    pub from_settle_theirs: bool
+    pub start_doc_number: u64
+}
+
+/// State held by `town.cloud`. The device token stays inside `SecretToken`, whose bytes
+/// are private and whose extractors are package-private, so no other package can read it
+/// and it is never written to files, printed, or placed in any `Ask` or errand reply.
 pub struct State {
-    pub ready: bool = false
-    pub try_id: Option<u64> = .None
-    pub try_line: str = ""
-    pub try_looks: u64 = 0
-    pub try_last_ns: u64 = 0
-    pub try_max_gap_ms: u64 = 0
+    pub token: SecretToken = SecretToken.empty()
+    pub sign_out_token: SecretToken = SecretToken.empty()
+    pub server: Option<str> = .None
+    pub kept_dir: str = ""
+    pub started: bool = false
+    pub account: Option<Account> = .None
+    pub account_era: u64 = 0u64
+    pub sessions: Vec<SavedSummary> = []
+    pub shared: Vec<SharedSummary> = []
+    pub list_loaded: bool = false
+    pub link: Option<SessionLink> = .None
+    pub link_doc_number: u64 = 0u64
+    pub link_mark: u64 = 0u64
+    pub kept_link: Option<SessionLink> = .None
+    pub newer: Option<NewerSave> = .None
+    pub ended: Option<ShareEndedInfo> = .None
+    pub silent: Vec<SilentSound> = []
+    pub pending: Vec<PendingSave> = []
+    pub flush: Vec<str> = []
+    pub pending_error: Option<str> = .None
+    pub busy: Busy = .Idle
+    pub confirm: Option<Confirm> = .None
+    pub error: Option<str> = .None
+    pub notice: Option<str> = .None
+    pub keychain_note: Option<str> = .None
+    pub saving_sign_in: bool = false
+    pub email_input: str = ""
+    pub password_field: ui.TextField = ui.TextField {}
+    pub name_draft: str = ""
+    pub piece_name_input: str = ""
+    pub dates: Map<str, str> = Map.new()
+    pub polling: bool = false
+    pub next_seq: u64 = 1u64
+    pub sign_in_req: Option<u64> = .None
+    pub look_req: Option<(u64, u64)> = .None
+    pub sign_out_clear_seq: Option<u64> = .None
+    pub sign_out_req: Option<u64> = .None
+    pub rename_req: Option<RenameInFlight> = .None
+    pub list_req: Option<ListInFlight> = .None
+    pub delete_req: Option<DeleteInFlight> = .None
+    pub save_pipe: Option<SavePipe> = .None
+    pub open_pipe: Option<OpenPipe> = .None
+    pub awaiting_replace: Option<PendingReplace> = .None
+    pub pending_list_errands: Vec<u64> = []
+    pub pending_sync_errands: Vec<u64> = []
 }
 
-/// Draws the sheets `Account`, `Stations` and `Publish`.
-pub fn draw(s: town.cloud.State, desk: town.desk.Town, mut v: ui.View<town.cloud.Msg>) {
-    if !(desk.sheet is .Account) { return }
-    let l = town.pro.Look.own()
-    v.col("account", ui.Box {
-        h: .Fill
-        gap: l.space
-        style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(24.0) })
-    }) { mut v =>
-        v.text("title", "Account", v.style(l.words(l.text, l.title_size)))
-        if !s.try_line.is_empty() {
-            v.text("net_try", s.try_line, v.style(l.words(l.muted, l.text_size)))
+/// Messages handled by `town.cloud.on`.
+pub enum Msg {
+    Begin
+    Shown
+    Answer(town.desk.Answer)
+    Do(town.desk.Errand)
+    Look
+    Close
+    Hover { title: str, text: str }
+    EmailChanged(str)
+    PasswordChanged(ui.FieldChange)
+    FocusField(str)
+    SubmitSignIn
+    SignOut
+    NameDraftChanged(str)
+    SaveAccountName
+    PieceNameChanged(str)
+    SavePiece
+    SaveCopy
+    AskOpenOwn(i64)
+    AskOpenShared(i64)
+    AskDelete(i64)
+    ConfirmYes
+    ConfirmCancel
+    SettleTheirs
+    SettleMine
+    DismissClash
+}
+
+/// Draws the cloud sheet currently open on `desk`.
+pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    match desk.sheet {
+        .Account => draw_account_sheet(s, desk, mut v)
+        _ => {}
+    }
+}
+
+/// Returns whether a token is currently held in memory (for tests and internal checks;
+/// never reveals the token bytes).
+pub fn has_token(s: State) -> bool { !s.token.is_empty() }
+
+/// Internal helper for `pieces.blood` to build an Authorization header value.
+fn bearer_header(s: State) -> Option<str> { s.token.as_bearer_value() }
+
+/// Encodes a `std.json.Value` to UTF-8 bytes for HTTP request bodies.
+pub fn json_body_bytes(v: std.json.Value) -> Vec<u8> {
+    let text = v.encode()
+    let raw: [u8] = text
+    let out: Vec<u8> = Vec.with_capacity_u8(raw.len)
+    out.push_bytes(raw)
+    out
+}
+
+/// Allocates the next bench sequence number.
+pub fn take_seq(mut s: State) -> u64 {
+    let n = s.next_seq
+    s.next_seq += 1u64
+    n
+}
+
+/// Ensures the periodic `Look` poll is scheduled while any network or bench work is active.
+pub fn ensure_poll(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if !s.polling {
+        s.polling = true
+        cmds.after(std.time.millis(30), .Look)
+    }
+}
+
+/// True when any network request or bench job is still in flight.
+pub fn has_inflight(s: State) -> bool {
+    !s.started
+        || s.sign_in_req is .Some(_)
+        || s.saving_sign_in
+        || s.look_req is .Some(_)
+        || s.sign_out_clear_seq is .Some(_)
+        || s.sign_out_req is .Some(_)
+        || s.rename_req is .Some(_)
+        || s.list_req is .Some(_)
+        || s.delete_req is .Some(_)
+        || s.save_pipe is .Some(_)
+        || s.open_pipe is .Some(_)
+}
+
+/// Cancels all in-flight network requests (e.g. on sign-out or shutdown).
+pub fn cancel_all_requests(mut s: State) needs { town.net.Net } {
+    if s.sign_in_req is .Some(id) {
+        town.net.Net.cancel(id)
+        town.net.Net.forget(id)
+        s.sign_in_req = .None
+    }
+    if s.look_req is .Some((id, _)) {
+        town.net.Net.cancel(id)
+        town.net.Net.forget(id)
+        s.look_req = .None
+    }
+    if s.rename_req is .Some(r) {
+        town.net.Net.cancel(r.req_id)
+        town.net.Net.forget(r.req_id)
+    }
+    if s.list_req is .Some(r) {
+        town.net.Net.cancel(r.req_id)
+        town.net.Net.forget(r.req_id)
+        s.list_req = .None
+    }
+    if s.delete_req is .Some(r) {
+        town.net.Net.cancel(r.req_id)
+        town.net.Net.forget(r.req_id)
+    }
+    if s.save_pipe is .Some(pipe) {
+        match pipe.stage {
+            .Checking { req_id, .. } | .Uploading { req_id, .. }
+            | .WritingPiece { req_id } => {
+                town.net.Net.cancel(req_id)
+                town.net.Net.forget(req_id)
+            }
+            .Preparing { .. } | .Packing { .. } | .Keeping { .. } => {}
+        }
+    }
+    if s.open_pipe is .Some(pipe) {
+        match pipe.stage {
+            .FetchingPiece { req_id } | .FetchingTake { req_id, .. }
+            | .FetchingFile { req_id, .. } => {
+                town.net.Net.cancel(req_id)
+                town.net.Net.forget(req_id)
+            }
+            .Decoding { .. } | .Assembling { .. } => {}
         }
     }
 }
 
-pub fn on(mut s: town.cloud.State, _desk: town.desk.Town, move msg: town.cloud.Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<town.cloud.Msg>) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, town.net.Net } {
+/// Refuses any queued errands whose work cannot proceed after signing out.
+pub fn fail_pending_errands(mut s: State, mut out: town.desk.Asks, why: str) {
+    if s.save_pipe is .Some(p) { let id = p.errand_id; end_save(mut s, id, .Err(why.clone()), mut out) }
+    if s.open_pipe is .Some(p) { let id = p.errand_id; end_open(mut s, id, .Err(why.clone()), mut out) }
+    if s.awaiting_replace is .Some(r) { let id = r.errand_id; end_open(mut s, id, .Err(why.clone()), mut out) }
+    s.kept_link = std.mem.replace(mut s.link, .None)
+    s.piece_name_input = ""
+    s.flush = []
+    s.pending_error = .None
+    if s.rename_req is .Some(r) {
+        if r.errand_id is .Some(eid) { refuse_errand(mut out, eid, why) }
+    }
+    if s.delete_req is .Some(r) {
+        if r.errand_id is .Some(eid) { refuse_errand(mut out, eid, why) }
+    }
+    s.rename_req = .None
+    s.delete_req = .None
+    for eid in s.pending_list_errands {
+        refuse_errand(mut out, eid, why)
+    }
+    s.pending_list_errands = []
+    for eid in s.pending_sync_errands {
+        refuse_errand(mut out, eid, why)
+    }
+    s.pending_sync_errands = []
+}
+
+/// Forces local sign-out (e.g. after a 401 on any request other than `POST /device`),
+/// deleting the keychain token and kept account file first.
+pub fn force_sign_out(
+    mut s: State,
+    bench: Bench,
+    mut out: town.desk.Asks,
+    mut cmds: ui.Cmds<Msg>,
+    reason: Option<str>,
+) needs { town.net.Net } {
+    let why = reason ?? "Sign in to save sessions and open them again."
+    cancel_all_requests(mut s)
+    fail_pending_errands(mut s, mut out, why)
+    s.token.clear()
+    s.sign_out_token.clear()
+    s.account = .None
+    s.account_era += 1u64
+    s.sessions = []
+    s.shared = []
+    s.list_loaded = false
+    s.newer = .None
+    s.ended = .None
+    s.confirm = .None
+    s.busy = .Idle
+    s.name_draft = ""
+    s.error = reason.clone()
+    s.notice = .None
+    if s.server is .Some(srv) {
+        let seq = take_seq(mut s)
+        s.sign_out_clear_seq = .Some(seq)
+        let _ = bench.jobs.send(.ClearSignIn { seq, dir: s.kept_dir.clone(), server: srv.clone() })
+        ensure_poll(mut s, mut cmds)
+    }
+}
+
+fn edit_mark(desk: town.desk.Town) -> u64 { desk.edits }
+
+fn changed(s: State, desk: town.desk.Town) -> bool { edit_mark(desk) != s.link_mark }
+
+priv fn sync_link_with_town(mut s: State, desk: town.desk.Town) {
+    if s.link_doc_number != desk.piece.number {
+        s.kept_link = .None
+        s.link_mark = edit_mark(desk)
+        s.newer = .None
+        s.ended = .None
+        s.silent = []
+        s.link = .None
+        s.link_doc_number = desk.piece.number
+    }
+    if s.link.clone() is .Some(link) {
+        link.edited = changed(s, desk)
+        s.link = .Some(move link)
+    }
+}
+
+priv fn signed_in(mut s: State, mut cmds: ui.Cmds<Msg>) needs { town.net.Net } {
+    if s.kept_link is .Some(link) && s.account is .Some(a) && a.id is .Some(_) && a.id == link.account {
+        s.link = .Some(link.clone())
+        s.piece_name_input = link.name.clone()
+    }
+    start_refresh_list(mut s, mut cmds)
+    if s.list_req.clone() is .Some(req) {
+        req.may_open = true
+        s.list_req = .Some(move req)
+    }
+}
+
+/// Reads `TOWN_SERVER` from the environment: unset defaults to `https://ambient.town`,
+/// empty string disables the account server, any other valid origin is normalized.
+priv fn resolve_server() -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var("TOWN_SERVER") {
+        .None => .Some(DEFAULT_SERVER)
+        .Some(raw) => server_origin(raw)
+    }
+}
+
+/// Handles one message for `town.cloud`.
+pub fn on(
+    mut s: State,
+    desk: town.desk.Town,
+    move msg: Msg,
+    bench: Bench,
+    mut out: town.desk.Asks,
+    mut cmds: ui.Cmds<Msg>,
+) needs { std.sys.Env, std.sys.Clock, std.sys.Random, town.net.Net } {
+    sync_link_with_town(mut s, desk)
+
     match move msg {
         .Begin => {
-            s.ready = true
-            if std.sys.Env.var("TOWN_NET_TRY") is .Some(url) && !url.is_empty() {
-                let id = town.net.Net.send(town.net.Request { method: "GET", url })
-                s.try_id = .Some(id)
-                s.try_looks = 0u64
-                s.try_last_ns = 0u64
-                s.try_max_gap_ms = 0u64
-                s.try_line = "pending 0 B | looks 0 | max gap 0 ms"
-                let _ = out.ask(.Show(.Account))
-                cmds.after(std.time.millis(30), .TryLook)
+            s.server = resolve_server()
+            s.kept_dir = resolve_kept_dir()
+            s.link_doc_number = desk.piece.number
+            s.link_mark = edit_mark(desk)
+            let _ = bench.jobs.send(.LoadStartup {
+                score: desk.piece.session.score.clone()
+                number: desk.piece.number
+                mark: edit_mark(desk)
+                dir: s.kept_dir.clone()
+                server: s.server.clone()
+            })
+            ensure_poll(mut s, mut cmds)
+        }
+        .Shown => if s.account is .Some(_) { start_refresh_list(mut s, mut cmds) }
+        .Close => {
+            s.confirm = .None
+            let _ = out.ask(.Show(.None))
+            cmds.focus(ui.Id.none())
+        }
+        .Hover { title, text } => {
+            let _ = out.ask(.Say { title: move title, text: move text })
+        }
+        .EmailChanged(val) => {
+            s.email_input = move val
+            s.error = .None
+        }
+        .PasswordChanged(ch) => {
+            let _ = s.password_field.apply_change(ch)
+            s.error = .None
+        }
+        .FocusField(name) => {
+            cmds.focus(sheet_field_id(name))
+        }
+        .NameDraftChanged(val) => {
+            s.name_draft = move val
+            s.error = .None
+        }
+        .PieceNameChanged(val) => {
+            s.piece_name_input = move val
+            s.error = .None
+        }
+        .SubmitSignIn => {
+            start_sign_in(mut s, mut cmds)
+        }
+        .SignOut => {
+            start_sign_out(mut s, bench, mut out, mut cmds)
+        }
+        .SaveAccountName => {
+            start_rename_account(mut s, s.name_draft.clone(), .None, mut out, mut cmds)
+        }
+        .SavePiece => {
+            handle_save_button(mut s, desk, false, bench, mut out, mut cmds)
+        }
+        .SaveCopy => {
+            handle_save_button(mut s, desk, true, bench, mut out, mut cmds)
+        }
+        .AskOpenOwn(id) => {
+            if needs_open_confirm(s, desk) {
+                s.confirm = .Some(.OpenOwn { id })
+            } else {
+                s.confirm = .None
+                start_open(mut s, desk, id, .None, .None, false, mut out, mut cmds)
             }
         }
-        .Answer(_) => {}
-        .Do(errand) => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } }) }
-        .TryLook => {
-            let .Some(id) = s.try_id else { return }
-            let now = std.sys.Clock.now()
-            if s.try_looks > 0u64 && now > s.try_last_ns {
-                let gap_ms = (now - s.try_last_ns) / 1_000_000u64
-                if gap_ms > s.try_max_gap_ms { s.try_max_gap_ms = gap_ms }
+        .AskOpenShared(id) => {
+            let by = find_shared_by(s, id)
+            if needs_open_confirm(s, desk) {
+                s.confirm = .Some(.OpenShared { id })
+            } else {
+                s.confirm = .None
+                start_open(mut s, desk, id, by, .None, false, mut out, mut cmds)
             }
-            s.try_last_ns = now
-            s.try_looks += 1u64
-            match town.net.Net.look(id) {
-                .Pending { sent, received } => {
-                    s.try_line = "pending (sent $sent B, received $received B) | looks ${s.try_looks} | max gap ${s.try_max_gap_ms} ms"
-                    cmds.after(std.time.millis(30), .TryLook)
+        }
+        .AskDelete(id) => {
+            s.confirm = .Some(.DeleteOwn { id })
+        }
+        .ConfirmCancel => {
+            s.confirm = .None
+        }
+        .ConfirmYes => {
+            let choice = s.confirm
+            s.confirm = .None
+            if choice is .Some(c) {
+                match c {
+                    .OpenOwn { id } => {
+                        start_open(mut s, desk, id, .None, .None, false, mut out, mut cmds)
+                    }
+                    .OpenShared { id } => {
+                        let by = find_shared_by(s, id)
+                        start_open(mut s, desk, id, by, .None, false, mut out, mut cmds)
+                    }
+                    .DeleteOwn { id } => {
+                        start_delete(mut s, id, .None, mut out, mut cmds)
+                    }
                 }
-                .Answered(ans) => {
-                    town.net.Net.forget(id)
-                    s.try_id = .None
-                    s.try_line = "answered ${ans.status} (${ans.body.len()} B) | looks ${s.try_looks} | max gap ${s.try_max_gap_ms} ms"
-                }
-                .Failed(reason) => {
-                    town.net.Net.forget(id)
-                    s.try_id = .None
-                    s.try_line = "failed $reason (0 B) | looks ${s.try_looks} | max gap ${s.try_max_gap_ms} ms"
-                }
+            }
+        }
+        .SettleTheirs => {
+            handle_settle(mut s, desk, "theirs", .None, bench, mut out, mut cmds)
+        }
+        .SettleMine => {
+            handle_settle(mut s, desk, "mine", .None, bench, mut out, mut cmds)
+        }
+        .DismissClash => {
+            s.newer = .None
+        }
+        .Answer(ans) => {
+            handle_answer(mut s, desk, move ans, bench, mut out, mut cmds)
+            flush_next(mut s, bench, mut out, mut cmds)
+        }
+        .Do(errand) => {
+            handle_errand(mut s, desk, move errand, bench, mut out, mut cmds)
+        }
+        .Look => {
+            s.polling = false
+            poll_bench(mut s, desk, bench, mut out, mut cmds)
+            poll_network(mut s, desk, bench, mut out, mut cmds)
+            flush_next(mut s, bench, mut out, mut cmds)
+            if !has_inflight(s) {
+                let now = std.sys.Clock.wall()
+                s.dates = Map.new()
+                for row in s.sessions { let _ = s.dates.insert(row.updated_at.clone(), saved_when(row.updated_at, now)) }
+                for row in s.shared { let _ = s.dates.insert(row.updated_at.clone(), saved_when(row.updated_at, now)) }
+                if s.newer is .Some(nw) { let _ = s.dates.insert(nw.theirs.updated_at.clone(), saved_when(nw.theirs.updated_at, now)) }
+            }
+            if has_inflight(s) {
+                ensure_poll(mut s, mut cmds)
             }
         }
     }
+}
+
+/// True when opening another piece would discard unsaved changes on the field.
+priv fn needs_open_confirm(s: State, desk: town.desk.Town) -> bool {
+    desk.unsaved && changed(s, desk)
+}
+
+/// Finds the `by` owner name for a shared session id.
+pub fn find_shared_by(s: State, id: i64) -> Option<str> {
+    for row in s.shared {
+        if row.id == id { return .Some(row.by.clone()) }
+    }
+    .None
+}
+
+// ---------------------------------------------------------------------------
+// Sign in, look at device, sign out, rename account
+// ---------------------------------------------------------------------------
+
+priv fn start_sign_in(mut s: State, mut cmds: ui.Cmds<Msg>) needs { town.net.Net } {
+    if s.busy is .SigningIn { return }
+    let .Some(srv) = s.server else {
+        s.error = .Some("No account server is configured.")
+        return
+    }
+    let email = trim_ascii(s.email_input)
+    let password = s.password_field.value.clone()
+    // Password goes out once, is kept nowhere, and its field is emptied immediately.
+    s.password_field.set("")
+    if email.is_empty() || password.is_empty() {
+        s.error = .Some("Enter your email and password.")
+        return
+    }
+    let b = std.json.object()
+    b.push("email_address", .Str { value: email })
+    b.push("password", .Str { value: password })
+    let body = json_body_bytes(b.finish())
+    match send_http(.Device, srv, .None, "POST", "/device", .Some("application/json"), move body, REQUEST_TIMEOUT) {
+        .Ok(req_id) => {
+            s.sign_in_req = .Some(req_id)
+            s.busy = .SigningIn
+            s.error = .None
+            s.notice = .None
+            ensure_poll(mut s, mut cmds)
+        }
+        .Err(why) => {
+            s.error = .Some(why)
+        }
+    }
+}
+
+/// Starts `GET /device` to confirm a kept token is still valid.
+pub fn start_look_device(mut s: State, mut cmds: ui.Cmds<Msg>) needs { town.net.Net } {
+    let .Some(srv) = s.server else { return }
+    let .Some(auth) = s.token.as_bearer_value() else { return }
+    if s.look_req is .Some(_) { return }
+    match send_http(.Device, srv, .Some(auth), "GET", "/device", .None, [], LOOK_TIMEOUT) {
+        .Ok(req_id) => {
+            s.look_req = .Some((req_id, s.account_era))
+            ensure_poll(mut s, mut cmds)
+        }
+        .Err(_) => {}
+    }
+}
+
+priv fn start_sign_out(
+    mut s: State,
+    bench: Bench,
+    mut out: town.desk.Asks,
+    mut cmds: ui.Cmds<Msg>,
+) needs { town.net.Net } {
+    // Capture a one-shot copy for DELETE /device AFTER the keychain is cleared.
+    let one_shot = SecretToken.from_bytes(s.token.raw_bytes())
+    cancel_all_requests(mut s)
+    fail_pending_errands(mut s, mut out, ERRAND_SIGNED_OUT)
+    s.token.clear()
+    s.account = .None
+    s.account_era += 1u64
+    s.sessions = []
+    s.shared = []
+    s.list_loaded = false
+    s.newer = .None
+    s.ended = .None
+    s.confirm = .None
+    s.busy = .Idle
+    s.name_draft = ""
+    s.error = .None
+    s.notice = .None
+    s.keychain_note = .None
+    s.sign_out_token = move one_shot
+
+    if s.server is .Some(srv) {
+        // Delete from the keychain FIRST; only once `SignInCleared` comes back do we call `DELETE /device`.
+        let seq = take_seq(mut s)
+        s.sign_out_clear_seq = .Some(seq)
+        let _ = bench.jobs.send(.ClearSignIn { seq, dir: s.kept_dir.clone(), server: srv.clone() })
+        ensure_poll(mut s, mut cmds)
+    } else {
+        s.sign_out_token.clear()
+    }
+}
+
+priv fn start_rename_account(
+    mut s: State,
+    given: str,
+    errand_id: Option<u64>,
+    mut out: town.desk.Asks,
+    mut cmds: ui.Cmds<Msg>,
+) needs { town.net.Net } {
+    if !(s.busy is .Idle) {
+        if errand_id is .Some(eid) { refuse_errand(mut out, eid, "Another request is still under way.") }
+        return
+    }
+    let .Some(srv) = s.server else {
+        if errand_id is .Some(eid) { refuse_errand(mut out, eid, ERRAND_NO_ACCOUNT_NAME) }
+        return
+    }
+    let .Some(acc) = s.account else {
+        if errand_id is .Some(eid) { refuse_errand(mut out, eid, ERRAND_SIGNED_OUT_NAME) }
+        return
+    }
+    let .Some(auth) = s.token.as_bearer_value() else {
+        if errand_id is .Some(eid) { refuse_errand(mut out, eid, ERRAND_SIGNED_OUT_NAME) }
+        return
+    }
+    let trimmed = trim_ascii(given)
+    let b = std.json.object()
+    b.push("name", .Str { value: trimmed })
+    let body = json_body_bytes(b.finish())
+    match send_http(.Account, srv, .Some(auth), "PATCH", "/account", .Some("application/json"), move body, REQUEST_TIMEOUT) {
+        .Ok(req_id) => {
+            s.rename_req = .Some(RenameInFlight {
+                req_id
+                era: s.account_era
+                was: acc.name.clone()
+                errand_id
+            })
+            s.busy = .RenamingAccount
+            s.error = .None
+            ensure_poll(mut s, mut cmds)
+        }
+        .Err(why) => {
+            s.error = .Some(why.clone())
+            if errand_id is .Some(eid) { refuse_errand(mut out, eid, why) }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Bench polling
+// ---------------------------------------------------------------------------
+
+priv fn poll_bench(
+    mut s: State,
+    desk: town.desk.Town,
+    bench: Bench,
+    mut out: town.desk.Asks,
+    mut cmds: ui.Cmds<Msg>,
+) needs { std.sys.Random, town.net.Net } {
+    loop {
+        let res = match bench.results.try_recv() {
+            .Ok(r) => move r
+            .Err(_) => break
+        }
+        match move res {
+            .StartupLoaded { account, token, keychain_error, link, pending, number, mark } => {
+                s.started = true
+                s.pending = move pending
+                if number == desk.piece.number && mark == edit_mark(desk) && link is .Some(_) {
+                    s.kept_link = move link
+                    s.link_mark = mark
+                }
+                if s.account is .None {
+                    if keychain_error is .Some(_) {
+                        s.keychain_note = .Some("This Mac’s keychain did not give the sign-in back. Sign in again.")
+                    } else if account is .Some(acc) && token is .Some(tok) && !tok.is_empty() {
+                        s.account = .Some(acc.clone())
+                        s.token = SecretToken.from_bytes(move tok)
+                        s.name_draft = acc.name ?? ""
+                        s.account_era += 1u64
+                        start_look_device(mut s, mut cmds)
+                        signed_in(mut s, mut cmds)
+                    }
+                }
+            }
+            .SignInSaved { keychain_error } => {
+                s.saving_sign_in = false
+                if s.account is .Some(_) && keychain_error is .Some(err) {
+                    s.keychain_note = .Some(keychain_error_note(err))
+                } else {
+                    s.keychain_note = .None
+                }
+            }
+            .SignInCleared { seq, failed } => {
+                if failed { s.keychain_note = .Some("The sign-in could not be removed from this Mac’s keychain.") }
+                if s.sign_out_clear_seq is .Some(expected) && expected == seq {
+                    s.sign_out_clear_seq = .None
+                    // Keychain is now cleared; tell the server best-effort and discard the one-shot token.
+                    let auth = s.sign_out_token.as_bearer_value()
+                    s.sign_out_token.clear()
+                    if s.server is .Some(srv) && auth is .Some(hdr) {
+                        if send_http(.Device, srv, .Some(hdr), "DELETE", "/device", .None, [], LOOK_TIMEOUT) is .Ok(req_id) {
+                            s.sign_out_req = .Some(req_id)
+                            ensure_poll(mut s, mut cmds)
+                        }
+                    }
+                }
+            }
+            .PendingWritten { seq, pending, ok } => on_pending_written(mut s, desk, seq, move pending, ok, bench, mut out)
+            .AudioPacked { seq, content_type, body } => on_audio_packed(mut s, seq, content_type, move body, mut out)
+            .SavePrepared { seq, outcome } => {
+                on_save_prepared(mut s, seq, move outcome, bench, mut out, mut cmds)
+            }
+            .OpenedDecoded { seq, outcome } => {
+                on_opened_decoded(mut s, desk, seq, move outcome, bench, mut out, mut cmds)
+            }
+            .OpenedAssembled { seq, doc, score_hash, id, name, updated_at, revision, shared_by, silent } => {
+                on_opened_assembled(mut s, desk, seq, move doc, move score_hash, id, move name, move updated_at, revision, move shared_by, move silent, mut out)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Network polling
+// ---------------------------------------------------------------------------
+
+priv fn poll_network(
+    mut s: State,
+    desk: town.desk.Town,
+    bench: Bench,
+    mut out: town.desk.Asks,
+    mut cmds: ui.Cmds<Msg>,
+) needs { std.sys.Random, town.net.Net } {
+    // 1. Sign in (`POST /device`)
+    if s.sign_in_req is .Some(req_id) {
+        match town.net.Net.look(req_id) {
+            .Pending { .. } => {}
+            .Answered(ans) => {
+                town.net.Net.forget(req_id)
+                s.sign_in_req = .None
+                s.busy = .Idle
+                let srv = (s.server ?? DEFAULT_SERVER).clone()
+                if ans.status >= 200u16 && ans.status < 300u16 {
+                    let parsed = try std.json.Value.parse_bytes(ans.body.view_of())
+                    match parsed {
+                        .Ok(v) => {
+                            let acc_opt: Option<Account> = match v.get_view("account") {
+                                .Some(av) => account_from_json(av.to_owned())
+                                .None => .None
+                            }
+                            let tok_opt = json_str_field(v, "token")
+                            if acc_opt is .Some(acc) && tok_opt is .Some(tok) && !tok.is_empty() {
+                                let secret = SecretToken.from_str(tok)
+                                let tok_bytes = secret.raw_bytes()
+                                s.token = move secret
+                                s.account = .Some(acc.clone())
+                                s.name_draft = (acc.name ?? "").clone()
+                                s.account_era += 1u64
+                                s.error = .None
+                                s.notice = .None
+                                s.keychain_note = .None
+                                s.saving_sign_in = true
+                                let _ = bench.jobs.send(.SaveSignIn {
+                                    dir: s.kept_dir.clone()
+                                    server: srv.clone()
+                                    account: acc.clone()
+                                    token: move tok_bytes
+                                })
+                                signed_in(mut s, mut cmds)
+                                ensure_poll(mut s, mut cmds)
+                            } else {
+                                s.error = .Some("The server did not give a sign-in token.")
+                            }
+                        }
+                        .Err(_) => {
+                            s.error = .Some("The server answered with something that could not be read.")
+                        }
+                    }
+                } else {
+                    // On `POST /device`, 401 is wrong email/password (not a session expiry).
+                    let refusal = parse_refusal(srv, ans)
+                    s.error = .Some(refusal_message(refusal))
+                }
+            }
+            .Failed(reason) => {
+                town.net.Net.forget(req_id)
+                s.sign_in_req = .None
+                s.busy = .Idle
+                let srv = s.server ?? DEFAULT_SERVER
+                s.error = .Some(net_failure_message(srv, reason, false))
+            }
+        }
+    }
+
+    // 2. Look at device (`GET /device`)
+    if s.look_req is .Some((req_id, era)) {
+        match town.net.Net.look(req_id) {
+            .Pending { .. } => {}
+            .Answered(ans) => {
+                town.net.Net.forget(req_id)
+                s.look_req = .None
+                if era == s.account_era {
+                    let srv = (s.server ?? DEFAULT_SERVER).clone()
+                    if ans.status == 401u16 {
+                        let refusal = parse_refusal(srv, ans)
+                        force_sign_out(mut s, bench, mut out, mut cmds, .Some(refusal_message(refusal)))
+                    } else if ans.status >= 200u16 && ans.status < 300u16 {
+                        if (try std.json.Value.parse_bytes(ans.body.view_of())) is .Ok(v) {
+                            if v.get_view("account") is .Some(av) {
+                                if account_from_json(av.to_owned()) is .Some(acc) {
+                                    if account_id(s) is .Some(_) && account_id(s) != acc.id {
+                                        force_sign_out(mut s, bench, mut out, mut cmds, .Some(ERRAND_SIGNED_OUT))
+                                        return
+                                    }
+                                    s.account = .Some(acc.clone())
+                                    if !(s.busy is .RenamingAccount) {
+                                        s.name_draft = (acc.name ?? "").clone()
+                                    }
+                                    let _ = bench.jobs.send(.SaveAccountMeta {
+                                        dir: s.kept_dir.clone()
+                                        server: srv.clone()
+                                        account: acc.clone()
+                                    })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .Failed(_) => {
+                town.net.Net.forget(req_id)
+                s.look_req = .None
+            }
+        }
+    }
+
+    // 3. Sign out (`DELETE /device`) — fire-and-forget cleanup
+    if s.sign_out_req is .Some(req_id) {
+        match town.net.Net.look(req_id) {
+            .Pending { .. } => {}
+            .Answered(_) | .Failed(_) => {
+                town.net.Net.forget(req_id)
+                s.sign_out_req = .None
+            }
+        }
+    }
+
+    // 4. Rename account (`PATCH /account`)
+    let rename_copy = s.rename_req.clone()
+    if rename_copy is .Some(r) {
+        match town.net.Net.look(r.req_id) {
+            .Pending { .. } => {}
+            .Answered(ans) => {
+                town.net.Net.forget(r.req_id)
+                s.rename_req = .None
+                if s.busy is .RenamingAccount { s.busy = .Idle }
+                if r.era != s.account_era {
+                    if r.errand_id is .Some(eid) { refuse_errand(mut out, eid, ERRAND_SIGNED_OUT_NAME) }
+                } else {
+                    let srv = (s.server ?? DEFAULT_SERVER).clone()
+                    if ans.status == 401u16 {
+                        let refusal = parse_refusal(srv, ans)
+                        let msg = refusal_message(refusal)
+                        if r.errand_id is .Some(eid) { refuse_errand(mut out, eid, msg.clone()) }
+                        force_sign_out(mut s, bench, mut out, mut cmds, .Some(msg))
+                    } else if ans.status >= 200u16 && ans.status < 300u16 {
+                        let updated_acc: Option<Account> = match try std.json.Value.parse_bytes(ans.body.view_of()) {
+                            .Ok(v) => match v.get_view("account") {
+                                .Some(av) => account_from_json(av.to_owned())
+                                .None => .None
+                            }
+                            .Err(_) => .None
+                        }
+                        if updated_acc is .Some(acc) {
+                            s.account = .Some(acc.clone())
+                            s.name_draft = (acc.name ?? "").clone()
+                            s.error = .None
+                            if !s.saving_sign_in && s.keychain_note is .None {
+                                let _ = bench.jobs.send(.SaveAccountMeta {
+                                    dir: s.kept_dir.clone()
+                                    server: srv.clone()
+                                    account: acc.clone()
+                                })
+                            }
+                            if r.errand_id is .Some(eid) {
+                                tell_errand(mut out, eid, describe_account_name_json(acc.name, r.was, true))
+                            }
+                        } else {
+                            let msg = "The server answered with something that could not be read."
+                            s.error = .Some(msg.clone())
+                            if r.errand_id is .Some(eid) { refuse_errand(mut out, eid, msg) }
+                        }
+                    } else {
+                        let refusal = parse_refusal(srv, ans)
+                        let msg = refusal_message(refusal)
+                        s.error = .Some(msg.clone())
+                        if r.errand_id is .Some(eid) { refuse_errand(mut out, eid, msg) }
+                    }
+                }
+            }
+            .Failed(reason) => {
+                town.net.Net.forget(r.req_id)
+                s.rename_req = .None
+                if s.busy is .RenamingAccount { s.busy = .Idle }
+                let srv = s.server ?? DEFAULT_SERVER
+                let msg = net_failure_message(srv, reason, false)
+                s.error = .Some(msg.clone())
+                if r.errand_id is .Some(eid) { refuse_errand(mut out, eid, msg) }
+            }
+        }
+    }
+
+    // 5. Saved piece requests (list, delete, save pipeline, open pipeline)
+    poll_pieces_network(mut s, desk, bench, mut out, mut cmds)
+}
+
+// ---------------------------------------------------------------------------
+// Agent errands (`Msg.Do`)
+// ---------------------------------------------------------------------------
+
+priv fn handle_errand(
+    mut s: State,
+    desk: town.desk.Town,
+    move errand: town.desk.Errand,
+    bench: Bench,
+    mut out: town.desk.Asks,
+    mut cmds: ui.Cmds<Msg>,
+) needs { std.sys.Random, town.net.Net } {
+    let eid = errand.id
+    let tool = errand.tool
+    let with = errand.with
+
+    if tool == "list_saved_sessions" {
+        if s.server is .None { refuse_errand(mut out, eid, ERRAND_NO_SERVER); return }
+        if s.account is .None { refuse_errand(mut out, eid, ERRAND_SIGNED_OUT); return }
+        s.pending_list_errands.push(eid)
+        start_refresh_list(mut s, mut cmds)
+        return
+    }
+
+    if tool == "save_session" {
+        if s.server is .None { refuse_errand(mut out, eid, ERRAND_NO_SERVER); return }
+        if s.account is .None { refuse_errand(mut out, eid, ERRAND_SIGNED_OUT); return }
+        let name_arg = json_str_field(with, "name")
+        let copy_arg = json_bool_field(with, "copy") ?? false
+        handle_save_errand(mut s, desk, eid, name_arg, copy_arg, bench, mut out, mut cmds)
+        return
+    }
+
+    if tool == "open_session" {
+        if s.server is .None { refuse_errand(mut out, eid, ERRAND_NO_SERVER); return }
+        if s.account is .None { refuse_errand(mut out, eid, ERRAND_SIGNED_OUT); return }
+        let .Some(sid) = json_i64_field(with, "sessionId") else {
+            refuse_errand(mut out, eid, "open_session needs sessionId.")
+            return
+        }
+        let by = find_shared_by(s, sid)
+        start_open(mut s, desk, sid, by, .Some(eid), false, mut out, mut cmds)
+        return
+    }
+
+    if tool == "delete_saved_session" {
+        if s.server is .None { refuse_errand(mut out, eid, ERRAND_NO_SERVER); return }
+        if s.account is .None { refuse_errand(mut out, eid, ERRAND_SIGNED_OUT); return }
+        let .Some(sid) = json_i64_field(with, "sessionId") else {
+            refuse_errand(mut out, eid, "delete_saved_session needs sessionId.")
+            return
+        }
+        for row in s.shared {
+            if row.id == sid {
+                refuse_errand(
+                    mut out,
+                    eid,
+                    "\"${row.name}\" is ${row.by}'s piece, shared with this account: only ${row.by} deletes it. Nothing was deleted.",
+                )
+                return
+            }
+        }
+        start_delete(mut s, sid, .Some(eid), mut out, mut cmds)
+        return
+    }
+
+    if tool == "sync_session" {
+        if s.server is .None { refuse_errand(mut out, eid, ERRAND_NO_SERVER); return }
+        if s.account is .None { refuse_errand(mut out, eid, ERRAND_SIGNED_OUT); return }
+        s.pending_sync_errands.push(eid)
+        start_refresh_list(mut s, mut cmds)
+        return
+    }
+
+    if tool == "settle_newer_save" {
+        if s.server is .None { refuse_errand(mut out, eid, ERRAND_NO_SERVER); return }
+        if s.account is .None { refuse_errand(mut out, eid, ERRAND_SIGNED_OUT); return }
+        let .Some(keep) = json_str_field(with, "keep") else {
+            refuse_errand(mut out, eid, "settle_newer_save needs keep: \"mine\" or \"theirs\".")
+            return
+        }
+        if keep != "mine" && keep != "theirs" {
+            refuse_errand(mut out, eid, "settle_newer_save takes keep: \"mine\" or \"theirs\".")
+            return
+        }
+        if s.newer is .None {
+            refuse_errand(mut out, eid, "The account has no newer save of this session: there is nothing to choose between.")
+            return
+        }
+        handle_settle(mut s, desk, keep, .Some(eid), bench, mut out, mut cmds)
+        return
+    }
+
+    if tool == "set_account_name" {
+        if s.server is .None { refuse_errand(mut out, eid, ERRAND_NO_ACCOUNT_NAME); return }
+        let .Some(acc) = s.account else {
+            refuse_errand(mut out, eid, ERRAND_SIGNED_OUT_NAME)
+            return
+        }
+        match json_str_field(with, "name") {
+            .None => {
+                tell_errand(mut out, eid, describe_account_name_json(acc.name, .None, false))
+            }
+            .Some(new_name) => {
+                start_rename_account(mut s, new_name, .Some(eid), mut out, mut cmds)
+            }
+        }
+        return
+    }
+
+    refuse_errand(mut out, eid, "The new app cannot do $tool yet.")
 }

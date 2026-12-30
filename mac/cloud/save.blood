@@ -1,0 +1,364 @@
+namespace town.cloud
+
+fn account_id(s: State) -> Option<str> {
+    if s.account is .Some(a) { return a.id.clone() }
+    .None
+}
+
+fn end_save(mut s: State, eid: Option<u64>, move result: Result<std.json.Value, str>, mut out: town.desk.Asks) {
+    s.save_pipe = .None
+    s.busy = .Idle
+    match move result {
+        .Ok(value) => if eid is .Some(id) { tell_errand(mut out, id, move value) }
+        .Err(why) => {
+            s.error = .Some(why.clone())
+            if eid is .Some(id) { refuse_errand(mut out, id, why) }
+        }
+    }
+}
+
+fn start_save(
+    mut s: State, desk: town.desk.Town, name: str, over_id: Option<i64>, over_revision: Option<i64>,
+    over_account: Option<str>, shared_by: Option<str>, is_copy: bool, from_settle_mine: bool,
+    errand_id: Option<u64>, bench: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>,
+) {
+    if !(s.busy is .Idle) {
+        if errand_id is .Some(id) { refuse_errand(mut out, id, "Another request is still under way.") }
+        return
+    }
+    let account = account_id(s)
+    if account is .None || (over_account is .Some(_) && over_account != account) {
+        end_save(mut s, errand_id, .Err(ERRAND_SIGNED_OUT), mut out)
+        return
+    }
+    let save = PendingSave {
+        key: "", number: .Some(desk.piece.number), mark: edit_mark(desk), name: name.clone(), over_id,
+        over_revision, over_account: account, shared_by: shared_by.clone(), is_copy
+    }
+    let seq = take_seq(mut s)
+    s.busy = .Saving
+    s.error = .None
+    s.notice = .None
+    s.save_pipe = .Some(SavePipe { era: s.account_era, save, from_settle_mine, errand_id, stage: .Preparing { bench_seq: seq } })
+    let _ = bench.jobs.send(.PrepareSave { seq, doc: desk.piece.clone() })
+    ensure_poll(mut s, mut cmds)
+}
+
+// A list refresh gives each waiting save one try. A bad file must not block the others.
+fn flush_next(mut s: State, bench: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    if !(s.busy is .Idle) || account_id(s) is .None { return }
+    while !s.flush.is_empty() {
+        let key = s.flush.pop() catch { _ => return }
+        for save in s.pending {
+            if save.key != key || save.over_account != account_id(s) { continue }
+            let seq = take_seq(mut s)
+            s.busy = .Saving
+            s.save_pipe = .Some(SavePipe { era: s.account_era, save: save.clone(), stage: .Preparing { bench_seq: seq } })
+            let _ = bench.jobs.send(.PreparePending { seq, dir: s.kept_dir.clone(), pending: save.clone() })
+            ensure_poll(mut s, mut cmds)
+            return
+        }
+    }
+}
+
+fn clear_replaced(mut s: State, key: str, number: Option<u64>, account: Option<str>, bench: Bench) {
+    let old = std.mem.replace(mut s.pending, [])
+    for p in move old {
+        let replaced = if key.is_empty() { number is .Some(_) && p.number == number } else { p.key == key }
+        if replaced && p.over_account == account {
+            let _ = bench.jobs.send(.ClearPending { dir: s.kept_dir.clone(), key: p.key })
+        } else {
+            s.pending.push(move p)
+        }
+    }
+}
+
+priv const NOT_KEPT: str = "This save could not be kept on this Mac. Save again before closing the piece."
+
+priv fn offline(mut s: State, move pipe: SavePipe, reason: town.net.Reason, bench: Bench, mut out: town.desk.Asks) needs { std.sys.Random } {
+    if !pipe.save.key.is_empty() || !(reason is .NotReachable || reason is .TimedOut) {
+        end_save(mut s, pipe.errand_id, .Err(net_failure_message(s.server ?? DEFAULT_SERVER, reason, false)), mut out)
+        return
+    }
+    let .Some(prepared) = std.mem.replace(mut pipe.prepared, .None) else {
+        end_save(mut s, pipe.errand_id, .Err(NOT_KEPT), mut out)
+        return
+    }
+    let bytes = std.sys.Random.bytes(16u64) catch { _ => {
+        end_save(mut s, pipe.errand_id, .Err(NOT_KEPT), mut out)
+        return
+    } }
+    let pending = pipe.save.clone()
+    pending.key = std.enc.hex_str(bytes.view_of())
+    let seq = take_seq(mut s)
+    pipe.stage = .Keeping { seq }
+    s.save_pipe = .Some(move pipe)
+    let _ = bench.jobs.send(.SavePending { seq, dir: s.kept_dir.clone(), pending, doc: move prepared.doc })
+}
+
+fn on_pending_written(mut s: State, desk: town.desk.Town, seq: u64, move pending: PendingSave, ok: bool, bench: Bench, mut out: town.desk.Asks) {
+    let active = s.save_pipe is .Some(p) && p.stage is .Keeping { seq: expected } && expected == seq
+    if ok {
+        clear_replaced(mut s, "", pending.number, pending.over_account, bench)
+        s.pending.push(move pending)
+    }
+    if !active { return }
+    let .Some(pipe) = std.mem.replace(mut s.save_pipe, .None) else { return }
+    if !ok {
+        end_save(mut s, pipe.errand_id, .Err(NOT_KEPT), mut out)
+        return
+    }
+    if pipe.save.number == .Some(desk.piece.number) && s.link.clone() is .Some(link) {
+        link.behind = true
+        s.link = .Some(link.clone())
+        let _ = bench.jobs.send(.SaveLink { dir: s.kept_dir.clone(), link: .Some(move link) })
+    }
+    let note = "The server could not be reached. Your save is kept on this Mac and will be sent at the next chance."
+    end_save(mut s, pipe.errand_id, .Err(note.clone()), mut out)
+    s.error = .None
+    s.notice = .Some(note)
+}
+
+fn on_save_prepared(mut s: State, seq: u64, move outcome: Result<PreparedSave, str>, bench: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net } {
+    if !(s.save_pipe is .Some(p) && p.stage is .Preparing { bench_seq } && bench_seq == seq) { return }
+    let .Some(pipe) = std.mem.replace(mut s.save_pipe, .None) else { return }
+    match move outcome {
+        .Err(why) => {
+            if !pipe.save.key.is_empty() { s.pending_error = .Some(why.clone()) }
+            end_save(mut s, pipe.errand_id, .Err(why), mut out)
+        }
+        .Ok(prepared) => {
+            pipe.prepared = .Some(move prepared)
+            check_audio(mut s, move pipe, true, mut out)
+        }
+    }
+}
+
+fn piece_request(s: State, method: str, path: str, content_type: Option<str>, move body: Vec<u8>, timeout: std.time.Duration) -> Result<u64, str> needs { town.net.Net } {
+    let .Some(srv) = s.server else { return .Err(ERRAND_NO_SERVER) }
+    let .Some(auth) = bearer_header(s) else { return .Err(ERRAND_SIGNED_OUT) }
+    send_http(.Account, srv, .Some(auth), method, path, content_type, move body, timeout)
+}
+
+priv fn audio_path(save: PendingSave, take: bool) -> str {
+    let prefix = audio_prefix(save.over_id, save.shared_by, save.is_copy)
+    if take { "$prefix/takes" } else { "$prefix/sound_files" }
+}
+
+priv fn check_audio(mut s: State, move pipe: SavePipe, takes_first: bool, mut out: town.desk.Asks) needs { town.net.Net } {
+    let .Some(prep) = pipe.prepared else {
+        end_save(mut s, pipe.errand_id, .Err("The save could not be prepared."), mut out)
+        return
+    }
+    let take = takes_first && !prep.take_assets.is_empty()
+    if !take && prep.file_assets.is_empty() {
+        write_piece(mut s, move pipe, mut out)
+        return
+    }
+    match piece_request(s, "GET", audio_path(pipe.save, take), .None, [], REQUEST_TIMEOUT) {
+        .Ok(req_id) => {
+            pipe.stage = .Checking { req_id, take }
+            s.save_pipe = .Some(move pipe)
+        }
+        .Err(why) => end_save(mut s, pipe.errand_id, .Err(why), mut out)
+    }
+}
+
+priv fn next_audio(mut s: State, move pipe: SavePipe, take: bool, bench: Bench, mut out: town.desk.Asks) needs { std.sys.Random, town.net.Net } {
+    if (try pipe.missing.remove(0u64)) is .Ok(asset) {
+        let seq = take_seq(mut s)
+        pipe.stage = .Packing { seq, take }
+        s.save_pipe = .Some(move pipe)
+        let _ = bench.jobs.send(.PackAudio { seq, boundary: random_boundary(), asset: move asset, take })
+    } else if take {
+        check_audio(mut s, move pipe, false, mut out)
+    } else {
+        write_piece(mut s, move pipe, mut out)
+    }
+}
+
+fn on_audio_packed(mut s: State, seq: u64, content_type: str, move body: Vec<u8>, mut out: town.desk.Asks) needs { town.net.Net } {
+    let .Some(p) = s.save_pipe else { return }
+    let .Packing { seq: expected, take } = p.stage else { return }
+    if expected != seq { return }
+    let .Some(pipe) = std.mem.replace(mut s.save_pipe, .None) else { return }
+    match piece_request(s, "POST", audio_path(pipe.save, take), .Some(content_type.clone()), move body, AUDIO_TIMEOUT) {
+        .Ok(req_id) => {
+            pipe.stage = .Uploading { req_id, take }
+            s.save_pipe = .Some(move pipe)
+        }
+        .Err(why) => end_save(mut s, pipe.errand_id, .Err(why), mut out)
+    }
+}
+
+priv fn write_piece(mut s: State, move pipe: SavePipe, mut out: town.desk.Asks) needs { town.net.Net } {
+    let .Some(prep) = pipe.prepared else {
+        end_save(mut s, pipe.errand_id, .Err("The save could not be prepared."), mut out)
+        return
+    }
+    let root = std.json.object()
+    let (method, path) = if pipe.save.over_id is .Some(id) {
+        if pipe.save.over_revision is .Some(rev) { root.push("revision", std.json.Value.from_i64(rev)) }
+        ("PATCH", "/arrangements/$id")
+    } else { ("POST", "/arrangements") }
+    root.push("name", .Str { value: pipe.save.name.clone() })
+    root.push("score", prep.score_json.clone())
+    root.push("made", prep.made_json.clone())
+    root.push("takes", prep.takes_json.clone())
+    root.push("files", prep.files_json ?? json_list([]))
+    match piece_request(s, method, path, .Some("application/json"), json_body_bytes(root.finish()), REQUEST_TIMEOUT) {
+        .Ok(req_id) => {
+            pipe.stage = .WritingPiece { req_id }
+            s.save_pipe = .Some(move pipe)
+        }
+        .Err(why) => end_save(mut s, pipe.errand_id, .Err(why), mut out)
+    }
+}
+
+fn poll_save_pipe(mut s: State, desk: town.desk.Town, bench: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net, std.sys.Random } {
+    let .Some(active) = s.save_pipe else { return }
+    let id = match active.stage {
+        .Checking { req_id, .. } | .Uploading { req_id, .. } | .WritingPiece { req_id } => req_id
+        _ => return
+    }
+    let status = town.net.Net.look(id)
+    if status is .Pending { .. } { return }
+    town.net.Net.forget(id)
+    let .Some(pipe) = std.mem.replace(mut s.save_pipe, .None) else { return }
+    if pipe.era != s.account_era || pipe.save.over_account != account_id(s) {
+        end_save(mut s, pipe.errand_id, .Err(ERRAND_SIGNED_OUT), mut out)
+        return
+    }
+    if status is .Failed(reason) {
+        offline(mut s, move pipe, reason, bench, mut out)
+        return
+    }
+    let .Answered(ans) = move status else {
+        end_save(mut s, pipe.errand_id, .Err("The save did not finish."), mut out)
+        return
+    }
+    if ans.status < 200u16 || ans.status >= 300u16 {
+        let refusal = parse_refusal(s.server ?? DEFAULT_SERVER, ans)
+        save_refused(mut s, desk, move pipe, refusal, bench, mut out, mut cmds)
+        return
+    }
+    match pipe.stage {
+        .Checking { take, .. } => {
+            let have: Vec<str> = match try std.json.Value.parse_bytes(ans.body.view_of()) {
+                .Ok(v) => json_str_list_field(v, if take { "takes" } else { "sound_files" })
+                .Err(_) => []
+            }
+            let .Some(prep) = std.mem.replace(mut pipe.prepared, .None) else {
+                end_save(mut s, pipe.errand_id, .Err("The save could not be prepared."), mut out)
+                return
+            }
+            let assets = if take { std.mem.replace(mut prep.take_assets, []) } else { std.mem.replace(mut prep.file_assets, []) }
+            for asset in move assets {
+                if !have.contains(asset.uid) { pipe.missing.push(move asset) }
+            }
+            pipe.prepared = .Some(move prep)
+            next_audio(mut s, move pipe, take, bench, mut out)
+        }
+        .Uploading { take, .. } => next_audio(mut s, move pipe, take, bench, mut out)
+        .WritingPiece { .. } => {
+            if (try std.json.Value.parse_bytes(ans.body.view_of())) is .Ok(v) && summary_from_json(v) is .Some(saved) {
+                commit_saved_piece(mut s, desk, move pipe, saved, bench, mut out)
+            } else {
+                end_save(mut s, pipe.errand_id, .Err("The server did not return a saved session."), mut out)
+            }
+        }
+        _ => end_save(mut s, pipe.errand_id, .Err("The save did not finish."), mut out)
+    }
+}
+
+priv fn save_refused(mut s: State, desk: town.desk.Town, move pipe: SavePipe, refusal: ServerRefusal, bench: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net } {
+    let message = refusal_message(refusal)
+    let here = pipe.save.number == .Some(desk.piece.number)
+    let gone = refusal is .NotFound { account, .. } && account == pipe.save.over_account
+    let ended = refusal is .ShareEnded { .. } || (gone && pipe.save.shared_by is .Some(_))
+    if !here && !pipe.save.key.is_empty() && pipe.rescued is .None && (ended || refusal is .Conflict { .. }) {
+        let taken = taken_session_names(s)
+        let name = pipe.save.name.clone()
+        taken.push(name.clone())
+        pipe.rescued = .Some(if ended { "The share of “$name” ended" } else { "“$name” was saved from somewhere else meanwhile" })
+        pipe.save.name = free_name(name, taken)
+        pipe.save.over_id = .None
+        pipe.save.over_revision = .None
+        pipe.save.shared_by = .None
+        pipe.save.is_copy = true
+        // The copy needs its audio in this person's account, not the owner's.
+        let seq = take_seq(mut s)
+        pipe.stage = .Preparing { bench_seq: seq }
+        pipe.prepared = .None
+        pipe.missing = []
+        let _ = bench.jobs.send(.PreparePending { seq, dir: s.kept_dir.clone(), pending: pipe.save.clone() })
+        s.save_pipe = .Some(move pipe)
+        return
+    }
+    if gone && !ended && pipe.save.over_id is .Some(_) && pipe.stage is .WritingPiece { .. } {
+        pipe.save.over_id = .None
+        write_piece(mut s, move pipe, mut out)
+        return
+    }
+    if here && ended {
+        let info = ShareEndedInfo { by: pipe.save.shared_by ?? "The owner", name: pipe.save.name.clone() }
+        s.ended = .Some(info.clone())
+        s.link = .None
+        s.newer = .None
+        let _ = bench.jobs.send(.SaveLink { dir: s.kept_dir.clone(), link: .None })
+        end_save(mut s, pipe.errand_id, .Err(share_ended_errand_text(info)), mut out)
+        s.error = .None
+        return
+    }
+    end_save(mut s, pipe.errand_id, .Err(message.clone()), mut out)
+    if refusal is .Unauthorized { .. } {
+        force_sign_out(mut s, bench, mut out, mut cmds, .Some(message))
+    } else if here && refusal is .Conflict { current, .. } {
+        s.newer = .Some(make_newer_save(current, true, pipe.save.shared_by is .Some(_)))
+        s.error = .None
+        if s.link.clone() is .Some(link) {
+            link.behind = true
+            s.link = .Some(move link)
+        }
+    }
+}
+
+priv fn commit_saved_piece(mut s: State, desk: town.desk.Town, move pipe: SavePipe, saved: SavedSummary, bench: Bench, mut out: town.desk.Asks) {
+    let .Some(prep) = pipe.prepared else {
+        end_save(mut s, pipe.errand_id, .Err("The save did not finish."), mut out)
+        return
+    }
+    if pipe.save.shared_by is .Some(_) {
+        for i in 0..s.shared.len() {
+            if s.shared[i].id == saved.id {
+                s.shared[i].updated_at = saved.updated_at.clone()
+                s.shared[i].revision = saved.revision
+                s.shared[i].saved_by = .Some(SavedBy { you: true })
+                s.shared[i].opened = true
+            }
+        }
+    } else {
+        let rows: Vec<SavedSummary> = [saved.clone()]
+        for row in s.sessions { if row.id != saved.id { rows.push(row.clone()) } }
+        s.sessions = rows
+    }
+    clear_replaced(mut s, pipe.save.key, pipe.save.number, pipe.save.over_account, bench)
+    if pipe.save.number == .Some(desk.piece.number) {
+        s.link_mark = pipe.save.mark
+        let link = SessionLink {
+            id: .Some(saved.id), name: saved.name.clone(), revision: saved.revision, account: pipe.save.over_account.clone(),
+            shared_by: pipe.save.shared_by.clone(), edited: changed(s, desk), score_hash: prep.score_hash.clone()
+        }
+        s.link = .Some(link.clone())
+        s.link_doc_number = desk.piece.number
+        s.piece_name_input = saved.name.clone()
+        s.newer = .None
+        s.ended = .None
+        s.error = .None
+        s.notice = .None
+        let _ = bench.jobs.send(.SaveLink { dir: s.kept_dir.clone(), link: .Some(link) })
+    }
+    if pipe.rescued is .Some(why) { s.notice = .Some("$why, so what waited here is now “${saved.name}”.") }
+    let reply = if pipe.from_settle_mine { describe_settled_json("mine", prep.doc.session.score) } else { describe_saved_json(saved) }
+    end_save(mut s, pipe.errand_id, .Ok(move reply), mut out)
+}

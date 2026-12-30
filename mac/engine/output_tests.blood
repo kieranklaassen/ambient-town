@@ -3,7 +3,7 @@ namespace town.engine
 layer Blocked: Driver needs { std.Unsafe } {
     let defaults: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     fn resolve(node: u64) -> u32 {
-        if node != 0 { return word(node, 2).to_u32() }
+        if node != 0 { return if word(node, 2) == 14 { 0 } else { word(node, 2).to_u32() } }
         // Start, fallback from a named device, follow two changes, unplug.
         match defaults.fetch_add(1, .Relaxed) { 2 => 2, 3 => 5, _ => 1 }
     }
@@ -49,6 +49,9 @@ test "a blocked device leaves the window free and the last request wins, even ac
                     assert s.id == 5 && s.follows && word(clock, PROBLEM) == 3
                     check_output(mut s, clock, mut head)
                     assert s.id == 1 && s.follows && word(clock, PROBLEM) == 0
+                    while heard(head, 0) == 0 {}
+                    check_output(mut s, clock, mut head)
+                    assert s.id == 1 && s.wanted == 512 && word(clock, PROBLEM) == 1
                     town.sound.Library.free(head)
                 }
             }
@@ -63,6 +66,8 @@ test "a blocked device leaves the window free and the last request wins, even ac
             while heard(clock, PROBLEM) != 1 {}
             assert e.output_state().frames == 512 && e.output_error() is .Some
             let _ = e.output(.Some("later"), .Some(128))
+            while heard(clock, PROBLEM) != 0 {}
+            let _ = e.output(.Some("no.such.device"), .Some(512))
             std.tasks.Task.join_ok(move worker)
         }
         assert e.output_state().frames == 128 && e.output_state().latency_sec == 0.01
