@@ -9,6 +9,7 @@ const COMPONENT: u64 = 2632
 const CONTROLLER: u64 = 2640
 const PITCH: u64 = 2648
 const MIDI: u64 = 2656
+const CLASS: u64 = 2688
 const EVENTS: u64 = 4096
 // Leave space for note-offs even if every entry in the FIFO starts a note.
 const EVENT_LIMIT: u64 = 1024
@@ -18,7 +19,9 @@ const MAX_KNOBS: u64 = 4096
 const HELD: u64 = CHANGES + 96 + (MAX_KNOBS + 1) * 96
 const KNOBS: u64 = HELD + 256 * 16
 const SCRATCH: u64 = KNOBS + MAX_KNOBS * 16
-const STORAGE: u64 = SCRATCH + MAX_KNOBS * 4 + 1024
+const CONTROL: u64 = SCRATCH + MAX_KNOBS * 4 + 1024
+const EDITS: u64 = CONTROL + 8192
+const STORAGE: u64 = EDITS + MAX_KNOBS * 16
 
 extern service Files {
     fn open(path: std.ffi.CStr, mode: std.ffi.CStr) -> u64 = "fopen"

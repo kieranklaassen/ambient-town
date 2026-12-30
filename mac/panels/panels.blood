@@ -743,9 +743,6 @@ pub fn top(_s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
         }), if on { .Stop } else { .Play })
         v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .OpenPiece)
         v.key(ui.KeyIn.Char { ch: 's' }, ui.Mods { cmd: true }, .SavePiece)
-        v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
-        v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Redo)
-        v.key(ui.KeyIn.Space, ui.Mods {}, if on { .Stop } else { .Play })
         v.text("time", "${(desk.at * 10.0).round() / 10.0}", v.style(l.words(l.muted, 1.0)))
     }
 }

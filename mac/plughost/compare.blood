@@ -1,0 +1,172 @@
+namespace town.plughost
+
+@derive(std.Json) struct Slot { plugin: str, params: Vec<town.plugins.Knob> }
+@derive(std.Json) struct Setting { index: u32, value: f64 }
+@derive(std.Json) struct Example {
+    slot: Slot
+    initial: str
+    changed: str
+    set: Vec<Setting>
+    @std.Json(rename: "restoredInitial") before: Vec<town.plugins.Knob>
+    @std.Json(rename: "restoredChanged") after: Vec<town.plugins.Knob>
+}
+@derive(std.Json) struct Fixture { dexed: Example, reverb: Example, dls: Example }
+
+extern service Trouble {
+    fn set(key: std.ffi.CStr, value: std.ffi.CStr, replace: i32) -> i32 = "setenv"
+    fn clear(key: std.ffi.CStr) -> i32 = "unsetenv"
+}
+
+// Only this command-line driver waits. Each turn polls the same queues as
+// the window and measures time spent inside the library, not between turns.
+fn next(b: town.plugins.Bench, mut longest: u64) -> town.plugins.Event needs { Files, std.sys.Clock } {
+    let until = std.sys.Clock.now() + 15000000000
+    while std.sys.Clock.now() < until {
+        let start = std.sys.Clock.now()
+        let events = town.plugins.events(b)
+        longest = std.num.max(longest, std.sys.Clock.now() - start)
+        for e in move events {
+            if !(e.reply is .Changed { .. }) && !(e.reply is .Latency { .. }) { return move e }
+        }
+        let _ = Files.pause(1000)
+    }
+    town.plugins.Event { device: "", name: "driver", link: 0, pid: 0, reply: .Error { why: "worker did not answer" } }
+}
+
+priv fn request(b: town.plugins.Bench, move job: town.plugins.Request, mut longest: u64) -> town.plugins.Reply needs { Files, std.sys.Clock, std.sys.Stdio } {
+    let start = std.sys.Clock.now()
+    let accepted = town.plugins.ask(b, "live", move job)
+    longest = std.num.max(longest, std.sys.Clock.now() - start)
+    if !accepted { return .Error { why: "worker closed" } }
+    let e = next(b, mut longest)
+    if e.reply is .Error { why } { std.sys.Stdio.eprintln("${e.name}: $why") }
+    e.reply
+}
+
+priv fn rows(name: str, actual: Vec<town.plugins.Knob>, expected: Vec<town.plugins.Knob>, values: bool) -> bool needs { std.sys.Stdio } {
+    let mismatch = 0u64
+    for i in 0..std.num.min(actual.len(), expected.len()) {
+        let a = actual[i]
+        let e = expected[i]
+        let metadata = a.index == e.index && a.id == e.id && a.name == e.name && a.label == e.label && a.steps == e.steps && a.choices == e.choices && a.automatable == e.automatable && a.bypass == e.bypass && (a.initial - e.initial).abs() < 0.000001
+        if !metadata || (values && (a.value - e.value).abs() > 0.000001) {
+            if mismatch < 3 { std.sys.Stdio.eprintln("$name row=$i expected=${std.json.encode(e)} received=${std.json.encode(a)}") }
+            mismatch += 1
+        }
+    }
+    let ok = actual.len() == expected.len() && mismatch == 0
+    std.sys.Stdio.eprintln("$name count=${actual.len()}/${expected.len()} mismatches=$mismatch passed=$ok")
+    ok
+}
+
+priv fn verify(b: town.plugins.Bench, name: str, fixture: Example, mut longest: u64) -> bool needs { Files, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let first = next(b, mut longest)
+    if first.reply is .Error { why } { std.sys.Stdio.eprintln("$name open failed: $why"); return false }
+    let ok = first.reply is .Ready { identifier: id } && id == fixture.slot.plugin && first.link != 0
+    std.sys.Stdio.eprintln("$name identifier=${std.json.encode(first.reply)} expected=${fixture.slot.plugin} passed=$ok")
+    let knobs = request(b, .Knobs, mut longest)
+    if knobs is .Knobs { params } { ok = rows("$name knobs", params, fixture.slot.params, false) && ok } else { return false }
+    for setting in fixture.set {
+        let result = request(b, .Set { index: setting.index, value: setting.value }, mut longest)
+        if !(result is .Done) { return false }
+    }
+    let _ = Files.pause(500000)
+    let saved = request(b, .Save, mut longest)
+    if saved is .Saved { state } {
+        let path = "build/$name.base64"
+        std.sys.Fs.write(path, std.bytes.of_str(state)) catch { _ => { return false } }
+        let changed = state.len > 0 && state != fixture.initial
+        std.sys.Stdio.eprintln("$name save=$path chars=${state.len} set=${std.json.encode(fixture.set)} passed=$changed")
+        ok = ok && changed
+        // Reset between each check so doing nothing cannot pass a restore.
+        for source in ["ours", "today"] {
+            let reset = request(b, .Restore { state: fixture.initial.clone() }, mut longest)
+            if !(reset is .Done) { return false }
+            let before = request(b, .Knobs, mut longest)
+            if before is .Knobs { params: base } { ok = rows("$name reset", base, fixture.before, true) && ok } else { return false }
+            let data = if source == "today" { fixture.changed.clone() } else { state.clone() }
+            let restore = request(b, .Restore { state: move data }, mut longest)
+            if !(restore is .Done) { return false }
+            let after = request(b, .Knobs, mut longest)
+            if after is .Knobs { params: got } { ok = rows("$name restore=$source", got, fixture.after, true) && ok } else { return false }
+        }
+    } else { return false }
+    ok
+}
+
+priv fn failure(b: town.plugins.Bench, plugin: str, mode: str, mut longest: u64) -> bool needs { Files, std.sys.Clock, std.sys.Stdio } {
+    let start = std.sys.Clock.now()
+    let sent = mode == "kill" || town.plugins.ask(b, "live", .Knobs)
+    longest = std.num.max(longest, std.sys.Clock.now() - start)
+    let e = next(b, mut longest)
+    if mode == "kill" {
+        if !(e.reply is .Ready { .. }) || e.pid <= 1 { return false }
+        let response = request(b, .Knobs, mut longest)
+        if !(response is .Knobs { .. }) { return false }
+        if Files.kill(e.pid.to_i32(), 9) != 0 { return false }
+        e = next(b, mut longest)
+    }
+    let expected = if mode == "kill" { "signal(9)" } else if mode == "abort" { "signal(6)" } else { "timed out" }
+    let ok = sent && e.name == plugin && e.reply is .Error { why } && why.contains(expected)
+    std.sys.Stdio.eprintln("$mode name=${e.name} result=${std.json.encode(e.reply)} passed=$ok")
+    ok
+}
+
+fn compare(path: str, home: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, town.plugins.Files, Files, Trouble, std.Unsafe, town.sound.Library, town.sound.Wake, town.sound.Sleep, Thread } {
+    let bytes = std.sys.Fs.read(path) catch { _ => { std.sys.Stdio.eprintln("Cannot read $path"); return 1 } }
+    let fixture = std.json.decode_bytes<Fixture>(bytes) catch { _ => { std.sys.Stdio.eprintln("Invalid fixture $path"); return 1 } }
+    let passed = true
+    for name in ["reverb", "dexed", "dls", "abort", "hang", "spin", "kill", "parallel"] {
+        let plugin = match name {
+            "reverb" => "aufx:rvb2:appl"
+            "dexed" => "$home/vst3/Dexed.vst3"
+            "dls" => "aumu:dls :appl"
+            _ => "$home/today-host/test/trouble/LiveMixTestTrouble_artefacts/Release/VST3/LiveMix Test Trouble.vst3"
+        }
+        let key = c"LIVE_MIX_TEST_TROUBLE"
+        let mode = match name { "abort" => c"abort", "hang" | "parallel" => c"hang", "spin" => c"spin", _ => c"" }
+        if Trouble.set(key, mode, 1) != 0 { return 1 }
+        let start = std.sys.Clock.now()
+        let b = town.plugins.Bench.new("./build/plughost", "build")
+        let _ = town.plugins.open(b, "live", plugin, "", 512, false)
+        if name == "parallel" {
+            let gain = "$home/today-host/test/plugins/LiveMixTestGain_artefacts/Release/VST3/LiveMix Test Gain.vst3"
+            let _ = town.plugins.open(b, "gain", gain, "", 512, false)
+        }
+        let longest = std.sys.Clock.now() - start
+        let ok = scope {
+            let worker = fork { provide { std.mem.Arena } { town.plugins.work(b) } }
+            let success = match name {
+                "dexed" => verify(b, name, fixture.dexed, mut longest)
+                "reverb" => verify(b, name, fixture.reverb, mut longest)
+                "dls" => verify(b, name, fixture.dls, mut longest)
+                "parallel" => {
+                    let ready = next(b, mut longest)
+                    let late = town.sound.link_late(ready.link)
+                    let sent = town.plugins.ask(b, "gain", .Save)
+                    let saved = next(b, mut longest)
+                    let ok = sent && ready.device == "gain" && late == 576 && saved.device == "gain" && saved.reply is .Saved { .. }
+                    std.sys.Stdio.eprintln("gain beside hung helper latency=$late expected=576 passed=$ok")
+                    ok
+                }
+                _ => failure(b, plugin, name, mut longest)
+            }
+            if name == "reverb" || name == "dexed" {
+                success = bounce_proof(b, name, plugin, mut longest) && success
+            }
+            let closing = std.sys.Clock.now()
+            town.plugins.stop(b)
+            longest = std.num.max(longest, std.sys.Clock.now() - closing)
+            let joined = std.tasks.Task.join(move worker)
+            let elapsed = std.sys.Clock.now() - closing
+            std.sys.Stdio.eprintln("$name shutdown_ns=$elapsed passed=${elapsed < 1000000000}")
+            success && joined.is_ok() && elapsed < 1000000000
+        }
+        town.plugins.release(move b)
+        let _ = Trouble.clear(key)
+        let responsive = longest < 16000000
+        std.sys.Stdio.eprintln("$name longest_call_ns=$longest responsive=$responsive passed=$ok")
+        passed = passed && responsive && ok
+    }
+    if passed { 0 } else { 1 }
+}

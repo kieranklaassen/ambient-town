@@ -76,21 +76,33 @@ priv fn transform(p: u64, table: u64, n: u64, sign: f32) needs { std.Unsafe } {
             put(p, i, word(p, j)); put(p, j, pair)
         }
     }
-    let half: u64 = 1
+    for i in 0..(n / 2) {
+        let a = std.ffi.MutPtr.from_raw<Pair>(p + i * 16)
+        let b = std.ffi.MutPtr.from_raw<Pair>(p + i * 16 + 8)
+        let v = a.read()
+        let z = b.read()
+        a.write(Pair { re: v.re + z.re, im: v.im + z.im })
+        b.write(Pair { re: v.re - z.re, im: v.im - z.im })
+    }
+    let half: u64 = 2
+    let direction = std.simd.f32x4.from_array([-sign, sign, -sign, sign])
     while half < n {
-        let step = n / (half * 2)
         let base: u64 = 0
         while base < n {
-            for k in 0..half {
-                let a = std.ffi.MutPtr.from_raw<Pair>(p + (base + k) * 8)
-                let b = std.ffi.MutPtr.from_raw<Pair>(p + (base + k + half) * 8)
-                let w = std.ffi.MutPtr.from_raw<Pair>(table + k * step * 8).read()
+            for k in 0..(half / 2) {
+                let at = p + base * 8 + k * 16
+                let a = std.ffi.MutPtr.from_raw<simd<f32, 4>>(at)
+                let b = std.ffi.MutPtr.from_raw<simd<f32, 4>>(at + half * 8)
+                let w = std.simd.f32x4.to_array(std.ffi.MutPtr.from_raw<simd<f32, 4>>(table + half * 8 + k * 16).read())
                 let z = b.read()
                 let v = a.read()
-                let x = z.re * w.re - z.im * w.im * sign
-                let y = z.re * w.im * sign + z.im * w.re
-                a.write(Pair { re: v.re + x, im: v.im + y })
-                b.write(Pair { re: v.re - x, im: v.im - y })
+                let t = std.simd.f32x4.to_array(z)
+                let swapped = std.simd.f32x4.from_array([t[1], t[0], t[3], t[2]])
+                let re = std.simd.f32x4.from_array([w[0], w[0], w[2], w[2]])
+                let im = std.simd.f32x4.from_array([w[1], w[1], w[3], w[3]])
+                let rotated = z * re + swapped * im * direction
+                a.write(v + rotated)
+                b.write(v - rotated)
             }
             base += 2 * half
         }
@@ -99,7 +111,10 @@ priv fn transform(p: u64, table: u64, n: u64, sign: f32) needs { std.Unsafe } {
 }
 
 @derive(Copy)
-struct Bank { hop: u64, count: u64, table: u64, ir: u64, past: u64, sum: u64, output: u64, cursor: u64 = 0, head: u64 = 0 }
+struct Bank {
+    hop: u64, count: u64, table: u64, ir: u64, past: u64, sum: u64, output: u64
+    cursor: u64 = 0, head: u64 = 0, remaining: u64 = 0
+}
 
 /// The first hop fits inside the predelay. The longer tail starts one large hop later.
 fn room(mut h: Heap, mut old: Heap, id: str, track: u64) -> u64 needs { town.sound.Library, std.Unsafe } {
@@ -120,9 +135,15 @@ fn room(mut h: Heap, mut old: Heap, id: str, track: u64) -> u64 needs { town.sou
             let ir = table + n * 8
             let past = ir + count * n * 8
             let sum = past + count * n * 8
-            for i in 0..hop {
-                let a = std.f64.TAU * i.to_f64() / n.to_f64()
-                write(table, i * 2, std.f64.cos(a).to_f32()); write(table, i * 2 + 1, std.f64.sin(a).to_f32())
+            // Put each stage's rotations side by side for two butterflies at once.
+            let half: u64 = 2
+            while half < n {
+                for i in 0..half {
+                    let a = std.f64.TAU * i.to_f64() / (2 * half).to_f64()
+                    let k = (half + i) * 2
+                    write(table, k, std.f64.cos(a).to_f32()); write(table, k + 1, std.f64.sin(a).to_f32())
+                }
+                half *= 2
             }
             for j in 0..count {
                 let p = ir + j * n * 8
@@ -179,18 +200,57 @@ priv fn convolve(mut b: Bank) needs { std.Unsafe } {
     b.cursor = 0
 }
 
-fn reflect(addr: u64, input: u64, out: u64, n: u64) needs { std.Unsafe } {
+/// Empty banks still follow the sample clock. This keeps the stagger and
+/// puts the first new sample in exactly the same FFT window as before.
+priv fn drift(mut b: Bank, n: u64) {
+    let at = b.cursor + n
+    b.head = (b.head + at / b.hop) % b.count
+    b.cursor = at % b.hop
+}
+
+fn rest_room(addr: u64, n: u64) needs { std.Unsafe } {
     let banks = std.ffi.MutPtr.from_raw<Bank>(addr)
     for j in 0..4u64 {
         let b = banks.read_at(j)
-        for i in 0..n {
-            let k = i + (j / 2) * BLOCK
-            write(out, k, read(out, k) + read(b.output, b.cursor))
-            let slot = b.past + (b.head * b.hop * 2 + b.cursor) * 8
-            write(slot, 0, read(input, k)); write(slot, 1, 0.0)
-            b.cursor += 1
-            if b.cursor == b.hop { convolve(mut b) }
-        }
+        drift(mut b, n)
         banks.write_at(j, b)
     }
+}
+
+fn reflect(addr: u64, input: u64, out: u64, n: u64) -> bool needs { std.Unsafe } {
+    let banks = std.ffi.MutPtr.from_raw<Bank>(addr)
+    let ringing = false
+    for j in 0..4u64 {
+        let b = banks.read_at(j)
+        let offset = (j / 2) * BLOCK
+        if b.remaining == 0 {
+            let quiet: u64 = 0
+            while quiet < n && read(input, offset + quiet) == 0.0 { quiet += 1 }
+            if quiet == n {
+                drift(mut b, n)
+                banks.write_at(j, b)
+                continue
+            }
+        }
+        for i in 0..n {
+            let k = i + offset
+            let sample = read(input, k)
+            // Every partition must see this hop, then both halves of the
+            // overlap must drain. The predelay is already in the partitions.
+            if sample != 0.0 { b.remaining = b.count + 2 }
+            write(out, k, read(out, k) + read(b.output, b.cursor))
+            let slot = b.past + (b.head * b.hop * 2 + b.cursor) * 8
+            write(slot, 0, sample); write(slot, 1, 0.0)
+            b.cursor += 1
+            if b.cursor == b.hop {
+                if b.remaining == 0 { drift(mut b, 0) } else {
+                    convolve(mut b)
+                    b.remaining -= 1
+                }
+            }
+        }
+        if b.remaining != 0 { ringing = true }
+        banks.write_at(j, b)
+    }
+    ringing
 }

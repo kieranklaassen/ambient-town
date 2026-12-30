@@ -1,0 +1,171 @@
+/// Only the model worker holds a key. Reports contain at most its last four letters.
+namespace town.agent
+
+const SERVICE: str = "town.ambient.agent.anthropic"
+const SONNET: str = "claude-sonnet-5-5"
+const PICKS: str = r#"[{"id":"claude-sonnet-5-5","name":"Sonnet 5.5","note":"quick and able, and the one asked unless another is picked"},{"id":"claude-opus-5-5","name":"Opus 5.5","note":"more able with a long or tangled ask, slower, and costs more"},{"id":"claude-fable-5-1","name":"Fable 5.1","note":"the most able, the slowest, and costs the most"},{"id":"claude-haiku-4-5","name":"Haiku 4.5","note":"the quickest and the cheapest, for small asks"}]"#
+
+struct Access {
+    key: str = ""
+    source: str = ""
+    passed: Vec<str> = []
+    automatic: bool = true
+    fallback: str = ""
+    chosen: str = ""
+}
+
+fn kind_of(k: str) -> str {
+    if !k.starts_with("sk-ant-") || k.len() < 15 { return "nothing" }
+    for i in 7..k.len() {
+        let b = k.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != 45 && b != 95 { return "nothing" }
+    }
+    if k.starts_with("sk-ant-oat") || k.starts_with("sk-ant-ort") { return "login" }
+    if k.starts_with("sk-ant-admin") { return "admin" }
+    "key"
+}
+
+fn model_name(id: str) -> str {
+    if !id.starts_with("claude-") || id.len() <= 7 || id.len() > 87 { return "" }
+    for i in 7..id.len() {
+        let b = id.byte(i)
+        if !(b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 46 || b == 45) { return "" }
+    }
+    id.clone()
+}
+
+fn Access.model(a: Access) -> str {
+    if !a.chosen.is_empty() { return a.chosen.clone() }
+    if !a.fallback.is_empty() { return a.fallback.clone() }
+    SONNET
+}
+
+fn Access.models(a: Access) -> str {
+    let from = if !a.chosen.is_empty() { "chosen" } else if !a.fallback.is_empty() { "environment" } else { "default" }
+    let words = match from {
+        "chosen" => "picked under Agent key in Settings",
+        "environment" => "named by AMBIENT_LIVE_AGENT_MODEL where the app was started",
+        _ => "the one the app asks when none is picked"
+    }
+    let rows: Vec<str> = []
+    let ids: Vec<str> = []
+    if json(PICKS) is .List { items } {
+        for i in 0..items.len() { rows.push(items[i].encode()); ids.push(text(items[i], "id")) }
+    }
+    for id in [a.fallback.clone(), a.model()] {
+        if !id.is_empty() && !ids.contains(id) { rows.push("{\"id\":${quote(id)},\"name\":${quote(id)}}"); ids.push(id.clone()) }
+    }
+    "{\"desktop\":true,\"model\":${quote(a.model())},\"modelFrom\":\"$from\",\"from\":${quote(words)},\"models\":${array(rows)}}"
+}
+
+fn Access.report(a: Access) -> str {
+    let found = match a.source {
+        "given" => "the person gave it to the app (Use key on clipboard)",
+        "environment" => "ANTHROPIC_API_KEY, set where the app was started",
+        _ => "ANTHROPIC_API_KEY in the env of Claude Code's settings"
+    }
+    let available = !a.key.is_empty()
+    let more = if available {
+        let hint = a.key[a.key.len() - 4..a.key.len()]
+        "\"source\":${quote(a.source)},\"found\":${quote(found)},\"hint\":\"…$hint\""
+    } else {
+        r#""note":"The agent window cannot talk until the app has an API key. Being signed in to Claude Code does not count: Anthropic keeps that login for Claude Code. The person creates a key in the Claude Console and copies it, or sets ANTHROPIC_API_KEY where the app starts.""#
+    }
+    "{\"desktop\":true,\"available\":$available,\"automatic\":${a.automatic},\"passed\":${std.json.encode(a.passed)},\"model\":${quote(a.model())},$more}"
+}
+
+fn Access.try_key(mut a: Access, value: str, base: str, login: bool, source: str) {
+    if login && !a.passed.contains("login") { a.passed.push("login") }
+    let k = std.text.trim(value)
+    let kind = kind_of(k)
+    if kind == "nothing" { return }
+    if kind == "key" {
+        let url = std.text.ascii_lower_str(std.text.trim(base))
+        if url.is_empty() || url == "https://api.anthropic.com" || url.starts_with("https://api.anthropic.com/") {
+            a.key = k.clone(); a.source = source.clone(); a.passed.clear(); return
+        }
+        kind = "gateway"
+    }
+    if !a.passed.contains(kind) { a.passed.push(move kind) }
+}
+
+fn Access.given(mut a: Access, action: str, value: str) -> bool needs { ui.desktop.CredentialHost } {
+    if action == "give" {
+        let k = std.text.trim(value)
+        if kind_of(k) != "key" { return false }
+        let bytes: Vec<u8> = []
+        bytes.push_str(k)
+        ui.desktop.CredentialHost.set(SERVICE, "agent", bytes.view_of()) catch { _ => return false }
+    } else if action == "forget" {
+        ui.desktop.CredentialHost.delete(SERVICE, "agent") catch { ui.desktop.CredentialError.NotFound => {}, _ => return false }
+    }
+    a.key = ""; a.source = ""; a.passed.clear()
+    let bytes = ui.desktop.CredentialHost.get(SERVICE, "agent") catch { ui.desktop.CredentialError.NotFound => return true, _ => return false }
+    a.try_key(bytes.to_str() ?? "", "", false, "given")
+    true
+}
+
+fn preferences(dir: str) -> std.json.Value needs { std.sys.Fs } {
+    if dir.is_empty() { return .Null }
+    let path = "$dir/agent.json"
+    if !(std.sys.Fs.exists(path) ?? true) { return json("{}") }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1_048_576) catch { _ => return .Null }
+    std.json.Value.parse_bytes(bytes.view_of()) ?? .Null
+}
+
+/// Leave any legacy key and other fields alone. Never replace an unreadable file.
+fn Access.save(a: Access, dir: str, old: std.json.Value) -> bool needs { std.sys.Fs } {
+    let .Object { keys, values } = old else { return false }
+    let fields: Vec<str> = ["\"version\":1", "\"automatic\":${a.automatic}"]
+    if !a.chosen.is_empty() { fields.push("\"model\":${quote(a.chosen)}") }
+    for i in 0..keys.len() {
+        if keys[i] != "model" && keys[i] != "automatic" && keys[i] != "version" { fields.push("${quote(keys[i])}:${values[i].encode()}") }
+    }
+    std.sys.Fs.make_dir_all(dir) catch { _ => return false }
+    let file = std.sys.AtomicFile.create("$dir/agent.json", 384) catch { _ => return false }
+    file.write_all("{${std.text.join(fields, ",")}}\n") catch { _ => { file.abort(); return false } }
+    file.commit() catch { _ => return false }
+    true
+}
+
+fn Access.change(mut a: Access, action: str, args: std.json.Value, value: str) -> str needs { std.sys.Fs, std.sys.Env, ui.desktop.CredentialHost } {
+    let dir = directory()
+    let old = preferences(dir)
+    let next = Access { automatic: field(old, "automatic").as_bool() ?? true, chosen: model_name(text(old, "model")), fallback: model_name(std.text.trim(std.sys.Env.var("AMBIENT_LIVE_AGENT_MODEL") ?? "")) }
+    let save = false
+    if action == "set_agent_model" && args.get_view("model") is .Some {
+        let id = text(args, "model")
+        if id.contains("sk-ant-") { return "That is not a model name. Nothing was changed." }
+        let ids: Vec<str> = []
+        if field(json(next.models()), "models") is .List { items } { for i in 0..items.len() { ids.push(text(items[i], "id")) } }
+        if !ids.contains(id) { return "No model ${quote(id)} to pick. There are: ${std.text.join(ids, ", ")}. Nothing was changed." }
+        if id != next.model() {
+            next.chosen = ""
+            if id != next.model() { next.chosen = id.clone() }
+            save = true
+        }
+    }
+    if action == "set_agent_key" && field(args, "automatic").as_bool() is .Some(on) { next.automatic = on; save = true }
+    if save && !next.save(dir, old) { return "The app could not keep the agent settings." }
+    if action == "set_agent_model" {
+        a.chosen = next.chosen.clone()
+        a.fallback = next.fallback.clone()
+        return ""
+    }
+    if !next.given(action, value) {
+        a = move next
+        return "The app could not use that key. Check the key and Keychain access."
+    }
+    if next.automatic && next.key.is_empty() {
+        next.try_key(std.sys.Env.var("ANTHROPIC_API_KEY") ?? "", std.sys.Env.var("ANTHROPIC_BASE_URL") ?? "", std.sys.Env.var("CLAUDE_CODE_OAUTH_TOKEN") is .Some, "environment")
+        let home = std.sys.Env.var("HOME") ?? ""
+        let folder = std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? "$home/.claude"
+        if next.key.is_empty() && folder != "/.claude" {
+            let bytes = std.sys.Fs.read_regular_bounded_nofollow("$folder/settings.json", 1_048_576) ?? std.bytes.Bytes.new()
+            let env = field(std.json.Value.parse_bytes(bytes.view_of()) ?? .Null, "env")
+            next.try_key(text(env, "ANTHROPIC_API_KEY"), text(env, "ANTHROPIC_BASE_URL"), env.get_view("CLAUDE_CODE_OAUTH_TOKEN") is .Some, "claude-code")
+        }
+    }
+    a = move next
+    ""
+}

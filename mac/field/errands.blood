@@ -1,5 +1,15 @@
 namespace town.field
 
+fn number(n: f64) -> std.json.Value { std.json.Value.from_f64(n) }
+fn hundredths(n: f64) -> f64 { std.f64.round(n * 100.0) / 100.0 }
+
+fn depth_of(desk: town.desk.Town) -> f64 {
+    let .Some(meta) = desk.piece.session.score.meta else { return 1.0 }
+    let .Some(depth) = meta.get_view("depth") else { return 1.0 }
+    let .Some(amount) = depth.get_view("amount") else { return 1.0 }
+    std.num.clamp(amount.as_f64() ?? 1.0, 0.0, 1.0)
+}
+
 fn selection(mut answer: std.json.ObjectBuilder, hand: town.desk.Hand) {
     let last: std.json.Value = .Null
     if hand is .Clips { ids, .. } {
@@ -70,6 +80,7 @@ fn perform(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: t
             let name = tool.as_str() ?? ""
             if name != "select" && name != "paint" { return .Refused { why: "That tool is not built yet." } }
             s.painting = name == "paint"
+            s.piece_row = false
             answer.push("tool", tool.clone())
         }
         "set_timeline_view" => {
@@ -85,18 +96,64 @@ fn perform(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: t
             let hand: town.desk.Hand = .Nothing
             if !value.is_null() {
                 let add = (args.get("add") catch { _ => .Null }).as_bool() ?? false
-                for track in desk.piece.session.score.tracks {
-                    let .Audio { id, clips, .. } = track else { continue }
-                    if brush_id(id) is .None { continue }
-                    for c in clips { if c.id == (value.as_str() ?? "") { hand = pick(desk.hand, id, c.id, add, false) } }
+                for c in town.piece.strokes(desk.piece.session.score) {
+                    if c.id == (value.as_str() ?? "") { hand = pick(desk.hand, "brush-${c.source}", c.id, add, false) }
                 }
                 if hand is .Nothing { return .Refused { why: "There is no such stroke. Call list_strokes for the ids there are." } }
             }
             selection(mut answer, hand)
+            s.piece_row = false
             let _ = out.ask(.Take(move hand))
         }
         "list_strokes" => list_strokes(mut answer, desk, args)
         _ => return .Refused { why: "${job.tool} is not built yet." }
     }
+    .Told(answer.finish())
+}
+
+fn stroke_reply(desk: town.desk.Town, job: town.desk.Errand, ids: Vec<str>) -> town.desk.Outcome {
+    let list = std.json.object()
+    list_strokes(mut list, desk, .Null)
+    let value = list.finish()
+    let answer = std.json.object()
+    if job.tool != "update_strokes" { answer.push("total", argument(value, "total")) }
+    if job.tool == "remove_strokes" || job.tool == "clear_strokes" {
+        answer.push("removed", std.json.Value.from_u64(ids.len()))
+        return .Told(answer.finish())
+    }
+    let by_id: Map<str, std.json.Value> = Map.new()
+    if argument(value, "strokes") is .List { items } {
+        for i in 0..items.len() { by_id.insert(argument(items[i], "strokeId").as_str() ?? "", items[i].clone()) }
+    }
+    let items = std.buf.new<std.json.Value>()
+    let key = match job.tool { "add_strokes" => "painted", "duplicate_strokes" => "copies", "split_strokes" => "split", _ => "strokes" }
+    if key == "split" {
+        for i in 0..(ids.len() / 2) {
+            let pair = std.buf.new<std.json.Value>()
+            let row = std.json.object()
+            row.push("strokeId", .Str { value: ids[i*2].clone() })
+            row.push("splitAtSec", argument(job.with, "atSec"))
+            for j in 0u64..2 { if by_id.get_cloned(ids[i*2+j]) is .Some(c) { pair.push(move c) } }
+            row.push("pieces", .List { items: move pair })
+            items.push(row.finish())
+        }
+        if argument(job.with, "strokeIds") is .List { items: named } {
+            let unchanged = std.buf.new<std.json.Value>()
+            for i in 0..named.len() {
+                let id = named[i].as_str() ?? ""
+                if ids.contains(id) { continue }
+                let .Some(c) = by_id.get_view(id) else { continue }
+                if job.with.get_view("soundId") is .Some(sound) && argument(c, "soundId").as_i64() != sound.as_i64() { continue }
+                let row = std.json.object()
+                row.push("strokeId", named[i].clone()); row.push("name", argument(c, "name"))
+                row.push("why", .Str { value: "It is not loaded or does not cross the cut with 0.05 seconds on each side." })
+                unchanged.push(row.finish())
+            }
+            answer.push("unchanged", .List { items: move unchanged })
+        }
+    } else {
+        for id in ids { if by_id.get_cloned(id) is .Some(c) { items.push(move c) } }
+    }
+    answer.push(key, .List { items: move items })
     .Told(answer.finish())
 }

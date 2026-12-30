@@ -1,0 +1,122 @@
+namespace town.takes
+
+fn safe_name(s: str) -> str {
+    let out = ""; let replacing = false
+    for c in std.text.chars(s) {
+        if c == 9839 { out.push("s") } else if c == 9837 { out.push("b") }
+        else if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 32 || c == 95 || c == 46 || c == 45 { std.text.push_char(mut out, c) }
+        else { if !replacing { out.push("_") }; replacing = true; continue }
+        replacing = false
+    }
+    let name = std.text.trim_bytes(out, { b => b == 32 || b == 46 })
+    if name == "" { "sound" } else { name }
+}
+
+fn file_zone(v: std.json.Value, path: str) -> FileZone {
+    let root = number(v, "rootKey") ?? 60.0
+    let l = member(v, "loop"); let rr = member(v, "roundRobin")
+    FileZone {
+        sample: path.clone(), root, lo: number(v, "loKey") ?? root, hi: number(v, "hiKey") ?? root
+        soft: number(v, "loVel") ?? 0.0, loud: number(v, "hiVel") ?? 127.0
+        db: number(v, "gainDb") ?? 0.0, pan: number(v, "pan") ?? 0.0, track: number(v, "pitchTrack") ?? 1.0
+        start: number(v, "start") ?? 0.0, end: number(v, "end") ?? 0.0, tune: number(v, "tuneCents") ?? 0.0
+        looping: l.is_object(), sustain: text(l, "mode") == "sustain", a: number(l, "start") ?? 0.0, b: number(l, "end") ?? 0.0
+        fade: number(l, "crossfade") ?? 0.0, seconds: number(l, "crossfadeSec") ?? 0.0
+        group: point(number(rr, "group") ?? 0.0).to_u64(), period: point(number(rr, "length") ?? 1.0).to_u64(), position: point(number(rr, "position") ?? 1.0).to_u64()
+    }
+}
+
+fn written(name: str, zones: [FileZone], xml: bool, rate: f64, mut warnings: Vec<str>) -> str {
+    let title = safe_name(name)
+    let out = if xml { "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- $title -->\n<DecentSampler minVersion=\"1.0.0\">\n  <groups>\n    <group>\n" } else { "// $title\n<control> default_path=samples/\n" }
+    for z in zones {
+        if xml {
+            out.push("      <sample path=\"${z.sample}\" rootNote=\"${digits(z.root)}\" loNote=\"${digits(z.lo)}\" hiNote=\"${digits(z.hi)}\" loVel=\"${digits(z.soft)}\" hiVel=\"${digits(z.loud)}\"")
+            if z.tune != 0.0 { out.push(" tuning=\"${digits(z.tune/100.0)}\"") }
+            if z.db != 0.0 { out.push(" volume=\"${digits(z.db)}dB\"") }
+            if z.pan != 0.0 { out.push(" pan=\"${digits(z.pan*100.0)}\"") }
+            if z.track != 1.0 {
+                out.push(" pitchKeyTrack=\"false\"")
+                if z.track != 0.0 { warnings.push("${z.sample}: pitch tracking is on or off here; ${digits(z.track)} was written as off") }
+            }
+            if z.start > 0.0 { out.push(" start=\"${digits(z.start)}\"") }
+            if z.end > 0.0 { out.push(" end=\"${digits(z.end-1.0)}\"") }
+            if z.looping {
+                out.push(" loopEnabled=\"true\" loopStart=\"${digits(z.a)}\"")
+                let end = if z.b > 0.0 { z.b } else { z.end }
+                if end > 0.0 { out.push(" loopEnd=\"${digits(end-1.0)}\"") } else { warnings.push("${z.sample}: a loop to the end of the sound is written without loopEnd") }
+                if z.fade > 0.0 || z.seconds > 0.0 { out.push(" loopCrossfade=\"${digits(z.fade+count(z.seconds*rate))}\"") }
+                if z.sustain { warnings.push("${z.sample}: a loop that is left on release is written as a plain loop") }
+            }
+            if z.group > 0 { out.push(" seqMode=\"round_robin\" seqPosition=\"${z.position}\" seqLength=\"${z.period}\"") }
+            out.push("/>\n")
+        } else {
+            let file = std.text.strip_prefix(z.sample, "samples/") catch { _ => z.sample.clone() }
+            out.push("<region> sample=$file lokey=${digits(z.lo)} hikey=${digits(z.hi)} pitch_keycenter=${digits(z.root)}")
+            if z.soft != 0.0 || z.loud != 127.0 { out.push(" lovel=${digits(z.soft)} hivel=${digits(z.loud)}") }
+            let semis = (z.tune/100.0).to_i64()
+            let rest = z.tune-semis.to_f64()*100.0
+            if semis != 0 { out.push(" transpose=$semis") }
+            if rest != 0.0 { out.push(" tune=${digits(rest)}") }
+            if z.db != 0.0 { out.push(" volume=${digits(z.db)}") }
+            if z.pan != 0.0 { out.push(" pan=${digits(z.pan*100.0)}") }
+            if z.track != 1.0 { out.push(" pitch_keytrack=${digits(z.track*100.0)}") }
+            if z.start > 0.0 { out.push(" offset=${digits(z.start)}") }
+            if z.end > 0.0 { out.push(" end=${digits(z.end-1.0)}") }
+            if z.looping {
+                let mode = if z.sustain { "sustain" } else { "continuous" }
+                out.push(" loop_mode=loop_$mode loop_start=${digits(z.a)}")
+                let end = if z.b > 0.0 { z.b } else { z.end }
+                if end > 0.0 { out.push(" loop_end=${digits(end-1.0)}") } else { warnings.push("${z.sample}: a loop to the end of the sound is written without loop_end") }
+                if z.seconds > 0.0 || z.fade > 0.0 { out.push(" loop_crossfade=${digits(z.seconds+z.fade/rate)}") }
+            }
+            if z.group > 0 { out.push(" seq_length=${z.period} seq_position=${z.position}") }
+            out.push("\n")
+        }
+    }
+    if xml { out.push("    </group>\n  </groups>\n</DecentSampler>\n") }
+    out
+}
+
+struct InstrumentZip { name: str, bytes: Vec<u8>, report: Vec<str> }
+
+fn instrument_zip(r: Recipe, audio: town.sound.Frames, format: str) -> InstrumentZip fails { Problem } {
+    let dir = safe_name(r.name)
+    if dir.len() > 200 || r.floats() > 64000000.0 { fail bad_file() }
+    let archive = zip.Archive.new()
+    let paths: Map<str, str> = Map.new(); let taken: Map<str, bool> = Map.new()
+    let warnings: Vec<str> = []
+    for s in r.sounds {
+        let cut = effective(s.frames, s.edit)
+        if s.start + std.f64.max(s.frames, cut.end) > audio.left.len().to_f64() {
+            warnings.push("The sound “${s.name}” is not whole in the instrument's recording, so it was left out."); continue
+        }
+        let file = std.text.replace(s.name, "\\", "/")
+        let parts = std.text.rsplit_once(file, "/") catch { _ => std.text.Pair { before: "", after: file.clone() } }
+        let stem = parts.after
+        if stem.contains(".") {
+            let pair = std.text.rsplit_once(stem, ".") catch { _ => { fail bad_file() } }
+            let ext = for c in std.bytes.of_str(pair.after) { if !std.text.is_ascii_alnum(c) { break false } } else { true }
+            if ext && pair.after.len() >= 2 && pair.after.len() <= 5 { stem = pair.before }
+        }
+        stem = safe_name(stem)
+        if stem.len() > 220 { fail bad_file() }
+        let path = "samples/$stem.wav"; let n: u64 = 2
+        while taken.contains(std.text.lower(path)) { path = "samples/$stem $n.wav"; n += 1 }
+        taken.insert(std.text.lower(path), true)
+        paths.insert(s.name.clone(), path.clone())
+        archive.put("$dir/$path", pcm16(audio, s), .Stored) catch { _ => { fail bad_file() } }
+    }
+    if taken.is_empty() { fail Problem { why: "“${r.name}” has no sound that could be written." } }
+    let zones: Vec<FileZone> = []
+    for v in r.zones_played() { if paths.get_view(text(v, "sample")) is .Some(path) { zones.push(file_zone(v, path.to_owned())) } }
+    normalize(mut zones, mut warnings)
+    let body = written(dir, zones, format == "dspreset", audio.rate, mut warnings)
+    archive.put("$dir/$dir.$format", std.bytes.of_str(body), .Stored) catch { _ => { fail bad_file() } }
+    if number(r.raw, "attackSec").is_some() || number(r.raw, "releaseSec").is_some() { warnings.push("The attack and release this instrument was opened with are not written: they are the Zone Sampler's knobs here.") }
+    let name = "$dir $format.zip"
+    let what = if taken.len() == 1 { "sample" } else { "samples" }
+    let report: Vec<str> = ["“${r.name}” was written as $name: a .$format file and ${taken.len()} $what as WAV files."]
+    report.append_move(move warnings)
+    InstrumentZip { name, bytes: archive.to_bytes(), report }
+}
