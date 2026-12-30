@@ -123,10 +123,14 @@ pub fn Engine.pass(e: Engine) -> u64 needs { std.Unsafe } {
 pub fn Engine.at(e: town.engine.Engine) -> f64 needs { std.Unsafe } {
     let serial = word(e.clock, ORDER)
     let slot = request(e.clock, serial)
-    let at = if word(slot, 3) > heard(e.clock, TAKEN) { word(slot, 1) } else { heard(e.clock, FRAME) }
-    at.to_f64() / RATE
+    let at = if word(slot, 3) > heard(e.clock, TAKEN) { word(slot, 1).to_f64() } else { std.f64.from_bits(heard(e.clock, FRAME)) }
+    at / RATE
 }
-pub fn Engine.tape(mut _e: town.engine.Engine, _speed: f64) needs { std.Unsafe } {}
+pub fn Engine.tape(mut e: town.engine.Engine, speed: f64) needs { std.Unsafe } {
+    if std.f64.is_finite(speed) && speed > 0.0 {
+        tell(e.clock, TAPE, std.f64.to_bits(std.f64.max(0.25, std.f64.min(4.0, speed))))
+    }
+}
 
 pub fn Engine.note_on(mut _e: town.engine.Engine, _track: str, _note: town.desk.Note) needs { std.Unsafe } {
     let _ = _e.graph.keys.modify(_track) { mut keys => keys.post(.Down, _note.id, _note.hz, _note.force, 0.0) }
