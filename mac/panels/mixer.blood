@@ -1,0 +1,330 @@
+namespace town.panels
+
+// A merged channel keeps the name and brush of its leading sound. Edits go to its bus.
+struct Channel {
+    owner: str, track: str, name: str, channel: StripChannel
+    strip: town.score.Strip
+    kind: SoundKind = .Oneshot, colour: u64 = 0
+    selected: bool = false
+    scroll: Option<(f32, f32)> = .None
+}
+
+fn channels(desk: town.desk.Town) -> Vec<Channel> {
+    let score = desk.piece.session.score
+    let picked = active_sound(desk)
+    let rows: Vec<Channel> = []
+    for t in score.tracks {
+        let .Audio { id, name, clips, destination, strip, .. } = t else { continue }
+        let (colour, kind) = audio_track_look(score, id, name, clips, rows.len())
+        let selected = picked is .Some((track, _, _, _)) && track == id
+        let owner = id.clone()
+        let sound = strip.clone()
+        if destination is .Group { id: bus, .. } && bus.starts_with("channel-") {
+            let sid = bus.replace("channel-", "")
+            // A bus whose own sound has moved elsewhere is no longer a shared strip.
+            let leader = false
+            let chosen_member = false
+            for other in score.tracks {
+                if other is .Audio { id: member, destination: .Group { id: target, .. }, .. } && target == bus {
+                    if member == "brush-$sid" { leader = true }
+                    if picked is .Some((chosen, _, _, _)) && member == chosen { chosen_member = true }
+                }
+            }
+            for group in score.groups {
+                if leader && group.id == bus {
+                    owner = bus.clone()
+                    sound = group.strip.clone()
+                    selected = chosen_member
+                    break
+                }
+            }
+            if owner == bus && id != "brush-$sid" { continue }
+        }
+        rows.push(Channel { owner, track: id.clone(), name: name.clone(), channel: .Sound, strip: sound, colour, kind, selected })
+    }
+    for t in score.tracks {
+        if t is .Instrument { id, strip, .. } { rows.push(Channel { owner: id.clone(), track: id.clone(), name: "Keys", channel: .Keys, strip: strip.clone() }) }
+    }
+    for t in score.tracks {
+        if t is .Live { id, strip, .. } { rows.push(Channel { owner: id.clone(), track: id.clone(), name: "Mic", channel: .Mic, strip: strip.clone() }) }
+    }
+    move rows
+}
+
+fn quiet(c: Channel, soloed: bool) -> bool {
+    if c.channel is .Master { return false }
+    c.strip.mute || (soloed && !c.strip.solo && !c.strip.solo_safe)
+}
+
+fn mixer(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.Look) {
+    let rows = channels(desk)
+    let score = desk.piece.session.score
+    let soloed = solo_count(score) > 0
+    let master = Channel { owner: "master", track: "master", name: "Master", channel: .Master, strip: town.score.Strip { level: score.master.level, inserts: score.master.inserts.clone(), sends: [] } }
+    let room = v.width() - (if s.info_open { 280.0 } else { 0.0 }) - 121.0
+    let visible = std.num.max(1.0f32, room / 120.0).to_u64()
+    let end = if rows.len() > visible { (rows.len() - visible).to_f32() * 120.0 } else { 0.0 }
+    let x = std.num.min(s.scroll, end)
+    for row in mut rows { row.scroll = .Some((x, end)) }
+    let first = ((x + 60.0) / 120.0).to_u64()
+    v.row("mix", ui.Box { h: .Fixed(300.0), style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
+        if s.info_open {
+            v.col("left", ui.Box { w: .Fixed(280.0), h: .Fill, justify: .End }) { mut v => info_box(s, desk, mut v) }
+        }
+        v.stack("channels", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.row("strips", ui.Box { h: .Fill, w: .Hug, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                for i in first..rows.len() {
+                    draw_strip(mut v, rows[i], i + 1, soloed, s, desk, l)
+                    v.rect("line$i", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(l.line) }) })
+                }
+            }
+        }
+        v.on_input { move e => match e.kind {
+            .Wheel { dx, dy, .. } => .Send(.ScrollMix(std.num.clamp(x + (if dx != 0.0 { dx } else { dy }), 0.0, end)))
+            _ => .Pass
+        } }
+        v.rect("rule", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(l.line) }) })
+        v.col("out", ui.Box { w: .Fixed(120.0), h: .Fill, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            draw_strip(mut v, master, 0, soloed, s, desk, l)
+        }
+    }
+}
+
+priv fn Channel.info(c: Channel, title: str, text: str) -> Info {
+    Info { key: "${c.owner}:$title", title: title.clone(), text: text.clone(), scroll: c.scroll }
+}
+
+priv fn draw_strip(mut v: ui.View<Msg>, c: Channel, number: u64, soloed: bool, s: State, desk: town.desk.Town, l: town.pro.Look) {
+    let (mic, on) = mic_note(desk)
+    let dim = quiet(c, soloed) || (c.channel is .Mic && !on)
+    let master = c.channel is .Master
+    let hue = match c.channel {
+        .Master => master_hue(l)
+        .Sound => brush_hue(c.colour, l)
+        .Mic => mic_hue()
+        .Keys => keys_hue()
+    }
+    let title = match c.channel {
+        .Sound => c.info("Sound strip", "Every stroke painted with this sound plays through this strip, so its level, pan, mute, solo and effects act on all of them at once. What is set here is saved with the arrangement and can be undone.")
+        .Keys => c.info("Keys strip", "The instrument that the computer keys, a MIDI keyboard and the chords play, as one channel of the mix.")
+        .Mic => c.info("Mic strip", "The live input, a microphone or an instrument on an audio interface, as one channel of the mix. It is dimmed while the input is off or not monitored.")
+        .Master => c.info("Master strip", "Where every channel ends up: the sounds, the keys and the mic added together, on their way through the master reverb to the speakers. It stays at the right edge while the other strips scroll.")
+    }
+    let w: f32 = if master { 120.0 } else { 119.0 }
+    v.col(c.owner, ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
+        v.rect("colour", ui.Box { h: .Fixed(3.0), style: v.style(ui.Style { bg: .Some(if dim { l.panel.mix_srgb(hue, 0.4) } else { hue }) }) })
+        attach_info(mut v, s.hovered_info, title)
+        let ink = if dim { l.muted } else { l.text }
+        let bg = if c.selected { hue } else { l.panel }
+        v.row("head", ui.Box { h: .Fixed(if master { 22.0 } else { 38.0 }), gap: 5.0, pad: ui.Insets { left: 8.0, top: 3.0, right: 8.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(bg), clip_children: true }) }) { mut v =>
+            let sign = if c.selected { l.on_clip } else { hue }
+            v.col("sign", ui.Box { w: .Fixed(14.0), align: .Center }) { mut v =>
+                v.canvas("icon", ui.Size { w: 14.0, h: 14.0 }) { mut pen, _ => match c.channel {
+                    .Sound => paint_sound_icon(mut pen, c.kind, 14.0, sign)
+                    .Keys => paint_keys_icon(mut pen, 14.0, sign)
+                    .Mic => paint_mic_icon(mut pen, 14.0, l.muted)
+                    .Master => paint_speaker_icon(mut pen, 14.0, sign)
+                } }
+                if number > 0 { v.text("number", "$number", v.style(l.words(if c.selected { l.on_clip } else { l.muted }, l.hint_size))) }
+            }
+            v.col("words", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                let font = l.font(l.text_size, .Medium)
+                let style = v.style(ui.Style { font, color: .Some(if c.selected { l.on_clip } else { ink }) })
+                let (first, last) = if v.measure_text(c.name, font) > 84.0 { name_lines(c.name) } else { (c.name.clone(), "") }
+                v.text_box("name", first, .Fill, .Fixed(15.0), style)
+                if !(c.channel is .Sound) { attach_info(mut v, s.hovered_info, title) }
+                if last != "" { v.text_box("rest", last, .Fill, .Fixed(15.0), style) }
+                if c.channel is .Keys || c.channel is .Mic {
+                    let note = if c.channel is .Keys { instrument_name(desk).clone() } else { mic.clone() }
+                    v.text("note", note, v.style(l.words(l.muted, l.hint_size)))
+                    attach_info(mut v, s.hovered_info, if c.channel is .Keys { c.info("Instrument", "$note is what the keys are playing right now. Another instrument is picked in the chain of the Keys, behind the arrow of this strip.") } else { c.info("Input", if on { "On: the device of the live input is open, and what it sends arrives at this strip." } else { "Off: nothing arrives at this strip until the live input is switched on. Its power switch is in the chain of the Mic, behind the arrow of this strip, and Record switches it on too." }) })
+                }
+            }
+        }
+        if c.channel is .Sound {
+            let info = c.info("Sound", if c.selected { "The sound in hand: the brush, or the sound of the selected stroke, which is why its strip is marked. A click makes it the brush and switches to the paint tool. A double-click opens its chain." } else { "Makes this sound the brush and switches to the paint tool, so the next stroke you paint is this sound. Its strip is then the marked one. A double-click opens its chain." })
+            v.on_input { move e => match e.kind {
+                .Down { button: .Left, clicks } => if clicks == 2 { .Send(.OpenChain { tab: .Sound, owner: c.track.clone() }) } else { .Send(.SelectStrip(c.track.clone())) }
+                k => hover_reply(s.hovered_info, info, k)
+            } }
+        }
+        if master { readings(mut v, c, s, desk, l) }
+        else { balance(mut v, c, number, s, hue, l) }
+        fade(mut v, c, dim, s, desk, hue, l)
+        v.row("tools", ui.Box { h: .Fixed(24.0), gap: 6.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            tool_cell(mut v, c, .Eq, s, l)
+            tool_cell(mut v, c, .Comp, s, l)
+        }
+        chain(mut v, c, s, l)
+    }
+}
+
+priv fn balance(mut v: ui.View<Msg>, c: Channel, n: u64, s: State, hue: ui.Color, l: town.pro.Look) {
+    v.row("balance", ui.Box { h: .Fixed(54.0), gap: 6.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        pan_dial(mut v, "pan", c.owner, c.strip.pan, s.drag, hue, l, s.hovered_info, c.info("${c.name} pan", "Where this channel sits between the left and the right speaker."))
+        v.col("switches", ui.Box { h: .Fill, gap: 4.0, justify: .Center }) { mut v =>
+            let mute = c.strip.mute
+            let solo = c.strip.solo
+            let font = l.font(l.label_size, .Medium, .Center)
+            v.button_box("mute", "M", .Fill, .Fixed(24.0), v.style(ui.Style {
+                font, radius: l.radius, bg: .Some(if mute { l.mute_fill } else { l.press })
+                hover_bg: .Some(if mute { l.mute_fill } else { l.press_over }), color: .Some(if mute { l.on_mute } else { l.text })
+            }), .ToggleMute { owner: c.owner.clone(), mute: !mute })
+            let text = if c.channel is .Mic { "Whether the live input is heard in the mix: Hear myself on the Mic channel, turned round. M is filled while the input is silent, and another press brings it back. An input that is not heard is still recorded." } else { "Silences this channel in the mix: M is filled while it is silent, and another press brings it back. Its effects keep their settings." }
+            attach_info(mut v, s.hovered_info, c.info("Mute", if n <= 8 { "$text\nKey: F$n." } else { text }))
+            v.button_box("solo", "S", .Fill, .Fixed(24.0), v.style(ui.Style {
+                font, radius: l.radius, bg: .Some(if solo { l.solo_fill } else { l.press })
+                hover_bg: .Some(if solo { l.solo_fill } else { l.press_over }), color: .Some(if solo { l.on_solo_fill } else { l.text })
+            }), .ToggleSolo { owner: c.owner.clone(), solo: !solo })
+            attach_info(mut v, s.hovered_info, c.info("Solo", "Plays this channel alone: every channel that is not soloed is silenced until solo is off again."))
+        }
+    }
+}
+
+priv fn peak(mut v: ui.View<Msg>, c: Channel, s: State, desk: town.desk.Town, l: town.pro.Look) {
+    let db = held_peak_db(s, desk, c.owner)
+    let master = c.channel is .Master
+    let hot = db >= (if master { MASTER_PEAK_HOT_DB } else { PEAK_HOT_DB })
+    let ink = if db >= 0.0 { l.on_danger } else if hot { l.danger } else { l.muted }
+    let words = if desk.levels.get_view(c.owner) is .None && !std.f64.is_finite(db) { "—" } else { format_peak(db) }
+    v.button_box("peak", words, .Hug, .Fill, v.style(ui.Style { font: l.font(l.hint_size), bg: .Some(if db >= 0.0 { l.danger } else { ui.Color.clear() }), color: .Some(ink), pad: ui.Insets.zero() }), .ResetPeak(c.owner.clone()))
+    let when = if master { "The limiter holds every piece just under 0, so here it turns to the hot colour only within a tenth of a dB of 0, which the mix reaches with the limiter off or its ceiling raised" } else { "It turns to the hot colour from −6" }
+    attach_info(mut v, s.hovered_info, c.info("Peak", "The highest peak this channel has reached since the number was last reset, in dBFS. $when, and is filled with it once the channel has reached 0 and clipped. A press resets it, with the mark and the lamp of the meter. It is not saved with the piece."))
+}
+
+priv fn readings(mut v: ui.View<Msg>, c: Channel, s: State, desk: town.desk.Town, l: town.pro.Look) {
+    let style = v.style(l.words(l.muted, l.label_size))
+    v.col("readings", ui.Box { h: .Fixed(70.0), pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        v.row("peak", ui.Box { h: .Fixed(16.0), align: .Center }) { mut v =>
+            v.text("title", "Peak", style)
+            v.spacer("gap", .Fill, .Fill)
+            peak(mut v, c, s, desk, l)
+        }
+        v.row("rms", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
+            v.text("title", "RMS", style)
+            v.spacer("gap", .Fill, .Fill)
+            v.text("missing", "—", style)
+        }
+        attach_info(mut v, s.hovered_info, c.info("RMS", "The average level at the output, in dBFS, read after the master reverb and the effects on the Master. It follows how loud the mix sounds more closely than the peak does."))
+        v.spacer("space", .Fill, .Fixed(4.0))
+        v.row("limit", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
+            tool_cell(mut v, c, .Limit, s, l)
+            v.spacer("gap", .Fill, .Fill)
+            v.text("reduction", if find_tool_device(c.strip.inserts, .Limit) is .Some((_, false)) { "— dB" } else { "off" }, style)
+            attach_info(mut v, s.hovered_info, c.info("Ambient Limiter at work", "Gain reduction: how many dB the Ambient Limiter is taking off the mix, held for two seconds so it can be read. At 0.0 it is leaving the mix alone; a number that stays up means the mix is pushing into it."))
+        }
+    }
+}
+
+priv fn fade(mut v: ui.View<Msg>, c: Channel, dim: bool, s: State, desk: town.desk.Town, hue: ui.Color, l: town.pro.Look) {
+    let master = c.channel is .Master
+    let about = match c.channel {
+        .Sound => "How loud this sound is in the mix: every stroke painted with it passes through this fader, after the effects of the sound. With Earlier layers set on the Mic channel, a recording turns its earlier takes down on these faders."
+        .Keys => "How loud the instrument under the keys is in the mix, after its effects."
+        .Mic => "How loud the live input is in the mix, after its effects. It is the same fader as Level on the Live input block. Where a take keeps the effects (A take keeps, on that block), it is recorded at this level too."
+        .Master => "How loud everything is once the channels are added up. The master reverb and the effects on the Master come after this fader, so it also sets how hard they are driven. It is the same fader as Master gain in the chain of the Master."
+    }
+    let stops = if c.channel is .Sound { "What is over the 0 is the 6 dB it can add." } else { "It stops at +3.5 dB, the most this channel takes." }
+    let info = c.info("${c.name} level", "$about\nThe meter beside it is read against the same scale, with a long mark at each 12 dB below 0 and its figures on the Master: 0 is the level the channel came in at. $stops Its number can be typed.")
+    let meter = match c.channel {
+        .Sound => "What this sound sends to the Master, after its effects, pan, fader and mute."
+        .Keys => "What the keys send to the Master, after the effects, pan, fader and mute of this strip."
+        .Mic => "What the live input sends to the Master, after its effects, pan, fader and mute, so it is still while the input is muted. The meter on the Mic channel shows what the device itself sends."
+        .Master => "What goes to the speakers, after the master reverb and the effects on the Master."
+    }
+    let (left, right) = live_peak_db(desk, c.owner)
+    let held = held_peak_db(s, desk, c.owner)
+    v.row("fade", ui.Box { h: .Fixed(123.0), pad: ui.Insets { left: 11.0, top: 0.0, bottom: 0.0, right: 7.0 } }) { mut v =>
+        channel_fader(mut v, "fader", c.owner, c.strip.level, 1.0, s.drag, 123.0, l, s.hovered_info, info)
+        v.spacer("before", .Fixed(if master { 0.0 } else { 18.0 }), .Fill)
+        v.stack("scale", ui.Box { w: .Fixed(if master { 33.0 } else { 10.0 }), h: .Fill }) { mut v =>
+            v.canvas("marks", ui.Size { w: 10.0, h: 123.0 }) { mut pen, _ => paint_scale_marks(mut pen, 123.0, l) }
+            if master {
+                for i in 0u64..6 {
+                    let top = 10.0 + i.to_f32() * 107.0 / 5.5
+                    v.row("db$i", ui.Box { h: .Fill, pad: ui.Insets { top, left: 13.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                        v.text("db", if i == 0 { "0" } else { "−${12 * i}" }, v.style(l.words(if i == 0 { l.text } else { l.muted }, l.hint_size)))
+                    }
+                }
+            }
+        }
+        v.spacer("gap", .Fill, .Fill)
+        v.row("meters", ui.Box { w: .Hug, h: .Fill, style: v.style(ui.Style { opacity: if dim { 0.5 } else { 1.0 } }) }) { mut v =>
+            stereo_meter(mut v, "meter", left, right, held, hue, 123.0, l, s.hovered_info, c.info("${c.name} meter", "$meter\nThe bars show the left and right peaks. They are lit in segments: warm from −12 dB, hot from −6.\nA click on the meter resets the peak number and the lamp over the bars."), c.owner)
+            if master {
+                v.spacer("gr_gap", .Fixed(2.0), .Fill)
+                v.col("gr", ui.Box { w: .Fixed(6.0), h: .Fill, pad: ui.Insets { left: 0.0, right: 0.0, top: 18.0, bottom: 8.0 } }) { mut v =>
+                    v.rect("well", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(l.sunken) }) })
+                }
+            }
+        }
+    }
+    v.row("figures", ui.Box { h: .Fixed(28.0), align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+        let width: ui.Sizing = .Fixed(if master { 66.0 } else { 56.0 })
+        if s.editing is .Some(.StripLevel { owner }) && owner == c.owner {
+            v.field("db", info.title, s.edit_text, ui.FieldSpec { w: width, h: .Fixed(22.0), style: v.style(ui.Style { font: l.font(l.label_size), bg: .Some(l.sunken), color: .Some(l.text), pad: ui.Insets.xy(4.0, 0.0) }) }) { move text => Msg.EditChanged(move text) }
+            v.on_key(.Enter, ui.Mods {}, .CommitEdit)
+            v.on_key(.Escape, ui.Mods {}, .CancelEdit)
+            v.on_input { move e => if e.kind is .Blur { .Send(.CommitEdit) } else { hover_reply(s.hovered_info, info, e.kind) } }
+        } else {
+            let field = v.scope_id().child("db")
+            let ink = if dim { l.muted } else if c.strip.level == (if master { DEFAULT_MASTER_LEVEL } else { 1.0 }) { l.press_muted } else { l.text }
+            v.button_box("value", format_level(c.strip.level, master), width, .Fixed(22.0), v.style(ui.Style { font: l.font(l.label_size, .Regular, .Center), color: .Some(ink), bg: .Some(ui.Color.clear()), hover_bg: .Some(l.press), pad: ui.Insets.zero() }), .StartEdit { target: .StripLevel { owner: c.owner.clone() }, field })
+            attach_info(mut v, s.hovered_info, info)
+        }
+        if !master {
+            v.spacer("gap", .Fill, .Fill)
+            peak(mut v, c, s, desk, l)
+        }
+    }
+}
+
+priv fn tool_cell(mut v: ui.View<Msg>, c: Channel, tool: StripTool, s: State, l: town.pro.Look) {
+    let (_, title, preset) = tool_spec(tool, c.channel, c.kind)
+    let (label, text) = match tool {
+        .Eq => ("EQ", "An EQ made for ambient sound: broad tone controls, and Clear, which turns down whatever rings on above the rest as layers and reverbs build up.")
+        .Comp => ("Comp", "A compressor made for ambient sound: a slow hand on the fader that rides swells over seconds, is not driven by sub rumble and leaves a dying tail to die away.")
+        .Limit => ("Limit", "A true-peak ceiling on the whole mix, on from the start in every piece. Its Auto gain turns a quiet mix up until the loudest part sits at the ceiling and then holds that, so quiet passages stay quiet. A sustained swell is turned down smoothly first, so a drone leaning on it stays clean. A piece saved before Auto gain keeps its limiter as it was.")
+    }
+    let device = find_tool_device(c.strip.inserts, tool)
+    let on = device is .Some((_, false))
+    let detail = match device {
+        .None => "Not on this channel yet. Adds it after the other effects of the channel, starting from its $preset preset, and switches it on."
+        .Some((_, true)) => "Switched off, with its settings kept. Switches it back on."
+        .Some((_, false)) => "On. Switches it off, with its settings kept; its knobs are in the chain of this channel."
+    }
+    let w: ui.Sizing = if tool is .Comp { .Fill } else { .Fixed(40.0) }
+    let style = v.style(ui.Style { font: l.font(l.label_size, .Regular, .Center), radius: l.radius, pad: ui.Insets.zero(), bg: .Some(if on { l.accent_soft } else { l.press }), hover_bg: .Some(if on { l.accent_soft } else { l.press_over }), color: .Some(if on { l.on_soft } else { l.press_muted }) })
+    v.button_box(label, label, w, .Fixed(24.0), style, .ToggleTool { owner: c.owner.clone(), channel: c.channel, tool, kind: c.kind })
+    attach_info(mut v, s.hovered_info, c.info(title, "$text\n$detail"))
+}
+
+priv fn chain(mut v: ui.View<Msg>, c: Channel, s: State, l: town.pro.Look) {
+    let tab = match c.channel { .Keys => town.desk.Tab.Keys, .Mic => town.desk.Tab.Mic, _ => town.desk.Tab.Sound }
+    let extra = match c.channel {
+        .Sound => "EQ and Comp count as effects. Opening the chain also makes this sound the brush."
+        .Keys => "EQ and Comp count as effects; the instrument itself does not."
+        .Mic => "EQ and Comp count as effects. The device, its channels and Hear myself are there too."
+        .Master => "The plate reverb is one of them, as are EQ, Comp and Limit once they are on."
+    }
+    let plates: Vec<ui.Color> = []
+    for d in c.strip.inserts {
+        if d.id != "${c.track}-trim" && !d.id.starts_with("desk:") { plates.push(plate_color(d.device_id, l)) }
+    }
+    let count = plates.len()
+    let text = if count > 0 { "The door into the chain of this channel, with each effect and its knobs from left to right. It shows the effects the sound runs through, each as a chip in the colour of its plate, in order (a grey one is an effect with no look of its own), and says how many they are where there is no room for a chip of each. Mix, the first tab of the bottom bar, comes back here." } else { "The door into the chain of this channel, where Add effect… puts an effect on; it has none yet. Mix, the first tab of the bottom bar, comes back here." }
+    v.row("effects", ui.Box { h: .Fixed(24.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { hover_bg: .Some(l.quiet_over) }) }) { mut v =>
+        v.on_click(.OpenChain { tab, owner: c.track.clone() })
+        v.text("label", "Effects", v.style(l.words(if count > 0 { l.text } else { l.muted }, l.label_size)))
+        v.spacer("gap", .Fill, .Fill)
+        if count > 4 { v.text("count", "$count", v.style(l.words(l.muted, l.label_size))) }
+        else {
+            for i in 0u64..count {
+                v.rect("chip$i", ui.Box { w: .Fixed(8.0), h: .Fixed(11.0), style: v.style(ui.Style { bg: .Some(plates[i]), border: .Some(l.edge), border_w: 0.5, radius: 1.0 }) })
+            }
+        }
+        v.spacer("after", .Fixed(5.0), .Fill)
+        v.canvas("arrow", ui.Size { w: 14.0, h: 10.0 }) { mut pen, _ => paint_arrow_right(mut pen, l.muted) }
+    }
+    attach_info(mut v, s.hovered_info, c.info("Chain", "$text\n$extra"))
+}

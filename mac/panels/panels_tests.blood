@@ -150,3 +150,183 @@ test "show_channel selects a sound by soundId or refuses without changing state"
         assert nm.as_str() == .Some("Warm pad Dm9")
     }
 }
+
+priv fn send(mut s: State, desk: town.desk.Town, move msg: Msg) -> town.desk.Asks {
+    let out = town.desk.Asks.new(.Panels, s.pending.len() + 1)
+    let cmds = ui.Cmds.new<Msg>()
+    on(mut s, desk, move msg, mut out, mut cmds)
+    move out
+}
+
+priv fn input(move kind: ui.InputKind, mods: ui.Mods = ui.Mods {}) -> ui.InputEvent {
+    ui.InputEvent { kind: move kind, x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 1280.0, h: 720.0 }, mods, time_ns: 0 }
+}
+
+priv fn press_key(mut s: State, desk: town.desk.Town, ch: u32, shift: bool = false) -> town.desk.Asks {
+    let key = ui.KeyIn.Char { ch }
+    let .Send(msg) = hears(s, desk, input(.Key { key, repeat: false }, ui.Mods { shift })) else { assert false; return town.desk.Asks.new(.Panels, 1) }
+    let out = send(mut s, desk, move msg)
+    let .Send(up) = hears(s, desk, input(.KeyUp { key })) else { assert false; return move out }
+    let _ = send(mut s, desk, move up)
+    move out
+}
+
+test "M restores the chain, Perform or a folded bar; Shift+P restores the chain" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        desk.tab = .Sound
+        for open in [true, false] {
+            s.bottom = open
+            assert press_key(mut s, desk, 'm').all[0].ask is .Turn(.Mix)
+            assert s.bottom
+            desk.tab = .Mix
+            assert press_key(mut s, desk, 'm').all[0].ask is .Turn(.Sound)
+            assert s.bottom == open
+            desk.tab = .Sound
+        }
+        assert press_key(mut s, desk, 'p', true).all[0].ask is .Turn(.Perform)
+        assert s.bottom
+        desk.tab = .Perform
+        assert press_key(mut s, desk, 'm').all[0].ask is .Turn(.Mix)
+        desk.tab = .Mix
+        assert press_key(mut s, desk, 'm').all[0].ask is .Turn(.Perform)
+        desk.tab = .Perform
+        assert press_key(mut s, desk, 'p', true).all[0].ask is .Turn(.Sound)
+    }
+}
+
+test "held text and character events toggle once and modified M belongs to the window" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        assert hears(s, desk, input(.Text { text: "m" }, ui.Mods { cmd: true })) is .Pass
+        let .Send(msg) = hears(s, desk, input(.Text { text: "m" })) else { assert false; return }
+        let _ = send(mut s, desk, move msg)
+        assert !s.bottom
+        assert hears(s, desk, input(.Text { text: "m" })) is .Take
+        assert hears(s, desk, input(.Key { key: .Char { ch: 'm' }, repeat: false })) is .Take
+        // Let go with Command held, and on a keyboard whose question mark is not on the slash key.
+        let .Send(up) = hears(s, desk, input(.KeyUp { key: .Char { ch: 'm' } }, ui.Mods { cmd: true })) else { assert false; return }
+        let _ = send(mut s, desk, move up)
+        assert hears(s, desk, input(.Text { text: "m" })) is .Send(_)
+        let .Send(ask) = hears(s, desk, input(.Text { text: "?" }, ui.Mods { shift: true })) else { assert false; return }
+        let _ = send(mut s, desk, move ask)
+        let .Send(off) = hears(s, desk, input(.KeyUp { key: .Char { ch: '+' } })) else { assert false; return }
+        let _ = send(mut s, desk, move off)
+        assert hears(s, desk, input(.Text { text: "?" }, ui.Mods { shift: true })) is .Send(_)
+        s.info_open = true
+        let _ = press_key(mut s, desk, '/', true)
+        assert !s.info_open
+        let _ = press_key(mut s, desk, '/', true)
+        assert s.info_open
+    }
+}
+
+test "S solos the selected sound only with computer keys off; the function keys stop after Mic" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        desk.hand = .Strip { owner: "brush-1000000108" }
+        desk.keys.computer = true
+        assert hears(s, desk, input(.Text { text: "s" })) is .Pass
+        desk.keys.computer = false
+        let solo = press_key(mut s, desk, 's')
+        let .Edit(edit) = solo.all[0].ask else { assert false; return }
+        assert edit.operations[0] is .Solo { owner, solo: true } && owner == "brush-1000000108"
+        let owners = ["brush-1000000101", "brush-1000000108", "brush-1000000115", "brush-1000000128", "synth", "input"]
+        for i in 0u64..8 {
+            let reply = hears(s, desk, input(.Key { key: .F { n: (i + 1).to_u8() }, repeat: false }))
+            if i >= owners.len() { assert reply is .Take; continue }
+            let .Send(msg) = reply else { assert false; return }
+            let out = send(mut s, desk, move msg)
+            let .Edit(mute) = out.all[0].ask else { assert false; return }
+            assert mute.operations[0] is .Mute { owner, .. } && owner == owners[i]
+        }
+    }
+}
+
+test "the fader is linear in dB and reads silence, unity and boost" {
+    assert db_to_fader_place(0.0) == 0.909090909f32
+    assert fader_place_to_db(0.909090909) == 0.0
+    assert fader_place_to_db(0.0) == -60.0
+    assert fader_place_to_db(1.0) == 6.0
+    assert format_level(0.0, true) == "−∞ dB"
+    assert format_level(1.0, false) == "0.0"
+    assert format_level(0.8, true) == "−1.9 dB"
+    assert format_level(1.5, false) == "+3.5"
+    assert at_level("master", 6.0) == 1.5
+    assert at_level("clips", 6.0) == 1.5
+}
+
+test "a drag previews, commits once on release, or cancels without an edit" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        for step in 0u64..3 {
+            let _ = send(mut s, desk, .DragStart { kind: .Pan, owner: "synth", initial: 0.0, start_x: 0.0, start_y: 0.0, rect_h: 32.0 })
+            if step > 0 {
+                let preview = send(mut s, desk, .DragMove { kind: .Pan, owner: "synth", next: 0.2 })
+                assert preview.all.len() == 1 && preview.all[0].ask is .Moving(_)
+            }
+            if step == 2 { assert send(mut s, desk, .DragCancel).all[0].ask is .Cancel }
+            let release = send(mut s, desk, .DragEnd { kind: .Pan, owner: "synth", final_val: 0.2 })
+            if step != 1 { assert release.all.len() == 0; continue }
+            assert release.all.len() == 1
+            let .Edit(edit) = release.all[0].ask else { assert false; return }
+            assert edit.operations[0] is .SetStrip { owner, param, value } && owner == "synth" && param == "pan" && value == 0.2
+        }
+        let reset = send(mut s, desk, .ResetControl { kind: .Level, owner: "master", default_val: 1.0 })
+        let .Edit(edit) = reset.all[0].ask else { assert false; return }
+        assert edit.operations[0] is .SetStrip { owner, param, value } && owner == "master" && param == "level" && value == 1.0
+        s.editing = .Some(.StripLevel { owner: "input" })
+        s.edit_text = "-6"
+        let typed = send(mut s, desk, .CommitEdit)
+        let .Edit(level) = typed.all[0].ask else { assert false; return }
+        assert level.operations[0] is .SetStrip { owner, value, .. } && owner == "input" && std.f64.abs(value - 0.5011872336272722) < 0.000001
+    }
+}
+
+test "a solo dims the other strips; the louder side stays on the peak until reset" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        let rows = channels(desk)
+        rows[0].strip.solo = true
+        assert !quiet(rows[0], true)
+        assert quiet(rows[1], true)
+        assert !quiet(rows[1], false)
+        desk.levels.insert("master", town.desk.Level { left: 0.5, right: 1.0 })
+        let _ = send(mut s, desk, .WatchPeaks)
+        desk.levels.insert("master", town.desk.Level { left: 0.5, right: 0.0 })
+        assert held_peak_db(s, desk, "master") == 0.0
+        let _ = send(mut s, desk, .ResetPeak("master"))
+        assert format_db(held_peak_db(s, desk, "master"), false) == "−6.0"
+    }
+}
+
+test "merged sounds have one strip and its EQ goes before the channel compressor" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        let strip = town.score.Strip { inserts: [], sends: [] }
+        desk.piece.session.score.tracks = []
+        for id in ["brush-2", "brush-1"] {
+            desk.piece.session.score.tracks.push(.Audio {
+                id: id.clone(), name: id.clone(), destination: .Group { id: "channel-1" }, strip: strip.clone()
+                lookahead_sec: .None, preload_sec: .None, stretch: .None, loop_length_sec: .None, clips: []
+            })
+        }
+        strip.inserts.push(town.score.Device { id: "comp", device_id: "ambient-comp", params: Map.new() })
+        desk.piece.session.score.groups.push(town.score.Group { id: "channel-1", name: "Lead", destination: .Master, strip })
+        desk.hand = .Strip { owner: "brush-2" }
+        let rows = channels(desk)
+        assert rows.len() == 1 && rows[0].selected && rows[0].track == "brush-1"
+        let out = send(mut s, desk, .ToggleTool { owner: rows[0].owner.clone(), channel: .Sound, tool: .Eq, kind: .Pad })
+        let .Edit(edit) = out.all[0].ask else { assert false; return }
+        assert edit.operations[0] is .AddDevice { owner, device, index: .Some(0) } && owner == "channel-1" && device.device_id == "ambient-eq"
+        let limit = send(mut s, desk, .ToggleTool { owner: "master", channel: .Master, tool: .Limit, kind: .Oneshot })
+        let .Edit(bypass) = limit.all[0].ask else { assert false; return }
+        assert bypass.operations[0] is .Bypass { device, bypass: true } && device == "ambient-limiter-1"
+    }
+}

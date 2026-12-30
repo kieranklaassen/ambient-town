@@ -1,0 +1,43 @@
+namespace town.panels
+
+// Key-up names the unshifted key, even for a question mark.
+priv fn letter(ch: u32) -> u32 {
+    if ch >= 'A' && ch <= 'Z' { ch + 32u32 } else if ch == '/' { '?' } else { ch }
+}
+
+pub fn hears(s: State, desk: town.desk.Town, move event: ui.InputEvent) -> ui.Reply<Msg> {
+    let mods = event.mods
+    if event.kind is .Blur && s.held.len() > 0 { return .Send(.ReleaseAll) }
+    // A key let go counts whatever else is held by then.
+    if event.kind is .KeyUp { key: .Char { ch } } {
+        for held in s.held { if held == letter(ch) { return .Send(.Release(held)) } }
+        // The question mark is not on the slash key of every keyboard, so any other key let go ends it.
+        for held in s.held { if held == '?' { return .Send(.Release(held)) } }
+    }
+    if mods.cmd || mods.ctrl || mods.opt { return .Pass }
+    let (ch, repeat) = match event.kind {
+        .KeyUp { .. } => return .Pass
+        .Key { key: .F { n }, repeat } if !mods.shift && n >= 1 && n <= 8 => {
+            if repeat { return .Take }
+            let rows = channels(desk)
+            if n.to_u64() > rows.len() { return .Take }
+            let row = rows[n.to_u64() - 1]
+            return .Send(.ToggleMute { owner: row.owner.clone(), mute: !row.strip.mute })
+        }
+        .Key { key: .Char { ch }, repeat } => (ch, repeat)
+        .Text { text } if text.len() == 1 => (text.byte(0).to_u32(), false)
+        _ => return .Pass
+    }
+    let key = letter(ch)
+    let own = match key {
+        'm' => !mods.shift
+        's' => !mods.shift && !desk.keys.computer
+        'p' => mods.shift || ch == 'P'
+        '?' => ch == '?' || mods.shift
+        _ => false
+    }
+    if !own { return .Pass }
+    if repeat { return .Take }
+    for held in s.held { if held == key { return .Take } }
+    .Send(.Letter(key))
+}
