@@ -1,0 +1,171 @@
+namespace town.paint
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+pub struct Signals {
+    time: f64 = 0.0, place: f64 = 0.0, travel: f64 = 0.0
+    mix: f64 = 0.0, low: f64 = 0.0, mid: f64 = 0.0, high: f64 = 0.0
+    drone: f64 = 0.0, pad: f64 = 0.0, texture: f64 = 0.0, melodic: f64 = 0.0, hits: f64 = 0.0
+    cue: f64 = 0.0, keys: f64 = 0.0, input: f64 = 0.0
+    energy: f64 = 0.6, space: f64 = 0.5, tone: f64 = 0.5
+    bands: Vec<f32> = Vec.filled(16, 0.0f32)
+    kind_colours: Vec<f32> = [0.25,0.62,0.68, 0.5,0.36,0.72, 0.74,0.56,0.3, 0.42,0.68,0.34, 0.78,0.36,0.32]
+}
+
+fn unit(x: f64) -> f64 { std.f64.min(1.0, std.f64.max(0.0, x)) }
+
+fn number(v: std.json.Value, key: str, otherwise: f64) -> f64 {
+    let .Some(n) = v.get_view(key) else { return otherwise }
+    n.as_f64() ?? otherwise
+}
+
+fn text(v: std.json.Value, key: str) -> str {
+    let .Some(t) = v.get_view(key) else { return "" }
+    t.as_str() ?? ""
+}
+
+priv fn slot(a: std.json.Value) -> u64 {
+    match text(a, "kind") {
+        "drone" => 0
+        "texture" => 2
+        "melodic" => 3
+        "oneshot" | "beat" => 4
+        _ => 1
+    }
+}
+
+// Graphite, in brush order. A number past the sixth comes round again.
+priv fn brush(n: f64) -> u32 {
+    let colours: [u32; 6] = [0x5fb3a6, 0x5a9ac0, 0xa9b060, 0x6fa070, 0xd0b860, 0x8f9994]
+    if n < 1.0 || n > 9007199254740991.0 || n != std.f64.floor(n) { return colours[0] }
+    colours[(n.to_u64() - 1) % 6]
+}
+
+priv fn since_hit(c: town.score.Clip, paint: std.json.Value, a: std.json.Value, into: f64) -> f64 {
+    let start = c.loop_start_sec ?? number(paint, "off", c.offset_sec)
+    let length = (c.loop_end_sec ?? (start + c.duration_sec)) - start
+    let repeats = (c.looped ?? false) && length > 0.0
+    let phase = if repeats { number(paint, "phase", 0.0) } else { 0.0 }
+    let played = std.f64.min(into, c.duration_sec) + phase
+    let last: f64 = -1.0
+    let found = false
+    if a.get_view("onsetsSec") is .Some(onsets) {
+        for i in 0..onsets.len() {
+            let .Some(onset) = onsets.at_view(i) else { continue }
+            let offset = (onset.as_f64() ?? -1.0) - start
+            if offset < 0.0 || offset >= length { continue }
+            found = true
+            let hit = if c.reversed ?? false { length - offset } else { offset }
+            if hit > played { continue }
+            if repeats { hit += std.f64.floor((played - hit) / length) * length }
+            if hit >= phase { last = std.f64.max(last, hit) }
+        }
+    }
+    if !found { last = if repeats { std.f64.floor(played / length) * length } else { 0.0 } }
+    if last < phase { 4.0 } else { into + phase - last }
+}
+
+priv fn shape(c: town.score.Clip, paint: std.json.Value, a: std.json.Value, into_sec: f64, length: f64, space: f64) -> f64 {
+    let into = if into_sec < 0.0 { into_sec + length } else { into_sec }
+    if into < 0.0 { return 0.0 }
+    if slot(a) == 4 {
+        let since = since_hit(c, paint, a, into)
+        if since > 3.0 { return 0.0 }
+        if since < 0.03 { return since / 0.03 }
+        return std.f64.exp(-(since - 0.03) / (0.25 + 0.5 * space))
+    }
+    if into <= c.duration_sec {
+        let attack = number(paint, "fadeIn", if paint.is_null() { c.fade_in_sec } else { 0.0 })
+        let release = number(paint, "fadeOut", if paint.is_null() { c.fade_out_sec } else { 0.0 })
+        let rise = unit(into / std.f64.max(0.03, attack))
+        let fall = unit((c.duration_sec - into) / std.f64.max(0.03, release))
+        return rise * std.f64.max(fall, 0.25)
+    }
+    let tail = unit((into - c.duration_sec) / (0.4 + 2.2 * space))
+    0.25 * (1.0 - tail) * (1.0 - tail)
+}
+
+priv fn toward(now: f64, want: f64, went: f64) -> f64 {
+    let to = unit(want)
+    let tau: f64 = if to > now { 0.03 } else { 0.12 }
+    now + (to - now) * (1.0 - std.f64.exp(-went / tau))
+}
+
+// Like follow.ts with heard: null. Depth and thickness (row and rows over 24)
+// only feed the piece map, which this picture never reads.
+fn follow(mut s: Signals, mut hit_at: f64, score: town.score.Score, at: f64, dials: town.desk.Perform, went: f64) -> Map<str, f64> {
+    let dt = std.f64.min(went, 0.1)
+    let length = score.transport.brace.length_sec ?? 32.0
+    s.time += dt
+    s.place = if length > 0.0 { unit(at / length) } else { 0.0 }
+    // Until Perform defaults to 1, 0.5, 0.5, three zeros also mean untouched.
+    let resting = dials.energy == 0.0 && dials.space == 0.0 && dials.tone == 0.0
+    s.energy = if resting { 1.0 } else { unit(dials.energy) }
+    s.space = if resting { 0.5 } else { unit(dials.space) }
+    s.tone = if resting { 0.5 } else { unit(dials.tone) }
+    s.kind_colours = Signals {}.kind_colours
+    let levels: Map<str, f64> = Map.new()
+    let kinds: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    let middle: [f64; 5] = [1.5, 5.0, 10.0, 8.0, 6.0]
+    let width: [f64; 5] = [2.0, 3.0, 5.0, 2.5, 7.0]
+    let guessed: Vec<f32> = [0.0 for _ in 0..16]
+    let sum: f64 = 0.0
+    for track in score.tracks {
+        let .Audio { clips, strip, .. } = track else { continue }
+        if strip.mute { continue }
+        for c in clips {
+            if c.muted ?? false { continue }
+            let paint = std.json.Value.Null
+            if c.meta is .Some(meta) {
+                if meta.get_view("paint") is .Some(p) { paint = p.to_owned() }
+            }
+            if paint.get_view("mute") is .Some(m) { if m.as_bool() ?? false { continue } }
+            // The clip's gain already includes placement. Read the hand's gain, as arrangement.ts does.
+            let rows = std.f64.min(4.0, std.f64.max(1.0, std.f64.round(number(paint, "rows", 2.0))))
+            let own = std.f64.min(6.0, std.f64.max(-36.0, number(paint, "gain", 0.0)))
+            let db = 6.0 * std.f64.log2(rows / 2.0) + std.f64.floor(own * 10.0 + 0.5) / 10.0
+            let gain = unit(0.8 * std.f64.pow(10.0, db / 20.0))
+            let k: u64 = 1
+            let colour = brush(1.0)
+            let level: f64 = 0.0
+            for source in score.sources {
+                if source.id != c.source_id { continue }
+                if source.meta is .Some(meta) { colour = brush(number(meta, "colour", 1.0)) }
+                if source.analysis is .Some(a) {
+                    k = slot(a)
+                    level = shape(c, paint, a, at - c.start_sec, length, s.space) * gain
+                } else { level = shape(c, paint, .Null, at - c.start_sec, length, s.space) * gain }
+                break
+            }
+            if level < 0.004 { continue }
+            levels.insert(c.id.clone(), level)
+            sum += level
+            if level > kinds[k] {
+                kinds[k] = level
+                s.kind_colours[k*3] = (colour >> 16).to_f32() / 255.0
+                s.kind_colours[k*3+1] = ((colour >> 8) & 255).to_f32() / 255.0
+                s.kind_colours[k*3+2] = (colour & 255).to_f32() / 255.0
+            }
+            for i in 0..16 {
+                let off = (i.to_f64() - middle[k]) / width[k]
+                guessed[i] = (guessed[i].to_f64() + level * std.f64.exp(-off * off)).to_f32()
+            }
+        }
+    }
+    if kinds[4] > 0.6 { hit_at = s.time }
+    s.drone = toward(s.drone, kinds[0], went)
+    s.pad = toward(s.pad, kinds[1], went)
+    s.texture = toward(s.texture, kinds[2], went)
+    s.melodic = toward(s.melodic, kinds[3], went)
+    s.hits = std.f64.max(kinds[4], std.f64.exp(-(s.time - hit_at) / 0.6))
+    s.low = 0.0; s.mid = 0.0; s.high = 0.0
+    for i in 0..16 {
+        let b = toward(s.bands[i].to_f64(), guessed[i].to_f64(), went).to_f32()
+        s.bands[i] = b
+        if i < 5 { s.low = std.f64.max(s.low, b.to_f64()) }
+        else if i < 11 { s.mid = std.f64.max(s.mid, b.to_f64()) }
+        else { s.high = std.f64.max(s.high, b.to_f64()) }
+    }
+    s.mix = toward(s.mix, sum * 0.45, went)
+    s.travel += dt * (0.25 + 1.1 * s.energy * (0.35 + s.mix))
+    levels
+}

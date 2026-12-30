@@ -367,7 +367,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
     let piece = std.sys.Env.var("TOWN_PIECE") ?? "town.ambient"
     let fonts = std.sys.Env.var("TOWN_FONTS") ?? "pro/fonts"
     provide { std.Unsafe } { provide {
-        ui.WindowHost
+        ui.WindowHost, ui.MacUnsafeHost, town.visuals.Metal, town.visuals.Work
         // files
         ui.desktop.Host = ui.desktop.Host.Live, ui.desktop.DesktopSys
         // engine
@@ -398,6 +398,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             }
             let windows = ui.app.Runner.open<ui.app.Main, Msg>()
             defer windows.close()
+            defer town.visuals.close(s.visuals)
             windows.font(town.pro.JOST, "$fonts/Jost-Regular.ttf")
             windows.font(town.pro.MONO, "$fonts/JetBrainsMono-Regular.ttf")
             windows.font(town.pro.JOST_LIGHT, "$fonts/Jost-Light.ttf")
@@ -406,14 +407,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 sh.window(ui.app.MAIN, "Ambient Town", 1280.0, 720.0)
                 if !s.began { sh.at("begin", 0, .Begin) }
             }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {
-                let _ = windows.with_window(ui.app.MAIN) { mut window => 
-                    town.visuals.show(mut s.visuals, s.town, mut window)
-                    if s.away { s.away = false; window.set_visible(true) }
-                }
                 let lost = false
                 let placed: Option<ui.Rect> = .None
                 if windows.find_slot(ui.app.MAIN) is .Some(at) {
                     if windows.take_slot(at) is .Some(slot) {
+                        town.visuals.show(mut s.visuals, s.town, slot.session.scene, mut slot.sh)
+                        if s.away { s.away = false; slot.sh.set_visible(true) }
                         lost = astray(slot.session.scene)
                         placed = slot.session.scene.rect_of(field())
                         windows.restore_slot(at, move slot)
