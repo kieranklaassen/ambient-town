@@ -153,8 +153,10 @@ pub enum Ask {
     Blend { slot: u32, gain: f64, over: bool }
     /// Sends the sound to a device with a buffer of so many frames, or to the Mac's own choice.
     Output { device: Option<str>, frames: Option<u32> }
-    /// Keeps audio in the piece as the source `source`. A source given before may only grow. It is no step to undo: the edit that uses the source is.
+    /// Lets the source `source` sound before it is stored, such as a layer that still grows. A source given before may only grow.
     Give { source: str, frames: town.sound.Frames }
+    /// Keeps a take in the piece: its entry in the session's `takes`, its WAV under `file`, and the source, track and lane it needs, which `prepare` makes. None of it is a step to undo, so the take stays when the stroke that comes after it is taken back.
+    Store { take: std.json.Value, file: str, wav: Vec<u8>, source: str, frames: town.sound.Frames, prepare: Vec<town.score.Operation> }
     /// `library` works these out, for every source of the piece.
     Shape { source: str, shape: town.desk.Shape }
     Brush(Option<town.score.Source>), Carry(Option<town.desk.Carried>)

@@ -87,4 +87,8 @@ anything but a text field gives the focus back to that column (`astray` in
 - `ui.desktop` has file dialogs, notifications and the keychain. On a Mac `ui`
   hands on no right clicks, though `on_input` has a name for them, and a `v.canvas` draws 256 strokes at most (`v.tris` draws more).
 - The space bar comes as `ui.KeyIn.Space`, never as a `Char` or as `Text`.
+- `blood test` fails on Linux for a part that draws when libharfbuzz-dev is
+  installed, as `.agents/setup` does: `ui` then uses inline assembly that Blood
+  refuses. Point `BLOOD_CC` at a small Clang wrapper that leaves out
+  `-I/usr/include/harfbuzz`, or run the tests on a Mac.
 - After a change to a `package.blood`, run `blood pkg lock`.
