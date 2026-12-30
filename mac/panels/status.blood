@@ -35,7 +35,7 @@ priv fn status_cell(
 priv fn is_performing(desk: town.desk.Town) -> bool {
     let p = desk.perform
     if p.scene is .Some(_) { return true }
-    if p.energy != 0.0 || p.space != 0.0 || p.tone != 0.0 { return true }
+    if p.energy != 1.0 || p.space != 0.5 || p.tone != 0.5 { return true }
     p.levels.len() > 0
 }
 

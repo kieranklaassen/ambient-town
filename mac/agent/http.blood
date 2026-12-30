@@ -1,0 +1,103 @@
+/// Each connection carries one request. Nothing reads its JSON before the headers pass.
+namespace town.agent
+
+struct Request {
+    status: u16 = 0
+    session: str = ""
+    length: u64 = 0
+    agent: str = ""
+}
+
+fn headers(head: str, port: u16, token: str) -> Request {
+    let lines = std.text.split(head, "\r\n")
+    let request = std.text.split(lines[0], " ")
+    if request.len() != 3 { return Request { status: 400 } }
+    let h = Request {}
+    let host = false
+    let auth = false
+    let length = false
+    let bad = false
+    for i in 1..lines.len() {
+        let pair = std.text.splitn(lines[i], ":", 2)
+        if pair.len() != 2 { return Request { status: 400 } }
+        let key = std.text.ascii_lower_str(std.text.trim(pair[0]))
+        let value = std.text.trim(pair[1])
+        match key {
+            "host" => {
+                let name = std.text.ascii_lower_str(value)
+                if host || (name != "127.0.0.1:$port" && name != "localhost:$port" && name != "[::1]:$port") { return Request { status: 403 } }
+                host = true
+            }
+            "origin" => return Request { status: 403 }
+            "sec-fetch-site" => { if value != "same-origin" && value != "none" { return Request { status: 403 } } }
+            "authorization" => {
+                let words = std.text.splitn(value, " ", 2)
+                if auth || words.len() != 2 || std.text.ascii_lower_str(words[0]) != "bearer" || token.is_empty() || !std.crypto.ct_eq(words[1], token) { return Request { status: 401 } }
+                auth = true
+            }
+            "content-length" => {
+                if length { bad = true }
+                length = true
+                h.length = std.text.parse_u64(value) ?? std.u64.MAX
+            }
+            "transfer-encoding" => bad = true
+            "mcp-session-id" => h.session = value.clone()
+            "x-ambient-live-agent" => h.agent = value.clone()
+            _ => {}
+        }
+    }
+    if !host { return Request { status: 403 } }
+    if request[1] != "/mcp" { return Request { status: 404 } }
+    if !auth { return Request { status: 401 } }
+    if bad { return Request { status: 400 } }
+    if request[0] == "DELETE" { h.status = 204; return h }
+    if request[0] != "POST" { return Request { status: 405 } }
+    if h.length > 8_388_608 { return Request { status: 413 } }
+    h
+}
+
+fn response(status: u16, session: str, body: str) -> str {
+    let label = match status {
+        200 => "OK", 202 => "Accepted", 204 => "No Content", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed", 413 => "Payload Too Large", 503 => "Service Unavailable", _ => "Bad Request"
+    }
+    let more = if session.is_empty() { "" } else { "Mcp-Session-Id: $session\r\n" }
+    if status == 401 { more.push("WWW-Authenticate: Bearer\r\n") }
+    if status == 405 { more.push("Allow: POST, DELETE\r\n") }
+    "HTTP/1.1 $status $label\r\n${more}Connection: close\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n$body"
+}
+
+/// Both ends of the window's queue and every client are nonblocking.
+struct Wire {
+    raw: i32 = -1
+    input: Vec<u8> = []
+    output: Vec<u8> = []
+    sent: u64 = 0
+}
+
+fn Wire.read(mut w: Wire) -> bool needs { std.os.Libc } {
+    let fd = std.os.from_raw(w.raw)
+    defer { let _ = std.os.into_raw(move fd) }
+    let chunk: [u8; 16384] = [0; 16384]
+    let n = std.os.recv(fd, mut chunk) catch { std.os.Errno { code } => return code == std.os.EAGAIN }
+    w.input.push_bytes(chunk[0..n])
+    n != 0 && w.input.len() <= 16_777_216
+}
+
+fn Wire.flush(mut w: Wire) -> bool needs { std.os.Libc } {
+    if w.output.is_empty() { return true }
+    let fd = std.os.from_raw(w.raw)
+    defer { let _ = std.os.into_raw(move fd) }
+    let n = std.os.send(fd, w.output[w.sent..w.output.len()]) catch { std.os.Errno { code } => return code == std.os.EAGAIN }
+    w.sent += n
+    if w.sent == w.output.len() { w.output.clear(); w.sent = 0 }
+    n > 0
+}
+
+fn Wire.line(mut w: Wire) -> Option<std.json.Value> {
+    let .Some(end) = std.bytes.find_byte_opt(w.input, 10) else { return .None }
+    let value = std.json.Value.parse_bytes(w.input[0..end]) ?? .Null
+    let rest: Vec<u8> = []
+    rest.push_bytes(w.input[end + 1..w.input.len()])
+    w.input = move rest
+    .Some(move value)
+}

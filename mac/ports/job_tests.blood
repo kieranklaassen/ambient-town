@@ -1,0 +1,139 @@
+namespace town.ports
+
+test "each shape goes from a float render to a new PCM file before the errand is answered" {
+    let session = provide { std.sys.Host } { town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)? }
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home")
+        std.sys.Env.Test.set("TMPDIR", "/tmp")
+        std.sys.Fs.make_dir_all("/tmp")?
+        std.sys.Fs.make_dir_all("/home/Downloads")?
+        session.score.transport.brace.length_sec = .Some(1.0)
+        let first = ""
+        for shape in ["one-shot", "loop", "fade-out"] {
+            let bench = Bench.new()
+            defer Bench.release(move bench)
+            let s = State {}
+            let out = town.desk.Asks.new(.Ports, 10)
+            let cmds = ui.Cmds.new<Msg>()
+            let args = std.json.Value.parse("{\"shape\":\"$shape\",\"fadeSec\":1,\"fadeIn\":\"whole\"}")?
+            let errand = town.desk.Errand { id: 5, tool: "export_audio", with: args }
+            s.errand(session.score, errand, mut out)
+            assert s.phase == .Some(.Rendering) && out.all.len() == 1
+            let .Bounce { path, from, to, pass } = out.all[0].ask.clone() else { assert false; return }
+            assert from == 0.0 && pass.ceiling is .None
+            assert to == if shape == "fade-out" { 2.0 } else { 1.0 }
+            assert pass.lead == if shape == "loop" { 1.0 } else { 0.0 }
+            assert pass.tail == if shape == "one-shot" { 30.0 } else { 0.0 }
+            let sound = town.sound.Frames { rate: 100.0, left: std.Vec.filled(200, 0.5f32), right: std.Vec.filled(200, 0.0f32) }
+            if shape == "one-shot" { for i in 100..200u64 { sound.left[i] = 0.0 } }
+            if shape == "loop" { sound.left[99] = 0.25 }
+            assert write_float_wav(path, sound)
+            s.answer(town.desk.Answer { id: 10, outcome: .Done }, mut out, mut cmds, bench)
+            assert out.all.len() == 1 && s.phase == .Some(.Measuring)
+            bench.jobs.close()
+            work(bench)
+            assert !std.sys.Fs.exists(path)?
+            s.poll(mut out, mut cmds, bench)
+            assert s.phase is .None && out.all.len() == 2
+            let .Reply { to: 5, outcome: .Told(value) } = out.all[1].ask else { assert false; return }
+            let .Some(.Saved(file)) = s.result else { assert false; return }
+            assert value.get("files")?.at(0)?.get("bytes")?.as_u64() == .Some(file.bytes)
+            assert file.wave.len() == 120 && file.wave.contains(100)
+            let back = read_wav(std.sys.Fs.read(file.path)?).get()?
+            if shape == "one-shot" {
+                assert back.left.len() == 125 && back.left[0] == 0.0
+                first = file.path.clone()
+            } else if shape == "loop" {
+                assert back.left.len() == 100 && back.left[0] == 0.5 && back.left[99] == 0.25
+                assert file.path != first && std.sys.Fs.read(first)?.len() == 794
+                assert value.get("note")?.is_str()
+            } else {
+                assert value.get("fadeIn")?.get("sec")?.as_f64() == .Some(1.0)
+                assert back.left.len() == 200 && back.left[0] == 0.0 && back.left[199] == 0.0
+                assert back.left[50] == 0.25 && back.left[149] == 0.25
+            }
+        }
+    }
+}
+
+test "a long stroke in a shorter lane brings just the passes it sounded on into the lead" {
+    let session = provide { std.sys.Host } { town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)? }
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home")
+        std.sys.Env.Test.set("TMPDIR", "/tmp")
+        std.sys.Fs.make_dir_all("/tmp")?
+        // live-mix draws 0.6942, 0.9323, 0.2405 at seed 8879. The first start is 60s, 36s before the last pass.
+        let clip = town.score.Clip {
+            id: "strum", source_id: "brush", start_sec: 0.0, offset_sec: 0.0, duration_sec: 100.0
+            fade_in_sec: 0.0, fade_out_sec: 0.0, fade_curve: "linear", gain_db: 0.0, chance: .Some(0.5)
+        }
+        session.score.tracks = [.Audio {
+            id: "brush", name: "Brush", destination: .Master, strip: town.score.Strip { inserts: [], sends: [] }
+            lookahead_sec: .None, preload_sec: .None, stretch: .None, loop_length_sec: .Some(30.0), clips: [clip]
+        }]
+        let s = State { input: .Named("Push 2 User Port") }
+        let out = town.desk.Asks.new(.Ports, 10)
+        let args = std.json.Value.parse(r#"{"shape":"loop","passes":4}"#)?
+        s.errand(session.score, town.desk.Errand { id: 1, tool: "export_audio", with: args }, mut out)
+        let .Bounce { to, pass, .. } = out.all[0].ask else { assert false; return }
+        assert to == 128.0 && pass.lead == 96.0
+        let kept = std.json.Value.parse_bytes(std.sys.Fs.read("/home/Library/Application Support/Ambient Town/ports.json")?)?
+        assert kept.get("midi")?.as_str() == .Some("Push 2 User Port")
+        assert kept.get("settings")?.get("passes")?.as_u64() == .Some(4)
+    }
+}
+
+test "unsupported formats, layer fades and too many passes stop before Bounce" {
+    let session = provide { std.sys.Host } { town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)? }
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Test } {
+        session.score.transport.brace.length_sec = .Some(192.0)
+        let s = State {}
+        let out = town.desk.Asks.new(.Ports, 10)
+        for args in [r#"{"format":"both"}"#, r#"{"fadeIn":"layers"}"#, r#"{"passes":21}"#] {
+            s.errand(session.score, town.desk.Errand { id: 1, tool: "export_audio", with: std.json.Value.parse(args)? }, mut out)
+        }
+        assert out.all[0].ask is .Reply { to: 1, outcome: .Refused { why: "The Mac app cannot write MP3 yet." } }
+        assert out.all[1].ask is .Reply { to: 1, outcome: .Refused { why: "The Mac app cannot fade in by layer yet." } }
+        assert out.all[2].ask is .Reply { to: 1, outcome: .Refused { why: "passes 21 is more than an export of this piece has room for: 20 at its length and tempo." } }
+    }
+}
+
+test "a busy export keeps its own reply and a refusal removes the temporary file" {
+    let session = provide { std.sys.Host } { town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)? }
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home")
+        std.sys.Env.Test.set("TMPDIR", "/tmp")
+        std.sys.Fs.make_dir_all("/tmp")?
+        let s = State {}
+        let out = town.desk.Asks.new(.Ports, 10)
+        let cmds = ui.Cmds.new<Msg>()
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let errand = town.desk.Errand { id: 1, tool: "export_audio", with: std.json.Value.parse("{}")? }
+        s.errand(session.score, errand, mut out)
+        let .Bounce { path, .. } = out.all[0].ask.clone() else { assert false; return }
+        errand.id = 2
+        s.errand(session.score, errand, mut out)
+        assert out.all[1].ask is .Reply { to: 2, outcome: .Refused { why: "An export is already rendering." } }
+        s.answer(town.desk.Answer { id: 10, outcome: .Refused { why: "Not wired." } }, mut out, mut cmds, bench)
+        assert !std.sys.Fs.exists(path)? && s.phase is .None
+        assert out.all[2].ask is .Reply { to: 1, outcome: .Refused { why: "Not wired." } }
+        assert s.result is .Some(.Failed("Not wired."))
+    }
+}
+
+test "broken, silent and unwritable exports leave no render behind" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let job = Job { path: "/render", folder: "/missing", settings: Settings {}, started: 0, length: 1.0, lead: 0.0 }
+        std.sys.Fs.write(job.path, [1, 2, 3])?
+        assert finish(job) is .Failed(_) && !std.sys.Fs.exists(job.path)?
+        let sound = town.sound.Frames { rate: 48000.0, left: [0.0, 0.0], right: [0.0, 0.0] }
+        assert write_float_wav(job.path, sound)
+        assert finish(job) is .Failed("Nothing to export: every sound is silent or muted.")
+        assert !std.sys.Fs.exists(job.path)?
+        sound.left[0] = 1.0
+        assert write_float_wav(job.path, sound)
+        assert finish(job) is .Failed("The WAV could not be written to Downloads.")
+        assert !std.sys.Fs.exists(job.path)?
+    }
+}

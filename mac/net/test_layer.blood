@@ -1,0 +1,211 @@
+/// Scripted in-memory `Net` layer for tests on any platform.
+namespace town.net
+
+/// The final result of a scripted request.
+@derive(Eq)
+pub enum Outcome {
+    Answered(Answer)
+    Failed(Reason)
+}
+
+/// What one scripted request in `Test` does when looked at.
+@derive(Eq)
+pub enum Script {
+    /// Answers on the first look.
+    Answer(Answer)
+    /// Fails on the first look.
+    Fail(Reason)
+    /// Reports each `(sent, received)` step on successive looks, then ends with `then`.
+    Steps { progress: Vec<(u64, u64)>, then: Outcome }
+    /// Stays pending until cancelled or its time limit runs out.
+    Hold { sent: u64 = 0, received: u64 = 0 }
+}
+
+/// Drives and inspects `Test`.
+pub shareable service TestControl {
+    /// Queues the script for the next valid `Net.send`.
+    fn push(move script: Script)
+    /// Every valid request handed to `Net.send` in this scope, in order.
+    fn sent() -> Vec<Request>
+    /// Every request number handed to `Net.cancel` in this scope, in order.
+    fn cancelled() -> Vec<u64>
+    /// How many requests have not yet been let go with `Net.forget`.
+    fn active() -> u64
+    /// Clears all queued scripts, recorded requests and active slots.
+    fn reset()
+}
+
+priv enum EntryState {
+    Pending { steps: Vec<(u64, u64)>, at: u64, then: Option<Outcome>, hold: (u64, u64) }
+    Done(Outcome)
+}
+
+priv struct TestEntry {
+    id: u64
+    deadline_ns: u64
+    state: EntryState
+}
+
+priv struct TestState {
+    next_id: u64 = 1
+    scripts: Vec<Script> = []
+    sent: Vec<Request> = []
+    cancelled: Vec<u64> = []
+    entries: Vec<TestEntry> = []
+}
+
+priv fn test_state_new() -> TestState { TestState {} }
+
+priv fn release_test_state(move s: std.sync.Shared<std.sync.Mutex<TestState>>) {
+    std.sync.Shared.release_mutex<TestState>(move s)
+}
+
+priv fn pop_script(mut st: TestState) -> Option<Script> {
+    if st.scripts.len() == 0u64 { return .None }
+    let first = st.scripts[0].clone()
+    let rest: Vec<Script> = []
+    for i in 1..st.scripts.len() {
+        rest.push(st.scripts[i].clone())
+    }
+    st.scripts = move rest
+    .Some(first)
+}
+
+priv fn find_entry(entries: [TestEntry], id: u64) -> Option<u64> {
+    for i in 0..entries.len() {
+        if entries[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn test_send(state: std.sync.Shared<std.sync.Mutex<TestState>>, move req: Request, now: u64) -> u64 {
+    let ok = request_allowed(req)
+    let limit_ns = clamp_timeout_ns(req.timeout)
+    std.sync.Shared.with_mutex<TestState, u64>(state, |mut st: TestState| -> u64 {
+        let id = st.next_id
+        st.next_id += 1u64
+        if !ok {
+            st.entries.push(TestEntry { id, deadline_ns: now, state: .Done(.Failed(.Other)) })
+            return id
+        }
+        st.sent.push(req.clone())
+        if limit_ns == 0u64 {
+            let _ = pop_script(mut st)
+            st.entries.push(TestEntry { id, deadline_ns: now, state: .Done(.Failed(.TimedOut)) })
+            return id
+        }
+        let deadline_ns = deadline_from(now, limit_ns)
+        let entry_state: EntryState = match pop_script(mut st) {
+            .None => .Done(.Failed(.Other))
+            .Some(.Answer(ans)) => .Done(.Answered(move ans))
+            .Some(.Fail(reason)) => .Done(.Failed(reason))
+            .Some(.Steps { progress, then }) => {
+                if progress.len() == 0u64 {
+                    .Done(move then)
+                } else {
+                    let last = progress[progress.len() - 1u64]
+                    .Pending { steps: move progress, at: 0u64, then: .Some(move then), hold: last }
+                }
+            }
+            .Some(.Hold { sent, received }) => .Pending { steps: [], at: 0u64, then: .None, hold: (sent, received) }
+        }
+        st.entries.push(TestEntry { id, deadline_ns, state: move entry_state })
+        id
+    })
+}
+
+priv fn test_look(state: std.sync.Shared<std.sync.Mutex<TestState>>, id: u64, now: u64) -> State {
+    std.sync.Shared.with_mutex<TestState, State>(state, |mut st: TestState| -> State {
+        let .Some(idx) = find_entry(st.entries.view_of(), id) else { return .Failed(.Other) }
+        match st.entries[idx].state {
+            .Done(.Answered(ans)) => .Answered(ans.clone())
+            .Done(.Failed(reason)) => .Failed(reason)
+            .Pending { steps, at, then, hold } => {
+                if now >= st.entries[idx].deadline_ns {
+                    st.entries[idx].state = .Done(.Failed(.TimedOut))
+                    return .Failed(.TimedOut)
+                }
+                if at < steps.len() {
+                    let (sent, received) = steps[at]
+                    let next_at = at + 1u64
+                    st.entries[idx].state = .Pending { steps: steps.clone(), at: next_at, then: then.clone(), hold }
+                    .Pending { sent, received }
+                } else {
+                    match then {
+                        .Some(out) => {
+                            let res = match out {
+                                .Answered(ans) => State.Answered(ans.clone())
+                                .Failed(reason) => State.Failed(reason)
+                            }
+                            st.entries[idx].state = .Done(out.clone())
+                            res
+                        }
+                        .None => .Pending { sent: hold.0, received: hold.1 }
+                    }
+                }
+            }
+        }
+    })
+}
+
+priv fn test_cancel(state: std.sync.Shared<std.sync.Mutex<TestState>>, id: u64) {
+    std.sync.Shared.with_mutex<TestState, ()>(state, |mut st: TestState| {
+        st.cancelled.push(id)
+        let .Some(idx) = find_entry(st.entries.view_of(), id) else { return }
+        if st.entries[idx].state is .Pending {
+            st.entries[idx].state = .Done(.Failed(.Cancelled))
+        }
+    })
+}
+
+priv fn test_forget(state: std.sync.Shared<std.sync.Mutex<TestState>>, id: u64) {
+    std.sync.Shared.with_mutex<TestState, ()>(state, |mut st: TestState| {
+        let .Some(idx) = find_entry(st.entries.view_of(), id) else { return }
+        let kept: Vec<TestEntry> = []
+        for i in 0..st.entries.len() {
+            if i != idx { kept.push(st.entries[i].clone()) }
+        }
+        st.entries = move kept
+    })
+}
+
+/// Deterministic in-memory `Net` layer paired with `TestControl`.
+pub layer Test: Net, TestControl needs { std.sys.Clock } {
+    let state: std.sync.Shared<std.sync.Mutex<TestState>> =
+        std.sync.Shared.new_mutex<TestState>(test_state_new())
+    defer release_test_state(move state)
+
+    fn send(move req: Request) -> u64 { test_send(state, move req, std.sys.Clock.now()) }
+    fn look(id: u64) -> State { test_look(state, id, std.sys.Clock.now()) }
+    fn cancel(id: u64) { test_cancel(state, id) }
+    fn forget(id: u64) { test_forget(state, id) }
+
+    fn push(move script: Script) {
+        std.sync.Shared.with_mutex<TestState, ()>(state, |mut st: TestState| {
+            st.scripts.push(script.clone())
+        })
+    }
+    fn sent() -> Vec<Request> {
+        std.sync.Shared.with_mutex<TestState, Vec<Request>>(state, |mut st: TestState| -> Vec<Request> {
+            st.sent.clone()
+        })
+    }
+    fn cancelled() -> Vec<u64> {
+        std.sync.Shared.with_mutex<TestState, Vec<u64>>(state, |mut st: TestState| -> Vec<u64> {
+            st.cancelled.clone()
+        })
+    }
+    fn active() -> u64 {
+        std.sync.Shared.with_mutex<TestState, u64>(state, |mut st: TestState| -> u64 {
+            st.entries.len()
+        })
+    }
+    fn reset() {
+        std.sync.Shared.with_mutex<TestState, ()>(state, |mut st: TestState| {
+            st.scripts = []
+            st.sent = []
+            st.cancelled = []
+            st.entries = []
+        })
+    }
+}

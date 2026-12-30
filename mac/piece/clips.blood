@@ -1,0 +1,213 @@
+namespace town.piece
+
+priv fn source_at(s: town.score.Score, id: str) -> u64 fails { Refused } {
+    index(s.sources.find_index({ x => x.id == id }), id)?
+}
+
+priv fn source(move x: town.score.Source, check: bool) -> town.score.Source fails { Refused } {
+    if x.id == "" || x.url == .Some("") { fail refused("A source needs an id and a URL cannot be empty.") }
+    if x.duration_sec is .Some(n) && (!n.is_finite() || n < 0.0) { fail refused("A source needs a length of zero or more.") }
+    if x.analysis is .Some(a) && !a.is_object() { fail refused("Source analysis must be an object.") }
+    x.meta = meta(x.meta, check)?
+    move x
+}
+
+priv fn uses_turn(turns: std.json.Value, id: str) -> bool {
+    if turns.get_view("sourceIds") is .Some(ids) && ids is .List { items } {
+        for i in 0..items.len() { if items.get(i).as_str() == .Some(id.clone()) { return true } }
+    }
+    false
+}
+
+priv fn unused(s: town.score.Score, id: str, only_streams: bool) fails { Refused } {
+    for track in s.element_tracks {
+        if track.get_view("clips") is .Some(clips) && clips is .List { items } {
+            for i in 0..items.len() {
+                if text(items.get(i), "sourceId") == id { fail refused("A track is streaming $id.") }
+            }
+        }
+    }
+    if only_streams { return }
+    for t in s.tracks {
+        if t is .Audio { clips, .. } {
+            for c in clips {
+                if c.source_id == id { fail refused("A clip still uses $id.") }
+                if c.turns is .Some(turns) && uses_turn(turns, id) { fail refused("A clip takes a turn on $id.") }
+            }
+        }
+    }
+    for slot in s.slots {
+        if slot.get_view("clip") is .Some(c) {
+            if text(c, "sourceId") == id { fail refused("A slot still uses $id.") }
+            if c.get_view("turns") is .Some(turns) && uses_turn(turns, id) { fail refused("A slot takes a turn on $id.") }
+        }
+    }
+}
+
+priv fn update_source(s: town.score.Score, id: str, patch: std.json.Value) -> Change fails { Refused } {
+    let at = source_at(s, id)?
+    let m = object(json(s.sources[at])?)?
+    for k in ["url", "analysis", "meta", "durationSec"] {
+        if patch.get_view(k) is .Some(v) {
+            if v.is_null() { let _ = m.shift_remove(k) } else { m.insert(k.clone(), v.to_owned()) }
+        }
+    }
+    let x = source(read<town.score.Source>(value(move m))?, true)?
+    if x.url.is_none() { unused(s, id, true)? }
+    .Source(.Put { at, item: move x })
+}
+
+priv fn tidy_turns(s: town.score.Score, turns: std.json.Value, references: bool, strict: bool) -> std.json.Value fails { Refused } {
+    let m = object(turns)?
+    let .Some(ids) = turns.get_view("sourceIds") else { fail refused("A turn needs sources.") }
+    let list = read<Vec<str>>(ids)?
+    if strict && (list.is_empty() || list.len() > 64) { fail refused("Choose between one and 64 sources for turns.") }
+    for id in list {
+        if strict && id == "" { fail refused("A turn needs a source id.") }
+        if references { let _ = source_at(s, id)? }
+    }
+    if m.contains("every") {
+        let n = number(turns, "every")?
+        if strict && (n < 1.0 || n.floor() != n) { fail refused("A turn lasts a whole number of passes.") }
+        if n == 1.0 { let _ = m.shift_remove("every") }
+    }
+    value(move m)
+}
+
+priv fn tidy_clip(s: town.score.Score, move c: town.score.Clip, pair: bool, references: bool, replacing: bool, check_meta: bool) -> town.score.Clip fails { Refused } {
+    if c.id == "" { fail refused("A clip needs an id.") }
+    for n in [c.start_sec, c.offset_sec, c.duration_sec, c.fade_in_sec, c.fade_out_sec, c.loop_start_sec ?? 0.0, c.loop_end_sec ?? 0.0] {
+        if !n.is_finite() || n < 0.0 { fail refused("A clip time must be zero or more.") }
+    }
+    finite(c.gain_db)?
+    finite(c.semitones ?? 0.0)?
+    finite(c.space_db ?? 0.0)?
+    finite(c.pan ?? 0.0)?
+    finite(c.lowpass_hz ?? 20.0)?
+    if (c.pan ?? 0.0).abs() > 1.0 || (c.lowpass_hz ?? 20.0) < 20.0 { fail refused("Keep pan between -1 and 1 and the cutoff at 20 Hz or more.") }
+    if c.fade_curve != "linear" && c.fade_curve != "equalPower" { fail refused("Unknown fade curve.") }
+    if pair && c.loop_start_sec is .Some(a) && c.loop_end_sec is .Some(b) && a >= b { fail refused("The loop must end after it starts.") }
+    if c.warp is .Some(w) {
+        let .List { items } = w else { fail refused("Warp markers must be a list.") }
+        for i in 0..items.len() {
+            if number(items.get(i), "sourceSec")? < 0.0 || number(items.get(i), "beat")? < 0.0 { fail refused("A warp marker cannot start before zero.") }
+        }
+    }
+    if c.looped == .Some(false) { c.looped = .None }
+    if c.reversed == .Some(false) { c.reversed = .None }
+    if c.muted == .Some(false) { c.muted = .None }
+    if c.chance is .Some(n) {
+        if !n.is_finite() || n < 0.0 || (replacing && n > 1.0) { fail refused("Chance must be between zero and one.") }
+        if n >= 1.0 { c.chance = .None }
+    }
+    if c.turns is .Some(t) { c.turns = .Some(tidy_turns(s, t, references, true)?) }
+    c.meta = meta(c.meta, check_meta)?
+    move c
+}
+
+priv fn clip_list(s: town.score.Score, list: Vec<town.score.Clip>, stream: bool, replacing: bool, set: bool) -> Vec<town.score.Clip> fails { Refused } {
+    let out: Vec<town.score.Clip> = []
+    let ids: Set<str> = Set.new()
+    for c in list {
+        if !ids.insert(c.id.clone()) { fail refused("Two clips have the same id.") }
+        let i = source_at(s, c.source_id)?
+        if stream && s.sources[i].url.is_none() { fail refused("A streamed source needs a URL.") }
+        out.push(tidy_clip(s, c.clone(), true, !(stream && set), replacing, set)?)
+    }
+    sort_clips(mut out)
+    out
+}
+
+priv fn on_strip(id: str, move setting: Setting) -> Change { .Host { id: id.clone(), setting } }
+
+priv fn patch_clip(s: town.score.Score, clip: town.score.Clip, op: town.score.Operation) -> town.score.Clip fails { Refused } {
+    let c = clip.clone()
+    let pair = false
+    match op {
+        .MoveClip { start_sec, .. } => c.start_sec = start_sec
+        .TrimClip { start_sec, offset_sec, duration_sec, .. } => {
+            c.start_sec = start_sec ?? c.start_sec
+            c.offset_sec = offset_sec ?? c.offset_sec
+            c.duration_sec = duration_sec ?? c.duration_sec
+        }
+        .UpdateClip { patch, .. } => {
+            let m = object(json(clip)?)?
+            let p = object(patch)?
+            if p.contains("id") { fail refused("A clip keeps its id.") }
+            pair = p.contains("loopStartSec") && p.contains("loopEndSec")
+            if p.contains("chance") && number(patch, "chance")? > 1.0 { fail refused("Chance cannot exceed one.") }
+            for entry in move p.into_entries() {
+                let (k, v) = move entry
+                if v.is_null() && (k == "turns" || k == "pan" || k == "spaceDb" || k == "lowpassHz") { let _ = m.shift_remove(k) }
+                else { m.insert(move k, move v) }
+            }
+            c = read<town.score.Clip>(value(move m))?
+            if patch.get_view("sourceId").is_some() { let _ = source_at(s, c.source_id)? }
+            if patch.get_view("turns").is_some() && c.turns is .Some(t) { let _ = tidy_turns(s, t, true, true)? }
+        }
+        _ => fail refused("Expected a change to a clip.")
+    }
+    tidy_clip(s, move c, pair, false, false, true)?
+}
+
+/// A raw file can arrive unsorted. Also remember ties: two ids can differ only by an invisible character.
+priv fn order(clips: Vec<town.score.Clip>) -> Option<Vec<str>> {
+    for i in 1..clips.len() {
+        if clip_order(clips[i - 1], clips[i]) != .Less {
+            let indices: Vec<u64> = []
+            for j in 0..clips.len() { indices.push(j) }
+            indices.sort_by { a, b => clip_order(clips[a], clips[b]) }
+            return .Some(indices.map { j => clips[j].id.clone() })
+        }
+    }
+    .None
+}
+
+priv fn clip_changes(s: town.score.Score, track: str, op: town.score.Operation) -> Vec<Change> fails { Refused } {
+    let .Audio { clips, .. } = s.tracks[track_index(s, track)?] else { fail refused("Only an audio track has clips.") }
+    let out: Vec<Change> = []
+    match op {
+        .RemoveClip { id, .. } => {
+            let at = index(clips.find_index({ c => c.id == id }), id)?
+            out.push(on_strip(track, .Clip(.Drop { at })))
+        }
+        .MoveClip { id, .. } | .TrimClip { id, .. } | .UpdateClip { id, .. } => {
+            let at = index(clips.find_index({ c => c.id == id }), id)?
+            if order(clips) is .Some(ids) { out.push(on_strip(track, .Order(move ids))) }
+            out.push(on_strip(track, .Position(patch_clip(s, clips[at], op)?)))
+        }
+        .AddClip { clip, .. } => {
+            if clips.find_index({ c => c.id == clip.id }).is_some() { fail refused("The track already has this clip.") }
+            let _ = source_at(s, clip.source_id)?
+            let item = tidy_clip(s, clip.clone(), true, true, false, true)?
+            let at = 0u64
+            for c in clips { if clip_order(c, item) != .Greater { at += 1 } }
+            if order(clips) is .Some(ids) { out.push(on_strip(track, .Order(move ids))) }
+            out.push(on_strip(track, .Clip(.Add { at, item })))
+        }
+        .ReplaceClips { from_sec, clips: more, .. } => {
+            finite(from_sec)?
+            let ids: Set<str> = Set.new()
+            let kept: Vec<str> = []
+            let i = clips.len()
+            while i > 0 {
+                i -= 1
+                if clips[i].start_sec >= from_sec { out.push(on_strip(track, .Clip(.Drop { at: i }))) }
+                else { let _ = ids.insert(clips[i].id.clone()) }
+            }
+            if order(clips) is .Some(sorted) {
+                for id in sorted { if ids.contains(id) { kept.push(id.clone()) } }
+                out.push(on_strip(track, .Order(move kept)))
+            }
+            let next = clip_list(s, more, false, false, true)?
+            let at = ids.len()
+            for c in move next {
+                if c.start_sec < from_sec || ids.contains(c.id) { fail refused("A replacement overlaps the clips being kept.") }
+                out.push(on_strip(track, .Clip(.Add { at, item: move c })))
+                at += 1
+            }
+        }
+        _ => fail refused("Expected an edit to clips.")
+    }
+    out
+}

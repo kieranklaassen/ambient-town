@@ -1,0 +1,104 @@
+namespace town.engine
+
+/// One writer on the window, one reader on the audio thread. Every down reserves a place for its up.
+const EVENTS: u64 = 1024
+struct Keys { queue: u64, held: Map<u32, f32> }
+
+@derive(Copy)
+enum Touch { Down, Bend, Up }
+
+@derive(Copy)
+struct Event { touch: Touch, id: u32, value: f32, force: f32 }
+
+fn keys(mut h: Heap, mut old: Heap, track: str, device: str) -> u64 needs { town.sound.Library } {
+    let queue = h.keep(mut old, "keys:$track:$device", 16 + EVENTS * std.mem.size_of<Event>())
+    let keys = Keys { queue, held: Map.new() }
+    if old.keys.remove(track) is .Some(last) {
+        if last.queue == queue { keys = move last }
+    }
+    h.keys.insert(track.clone(), move keys)
+    queue
+}
+
+fn Keys.post(mut keys: Keys, touch: Touch, id: u32, hz: f32, force: f32) needs { std.Unsafe } {
+    let q = keys.queue
+    let end = word(q, 0)
+    let used = end - heard(q, 1)
+    let value = hz
+    match touch {
+        .Down => {
+            if hz <= 0.0 || !std.f32.is_finite(hz) || used + keys.held.len() + 2 > EVENTS { return }
+            keys.held.insert(id, hz)
+        }
+        .Bend => {
+            if used + keys.held.len() >= EVENTS { return }
+            let base = keys.held.get_cloned(id) ?? 0.0
+            if base <= 0.0 { return }
+            value = if hz > 0.0 { 12.0 * (hz / base).log2() } else { 0.0 }
+        }
+        .Up => { if keys.held.remove(id) is .None { return } }
+    }
+    std.ffi.MutPtr.from_raw<Event>(q + 16).write_at(end % EVENTS, Event { touch, id, value, force })
+    tell(q, 0, end + 1)
+}
+
+fn play_keys(q: u64, s: town.sound.Sound) needs { std.Unsafe, town.sound.Dsp } {
+    let end = heard(q, 0)
+    let first = word(q, 1)
+    if first == end { return }
+    for i in first..end {
+        let event = std.ffi.MutPtr.from_raw<Event>(q + 16).read_at(i % EVENTS)
+        let id = if event.id <= 2147483647 { event.id.to_i32() } else { -1 - (4294967295u32 - event.id).to_i32() }
+        match event.touch {
+            .Down => town.sound.Dsp.on(s.on, s.state, id, event.value, event.force)
+            .Up => town.sound.Dsp.off(s.off, s.state, id)
+            .Bend => {
+                if s.note_bend != 0 { town.sound.Dsp.note_bend(s.note_bend, s.state, id, event.value) }
+                if s.note_set != 0 { town.sound.Dsp.note_set(s.note_set, s.state, id, -1, event.force) }
+            }
+        }
+    }
+    tell(q, 1, end)
+}
+
+@derive(Copy)
+struct Tempo { at: u64 = 0, bpm: f64 = 120.0, beat: f64 = 0.0 }
+
+fn Tempo.beat_at(t: Tempo, at: u64) -> f64 { t.beat + (at - t.at).to_f64() * t.bpm / (60.0 * RATE) }
+
+fn tempos(mut h: Heap, points: [town.score.Tempo]) -> u64 needs { town.sound.Library, std.Unsafe } {
+    let p = h.space(points.len + 1, std.mem.size_of<Tempo>())
+    let list = std.ffi.MutPtr.from_raw<Tempo>(p)
+    let t = Tempo {}
+    list.write(t)
+    for i in 0..points.len {
+        let at = frame(points[i].at_sec)
+        if at >= t.at && points[i].bpm > 0.0 { t = Tempo { at, bpm: points[i].bpm, beat: t.beat_at(at) } }
+        list.write_at(i + 1, t)
+    }
+    p
+}
+
+/// KKF's interleaved floats have four guard frames at each end. Keep the allocation alive with the device.
+fn recording(s: town.sound.Sound, slot: u32, path: str, rate: f64) -> u64 needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    if !path.ends_with(".f32") || rate <= 0.0 { return 0 }
+    let stride: u64 = if path.ends_with(".stereo.f32") { 8 } else { 4 }
+    provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(path) catch { _ => { return 0 } }
+        let file = town.sound.Library.file(name, c"rb")
+        if file == 0 { return 0 }
+        defer { let _ = town.sound.Library.shut(file) }
+        if town.sound.Library.seek(file, 0, 2) != 0 { return 0 }
+        let size = town.sound.Library.position(file)
+        if size <= 0 || town.sound.Library.seek(file, 0, 0) != 0 { return 0 }
+        let count = size.to_u64() / stride
+        if count <= 8 || count > 2147483647 || count * stride != size.to_u64() { return 0 }
+        // Leave room for both channels even if a catalog names a mono file for a stereo slot.
+        let p = town.sound.Library.zeroed(count, 8)
+        if p == 0 { return 0 }
+        let data = p + 32
+        if town.sound.Library.read(data - 4 * stride, stride, count, file) != count { town.sound.Library.free(p); return 0 }
+        town.sound.Dsp.load(s.load, s.state, slot, data, (count - 8).to_i32(), rate.to_f32())
+        p
+    }
+}

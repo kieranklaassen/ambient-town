@@ -57,6 +57,7 @@ pub enum Msg {
     SetKeyRoot(u8)
     SetKeyScale(str)
     NewPiece
+    OpenPiece
     SavePiece
     TurnTab(town.desk.Tab)
     ToggleFold
@@ -737,9 +738,12 @@ pub fn top(_s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
         v.text("name", desk.piece.session.score.name, v.style(l.words(l.text, 1.0)))
         let on = !(desk.playing is .Stopped)
         v.button_styled("play", if on { "Stop" } else { "Play" }, v.style(ui.Style {
-            pad: ui.Insets.xy(12.0, 4.0), radius: l.radius, font: ui.Font { scale: l.text_size }
+            pad: ui.Insets.xy(12.0, 4.0), radius: l.radius, font: ui.Font { scale: l.text_size, face: town.pro.JOST }
             color: .Some(if on { l.on_accent } else { l.text }), bg: .Some(if on { l.accent } else { l.raised })
         }), if on { .Stop } else { .Play })
+        v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .OpenPiece)
+        v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
+        v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Redo)
         v.key(ui.KeyIn.Space, ui.Mods {}, if on { .Stop } else { .Play })
         v.text("time", "${(desk.at * 10.0).round() / 10.0}", v.style(l.words(l.muted, 1.0)))
     }
@@ -776,7 +780,7 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
             }
             if title_found is .Some(title) {
                 s.pending.retain { p => p.id != ans.id }
-                if ans.outcome is .Refused { why } {
+                if ans.outcome is .Refused { why } && why != "" {
                     let _ = out.ask(.Say { title, text: why })
                 }
             }
@@ -840,6 +844,10 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
         .NewPiece => {
             s.menu = .None
             ask_named(mut s, mut out, "New", .New)
+        }
+        .OpenPiece => {
+            s.menu = .None
+            ask_named(mut s, mut out, "Open", .Open { path: .None })
         }
         .SavePiece => {
             s.menu = .None
