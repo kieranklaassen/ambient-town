@@ -1,57 +1,188 @@
-/// Pro UI's knob: a dial of 40 points that sweeps 280 degrees. Dragging 200 points goes from one end to the other.
+/// Pro UI's knob: a 40 pt dial sweeping 280 degrees; 200 pt of drag (up or right is more) spans the range.
 namespace town.pro
 
-@derive(Copy, Eq)
-pub enum Taper { Linear, Log }
-
-@derive(Copy)
-pub struct Range { pub least: f32, pub most: f32, pub start: f32, pub taper: town.pro.Taper = .Linear }
-
-/// What a hand does to a control. `Hold` and `Turn` come while it moves, and `Done` once, which is the step undo takes back.
-@derive(Copy, Eq)
-pub enum Turned { Hold, Turn { by: f32 }, Done, Reset }
-
-pub fn Range.place(r: town.pro.Range, value: f32) -> f32 {
-    ui.clamp01(match r.taper {
-        .Log => std.f32.ln(value / r.least) / std.f32.ln(r.most / r.least),
-        .Linear => (value - r.least) / (r.most - r.least)
-    })
+/// Configuration and state for a rotary knob.
+pub struct Knob {
+    pub label: str = ""
+    pub value: f32 = 0.0
+    pub range: town.pro.Range = town.pro.Range { least: 0.0, most: 100.0, start: 0.0, step: 1.0 }
+    pub unit: str = ""
+    pub signed: bool = false
+    pub floor: str = ""
+    pub size: f32 = 40.0
+    pub off: bool = false
+    pub hide_label: bool = false
+    pub hide_value: bool = false
 }
 
-pub fn Range.value(r: town.pro.Range, place: f32) -> f32 {
-    let at = ui.clamp01(place)
-    match r.taper {
-        .Log => r.least * std.f32.exp(at * std.f32.ln(r.most / r.least)),
-        .Linear => r.least + at * (r.most - r.least)
+priv const KNOB_TRAVEL: f32 = 200.0
+priv const KNOB_SWEEP: f32 = 4.886922
+priv const KNOB_START: f32 = -1.5707964 - 2.443461
+priv const KNOB_TWO_PI: f32 = 6.2831855
+
+priv fn knob_angle(place: f32) -> f32 {
+    KNOB_START + KNOB_SWEEP * ui.clamp01(place)
+}
+
+priv fn paint_knob_dial(
+    place: f32,
+    zero_place: f32,
+    size: f32,
+    off: bool,
+    held: bool,
+    hovered: bool,
+    ring: bool,
+    l: town.pro.Look,
+    mut c: ui.canvas.Ctx,
+) {
+    let s = size / 40.0
+    let w_scale = std.f32.sqrt(40.0 / (if size > 40.0 { size } else { 40.0 })) * s
+    let mid = ui.canvas.Pt.new(size * 0.5, size * 0.5)
+    let track_r = 18.0 * s
+    let track_w = 3.0 * w_scale
+    let fill_ink = if off { l.off } else { l.accent_fill }
+    let hand_ink = if off { l.off } else { l.text }
+    let cap_edge = if off {
+        l.line
+    } else if held {
+        l.accent_fill
+    } else if hovered && !ring {
+        l.text
+    } else {
+        l.edge
     }
+
+    // Track arc (-140° to +140° from 12 o'clock).
+    c.arc(mid, track_r, KNOB_START, KNOB_START + KNOB_SWEEP, ui.canvas.StrokeStyle { width: track_w, ink: if ring { l.edge } else { l.line } })
+
+    // Value fill arc from `range.zero()` (least for unipolar, middle for pan/bipolar) to current value.
+    let a_zero = knob_angle(zero_place)
+    let a_val = knob_angle(place)
+    if (a_val - a_zero).abs() > 0.008 {
+        let a0 = if a_zero < a_val { a_zero } else { a_val }
+        let a1 = if a_zero < a_val { a_val } else { a_zero }
+        c.arc(mid, track_r, a0, a1, ui.canvas.StrokeStyle { width: track_w, ink: fill_ink })
+    }
+
+    // Cap disc (r = 13) and 1 pt border.
+    c.arc(mid, 6.5 * s, 0.0, KNOB_TWO_PI, ui.canvas.StrokeStyle { width: 13.0 * s, ink: l.raised })
+    c.arc(mid, 13.0 * s, 0.0, KNOB_TWO_PI, ui.canvas.StrokeStyle { width: 1.0, ink: cap_edge })
+
+    // Pointer hand from r = 5 to r = 11.
+    let dx = std.f32.cos(a_val)
+    let dy = std.f32.sin(a_val)
+    let r1 = 5.0 * s
+    let r2 = 11.0 * s
+    c.line(
+        ui.canvas.Pt.new(mid.x + r1 * dx, mid.y + r1 * dy),
+        ui.canvas.Pt.new(mid.x + r2 * dx, mid.y + r2 * dy),
+        ui.canvas.StrokeStyle { width: 2.0 * w_scale, ink: hand_ink, caps: ui.CAP_ROUND },
+    )
 }
 
-priv fn dial(at: f32, l: town.pro.Look, mut c: ui.canvas.Ctx) {
-    let middle = ui.canvas.Pt.new(20.0, 20.0)
-    let sweep: f32 = 4.886922
-    let from: f32 = -1.5707964 - sweep / 2.0
-    let to = from + sweep * at
-    c.arc(middle, 18.0, from, from + sweep, ui.canvas.StrokeStyle { width: 3.0, ink: l.line })
-    if at > 0.001 { c.arc(middle, 18.0, from, to, ui.canvas.StrokeStyle { width: 3.0, ink: l.accent }) }
-    c.arc(middle, 6.5, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 13.0, ink: l.raised })
-    c.arc(middle, 13.0, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 1.0, ink: l.edge })
-    let x = std.f32.cos(to)
-    let y = std.f32.sin(to)
-    c.line(ui.canvas.Pt.new(20.0 + 5.0 * x, 20.0 + 5.0 * y), ui.canvas.Pt.new(20.0 + 11.0 * x, 20.0 + 11.0 * y), ui.canvas.StrokeStyle { width: 2.0, ink: l.text, caps: ui.CAP_ROUND })
-}
+/// Turn the ring or drag the middle up or right. Double-click resets.
+pub fn knob<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    spec: town.pro.Knob,
+    grip: town.pro.Grip,
+    info: town.pro.Info,
+    l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg,
+    send: |town.pro.Turned| -> Msg,
+) {
+    let size = if spec.size > 28.0 { spec.size } else { 28.0 }
+    let col_w = size + 24.0
+    let ring_box = size + 8.0
+    let held = !spec.off && grip.holding(key)
+    let p = spec.range.place(spec.value)
+    let zp = spec.range.place(spec.range.zero())
+    let (num_text, unit_text) = town.pro.format_number(spec.value, spec.range, spec.unit, spec.signed, spec.floor)
+    let a11y_val = if unit_text == "" { num_text.clone() } else { "${num_text} ${unit_text}" }
 
-/// Draws a knob that stands at `place`, from 0 to 1, with `words` as its number.
-pub fn knob<Msg>(mut v: ui.View<Msg>, key: str, label: str, words: str, place: f32, l: town.pro.Look, send: |town.pro.Turned| -> Msg) {
-    v.col(key, ui.Box { w: .Fixed { pt: 64.0 }, gap: 2.0, align: .Center }) { mut v =>
-        v.on_drag { e =>
-            match e.kind {
-                .Start => .Some(send(.Hold)),
-                .Move => .Some(send(.Turn { by: (e.dx - e.dy) / 200.0 })),
-                .End | .Cancel => .Some(send(.Done))
+    if held {
+        v.key(.Escape, ui.Mods {}, send(.Cancel))
+        v.key(.Escape, ui.Mods { shift: true }, send(.Cancel))
+    }
+
+    let dial_id = v.scope_id().child(key).child("dial")
+    let was_hovered = !spec.off && v.is_hovered(dial_id)
+    let ring = if held { grip.travel is .Ring { .. } } else { was_hovered && grip.over_ring == key }
+    let clear = ui.Color.clear()
+    let focus_ring = if held { clear } else { l.accent_fill }
+    let dial_st = v.style(ui.Style {
+        bg: .Some(clear)
+        hover_bg: .Some(clear)
+        pressed_bg: .Some(clear)
+        border_w: 2.0
+        border: .Some(clear)
+        hover_border: .Some(clear)
+        pressed_border: .Some(focus_ring)
+        radius: ring_box * 0.5
+        pad: ui.Insets.all(4.0)
+    })
+
+    v.col(key, ui.Box { w: .Fixed { pt: col_w }, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
+        if !spec.hide_label && spec.label != "" {
+            let lbl_ink = if spec.off { l.off } else { l.muted }
+            v.text("label", spec.label, v.style(l.words(lbl_ink, l.label_size)))
+        }
+        v.stack("dial", ui.Box { w: .Fixed { pt: ring_box }, h: .Fixed { pt: ring_box }, style: dial_st }) { mut v =>
+            if spec.off { v.describe(ui.DISABLED, a11y_val.clone()) }
+            v.canvas("face", ui.Size { w: size, h: size }) { mut c, _ =>
+                paint_knob_dial(p, zp, size, spec.off, held, was_hovered, ring, l, mut c)
             }
         }
-        v.text("label", label, v.style(l.words(l.muted, l.label_size)))
-        v.canvas("dial", ui.Size { w: 40.0, h: 40.0 }) { mut c, _ => dial(place, l, mut c) }
-        v.text("number", words, v.style(l.words(l.text, l.label_size)))
+        if !spec.off {
+            v.describe(0u8, a11y_val.clone())
+            v.on_input { move e =>
+                let x = e.x - ring_box * 0.5
+                let y = e.y - ring_box * 0.5
+                let outer = size >= 32.0 && std.f32.hypot(x, y) > size * (13.5 / 40.0)
+                match e.kind {
+                    .Down { button: .Left, clicks } => {
+                        if clicks >= 2u32 {
+                            .Send(send(.Reset))
+                        } else {
+                            .Send(send(.Grab {
+                                x, y, travel: if outer { .Ring { size } } else { .Middle }
+                                shift: e.mods.shift, free: e.mods.cmd || e.mods.ctrl
+                            }))
+                        }
+                    }
+                    .Move => {
+                        if held {
+                            .Send(send(.Drag { x, y, shift: grip.shift, free: grip.free }))
+                        } else if !was_hovered {
+                            .Send(say(info.clone()))
+                        } else if outer != ring {
+                            .Send(send(.Hover { ring: outer }))
+                        } else {
+                            .Pass
+                        }
+                    }
+                    .Mods => if held { .Send(send(.Mods { shift: e.mods.shift, free: e.mods.cmd || e.mods.ctrl })) } else { .Pass }
+                    .Up { button: .Left } => if held { .Send(send(.Release)) } else { .Pass }
+                    .Cancel => if held { .Send(send(.Cancel)) } else { .Pass }
+                    .Focus => .Send(say(info.clone()))
+                    .Key { key: k, repeat: _ } => {
+                        if held && k is .Escape {
+                            .Send(send(.Cancel))
+                        } else if !held {
+                            match key_to_turned(k, e.mods) {
+                                .Some(t) => .Send(send(t))
+                                .None => .Pass
+                            }
+                        } else {
+                            .Pass
+                        }
+                    }
+                    _ => .Pass
+                }
+            }
+        }
+        if !spec.hide_value {
+            draw_readout(mut v, num_text, unit_text, spec.off, l)
+        }
     }
 }

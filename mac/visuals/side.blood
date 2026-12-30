@@ -13,10 +13,15 @@ priv fn button(mut v: ui.View<Msg>, key: str, name: str, on: bool, move msg: Msg
     v.button_box(key,name,.Fill,.Fixed { pt: l.row },v.style(style),move msg)
 }
 
-priv fn dial(mut v: ui.View<Msg>, b: Browser, key: str, label: str, value: f32) {
-    let now = if b.turning == key && key != "strength" { b.now } else { value }
-    let percent = std.f32.round(now*100.0).to_u64()
-    town.pro.knob(mut v,key,label,"$percent%",now,town.pro.Look.own()) { event => Msg.Dial(key.clone(),event) }
+priv fn dial(mut v: ui.View<Msg>, b: Browser, key: str, label: str, value: f32, compact: bool = false) {
+    let now = if b.grip.holding(key) && key != "strength" { b.now } else { value }
+    let spec = town.pro.Knob {
+        label: label.clone(), value: std.f32.round(now*100.0), unit: "%"
+        size: if compact { 28.0 } else { 40.0 }, hide_label: compact, hide_value: compact
+    }
+    town.pro.knob(mut v,key,spec,b.grip,town.pro.Info { title: label.clone(), text: "" },town.pro.Look.own(),
+        { move _ => Msg.Dial(key.clone(),.Hover { ring: false }) },
+        { event => Msg.Dial(key.clone(),event) })
 }
 
 priv fn choose(mut v: ui.View<Msg>, b: Browser, key: str, choices: [Label], id: str, first: str) {
@@ -210,21 +215,19 @@ priv fn piece(mut v: ui.View<Msg>, b: Browser, desk: town.desk.Town, set: std.js
         }
     }
     words(mut v,"Knobs                         Moved by")
+    let l = town.pro.Look.own()
     for spec in knobs(b.book,kind) {
         let (value,source) = settings(item,spec)
-        v.row(spec.id,ui.Box { gap: 6.0 }) { mut v =>
-            let now = if b.turning == spec.id { b.now } else { value.to_f32() }
-            v.row("knob",ui.Box { w: .Fixed { pt: 124.0 }, h: .Fixed { pt: town.pro.Look.own().row }, gap: 6.0 }) { mut v =>
-                v.on_drag { e =>
-                    let turn: town.pro.Turned = match e.kind {
-                        .Start => .Hold, .Move => .Turn { by: (e.dx-e.dy)/200.0 }, .End | .Cancel => .Done
-                    }
-                    .Some(.Dial(spec.id.clone(),turn))
-                }
-                words(mut v,spec.name)
-                words(mut v,"${std.f32.round(now*100.0).to_u64()}%")
+        v.row(spec.id,ui.Box { min_h: 38.0, gap: 8.0, align: .Center }) { mut v =>
+            v.col("knob",ui.Box { w: .Fixed { pt: 30.0 }, align: .Center }) { mut v =>
+                dial(mut v,b,spec.id,spec.name,value.to_f32(),true)
             }
-            v.col("by",ui.Box { gap: 2.0 }) { mut v => choose(mut v,b,spec.id,b.book.sources,source,"Nothing") }
+            v.col("name",ui.Box { w: .Fill }) { mut v =>
+                let now = if b.grip.holding(spec.id) { b.now } else { value.to_f32() }
+                v.text("label",spec.name,v.style(l.words(l.text,l.label_size)))
+                v.text("at","${std.f32.round(now*100.0).to_u64()} %",v.style(l.words(l.muted,l.hint_size)))
+            }
+            v.col("by",ui.Box { w: .Fixed { pt: 112.0 }, gap: 2.0 }) { mut v => choose(mut v,b,spec.id,b.book.sources,source,"Nothing") }
         }
     }
 }
