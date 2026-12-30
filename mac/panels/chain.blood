@@ -1,0 +1,362 @@
+namespace town.panels
+
+priv fn columns(a: town.sound.About) -> u64 {
+    std.num.max(if a.knobs.len() > 6 { 4u64 } else { 3u64 }, (a.knobs.len() + 2) / 3)
+}
+
+fn face_width(catalog: town.sound.Catalog, d: town.score.Device) -> f32 {
+    let .Some(a) = catalog.find(d.device_id) else { return 204.0 }
+    std.num.max(204.0f32, columns(a).to_f32() * 52.0 + 12.0)
+}
+
+priv fn preset_name(d: town.score.Device, a: town.sound.About) -> str {
+    let name = "Default"
+    let count = 0u64
+    for k in a.knobs {
+        if (reading(d, k) - k.start).abs() > (k.most - k.least) * 0.0001 + 1e-9 { name = "No preset"; break }
+    }
+    for p in a.presets {
+        let known = p.params.is_empty()
+        let same = for k in a.knobs {
+            if p.params.contains(k.key) { known = true }
+            let expected = std.f64.clamp(p.params.get(k.key) ?? k.start, k.least, k.most)
+            if (reading(d, k) - expected).abs() > (k.most - k.least) * 0.0001 + 1e-9 { break false }
+        } else { true }
+        if same && known && p.params.len() + 1 > count { name = p.name.clone(); count = p.params.len() + 1 }
+    }
+    name
+}
+
+priv fn cell(mut v: ui.View<Msg>, key: str, label: str, w: ui.Sizing, l: town.pro.Look, ink: ui.Color) {
+    v.row(key, ui.Box { w, h: .Fixed(l.row), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(l.press), hover_bg: .Some(l.press_over), radius: l.radius, clip_children: true }) }) { mut v =>
+        v.text("word", label, v.style(l.words(ink, l.label_size)))
+    }
+}
+
+priv fn trigger(mut v: ui.View<Msg>, s: State, list: ListKind, target: str, param: str, info: Info) {
+    v.on_input { move e => match e.kind {
+        .Down { button: .Left, .. } | .Key { key: .Enter, repeat: false } => .Send(.Rack(.Open {
+            list, target: target.clone(), param: param.clone(), x: e.rect.x, y: e.rect.y + e.rect.h
+        }))
+        _ => hover_reply(s.hovered_info, info, e.kind)
+    } }
+}
+
+priv fn parameter(mut v: ui.View<Msg>, s: State, d: town.score.Device, k: town.sound.Knob, l: town.pro.Look) {
+    let n = reading(d, k)
+    let key = "${d.id}:${k.key}"
+    let suffix = if k.unit == "" { "" } else { " ${k.unit}" }
+    let info = Info { key: key.clone(), title: k.name.clone(), text: if k.choices.is_empty() { "${k.least} to ${k.most}$suffix." } else { "Choose ${k.name}: ${std.text.join(k.choices, ", ")}." } }
+    v.col(k.key, ui.Box { w: .Fixed(52.0), h: .Fixed(66.0), align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.text_box("label", k.name, .Fill, .Fixed(13.0), v.style(ui.Style { font: l.font(0.74, .Regular, .Center), color: .Some(l.text) }))
+        if !k.choices.is_empty() {
+            let i = std.f64.clamp(n.round(), 0.0, (k.choices.len() - 1).to_f64()).to_u64()
+            v.spacer("gap", .Fill, .Fixed(8.0))
+            cell(mut v, "choice", k.choices[i], .Fixed(51.0), l, l.text)
+            trigger(mut v, s, .Choice, d.id, k.key, info)
+        } else {
+            let range = range_of(k)
+            town.pro.knob(mut v, key, town.pro.Knob { label: k.name.clone(), value: n.to_f32(), range, unit: k.unit.clone(), size: 28.0, hide_label: true, hide_value: true }, s.rack.grip,
+                words_for(k.name, "${info.text} Shift makes a fine change. Double-click to reset. Click the value to type it."), l,
+                { move i => Msg.HoverInfo { key: key.clone(), title: i.title, text: i.text } },
+                { turn => Msg.Rack(.Turn { id: d.id.clone(), param: k.key.clone(), turn }) })
+            if s.editing is .Some(.Parameter { id, param }) && id == d.id && param == k.key {
+                v.field("number", k.name, s.edit_text, ui.FieldSpec { w: .Fixed(50.0), h: .Fixed(16.0), style: v.style(ui.Style { font: l.font(l.hint_size), color: .Some(l.text), bg: .Some(l.sunken), pad: ui.Insets.zero() }) }) { move text => Msg.EditChanged(move text) }
+                v.on_key(.Enter, ui.Mods {}, .CommitEdit)
+                v.on_key(.Escape, ui.Mods {}, .CancelEdit)
+                v.on_input { move e => if e.kind is .Blur { .Send(.CommitEdit) } else { hover_reply(s.hovered_info, info, e.kind) } }
+            } else {
+                let (num, unit) = town.pro.format_number(n.to_f32(), range, k.unit)
+                let field = v.scope_id().child("number")
+                let label = if unit == "" || unit == ":1" { "$num$unit" } else { "$num $unit" }
+                v.button_box("value", label, .Fixed(52.0), .Fixed(16.0), v.style(ui.Style { font: l.font(0.74, .Regular, .Center), color: .Some(l.text), bg: .Some(ui.Color.clear()), hover_bg: .Some(l.press_over), pad: ui.Insets.zero() }), .StartEdit { target: .Parameter { id: d.id.clone(), param: k.key.clone() }, field })
+                attach_info(mut v, s.hovered_info, info)
+            }
+        }
+    }
+}
+
+// The Mac catalog has the family, but not the web plate's inks.
+priv fn plate(a: town.sound.About, base: town.pro.Look) -> town.pro.Look {
+    let (paper, ink) = match a.category {
+        "eq" => (town.pro.ink(0xcad3a8), town.pro.ink(0x242d13))
+        "dynamics" if a.knobs.len() <= 5 => (town.pro.ink(0x262b3e), town.pro.ink(0xeef0f9))
+        "dynamics" => (town.pro.ink(0x36592d), town.pro.ink(0xf2f7ea))
+        "delay" | "reverb" => (town.pro.ink(0x9cabbc), town.pro.ink(0x182537))
+        _ => (ui.Color.mix_srgb(base.panel, if a.notes { keys_hue() } else { base.accent }, 0.23), base.text)
+    }
+    let look = base.over(paper)
+    look.text = ink
+    look.muted = ink
+    look.raised = paper
+    look.sunken = paper
+    look.line = ui.Color.mix_srgb(paper, ink, 0.35)
+    look.edge = ink
+    look.accent_fill = ink
+    look.over(paper)
+}
+
+priv fn face(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, d: town.score.Device, instrument: bool, base: town.pro.Look) {
+    let about = desk.catalog.find(d.device_id)
+    let name = match about { .Some(a) => a.name.clone(), .None => d.device_id.clone() }
+    let why = match about { .Some(a) => silent(desk, a), .None => "$name is not in the catalog." }
+    let l = match about { .Some(a) if why == "" => plate(a, base), _ => base.over(base.raised) }
+    let held = s.rack.carry is .Some((id, _)) && id == d.id
+    let width = face_width(desk.catalog, d)
+    let desc = match about { .Some(a) => a.description.clone(), .None => why.clone() }
+    v.col(d.id, ui.Box { w: .Fixed(width), h: .Fill, pad: ui.Insets.all(6.0), style: v.style(ui.Style {
+        bg: .Some(if held { l.accent_soft } else { l.raised }), clip_children: true
+    }) }) { mut v =>
+        if why != "" {
+            v.spacer("space", .Fill, .Fixed(18.0))
+            v.text_box("silent", "Makes no sound here", .Fill, .Hug, v.style(l.words(l.danger, l.text_size)))
+            v.text_box("reason", why, .Fill, .Fill, v.style(l.words(l.text, l.label_size)))
+        } else if about is .Some(a) {
+            let cols = columns(a)
+            v.col("body", ui.Box { h: .Fill, justify: .Center, style: v.style(ui.Style { opacity: if d.bypass { 0.55 } else { 1.0 } }) }) { mut v =>
+                for row in 0u64..((a.knobs.len() + cols - 1) / cols) {
+                    v.row("row$row", ui.Box { h: .Fixed(66.0), justify: .Center }) { mut v =>
+                        for i in (row * cols)..std.num.min((row + 1) * cols, a.knobs.len()) { parameter(mut v, s, d, a.knobs[i], l) }
+                    }
+                }
+            }
+            if !a.presets.is_empty() {
+                v.row("presets", ui.Box { h: .Fixed(26.0), justify: .End }) { mut v =>
+                    cell(mut v, "preset", "${preset_name(d, a)}  ▾", .Hug, l, l.text)
+                    trigger(mut v, s, .Preset, d.id, "", Info { key: "${d.id}:preset", title: "Preset", text: "Choose a preset for $name." })
+                }
+            }
+        }
+        v.row("foot", ui.Box { h: .Fixed(24.0), gap: 3.0, align: .Center }) { mut v =>
+            let info = Info { key: "${d.id}:name", title: name.clone(), text: if instrument { desc.clone() } else { "$desc Drag to move this effect in the chain." } }
+            v.row("name", ui.Box { h: .Fixed(19.0), align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: v.style(ui.Style { bg: .Some(l.text), clip_children: true }) }) { mut v =>
+                v.text_box("label", name, .Fill, .Fixed(17.0), v.style(ui.Style { font: l.font(l.hint_size, .Medium), color: .Some(l.raised) }))
+            }
+            v.on_input { move e => match e.kind {
+                .Down { button: .Left, .. } if !instrument => .Send(.Rack(.Carry { id: d.id.clone(), x: e.rect.x + e.x }))
+                .Up { button: .Left } if held => .Send(.Rack(.Drop(e.rect.x + e.x)))
+                .Cancel if held => .Send(.Rack(.Cancel))
+                _ => hover_reply(s.hovered_info, info, e.kind)
+            } }
+            cell(mut v, "swap", "⇄", .Fixed(23.0), l, l.text)
+            trigger(mut v, s, if instrument { .Instrument } else { .Replace }, d.id, "", Info { key: "${d.id}:swap", title: if instrument { "Instrument" } else { "Swap effect" }, text: if instrument { "Choose another instrument for the Keys." } else { "Swap $name for another effect.\nKey: Q." } })
+            if !instrument {
+                cell(mut v, "remove", "×", .Fixed(21.0), l, l.muted)
+                v.on_click(.Rack(.Remove(d.id.clone())))
+                attach_info(mut v, s.hovered_info, Info { key: "${d.id}:remove", title: "Remove effect", text: "Remove $name from the chain." })
+            }
+            if why == "" {
+                cell(mut v, "power", if d.bypass { "○" } else { "●" }, .Fixed(21.0), l, if d.bypass { l.text } else { l.record })
+                v.on_click(.Rack(.Bypass(d.id.clone())))
+                attach_info(mut v, s.hovered_info, Info { key: "${d.id}:power", title: name.clone(), text: if d.bypass { "Enable $name." } else { "Bypass $name." } })
+            }
+        }
+    }
+    v.on_input { move e => match e.kind {
+        .Move if s.rack.over != d.id => .Send(.Rack(.Over(d.id.clone())))
+        .Leave if s.rack.over == d.id => .Send(.Rack(.Over("")))
+        _ => .Pass
+    } }
+}
+
+fn rack_width(desk: town.desk.Town, all: Vec<town.score.Device>) -> f32 {
+    let w = 118.0f32
+    for d in all { w += face_width(desk.catalog, d) + 10.0 }
+    w
+}
+
+priv fn master_in(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, l: town.pro.Look) {
+    v.col("in", ui.Box { w: .Fixed(76.0), h: .Fill, gap: 6.0 }) { mut v =>
+        v.text("in", "In", v.style(l.words(l.text, l.text_size)))
+        for (name, tab) in [("Sounds", town.desk.Tab.Sound), ("Keys", .Keys), ("Mic", .Mic)] {
+            cell(mut v, name, name, .Fill, l, l.text)
+            v.on_click(.TurnTab(tab))
+            attach_info(mut v, s.hovered_info, Info { key: "in:$name", title: name.clone(), text: "Show the chain of the $name feeding the Master." })
+        }
+    }
+    let level = desk.piece.session.score.master.level
+    let info = Info { key: "gain", title: "Master gain", text: "How loud everything is once the channels are added up. It is the same fader as the Master strip’s, in dB as it is there: move one and both move. The effects on the Master come after it, so it also sets how hard they are driven. Its number can be typed." }
+    v.col("gain", ui.Box { w: .Fixed(82.0), h: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+        v.text("name", "Master gain", v.style(l.words(l.text, l.text_size)))
+        channel_fader(mut v, "gain", "master", level, DEFAULT_MASTER_LEVEL, s.drag, 224.0, l, s.hovered_info, info)
+        if s.editing is .Some(.MasterGain) {
+            v.field("number", "Master gain", s.edit_text, ui.FieldSpec { h: .Fixed(22.0), style: v.style(l.words(l.text, l.label_size)) }) { move text => Msg.EditChanged(move text) }
+            v.on_key(.Enter, ui.Mods {}, .CommitEdit)
+            v.on_key(.Escape, ui.Mods {}, .CancelEdit)
+            v.on_input { move e => if e.kind is .Blur { .Send(.CommitEdit) } else { hover_reply(s.hovered_info, info, e.kind) } }
+        } else {
+            let field = v.scope_id().child("number")
+            v.button_box("value", format_level(level, true), .Fill, .Fixed(22.0), v.style(l.words(l.text, l.label_size)), .StartEdit { target: .MasterGain, field })
+            attach_info(mut v, s.hovered_info, info)
+        }
+    }
+}
+
+priv fn output(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, owner: str, l: town.pro.Look) {
+    let (left, right) = live_peak_db(desk, owner)
+    let held = held_peak_db(s, desk, owner)
+    v.col("out", ui.Box { w: .Fixed(76.0), h: .Fill, pad: ui.Insets.all(7.0), gap: 5.0 }) { mut v =>
+        v.text("title", "Out", v.style(l.words(l.text, l.text_size)))
+        if owner == "master" { v.text_box("dest", "Speakers", .Fill, .Fixed(24.0), v.style(l.words(l.muted, l.label_size))) }
+        else {
+            cell(mut v, "dest", "To Master", .Fill, l, l.text)
+            v.on_click(.OpenChain { tab: .Sound, owner: "master" })
+            attach_info(mut v, s.hovered_info, Info { key: "dest", title: "To Master", text: "Show the chain of the Master." })
+        }
+        let info = Info { key: "out:$owner", title: "Output meter", text: "The left and right peaks after the effects. A press resets the held peak." }
+        v.row("meter", ui.Box { h: .Fixed(212.0), justify: .Center }) { mut v =>
+            v.col("scale", ui.Box { w: .Fixed(27.0), h: .Fill, align: .End, pad: ui.Insets { top: 18.0, bottom: 0.0, left: 0.0, right: 0.0 } }) { mut v =>
+                for i in 0u64..6 { v.text_box("tick$i", if i == 0 { "0" } else { "−${12*i}" }, .Hug, .Fixed(35.6), v.style(l.words(l.muted, l.hint_size))) }
+            }
+            stereo_meter(mut v, "out", left, right, held, l.meter, 212.0, l, s.hovered_info, info, owner)
+        }
+        v.text("peak", if desk.levels.contains(owner) { "${format_peak(held)} dB" } else { "— dB" }, v.style(l.words(l.muted, l.hint_size)))
+        v.on_click(.ResetPeak(owner.clone()))
+        attach_info(mut v, s.hovered_info, info)
+    }
+}
+
+priv fn row_of_devices(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, owner: str, all: Vec<town.score.Device>, width: f32, l: town.pro.Look) {
+    v.row("devices", ui.Box { w: .Fixed(width), h: .Fill, gap: 10.0, pad: ui.Insets.all(10.0), align: .Center, style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
+        if owner == "master" { master_in(mut v, s, desk, l) }
+        for i in 0u64..all.len() { face(mut v, s, desk, all[i], owner == "synth" && i == 0, l) }
+        v.row("end", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.rect("before", ui.Box { h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(l.edge) }) })
+            cell(mut v, "add", "+  Add effect", .Fixed(98.0), l, l.text)
+            trigger(mut v, s, .Add, owner, "", Info { key: "$owner:add", title: "Add effect", text: "Add an effect to the end of this chain." })
+            v.rect("after", ui.Box { h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(l.edge) }) })
+        }
+    }
+}
+
+/// The window scrolls the Keys blocks and their chain together.
+pub fn keys_chain_width(desk: town.desk.Town) -> f32 {
+    rack_width(desk, devices(desk.piece.session.score, "synth"))
+}
+
+pub fn keys_chain(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    let all = devices(desk.piece.session.score, "synth")
+    row_of_devices(mut v, s, desk, "synth", all, rack_width(desk, all), town.pro.Look.of(desk.scheme))
+}
+
+fn sound_chain(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.Look) {
+    let owner = rack_owner(desk)
+    let score = desk.piece.session.score
+    let rows = channels(desk)
+    v.row("sound", ui.Box { h: .Fixed(300.0), align: .Center, style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
+        if owner == "" {
+            v.scroll("pick", ui.Box { h: .Fill, gap: 4.0, pad: ui.Insets.all(10.0) }) { mut v =>
+                v.text("title", "Pick a sound to give it its own effects.", v.style(l.words(l.muted, l.text_size)))
+                for row in rows {
+                    if !(row.channel is .Sound) { continue }
+                    cell(mut v, row.owner, row.name, .Fixed(210.0), l, l.text)
+                    v.on_click(.OpenChain { tab: .Sound, owner: row.track.clone() })
+                    attach_info(mut v, s.hovered_info, Info { key: "pick:${row.owner}", title: row.name.clone(), text: "Open the effects of ${row.name}." })
+                }
+            }
+        } else {
+            v.col("strip", ui.Box { w: .Fixed(120.0), h: .Fill, pad: ui.Insets { left: 0.0, right: 0.0, top: 4.0, bottom: 0.0 } }) { mut v =>
+                if owner == "master" {
+                    let master = Channel { owner: "master", track: "master", name: "Master", channel: .Master, strip: town.score.Strip { level: score.master.level, inserts: score.master.inserts.clone(), sends: [] } }
+                    draw_strip(mut v, master, 0, false, s, desk, l)
+                } else {
+                    for i in 0u64..rows.len() { if rows[i].owner == owner { draw_strip(mut v, rows[i], i + 1, solo_count(score) > 0, s, desk, l) } }
+                }
+            }
+            let all = devices(score, owner)
+            let available = std.num.max(60.0f32, bar_width(desk, v.width()) - 120.0 - 77.0)
+            let need = rack_width(desk, all) + (if owner == "master" { 178.0 } else { 0.0 })
+            let room = if need > available { available - 48.0 } else { available }
+            let width = std.num.max(room, need)
+            let end = width - room
+            let x = if s.rack.scrolled == owner { std.num.min(s.rack.scroll, end) } else { 0.0f32 }
+            if end > 0.0 {
+                cell(mut v, "back", "‹", .Fixed(24.0), l, if x == 0.0 { l.off } else { l.text })
+                v.on_click(.Rack(.Scroll { owner: owner.clone(), x: std.f32.max(0.0, x - room * 0.8) }))
+                attach_info(mut v, s.hovered_info, Info { key: "back", title: "Earlier effects", text: "Scroll towards the start of the chain." })
+            }
+            v.stack("view", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                v.col("offset", ui.Box { w: .Fixed(width - x), h: .Fill, align: .End }) { mut v =>
+                    row_of_devices(mut v, s, desk, owner, all, width, l)
+                }
+            }
+            v.on_input { move e => match e.kind {
+                .Wheel { dx, dy, .. } => .Send(.Rack(.Scroll { owner: owner.clone(), x: std.f32.clamp(x + (if dx != 0.0 { dx } else { dy }), 0.0, end) }))
+                _ => .Pass
+            } }
+            if end > 0.0 {
+                cell(mut v, "next", "›", .Fixed(24.0), l, if x == end { l.off } else { l.text })
+                v.on_click(.Rack(.Scroll { owner: owner.clone(), x: std.f32.min(end, x + room * 0.8) }))
+                attach_info(mut v, s.hovered_info, Info { key: "next", title: "Later effects", text: "Scroll towards the end of the chain." })
+            }
+            v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(l.line) }) })
+            output(mut v, s, desk, owner, l)
+        }
+    }
+}
+
+fn chain_selector(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, l: town.pro.Look) {
+    let owner = rack_owner(desk)
+    let name = if owner == "master" { "Master" } else { "Sound" }
+    for row in channels(desk) { if row.owner == owner { name = row.name.clone() } }
+    let wide = bar_width(desk, v.width()) >= 910.0
+    if wide { v.text("of", "Chain of", v.style(l.words(l.muted, l.hint_size))) }
+    cell(mut v, "channel", "$name  ▾", .Fixed(if wide { 168.0 } else { 108.0 }), l, l.text)
+    trigger(mut v, s, .Channel, owner, "", Info { key: "chain:channel", title: "Chain of $name", text: "The list opens the chain of another sound or channel." })
+}
+
+fn rack_menu(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.Look) {
+    let list = s.rack.list
+    if list is .Channel {
+        let owner = rack_owner(desk)
+        town.pro.menu(mut v, "rack", s.popup, "Chain of", l, { move i => Msg.MenuInfo(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
+            for c in channels(desk) { rows.option(c.track, c.name, owner == c.owner, words_for(c.name, "Show the chain of ${c.name}.")) }
+            rows.option("master", "Master", owner == "master", words_for("Master", "Show the chain of the Master."))
+        }
+        return
+    }
+    if list is .Choice || list is .Preset {
+        let .Some(d) = device_at(desk.piece.session.score, s.rack.target) else { return }
+        let .Some(a) = desk.catalog.find(d.device_id) else { return }
+        town.pro.menu(mut v, "rack", s.popup, a.name, l, { move i => Msg.MenuInfo(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
+            if list is .Choice {
+                for k in a.knobs {
+                    if k.key != s.rack.param { continue }
+                    for i in 0u64..k.choices.len() { rows.option(k.choices[i], k.choices[i], i.to_f64() == reading(d, k), words_for(k.name, k.choices[i])) }
+                }
+            } else {
+                let chosen = preset_name(d, a)
+                for p in a.presets { rows.option(p.id, p.name, chosen == p.name, words_for(p.name, a.description)) }
+            }
+        }
+        return
+    }
+    let x = std.f32.clamp(s.popup.x, 4.0, v.width() - 304.0)
+    let h = std.f32.min(380.0, v.height() - 8.0)
+    let y = std.f32.clamp(s.popup.y, 4.0, v.height() - h - 4.0)
+    let title = if list is .Instrument { "Instrument" } else if list is .Replace { "Swap effect" } else { "Add effect" }
+    v.stack("picker", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .CloseMenu)
+        v.rect("outside", ui.Box { h: .Fill })
+        v.on_click(.CloseMenu)
+        v.col("place", ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("list", ui.Box { w: .Fixed(300.0), h: .Fixed(h), gap: 5.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(l.raised), radius: l.panel_radius, blocks_input: true }) }) { mut v =>
+                v.text("title", title, v.style(l.words(l.text, l.text_size)))
+                v.field("search", "Search", s.rack.search, ui.FieldSpec { h: .Fixed(28.0), style: v.style(ui.Style { font: l.font(l.text_size), color: .Some(l.text), bg: .Some(l.sunken), pad: ui.Insets.xy(6.0, 0.0) }) }) { move text => Msg.Rack(.Search(move text)) }
+                v.on_key(.Escape, ui.Mods {}, .CloseMenu)
+                attach_info(mut v, s.hovered_info, Info { key: "search", title: "Search", text: "Search by name, kind or description." })
+                let query = std.text.ascii_lower_str(s.rack.search.trim())
+                v.scroll("results:$query", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+                    for a in desk.catalog.sounds {
+                        if a.notes != (list is .Instrument) { continue }
+                        if query != "" && !std.text.ascii_lower_str("${a.name} ${a.category} ${a.description}").contains(query) { continue }
+                        let why = silent(desk, a)
+                        let label = if why == "" { a.name.clone() } else { "${a.name} · No sound" }
+                        v.button_box(a.id, label, .Fill, .Fixed(26.0), v.style(ui.Style { font: l.font(l.text_size), color: .Some(if why == "" { l.text } else { l.warn }), bg: .Some(ui.Color.clear()), hover_bg: .Some(l.press_over), pad: ui.Insets.xy(6.0, 0.0) }), .Rack(.Pick(a.id.clone())))
+                        attach_info(mut v, s.hovered_info, Info { key: "pick:${a.id}", title: a.name.clone(), text: if why == "" { a.description.clone() } else { why.clone() } })
+                    }
+                }
+            }
+        }
+    }
+}
