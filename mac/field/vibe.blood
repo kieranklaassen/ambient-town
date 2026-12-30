@@ -17,7 +17,7 @@ fn vibe_details(id: str) -> (str, str, str) {
 fn vibe_reply(desk: town.desk.Town) -> town.desk.Outcome {
     let setting = town.score.vibe(desk.piece.session.score)
     let (name, medium, _) = vibe_details(setting.id)
-    let ready = medium.is_empty() || (desk.catalog.find("patina") is .Some(effect) && !effect.library.is_empty())
+    let ready = medium.is_empty() || (!desk.silent.contains("patina") && desk.catalog.find("patina") is .Some(effect) && !effect.library.is_empty())
     let answer = std.json.object()
     answer.push("id", .Str { value: setting.id.clone() })
     answer.push("name", .Str { value: name })
