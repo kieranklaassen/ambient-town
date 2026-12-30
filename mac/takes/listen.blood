@@ -38,7 +38,8 @@ priv fn listen_from(owner: str) -> town.desk.From {
 fn listen_order(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) -> Action {
     let id = e.id
     if s.audience.is_some() { refuse(mut out, id, "Another listen is still running."); return .Sync }
-    if s.recording || s.arming.is_some() || s.finishing { refuse(mut out, id, "Finish recording before changing the listen channels."); return .Sync }
+    let taking = s.recording || s.arming.is_some() || s.finishing
+    if taking && number(e.with, "fromSec").is_some() { refuse(mut out, id, "Finish recording before moving the playhead."); return .Sync }
     let notes = member(e.with, "notes")
     let phrase = !(notes is .Null)
     let channel = member(e.with, "channel").as_str() ?? if phrase { "instrument" } else { "master" }
@@ -54,7 +55,7 @@ fn listen_order(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out
     }
     let seconds = number(e.with, "seconds") ?? if phrase { std.f64.min(length + 2.0, 60.0) } else { 4.0 }
     if seconds < 0.5 || seconds > 60.0 { refuse(mut out, id, "Listen for half a second to sixty seconds."); return .Sync }
-    let play = member(e.with, "play").as_bool() ?? !phrase
+    let play = !taking && (member(e.with, "play").as_bool() ?? !phrase)
     let from = number(e.with, "fromSec")
     let score = desk.piece.session.score
     let brace = bounds(score, if score.tempo.is_empty() { 120.0 } else { score.tempo[0].bpm })

@@ -1,0 +1,22 @@
+namespace town.takes
+
+test "Listen during a take measures only the shared stretch and never seeks or stops" {
+    provide { std.sys.Host } {
+        let b = Bench.new(); defer b.release()
+        let r = rig()?
+        r.desk.inputs[0] = live(); r.desk.playing = .Playing
+        r.send(b, order(1, "set_recording", r#"{"recording":true}"#))
+        r.send(b, order(2, "listen", r#"{"fromSec":5}"#))
+        assert r.out.all.any({ q => q.ask is .Reply { to: 2, outcome: .Refused { .. } } })
+        r.send(b, order(3, "listen", r#"{"channel":"input","seconds":0.5}"#))
+        r.send(b, .Heard([
+            heard(.Input, 0, .Some(0.0), 1, 100, 0.9),
+            heard(.Input, 100, .Some(0.1), 1, 500, 0.5),
+            heard(.Before { owner: "input" }, 100, .Some(0.1), 1, 500, 0.2)
+        ]))
+        r.drain(b)
+        assert r.out.all.any({ q => q.ask is .Reply { to: 3, outcome: .Told(v) } && number(member(v, "level"), "peakDb") == .Some(-6.0) })
+        assert !r.out.all.any({ q => q.ask is .Seek { .. } || q.ask is .Stop || q.ask is .Pause })
+        assert r.state.recording && r.deck.recorder.next == 600
+    }
+}
