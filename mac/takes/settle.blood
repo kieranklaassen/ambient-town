@@ -16,6 +16,7 @@ fn fault(mut s: State, to: Option<u64>, why: str, mut out: town.desk.Asks) {
 
 fn reserved(s: State, session: town.score.Session) -> Vec<u64> {
     let ids: Vec<u64> = [s.high]
+    if s.merging is .Some(m) { ids.push(m.sample) }
     if s.pending is .Some(p) { for take in p.kept { ids.push(take.sound_id) } }
     for i in 0..session.takes.len() {
         let entry = session.takes.at(i) catch { _ => { continue } }

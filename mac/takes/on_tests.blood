@@ -367,9 +367,7 @@ test "Changing a live device uses Input; Keep takes the dry feed only" {
     }
 }
 
-test "Merge checks the sounding span and refuses without rendering or editing" {
-    let b = Bench.new()
-    defer b.release()
+priv fn merge_rig() -> Rig fails { std.json.Bad, Refused } {
     let r = rig()?
     let a = stroke("a", 3000000002, Span { at: 4.0, duration: 1.0 }, 0, 1, 0.0)?
     let c = stroke("c", 3000000002, Span { at: 1.0, duration: 0.5 }, 0, 2, 0.0)?
@@ -380,6 +378,12 @@ test "Merge checks the sounding span and refuses without rendering or editing" {
         lookahead_sec: .None, preload_sec: .None, stretch: .None, loop_length_sec: .None, clips: [a.clip, c.clip, muted.clip]
     })
     r.desk.piece.session.takes = std.json.Value.parse(r#"[{"sampleId":3000000002,"name":"Take 2","file":"audio/t.wav"}]"#)?
+    r
+}
+
+test "A refused render leaves no take and no edit; only sounding strokes count" {
+    let b = Bench.new(); defer b.release()
+    let r = merge_rig()?
     r.send(b, .Begin)
     r.out.all.clear()
     r.send(b, order(1, "merge_strokes", r#"{"strokeIds":["a","a"]}"#))
@@ -387,20 +391,72 @@ test "Merge checks the sounding span and refuses without rendering or editing" {
     assert r.out.all[0].ask is .Reply { to: 1, outcome: .Refused { why } } && why.contains("two strokes")
     assert r.out.all[1].ask is .Reply { to: 2, outcome: .Refused { why } } && why.contains("muted")
     r.send(b, order(3, "merge_strokes", r#"{"strokeIds":["c","muted","a","c"]}"#))
-    assert r.out.all.len() == 3 && r.out.all[2].ask is .Reply { to: 3, outcome: .Refused { why } } && why.contains("audio between 1") && why.contains("and 5")
-    for request in r.out.all {
-        assert !(request.ask is .Render { .. }) && !(request.ask is .Edit(_))
+    assert r.out.all.len() == 3 && r.out.all[2].ask is .Render { clips, from, to, source: "3000000003" } && clips == ["c", "a"] && from == 1.0 && to == 5.0
+    let request = r.out.all[2].id
+    r.out.all.clear(); r.send(b, denied(request))
+    assert r.out.all.len() == 1 && r.out.all[0].ask is .Reply { to: 3, outcome: .Refused { .. } } && r.state.merging.is_none()
+}
+
+test "A render is stored before one replacement edit; a failed edit forgets the orphan" {
+    provide { std.sys.Host } {
+        for accept in [true, false] {
+            let b = Bench.new(); defer b.release()
+            let r = merge_rig()?
+            r.send(b, .Begin); r.drain(b); r.out.all.clear()
+            r.send(b, order(3, "merge_strokes", r#"{"strokeIds":["c","muted","a"]}"#))
+            let frames = heard(.Master, 0, .None, 0, 4100, 0.4).frames.clone()
+            let render = r.out.all[0].id
+            r.send(b, .Answer(town.desk.Answer { id: render, outcome: .Rendered(move frames) }))
+            r.drain(b)
+            assert r.out.all.len() == 2 && r.out.all[1].ask is .Store { take, prepare, .. } && text(take, "name") == "Merged 3" && prepare.len() == 3 && number(take, "durationSec") == .Some(4.1)
+            let store = r.out.all[1].id; r.send(b, done(store))
+            let .Edit(edit) = r.out.all[2].ask else { assert false; return }
+            assert edit.label == "Merge strokes" && edit.operations[0] is .RemoveClip { id: "c", .. } && edit.operations[1] is .RemoveClip { id: "a", .. }
+            assert edit.operations[2] is .AddClip { clip, .. } && clip.start_sec == 1.0 && clip.duration_sec == 4.0
+            let change = r.out.all[2].id
+            if accept {
+                r.send(b, done(change))
+                assert r.out.all[3].ask is .Reply { to: 3, outcome: .Told(v) } && number(v, "leftMuted") == .Some(1.0) && text(v, "channel") == "joined"
+            } else {
+                r.send(b, denied(change))
+                assert r.out.all[3].ask is .Forget { source: "3000000003", .. }
+                let forget = r.out.all[3].id; r.send(b, done(forget))
+                assert r.out.all[4].ask is .Reply { to: 3, outcome: .Refused { .. } }
+            }
+        }
     }
+}
+
+test "A WAV waits for the save panel and a deletion waits for Forget" {
+    provide { std.sys.Host } {
+    let b = Bench.new(); defer b.release()
+    let r = merge_rig()?
+    r.send(b, .Begin); r.drain(b); r.out.all.clear()
     r.send(b, order(4, "delete_take", r#"{"soundId":3000000002}"#))
-    assert r.out.all[3].ask is .Reply { to: 4, outcome: .Refused { why } } && why.contains("in use")
+    assert r.out.all[0].ask is .Reply { to: 4, outcome: .Refused { why } } && why.contains("in use")
     r.send(b, order(5, "save_take", r#"{"soundId":3000000002}"#))
-    assert r.out.all[4].ask is .Reply { to: 5, outcome: .Refused { why } } && why.contains("no longer")
-    r.desk.piece.assets.insert("audio/t.wav", [1, 2])
-    r.send(b, order(6, "save_take", r#"{"soundId":3000000002}"#))
-    assert r.out.all[5].ask is .Reply { to: 6, outcome: .Refused { why } } && why.contains("Take 2.wav")
+    assert r.out.all[1].ask is .Reply { to: 5, outcome: .Refused { why } } && why.contains("no longer")
+    r.desk.piece.assets.insert("audio/t.wav", wav(heard(.Input, 0, .None, 0, 50, 0.5).frames, 1))
+    for cancel in [true, false] {
+        r.instrument_order(b, "save_take", r#"{"soundId":3000000002}"#)
+        assert r.out.all[0].ask is .SaveFile { name: "Take 2.wav", bytes } && bytes.len() == 144 && std.bytes.load_u16_le(bytes, 34) == 16 && std.bytes.load_u16_le(bytes, 44) == 16384
+        let id = r.out.all[0].id
+        if cancel {
+            r.send(b, .Answer(town.desk.Answer { id, outcome: .Refused { why: "" } }))
+            assert r.out.all[1].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("cancelled")
+        } else { r.send(b, done(id)); assert r.out.all[1].ask is .Reply { outcome: .Told(v), .. } && text(v, "saved") == "Take 2.wav" }
+    }
     r.desk.piece.session.score.tracks.clear()
+    r.out.all.clear()
     r.send(b, order(7, "delete_take", r#"{"soundId":3000000002}"#))
-    assert r.out.all[6].ask is .Reply { to: 7, outcome: .Refused { why } } && why.contains("cannot yet delete")
+    assert r.out.all.len() == 1 && r.out.all[0].ask is .Forget { source: "3000000002", .. }
+    r.desk.piece.session.takes = .Null
+    let id = r.out.all[0].id; r.send(b, done(id))
+    assert r.out.all[1].ask is .Reply { to: 7, outcome: .Told(v) } && text(v, "deleted") == "Take 2" && member(v, "takes").len() == 0
+    let bell = with_bell()?
+    bell.send(b, order(8, "delete_take", r#"{"soundId":3000000001}"#))
+    assert bell.out.all[0].ask is .Reply { to: 8, outcome: .Refused { why } } && why.contains("in use")
+    }
 }
 
 priv fn with_bell() -> Rig fails { std.json.Bad } {

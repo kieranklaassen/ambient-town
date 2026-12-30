@@ -1,6 +1,7 @@
 namespace town.takes
 
-fn merge(s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) {
+fn merge(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) {
+    if s.merging.is_some() { refuse(mut out, e.id, "A merge is still finishing."); return }
     let .Some(ids) = e.with.get_view("strokeIds") else { refuse(mut out, e.id, "strokeIds is required."); return }
     if !ids.is_array() || ids.len() < 2 || ids.len() > 256 {
         refuse(mut out, e.id, "Give between 2 and 256 strokeIds."); return
@@ -9,6 +10,8 @@ fn merge(s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk
     let beats: Map<str, f64> = Map.new()
     let strokes = field(desk.piece.session.score, mut top, 1.0, mut beats)
     let selected: Vec<str> = []
+    let parts: Vec<Stroke> = []
+    let clips: Vec<str> = []
     let sounding: u64 = 0
     let start = std.f64.MAX
     let end: f64 = 0.0
@@ -23,6 +26,7 @@ fn merge(s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk
             selected.push(id.clone())
             if stroke.clip.muted ?? false { break }
             sounding += 1
+            parts.push(stroke.clone()); clips.push(id.clone())
             start = std.f64.min(start, stroke.clip.start_sec)
             end = std.f64.max(end, stroke.clip.start_sec + stroke.clip.duration_sec)
             break
@@ -33,11 +37,39 @@ fn merge(s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk
     if sounding < 2 { refuse(mut out, e.id, "Fewer than two of these strokes sound: a muted stroke is not merged."); return }
     let sample = next_id(desk.piece.session.score, reserved(s, desk.piece.session))
     if sample >= 4000000000 { refuse(mut out, e.id, "There are no take numbers left."); return }
-    // Render would leave an unused source until it can return the frames.
-    refuse(mut out, e.id, "The app cannot yet make a take from the merged audio between $start s and $end s. The strokes are unchanged.")
+    let request = out.ask(.Render { source: "$sample", clips, from: start, to: end })
+    s.merging = .Some(Merge { request, to: e.id, sample, parts, start, end, muted: selected.len()-sounding })
 }
 
-fn take_file(desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) {
+fn saving(move file: InstrumentZip) -> Response {
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert("saved", value(file.name)); out.insert("where", value("Where the person chose"))
+    if !file.report.is_empty() { out.insert("said", value(file.report)) }
+    Response { answer: value(out), save: .Some(move file) }
+}
+
+fn used(piece: town.score.Document, sample: u64) -> bool {
+    for track in piece.session.score.tracks {
+        let .Audio { clips, .. } = track else { continue }
+        for c in clips { if c.source_id == "$sample" && !(member(member(c.meta ?? std.json.Value.Null, "paint"), "gone").as_bool() ?? false) { return true } }
+    }
+    for i in 0..piece.session.made.len() {
+        let .Some(m) = piece.session.made.at_view(i) else { continue }
+        if number(m, "source") == .Some(sample.to_f64()) || number(m, "take") == .Some(sample.to_f64()) { return true }
+    }
+    false
+}
+
+fn forget(score: town.score.Score, sample: u64) -> town.desk.Ask {
+    let remove: Vec<town.score.Operation> = []
+    let track = "brush-$sample"
+    for l in score.lanes { if l.id == "$track-level" { remove.push(.RemoveLane { id: l.id.clone() }) } }
+    for t in score.tracks { if t is .Audio { id, .. } && id == track { remove.push(.RemoveTrack { id: track.clone() }) } }
+    for src in score.sources { if src.id == "$sample" { remove.push(.RemoveSource { id: src.id.clone() }) } }
+    .Forget { source: "$sample", remove }
+}
+
+fn take_file(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) {
     let .Some(sample) = member(e.with, "soundId").as_u64() else { refuse(mut out, e.id, "soundId is required."); return }
     for i in 0..desk.piece.session.takes.len() {
         let entry = desk.piece.session.takes.at(i) catch { _ => { continue } }
@@ -46,19 +78,17 @@ fn take_file(desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks)
         if e.tool == "save_take" {
             let file = member(entry, "file").as_str() ?? ""
             if !desk.piece.assets.contains(file) { refuse(mut out, e.id, "The audio of \"$name\" is no longer in this piece."); return }
-            refuse(mut out, e.id, "The app cannot yet ask where to save $name.wav.")
+            if s.transfer.is_some() || s.instrument.is_some() { refuse(mut out, e.id, "Another file is still being prepared."); return }
+            s.transfer = .Some(Transfer { file, raw: .Null, rate: 0.0, save: .Some(name) })
+            s.instrument = .Some(Request { e: e.clone(), ref: .None }); s.dispatched = true
             return
         }
-        for track in desk.piece.session.score.tracks {
-            let .Audio { clips, .. } = track else { continue }
-            for c in clips {
-                if c.source_id == "$sample" && !(member(member(c.meta ?? std.json.Value.Null, "paint"), "gone").as_bool() ?? false) {
-                    refuse(mut out, e.id, "\"$name\" is in use: it has strokes on the timeline, or a made sound is made from it. Remove those first (remove_strokes, delete_sound), then delete it.")
-                    return
-                }
-            }
+        if used(desk.piece, sample) {
+            refuse(mut out, e.id, "\"$name\" is in use: it has strokes on the timeline, or a made sound is made from it. Remove those first (remove_strokes, delete_sound), then delete it.")
+            return
         }
-        refuse(mut out, e.id, "The app cannot yet delete \"$name\" from the piece.")
+        if s.deleting.is_some() { refuse(mut out, e.id, "Another take is still being deleted."); return }
+        s.deleting = .Some((out.ask(forget(desk.piece.session.score, sample)), e.id, name))
         return
     }
     for src in desk.piece.session.score.sources {

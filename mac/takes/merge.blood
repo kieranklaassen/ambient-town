@@ -1,0 +1,215 @@
+namespace town.takes
+
+struct Merge {
+    request: u64, to: u64, sample: u64, parts: Vec<Stroke>, start: f64, end: f64, muted: u64
+    stored: Option<SavedTake> = .None, answer: Option<std.json.Value> = .None, failure: Option<str> = .None
+}
+
+priv fn stands(m: Merge, score: town.score.Score) -> bool {
+    for part in m.parts {
+        let found = false
+        for t in score.tracks {
+            if t is .Audio { id, clips, .. } && id == part.track && clips.contains(part.clip) { found = true; break }
+        }
+        if !found { return false }
+    }
+    true
+}
+
+fn abandon_merge(mut s: State, desk: town.desk.Town, why: str, mut out: town.desk.Asks) {
+    let .Some(m) = std.mem.replace(mut s.merging, .None) else { return }
+    m.failure = .Some(why.clone())
+    m.request = out.ask(forget(desk.piece.session.score, m.sample))
+    s.merging = .Some(move m)
+}
+
+fn store_merge(mut s: State, desk: town.desk.Town, move item: Ready, mut out: town.desk.Asks) {
+    let .Some((channels, bytes)) = move item.encoded else { abandon_merge(mut s, desk, "The merged sound could not be read.", mut out); return }
+    let .Some(m) = std.mem.replace(mut s.merging, .None) else { return }
+    let audio = move item.phrase.audio
+    let file = "audio/${item.uid}.wav"
+    let take = SavedTake { sample_id: m.sample, uid: item.uid, file: file.clone(), name: "Merged ${m.sample-BASE}", duration_sec: audio.left.len().to_f64()/audio.rate, sample_rate: audio.rate, channel_count: channels, created_at: item.created_at }
+    let ops: Vec<town.score.Operation> = []
+    let colour = desk.piece.session.score.sources.len()%6+1
+    prepare(mut ops, take, colour) catch { _ => {
+        s.merging = .Some(move m)
+        abandon_merge(mut s, desk, "The merged take could not be prepared.", mut out); return
+    } }
+    if channels == 1 { audio.right.clear() }
+    m.request = out.ask(.Store { take: value(take), file, wav: bytes, source: "${m.sample}", frames: audio, prepare: ops })
+    m.stored = .Some(move take)
+    s.merging = .Some(move m)
+}
+
+fn merge_answer(mut s: State, desk: town.desk.Town, move outcome: town.desk.Outcome, mut out: town.desk.Asks) -> Action {
+    let .Some(m) = std.mem.replace(mut s.merging, .None) else { return .Sync }
+    let score = desk.piece.session.score
+    if m.failure is .Some(why) {
+        if outcome is .Refused { why: cleanup } { refuse(mut out, m.to, "$why The merged take could not be removed: $cleanup") }
+        else { refuse(mut out, m.to, why) }
+        return .Sync
+    }
+    if outcome is .Refused { why } {
+        if m.stored.is_none() { refuse(mut out, m.to, why); return .Sync }
+        m.failure = .Some(why.clone())
+    } else if m.answer is .Some(answer) {
+        s.high = std.num.max(s.high, m.sample)
+        let _ = out.ask(.Reply { to: m.to, outcome: .Told(answer.clone()) }); return .Sync
+    } else if m.stored is .Some(take) {
+        if !stands(m, score) { m.failure = .Some("The strokes changed while they were being merged, so nothing was merged. Merge them again.") }
+        else {
+            try {
+                let (edit, answer) = replace_strokes(score, m, take)?
+                m.request = out.ask(.Edit(move edit)); m.answer = .Some(move answer)
+            } catch { _ => m.failure = .Some("The merged stroke could not be placed.") }
+        }
+    } else if outcome is .Rendered(audio) && !audio.left.is_empty() && audio.rate > 0.0 && (audio.right.is_empty() || audio.right.len() == audio.left.len()) {
+        m.request = std.u64.MAX
+        s.merging = .Some(move m)
+        return .Rendered(move audio)
+    } else { m.failure = .Some("No audio came back from the merge.") }
+    if m.failure.is_some() { m.request = out.ask(forget(score, m.sample)) }
+    s.merging = .Some(move m)
+    .Sync
+}
+
+priv fn channel_for(score: town.score.Score, part: Stroke) -> str {
+    for t in score.tracks {
+        if t is .Audio { id, destination: .Group { id: bus, .. }, .. } && id == part.track && bus.starts_with("channel-") { return bus.clone() }
+    }
+    "channel-${part.clip.source_id}"
+}
+
+priv fn join_channel(score: town.score.Score, part: Stroke, bus: str, sample: u64, mut ops: Vec<town.score.Operation>) {
+    let exists = for g in score.groups { if g.id == bus { break true } } else { false }
+    if !exists {
+        for t in score.tracks {
+            let .Audio { id, name, destination, strip, .. } = t else { continue }
+            if id != part.track { continue }
+            let shared = town.score.Strip { level: strip.level, pan: strip.pan, mute: strip.mute, solo: strip.solo, inserts: [], sends: [] }
+            for device in strip.inserts {
+                if device.id == "$id-trim" || device.id.starts_with("desk:") { continue }
+                ops.push(.RemoveDevice { id: device.id.clone() }); shared.inserts.push(device.clone())
+            }
+            ops.push(.AddGroup { group: town.score.Group { id: bus.clone(), name: name.clone(), destination: destination.clone(), strip: shared }, index: .None })
+            if strip.level != 1.0 { ops.push(.SetStrip { owner: id.clone(), param: "level", value: 1.0 }) }
+            if strip.pan != 0.0 { ops.push(.SetStrip { owner: id.clone(), param: "pan", value: 0.0 }) }
+            if strip.mute { ops.push(.Mute { owner: id.clone(), mute: false }) }
+            if strip.solo { ops.push(.Solo { owner: id.clone(), solo: false }) }
+            ops.push(.RouteStrip { id: id.clone(), destination: .Group { id: bus.clone() } })
+        }
+    }
+    ops.push(.RouteStrip { id: "brush-$sample", destination: .Group { id: bus.clone() } })
+}
+
+priv fn only_level(strip: town.score.Strip, trim: str) -> bool {
+    if strip.pan != 0.0 { return false }
+    for device in strip.inserts {
+        if device.id != trim && !device.bypass && !device.id.starts_with("desk:") { return false }
+    }
+    true
+}
+
+// A shared channel stays live. Its member tracks, or the whole channel
+// when the parts do not share one, are in the render before the new place.
+priv fn levels_only(score: town.score.Score, parts: [Stroke], joined: bool) -> bool {
+    for part in parts {
+        for track in score.tracks {
+            let .Audio { id, destination, strip, .. } = track else { continue }
+            if id != part.track { continue }
+            if destination is .Group { id: bus } && bus.starts_with("channel-") {
+                if !joined { for g in score.groups { if g.id == bus && !only_level(g.strip, "") { return false } } }
+            } else if joined { continue }
+            if !only_level(strip, "$id-trim") { return false }
+        }
+    }
+    true
+}
+
+priv fn clear_line(others: [Stroke], row: u64, rows: u64, start: f64, end: f64) -> bool {
+    for s in others {
+        if s.row >= row+rows || s.row+s.rows <= row { continue }
+        let a = s.clip.start_sec; let b = a+s.clip.duration_sec
+        if (a <= start && start < b && b < end) || (start < a && a < end && end < b) { return false }
+    }
+    true
+}
+
+priv fn replace_strokes(score: town.score.Score, m: Merge, take: SavedTake) -> (town.score.Edit, std.json.Value) fails { Refused } {
+    let top: u64 = 0; let beats: Map<str, f64> = Map.new()
+    let beat = if score.tempo.is_empty() { 0.5 } else { 60.0 / score.tempo[0].bpm }
+    let others = field(score, mut top, beat, mut beats)
+    let ops: Vec<town.score.Operation> = []
+    let first = m.parts[0]; let bus = channel_for(score, first)
+    let joined = true; let same = true; let row = first.row
+    for part in m.parts {
+        joined = joined && channel_for(score, part) == bus
+        same = same && part.row == first.row && part.rows == first.rows
+        row = std.num.min(row, part.row)
+        let _ = beats.remove(part.clip.id)
+        ops.push(.RemoveClip { track: part.track.clone(), id: part.clip.id.clone() })
+        for i in 0..others.len() { if others[i].clip.id == part.clip.id { let _ = others.try_remove(i); break } }
+    }
+    let depth = std.num.clamp(number(member(score.meta ?? std.json.Value.Null, "depth"), "amount") ?? 1.0, 0.0, 1.0)
+    let kept = (depth == 0.0 || (same && clear_line(others, row, first.rows, m.start, m.end))) && levels_only(score, m.parts, joined)
+    let whole = if kept { std.f64.min(m.end-m.start, take.duration_sec) } else { take.duration_sec }
+    let duration = std.f64.min(whole, (score.transport.brace.length_sec ?? m.start+whole)-m.start)
+    if duration <= 0.0 { fail .InvalidMeta }
+    let fade_out = if whole-duration > 0.000001 { std.num.clamp(duration-(m.end-m.start), 0.0, 2.0) } else { 0.0 }
+    let rows: u64 = if kept && same { first.rows } else { 2 }
+    if depth == 0.0 { row = std.num.min(row, 24-rows) }
+    else if !kept { row = 0 }
+    let over = !clear_line(others, row, rows, m.start, m.start+duration)
+    if over && depth == 0.0 {
+        for i in 0..(25-rows) {
+            let free = true
+            for other in others {
+                if other.row < i+rows && other.row+other.rows > i && other.clip.start_sec < m.start+duration && other.clip.start_sec+other.clip.duration_sec > m.start { free = false; break }
+            }
+            if free { row = i; over = false; break }
+        }
+    } else if over && !kept {
+        for i in 0..24u64 {
+            for height in [2u64, 1] {
+                if i > 0 && (height == 1 || rounded(12.0*i.to_f64()*depth/22.0, 100.0) > 6.0) { continue }
+                if i+height <= 24 && clear_line(others, i, height, m.start, m.start+duration) { row = i; rows = height; over = false; break }
+            }
+            if !over { break }
+        }
+    }
+    let id = "take-${take.uid}-${top+1}"
+    beats.insert(id.clone(), rounded(m.start/beat, 1000000000.0))
+    let added = stroke(id, m.sample, Span { at: m.start, duration, fade_out }, row, top+1, depth, rows)?
+    if !kept { added.clip.gain_db = 0.0 }
+    else if rows != 2 { added.clip.gain_db += 6.0 * std.f64.log2(rows.to_f64()/2.0) }
+    if over { meet(mut others, mut added) }
+    for other in others {
+        let meta = fields(other.clip.meta ?? std.json.Value.Null); let p = fields(member(value(meta), "paint"))
+        let old_in = number(value(p), "fadeIn") ?? 0.0; let old_out = number(value(p), "fadeOut") ?? 0.0
+        let held = false
+        for part in m.parts {
+            if part.row >= other.row+other.rows || part.row+part.rows <= other.row { continue }
+            let start = other.clip.start_sec; let end = start+other.clip.duration_sec
+            let a = part.clip.start_sec; let b = a+part.clip.duration_sec
+            if a <= start && b < end && b > start && other.clip.fade_in_sec > old_in { p.insert("fadeIn", value(other.clip.fade_in_sec)); held = true }
+            if start < a && end < b && a < end && other.clip.fade_out_sec > old_out { p.insert("fadeOut", value(other.clip.fade_out_sec)); held = true }
+        }
+        if held || other.changed {
+            meta.insert("paint", value(p))
+            let patch = fields(value(Fades { fade_in_sec: other.clip.fade_in_sec, fade_out_sec: other.clip.fade_out_sec }))
+            patch.insert("meta", value(meta)); ops.push(.UpdateClip { track: other.track.clone(), id: other.clip.id.clone(), patch: value(patch) })
+        }
+    }
+    ops.push(.AddClip { track: added.track, clip: added.clip }); ops.push(.SetMeta { patch: json(Beats { beats })? })
+    if joined { join_channel(score, first, bus, m.sample, mut ops) }
+    let edit = town.score.Edit { label: "Merge strokes", operations: ops }
+    let answer: Map<str, std.json.Value> = Map.new()
+    answer.insert("merged", value(m.parts.len())); answer.insert("total", value(others.len()+1))
+    if m.muted > 0 { answer.insert("leftMuted", value(m.muted)) }
+    answer.insert("place", value(if kept { "kept" } else { "printed" })); answer.insert("channel", value(if joined { "joined" } else { "printed" }))
+    if over { answer.insert("liesOver", value("It lies over another stroke there and cross-fades with it: move one of them to hear it as it was.")) }
+    if !kept && depth > 0.0 && row > 0 { answer.insert("setBack", value("The front of the field is taken there, so it sits a little way back and sounds a little further off than its parts did: move it to the top row when there is room.")) }
+    let summary = describe_take(take, .Some(edit.clone()))
+    let placed = summary.strokes[0]; placed.rows = rows; answer.insert("stroke", value(placed))
+    (edit, value(answer))
+}

@@ -57,14 +57,25 @@ priv fn report(read: Opened, p: Fit) -> Vec<str> {
 @derive(std.Json)
 priv struct Laid { name: str, start: u64, frames: u64, channels: u64 }
 
-fn finish_files(mut files: Files, move read: Opened, thin: bool, next: u64, mut imported: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env } fails { Problem } {
+fn finish_files(mut files: Files, library: Option<str>, thin: bool, next: u64, mut imported: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Problem } {
+    let .Some(read) = std.mem.replace(mut files.waiting, .None) else { fail Problem { why: "No instrument is waiting to be loaded thinned: the person opens one with Open files or Folder at the head of the list in Presets." } }
     let p = fit(read.parsed.zones, read.sizes, thin)
     files.note = report(read, p)
     if p.reason != "" {
         if p.floats > 16000000 { files.waiting = .Some(move read) }
         return
     }
-    let .Some(dir) = folder() else { fail Problem { why: "The instrument library could not be found on this Mac." } }
+    let opening = save_opened(library, read, p, next, mut imported) catch { Problem { why } => {
+        if thin { files.waiting = .Some(move read) }
+        files.note.push(why.clone())
+        fail Problem { why }
+    } }
+    let lines: Vec<str> = [opening]
+    lines.append_move(move files.note); files.note = move lines
+}
+
+priv fn save_opened(library: Option<str>, read: Opened, p: Fit, next: u64, mut imported: u64) -> str needs { std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Problem } {
+    let .Some(dir) = library else { fail Problem { why: "The instrument library could not be found on this Mac." } }
     let book = read_book(dir)?
     let taken: Map<str, bool> = Map.new()
     let take = next
@@ -78,7 +89,7 @@ fn finish_files(mut files: Files, move read: Opened, thin: bool, next: u64, mut 
     let audio = town.sound.Frames { rate: 48000.0, left: [], right: [] }
     let sounds: Vec<Laid> = []
     for key in p.names {
-        let .Some(a) = read.audio.remove(key) else { fail bad_file() }
+        let a = read.audio.get(key) catch { _ => { fail bad_file() } }
         let two = !a.right.is_empty()
         sounds.push(Laid { name: key.clone(), start: audio.left.len(), frames: a.left.len(), channels: if two && stereo { 2 } else { 1 } })
         if two && p.mono { for i in 0..a.left.len() { a.left[i] = ((a.left[i].to_f64()+a.right[i].to_f64())*0.5).to_f32() } }
@@ -96,15 +107,14 @@ fn finish_files(mut files: Files, move read: Opened, thin: bool, next: u64, mut 
     if read.parsed.release is .Some(x) { raw.insert("releaseSec", value(x)) }
     let item = value(raw)
     if recipe(item).is_none() { fail bad_file() }
-    add_instrument(item, audio.rate, wav(audio, if stereo { 2 } else { 1 }))?
+    add_instrument(dir, item, audio.rate, wav(audio, if stereo { 2 } else { 1 }))?
     imported = take
     let keys = if roots.len() == 1 { "key" } else { "keys" }; let what = if zones.len() == 1 { "zone" } else { "zones" }
-    let lines: Vec<str> = ["Opened “$name”: ${roots.len()} $keys, ${memory(p.floats.to_f64())}, in ${zones.len()} $what."]
-    lines.append_move(move files.note); files.note = move lines
+    "Opened “$name”: ${roots.len()} $keys, ${memory(p.floats.to_f64())}, in ${zones.len()} $what."
 }
 
-priv fn export_file(args: std.json.Value) -> InstrumentZip needs { std.sys.Fs, std.sys.Env } fails { Problem } {
-    let .Some(dir) = folder() else { fail Problem { why: "The instrument library could not be found on this Mac." } }
+priv fn export_file(library: Option<str>, args: std.json.Value) -> InstrumentZip needs { std.sys.Fs } fails { Problem } {
+    let .Some(dir) = library else { fail Problem { why: "The instrument library could not be found on this Mac." } }
     let book = read_book(dir)?
     let i = find(book, text(args, "instrument"))?
     let .Some(r) = recipe(book.instruments[i]) else { fail bad_file() }
@@ -118,20 +128,18 @@ priv fn export_file(args: std.json.Value) -> InstrumentZip needs { std.sys.Fs, s
     instrument_zip(r, audio, format)?
 }
 
-fn file_job(mut f: Files, q: Request, next: u64, mut imported: u64) -> Response needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env } fails { Problem } {
+fn file_job(mut f: Files, library: Option<str>, q: Request, next: u64, mut imported: u64) -> Response needs { std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Problem } {
     let args = q.e.with
     if q.e.tool == "export_instrument" {
-        let archive = export_file(args) catch { Problem { why } => { f.note = [why.clone()]; fail Problem { why } } }
-        let why = "This app cannot save ${archive.name} to Downloads yet."
-        f.note = [why.clone()]; fail Problem { why }
+        let archive = export_file(library, args) catch { Problem { why } => { f.note = [why.clone()]; fail Problem { why } } }
+        return saving(move archive)
     }
     let out: Map<str, std.json.Value> = Map.new()
     if member(args, "dismiss").as_bool() ?? false { f = Files {} }
     else if member(args, "loadLess").as_bool() ?? false {
-        let .Some(read) = std.mem.replace(mut f.waiting, .None) else { fail Problem { why: "No instrument is waiting to be loaded thinned: the person opens one with Open files or Folder at the head of the list in Presets." } }
-        finish_files(mut f, move read, true, next, mut imported)?
+        finish_files(mut f, library, true, next, mut imported)?
         if imported == 0 { fail Problem { why: std.text.join(f.note, " ") } }
-        let .Some(dir) = folder() else { fail bad_file() }
+        let .Some(dir) = library else { fail bad_file() }
         let book = read_book(dir)?
         out.insert("said", value(f.note))
         let answer = describe_book(dir, book, q.ref, move out)
