@@ -57,6 +57,9 @@ fn prepare(mut c: Call, desk: town.desk.Town, serial: u64, mut offers: Offers) -
         if edit.operations.is_empty() { return .None }
         return .Some(.Edit(move edit))
     }
+    if c.name == "set_vibe" && c.args.get_view("id") is .None && c.args.get_view("amount") is .None {
+        fail Refusal { why: "Give id, amount or both." }
+    }
     let ops: Vec<town.score.Operation> = []
     let label = match c.name {
         "get_state" => return .Some(.Have { part: .Field, tool: "get_loop_offer", with: json("{}") })
@@ -72,10 +75,6 @@ fn prepare(mut c: Call, desk: town.desk.Town, serial: u64, mut offers: Offers) -
         "set_tape_speed" => {
             if !(desk.takes.recording is .Off) { fail Refusal { why: "The tape stays at its own speed while a take is being recorded and until that take has played through once. Stop the recording, or ask again when the loop has come round." } }
             fail Refusal { why: "The Mac audio engine cannot change tape speed yet." }
-        }
-        "set_vibe" => {
-            if c.args.get_view("id") is .None && c.args.get_view("amount") is .None { fail Refusal { why: "Give id, amount or both." } }
-            fail Refusal { why: "The Mac app cannot set the room and medium of a vibe yet." }
         }
         "open_session_file" => {
             if c.args.get_view("path") is .Some(value) {
