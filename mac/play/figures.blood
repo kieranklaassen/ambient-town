@@ -1,0 +1,158 @@
+namespace town.play
+
+fn smaller(a: i32, b: i32) -> i32 { if a < b { a } else { b } }
+fn larger(a: i32, b: i32) -> i32 { if a > b { a } else { b } }
+
+struct Figure { need: Vec<i32>, double: Vec<i32>, two: Vec<i32> = [] }
+
+priv fn distinct(notes: Vec<i32>) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for n in notes { if !out.contains(n) { out.push(n) } }
+    out
+}
+
+priv fn MakerKey.seventh(k: MakerKey, degree: i32, triad: Vec<i32>) -> i32 {
+    if k.size() == 7 { return wrap_step(k.note(degree + 6), 12) }
+    let best = triad[0]
+    let least: i32 = 1000
+    for i in 1..k.size() {
+        let pc = wrap_step(k.note(degree + i), 12)
+        if triad.contains(pc) { continue }
+        let over = wrap_step(pc - triad[0], 12)
+        let cost = smaller(10 * std.i32.abs(over - 10), 10 * std.i32.abs(over - 11) + 1)
+        if cost < least { best = pc; least = cost }
+    }
+    best
+}
+
+fn MakerKey.figure(k: MakerKey, bass: i32, rule: i32, direction: i32) -> Figure {
+    if !k.inside(bass) {
+        let need: Vec<i32> = []
+        let offsets: Vec<i32> = [8, 6, 3]
+        for offset in offsets {
+            let n = bass + offset
+            let pc = wrap_step(if rule == 1 { n } else { k.snap(n.to_f64()) }, 12)
+            if pc != wrap_step(bass, 12) && !need.contains(pc) { need.push(pc) }
+        }
+        return Figure { need: need.clone(), double: need }
+    }
+    let d = wrap_step(k.index(bass.to_f64()), k.size())
+    let t = k.triad(d)
+    let root = t[0]
+    let third = t[1]
+    let fifth = t[2]
+    let triad = Figure { need: distinct([third, fifth, root]), double: distinct([root, fifth]), two: [third, root] }
+    if rule == 3 { return Figure { need: distinct([third, k.seventh(d, t), fifth, root]), double: [root, fifth] } }
+    if rule == 4 {
+        for down in 1..k.size() {
+            let lower = k.triad(d - down)
+            if lower[1] == root && lower[0] != root && lower[2] != root {
+                return Figure { need: [lower[0], lower[2]], double: [lower[0], lower[2], root] }
+            }
+        }
+        return triad
+    }
+    if rule == 2 || k.size() != 7 { return triad }
+    if direction == 0 && wrap_step(fifth - root, 12) == 7 && (d == 1 || d == 3 || d == 5) { return triad }
+    let s: Vec<i32> = [0]
+    for step in k.steps { s.push(wrap_step(k.root + step, 12)) }
+    let leading = if rule == 1 && k.steps[4] == 7 && k.steps[6] == 10 { wrap_step(k.root + 11, 12) } else { s[7] }
+    match d + 1 {
+        2 => Figure { need: [leading, s[4], s[5]], double: [s[5], s[2]] }
+        3 => Figure { need: [s[1], s[5]], double: [s[1], s[5], s[3]] }
+        4 | 5 => if d == 3 && direction >= 0 { Figure { need: [s[2], s[6], s[1]], double: [s[2], s[6]] } }
+            else { Figure { need: [leading, s[2], s[5]], double: [s[5], s[2]] } }
+        6 => if direction >= 0 { Figure { need: [s[4], s[1]], double: [s[4], s[1], s[6]] } }
+            else if rule == 1 && k.steps[5] == 9 { Figure { need: [wrap_step(k.root + 6, 12), s[1], s[2]], double: [s[2], s[6]] } }
+            else { triad }
+        7 => if direction > 0 { Figure { need: [s[5], s[4], s[2]], double: [s[5], s[2]] } }
+            else { Figure { need: [s[5], s[2]], double: [s[5], s[2]] } }
+        _ => triad
+    }
+}
+
+struct Leading {
+    bass: i32, spacing: u64, home: i32, thick: i32, under: i32, taken: Vec<i32>
+    from: Vec<i32>, previous: i32, still: f64, leading: i32
+}
+
+priv const GAPS: [[i32; 2]; 4] = [[1,5], [4,8], [7,10], [10,14]]
+
+priv fn Leading.cost(h: Leading, notes: Vec<i32>) -> f64 {
+    let cost: f64 = 0.0
+    let sum: i32 = 0
+    let before: Vec<i32> = [h.previous]
+    let after: Vec<i32> = [h.bass]
+    for i in 0u64..notes.len() {
+        let n = notes[i]
+        sum += n - h.home
+        if h.taken.contains(n) { cost += 4.0 }
+        if i > 0 {
+            let gap = n - notes[i - 1]
+            cost += 2.0 * larger(0, larger(gap - GAPS[h.spacing][1], GAPS[h.spacing][0] - gap)).to_f64()
+        } else if n < h.thick { cost += larger(0, h.bass + 7 - n).to_f64() }
+        if h.from.is_empty() { continue }
+        let old = h.from[0]
+        if notes.len() == h.from.len() { old = h.from[i] }
+        else { for f in h.from { if std.i32.abs(f - n) < std.i32.abs(old - n) { old = f } } }
+        let far = std.i32.abs(n - old)
+        cost += h.still * (far + larger(0, far - 4)).to_f64()
+        if wrap_step(old, 12) == h.leading && n != old && n != old + 1 { cost += 3.0 }
+        for j in 0u64..before.len() {
+            if old == n || before[j] == after[j] { continue }
+            let interval = wrap_step(n - after[j], 12)
+            if (interval == 0 || interval == 7) && interval == wrap_step(old - before[j], 12) { cost += 40.0 }
+        }
+        before.push(old)
+        after.push(n)
+    }
+    let away = std.i32.abs(sum).to_f64() / notes.len().to_f64()
+    cost + 0.5 * away + 2.0 * std.f64.max(0.0, away - 4.0)
+}
+
+priv struct Choice { notes: Vec<i32> = [], cost: f64 = 1e30 }
+
+priv fn Leading.place(h: Leading, classes: Vec<i32>, row: Vec<i32>, extra: f64, mut best: Choice) {
+    if row.len() == classes.len() {
+        let notes = row.clone()
+        notes.sort()
+        let cost = extra + h.cost(notes)
+        if cost < best.cost - 1e-6 { best.cost = cost; best.notes = notes }
+        return
+    }
+    let low = larger(h.bass + 3, h.home - 22)
+    let high = smaller(119, smaller(h.under - 1, h.home + 22))
+    let n = low + wrap_step(classes[row.len()] - low, 12)
+    while n <= high {
+        if !row.contains(n) {
+            let next = row.clone()
+            next.push(n)
+            h.place(classes, next, extra, mut best)
+        }
+        n += 12
+    }
+}
+
+priv fn Leading.doubles(h: Leading, classes: Vec<i32>, double: Vec<i32>, missing: i32, extra: f64, mut best: Choice) {
+    if missing <= 0 { h.place(classes, [], extra, mut best); return }
+    for i in 0u64..double.len() {
+        let next = classes.clone()
+        next.push(double[i])
+        h.doubles(next, double, missing - 1, extra + 1.5 * i.to_f64(), mut best)
+    }
+}
+
+fn Leading.notes(h: Leading, chord: Figure, voices: i32) -> Vec<i32> {
+    let count = voices
+    while count > 0 {
+        let best = Choice {}
+        let need: Vec<i32> = []
+        for n in chord.need { if need.len() < count.to_u64() { need.push(n) } }
+        let missing = count - need.len().to_i32()
+        h.doubles(need, chord.double, missing, 0.0, mut best)
+        if count == 2 && !chord.two.is_empty() { h.doubles(chord.two, chord.double, missing, 3.0, mut best) }
+        if !best.notes.is_empty() { return move best.notes }
+        count -= 1
+    }
+    []
+}

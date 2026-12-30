@@ -2,14 +2,19 @@
 namespace town.field
 
 pub enum Msg {
-    Menu(town.pro.MenuEvent), Say(town.pro.Info)
+    Sketch, Describe(str, ui.FieldChange), Forget(str), Make(str), Merge
+    Menu(town.pro.MenuEvent), Say(town.pro.Info), Offer(bool)
     Begin, Answer(town.desk.Answer), Do(town.desk.Errand), Placed(ui.Rect), Carried(town.desk.Carried), Marker(bool)
     Timeline(Command), Rename(ui.Id), Type(ui.FieldChange), Submit, Step(i64), GridKey(u64)
-    Pointer(ui.InputEvent, ui.Id), Select, Paint, Erase, Automate, Toggle, Escape, Act(Action), Undo, Redo, Zoom(f32), Follow, Watch
+    Pointer(ui.InputEvent, ui.Id), Select, Paint, Erase, Automate, Toggle, Escape, Act(Action), Stretch(i64), Undo, Redo, Zoom(f32), Follow, Watch
 }
 
 /// What is the field's own and in no piece, such as the tool in hand and how far it is zoomed.
 pub struct State {
+    deck: Deck = Deck {}, pool_request: Option<u64> = .None
+    scatter: Scatter = Scatter {}
+    keeping: Vec<str> = []
+    card: Option<u64> = .None, advance: Option<u64> = .None
     pub zoom: f32 = 1.0, pub scroll: f32 = 0.0
     pub area: Option<ui.Rect> = .None
     pub painting: bool = false, pub follow: bool = true
@@ -17,7 +22,9 @@ pub struct State {
     grid: Grid = Grid {}
     erasing: bool = false, rub: Option<Rub> = .None
     automating: bool = false
-    menu: town.pro.Menu = town.pro.Menu {}, menu_sec: f64 = 0.0
+    sketching: bool = false, sketches: Vec<Sketch> = [], trace: Option<Trace> = .None
+    menu: town.pro.Menu = town.pro.Menu {}, menu_sec: Option<f64> = .None
+    offered: str = ""
     more: bool = false, held: bool = false, watching: bool = false
     playing: bool = false, at: f64 = 0.0
     pub cursor: ui.PointerCursor = .Default
@@ -25,6 +32,7 @@ pub struct State {
     drag: Option<Drag> = .None
     box_drag: Option<BoxDrag> = .None, part: Option<Span> = .None
     pending: Option<u64> = .None
+    merging: Option<u64> = .None
     copied: Vec<town.piece.Stroke> = []
     copied_part: Option<Span> = .None
     after: Option<After> = .None
@@ -35,16 +43,14 @@ pub struct State {
 
 pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field.Msg>) {
     let l = town.pro.Look.own()
-    let length = std.num.max(0.01f32, (desk.piece.session.score.transport.brace.length_sec ?? 32.0).to_f32())
     let area = s.area ?? ui.Rect.new(0.0, 0.0, v.width(), v.height())
     let w = area.w
-    let h = area.h
+    let h = field_height(desk, area.h)
     v.stack("field", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         rect(mut v, 0.0, 0.0, w, l.bar + 40.0, l.panel, 0.0)
         rect(mut v, 0.0, l.bar + 40.0, 40.0, h, l.panel, 0.0)
         if w > 40.0 && h > l.bar + 40.0 {
-            let p = pane(w - 40.0, h - l.bar - 40.0, length, s.zoom, scroll_at(s, desk, w - 40.0))
-            if s.pull is .Some(d) && d.hold is .End(_) { p.second = d.second }
+            let p = field_pane(s, desk, w, h - l.bar - 40.0)
             if p.h > p.y(24.0) { rect(mut v, 40.0, l.bar + 40.0 + p.y(24.0), p.w, p.h - p.y(24.0), l.panel, 0.0) }
             v.stack("time", placed(0.0, l.bar)) { mut v =>
                 v.stack("lanes", ui.Box { h: .Fill }) { mut v => rulers(mut v, p, l, desk, s.mark) }
@@ -52,8 +58,10 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
                     v.stack("pane", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                         grid(mut v, p, l, desk.piece.session.score, s.mark, s.grid)
                         strokes(mut v, p, l, desk, s)
+                        if !desk.proposals.is_empty() { proposals(mut v, p, l, desk) }
                         if s.part.is_some() { v.stack("part", ui.Box { h: .Fill }) { mut v => show_span(mut v, p, s, desk, l) } }
                         ghosts(mut v, p, l, desk, s.ghost)
+                        if !s.sketches.is_empty() || s.trace.is_some() { drawings(mut v, p, l, s, desk.piece.session.score) }
                         if desk.carried is .Some(d) && !d.dropped && landing(s, desk, area, d) is .Some(c) {
                             v.stack("carried", ui.Box { h: .Fill }) { mut v => preview(mut v, desk, p, l, d.source, c) }
                         }
@@ -68,6 +76,12 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
             }
         }
         v.stack("tools", ui.Box { h: .Fill }) { mut v => tools(mut v, l, w, s, desk) }
+        if desk.focus {
+            v.stack("hand", placed(0.0, h)) { mut v =>
+                v.stack("strip", ui.Box { h: .Fill }) { mut v => focus_strip(mut v, s.deck, w, l, desk.playing is .Playing) }
+            }
+        }
+        if !s.sketches.is_empty() { questions(mut v, s, desk, w, h, l) }
         if s.entry is .Some(entry) {
             let box = entry_box(entry.label)
             v.stack("typing", placed(entry.x + box.x, entry.y + box.y)) { mut v =>
@@ -78,15 +92,17 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
             }
         }
     }
-    let input = v.scope_id().child("field").child("typing").child("input")
+    let root = v.scope_id().child("field")
+    let input = root.child("typing").child("input")
     v.on_input { move e =>
         match e.kind {
-            .Down { button: .Left, .. } | .Move | .Up { button: .Left } | .Mods | .Cancel | .Leave | .Wheel { .. } => .Send(.Pointer(e, input)),
+            .Down { button: .Left, .. } | .Move | .Up { button: .Left } | .Mods | .Cancel | .Leave | .Wheel { .. } => .Send(.Pointer(e, root)),
             _ => .Pass
         }
     }
     let plain = ui.Mods {}
-    if s.menu.walk.open && desk.hand is .Clips { .. } { return }
+    if standing(s, desk.piece.session.score).is_some() { return }
+    if s.menu.at(desk.turns).walk.open && desk.hand is .Clips { .. } { return }
     if s.entry.is_some() {
         v.key(.Escape, plain, .Escape)
         v.key(.Enter, plain, .Submit)
@@ -103,6 +119,7 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
     v.key(.Char { ch: '2' }, plain, .Paint)
     v.key(.Char { ch: '3' }, plain, .Erase)
     v.key(.Char { ch: '4' }, plain, .Automate)
+    v.key(.Char { ch: '5' }, plain, .Sketch)
     v.key(.Char { ch: 'b' }, plain, .Toggle)
     v.key(.Char { ch: 'w' }, plain, .Zoom(0.0))
     v.key(.Char { ch: '=' }, plain, .Zoom(2.0))
@@ -114,6 +131,10 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
     v.key(.Char { ch: 'r' }, plain, .Act(.Reverse))
     v.key(.Left, plain, .Act(.Nudge(-1, 0)))
     v.key(.Right, plain, .Act(.Nudge(1, 0)))
+    if s.part.is_some() {
+        v.key(.Left, ui.Mods { shift: true }, .Stretch(-1))
+        v.key(.Right, ui.Mods { shift: true }, .Stretch(1))
+    }
     v.key(.Char { ch: 'f' }, ui.Mods { shift: true, opt: true }, .Follow)
     // The Linux host reports Control as the primary modifier, `cmd`.
     for primary in [true, false] {
@@ -132,6 +153,7 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
         v.key(.Char { ch: 'x' }, mod, .Act(.Cut))
         v.key(.Char { ch: 'v' }, mod, .Act(.Paste))
         v.key(.Char { ch: 'e' }, mod, .Act(.Split))
+        v.key(.Char { ch: 'j' }, mod, .Merge)
         v.key(.Char { ch: 'j' }, ui.Mods { cmd: primary, ctrl: !primary, shift: true }, .Act(.Crop))
         v.key(.Char { ch: 'u' }, mod, .Act(.Quantize))
         v.key(.Char { ch: 'f' }, ui.Mods { cmd: primary, ctrl: !primary, shift: true }, .Follow)
@@ -172,7 +194,33 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
     if s.area is .Some(area) { s.scroll = scroll_at(s, desk, std.num.max(0.0f32, area.w - 40.0)) }
     s.playing = playing
     s.at = desk.at
+    if s.offered != "" && standing(s, desk.piece.session.score).is_some() {
+        if msg is .Act(_) || msg is .Merge || msg is .Pointer(_, _) { return }
+    } else if s.offered != "" {
+        for c in town.piece.strokes(desk.piece.session.score) {
+            if c.id == s.offered && c.source_duration_sec.is_some() { s.offered = ""; break }
+        }
+    }
+    if s.part.is_some() && (s.box_drag.is_none() || s.box_drag is .Some(d) && d.carry) && !valid_part(s, desk) {
+        s.part = .None
+        s.box_drag = .None
+        if msg is .Act(_) || msg is .Merge || msg is .Menu(.Pick { .. }) { return }
+    }
     match move msg {
+        .Offer(extend) => {
+            let after = After { id: out.next }
+            let edit = answer_offer(mut s, desk.piece.session.score, extend, mut after) catch { err => { say_refusal(mut out, err); return } }
+            if !edit.operations.is_empty() { s.pending = .Some(out.ask(.Edit(edit))) }
+        }
+        .Stretch(by) => {
+            if s.part is .Some(r) {
+                let score = desk.piece.session.score
+                let m = meter(score)
+                let grid = snap_grid(m, s.grid.beats(m) * beat(score), beat(score))
+                let end = std.f64.min(score.transport.brace.length_sec ?? 32.0, grid.stepped(r.b, by))
+                if end > r.a { reach(mut s, desk, r.a, end, "", mut out) }
+            }
+        }
         .Menu(event) => menu_event(mut s, desk, move event, mut out)
         .Say(i) => { let _ = out.ask(.Say { title: i.title, text: i.text }) }
         .Watch => {}
@@ -199,7 +247,9 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
         }
         .Submit => submit(mut s, desk, mut out)
         .Step(by) => step_entry(mut s, desk, by)
-        .Pointer(e, id) => {
+        .Pointer(e, root) => {
+            if desk.focus && focus_pointer(mut s, desk, e, mut out) { return }
+            let id = root.child("typing").child("input")
             if e.kind is .Down { .. } {
                 if s.entry.is_some() { submit(mut s, desk, mut out); return }
                 if e.y < town.pro.Look.own().bar || s.more {
@@ -226,11 +276,16 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
                     }
                 }
             }
+            let drawing = s.trace.is_some()
             pointer(mut s, desk, e, mut out)
+            if drawing && e.kind is .Up { .. } && !s.sketches.is_empty() {
+                cmds.focus(root.child(s.sketches[s.sketches.len()-1].c.id).child("question").child("input"))
+            }
         }
         .Do(job) => {
             match job.tool {
-                "set_marker" | "remove_marker" | "set_loop_brace" | "set_time" | "erase_span" | "set_start" | "edit_span" => {
+                "scatter_hand" => { scatter(mut s, desk, job.with, .Some(job.id), mut out); return }
+                "set_marker" | "remove_marker" | "set_loop_brace" | "set_time" | "erase_span" | "set_start" | "edit_span" | "answer_loop_offer" | "fill_sketch" => {
                     try {
                         request_timeline(mut s, desk, job, mut out)?
                     } catch { e => {
@@ -249,11 +304,26 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
         .Paint => tool(mut s, "paint")
         .Erase => tool(mut s, "erase")
         .Automate => tool(mut s, "automate")
+        .Sketch => tool(mut s, "sketch")
+        .Merge => merge(mut s, desk, mut out)
+        .Describe(id, change) => {
+            if s.sketches.find_index({ q => q.c.id == id }) is .Some(i) {
+                let text = s.sketches[i].text.clone()
+                let _ = text.apply_change(change)
+                if std.text.char_count(text.value) <= 200 { s.sketches[i].text = move text }
+            }
+        }
+        .Forget(id) => forget(mut s, id)
+        .Make(id) => hand_fill(mut s, desk, id, mut out) catch { e => say_refusal(mut out, e) }
         .Toggle => tool(mut s, if s.painting { "select" } else { "paint" })
         .Zoom(by) => step_zoom(mut s, desk, by)
         .Escape => {
-            if s.menu.walk.open { s.menu.take(.Close) }
+            if !s.keeping.is_empty() { s.keeping.clear(); return }
+            if s.card.is_some() { s.card = .None; let _ = out.ask(.Carry(.None)); return }
+            if s.menu.at(desk.turns).walk.open { s.menu.take(.Close, desk.turns) }
             else if s.entry.is_some() { s.entry = .None }
+            else if s.trace.is_some() { s.trace = .None }
+            else if !s.sketches.is_empty() { let _ = s.sketches.pop() catch { _ => return } }
             else if s.drag.is_some() || s.pull.is_some() || s.rub.is_some() || s.box_drag.is_some() { cancel(mut s, mut out) }
             else if s.more { s.more = false }
             else if s.part.is_some() { s.part = .None }
@@ -268,6 +338,27 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
             else { act(mut s, desk, action, mut out) catch { e => say_refusal(mut out, e) } }
         }
         .Answer(answer) => {
+            if scatter_answer(mut s, desk, answer, mut out) { return }
+            if s.pool_request == .Some(answer.id) {
+                s.pool_request = .None
+                if answer.outcome is .Told(pool) {
+                    let seed = (desk.piece.session.score.transport.seed ?? 1.0).to_u64()
+                    s.deck = deck(pool, seed) catch { e => { say_refusal(mut out, e); return } }
+                } else if answer.outcome is .Refused { why } && desk.focus { let _ = out.ask(.Say { title: "Hand", text: why.clone() }) }
+                return
+            }
+            if s.advance == .Some(answer.id) {
+                s.advance = .None
+                if answer.outcome is .Done { s.deck.turns += 1 }
+            }
+            if s.merging == .Some(answer.id) {
+                s.merging = .None
+                if answer.outcome is .Told(value) && argument(argument(value, "stroke"), "strokeId").as_str() is .Some(id) {
+                    s.part = .None
+                    let _ = out.ask(.Take(.Clips { ids: [id.clone()] }))
+                } else if answer.outcome is .Refused { why } { let _ = out.ask(.Say { title: "Merge", text: why.clone() }) }
+                return
+            }
             if s.pending == .Some(answer.id) {
                 s.pending = .None
                 if answer.outcome is .Refused { why } {
@@ -277,8 +368,10 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
             }
             if s.after is .Some(waiting) && waiting.id == answer.id {
                 if answer.outcome is .Done {
-                    if waiting.part is .Some(part) { s.part = .Some(part.clone()) }
+                    if waiting.part is .Some(part) { hold_part(mut s, desk, part.clone()) }
                     if waiting.hand is .Some(hand) { let _ = out.ask(.Take(hand.clone())) }
+                    if waiting.sketch is .Some(id) { forget(mut s, id) }
+                    if waiting.merge { s.merging = .Some(ask_merge(waiting.ids, mut out)) }
                     if waiting.seek is .Some(sec) { let _ = out.ask(.Seek { sec }) }
                 }
                 if waiting.job is .Some(job) {
@@ -290,7 +383,7 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
                 s.after = .None
             }
         }
-        .Begin => {}
+        .Begin => s.pool_request = .Some(out.ask(.Have { part: .Library, tool: "hand_pool", with: std.json.object().finish() }))
     }
     // The desk changes playing without sending a field message. Watch for the next Play only while waiting.
     if s.held && !s.watching { s.watching = true; cmds.after(std.time.millis(100), .Watch) }

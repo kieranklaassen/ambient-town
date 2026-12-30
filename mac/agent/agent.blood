@@ -5,12 +5,14 @@ namespace town.agent
 pub enum Msg {
     /// Comes once, when the window opens.
     Begin
+    /// The piece changed while proposals were waiting.
+    Changed
     Check
     Wake
     Poll
     WaitEnded(u64)
     Pack
-    Toggle
+    Hide
     Settings
     Draft(str)
     Send
@@ -39,6 +41,7 @@ pub struct State {
     showing_settings: bool = false
     chat: Chat = Chat {}
     connect: std.json.Value = .Null
+    search: Option<Search> = .None
 }
 
 struct Call {
@@ -48,8 +51,10 @@ struct Call {
     name: str
     args: std.json.Value
     by: str = "The agent"
+    person: bool = false
     steps: u64 = 1
     ids: Vec<str> = []
+    loop_ids: Vec<str> = []
     before: f64 = 0.0
     body: str = ""
     waiting: u64 = 0
@@ -104,17 +109,14 @@ fn State.receive(mut s: State, desk: town.desk.Town, msg: std.json.Value, mut ou
 }
 
 fn State.answered(mut s: State, desk: town.desk.Town, answer: town.desk.Answer, mut out: town.desk.Asks) {
-    s.chat.offers.finish(answer, desk)
+    s.chat.offers.finish(answer, desk, mut out)
     for i in 0..s.pending.len() {
         if s.pending[i].ask != answer.id { continue }
         let call = s.pending.remove(i) catch { _ => return }
-        if answer.outcome is .Done && call.again(desk, mut out) { s.pending.push(move call); return }
         call.waiting = s.chat.offers.waiting.len()
-        match answer.outcome {
-            .Done => s.reply(call.id, result(call, desk))
-            .Told(what) => s.reply(call.id, outcome(what.as_str() ?? what.encode(), false))
-            .Rendered(_) | .Picked(_) => s.reply(call.id, result(call, desk))
-            .Refused { why } => s.reply(call.id, refused_call(call, why))
+        match call.complete(answer.outcome, desk, mut out) {
+            .Some(reply) => s.reply(call.id, reply)
+            .None => s.pending.push(move call)
         }
         return
     }
@@ -144,8 +146,19 @@ fn disconnect(mut s: State) needs { std.os.Libc } {
 }
 
 pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { std.os.Libc, std.sys.Clock, System } {
+    // A door read or a model turn can answer several calls. Show only the final list.
+    handle(mut s, desk, move msg, mut out, mut cmds)
+    s.chat.offers.publish(desk, mut out)
+}
+
+priv fn handle(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { std.os.Libc, std.sys.Clock, System } {
     let tick = msg is .Check
     match move msg {
+        .Changed => {
+            s.chat.offers.sync(desk)
+            s.chat.offers.wake(desk, mut out, .None)
+            return
+        }
         .Begin => {
             s.chat.offers.draw = std.rand.seeded(std.sys.Clock.now())
             s.chat.wire.raw = spawn_worker(System.talk().raw())
@@ -173,6 +186,10 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         }
         .Answer(answer) => {
             let id = answer.id
+            if s.chat.offers.publishing == .Some(id) {
+                s.chat.offers.publishing = .None
+                return
+            }
             let answer = match move answer.outcome {
                 .Rendered(audio) => { s.begin_preview(id, move audio, desk, mut cmds); return }
                 other => town.desk.Answer { id, outcome: move other }
@@ -188,7 +205,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             if s.wire.output.is_empty() { return }
         }
         .WaitEnded(id) => { s.chat.offers.wake(desk, mut out, .Some(id)); return }
-        .Toggle => { s.chat.open = !s.chat.open; s.showing_settings = false; return }
+        .Hide => { s.showing_settings = false; let _ = out.ask(.Talk(false)); return }
         .Settings => { s.showing_settings = !s.showing_settings; return }
         .Draft(words) => { s.chat.draft = move words; return }
         .RestoreCommand => return
@@ -206,8 +223,18 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         .Wake => s.watched = true
         .Check => {}
         .Do(errand) => {
+            if errand.tool == "find_tools" {
+                if s.search is .None { s.search = .Some(Search.build(json(TOOLS))) }
+                if s.search is .Some(index) { let _ = out.ask(.Reply { to: errand.id, outcome: index.places(errand.with) }) }
+                return
+            }
             if errand.tool == "list_proposals" {
                 s.chat.offers.wait(errand, desk, mut out, mut cmds)
+                return
+            }
+            if errand.tool == "resolve_proposals" {
+                s.chat.offers.from_field(errand, desk, mut out)
+                s.chat.offers.wake(desk, mut out, .None)
                 return
             }
             if std.text.split(SETTINGS, " ").contains(errand.tool) {

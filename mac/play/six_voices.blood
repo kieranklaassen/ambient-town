@@ -1,0 +1,265 @@
+namespace town.play
+
+priv const LEVELS: [str; 6] = ["line", "mirror", "middle", "mirrorMiddle", "octaflip", "centreLevel"]
+priv const PARTS: [str; 6] = ["", "mirror", "middle", "mirror-middle", "octaflip", "centre"]
+priv const WALKS: [[i32; 4]; 6] = [[0,0,0,0], [0,1,3,0], [0,-1,-3,0], [0,1,0,-1], [0,3,0,-3], [0,2,4,2]]
+
+enum SixWork {
+    Begin(u64), Finish(u64), Leave(str), Walk, Settle, Follow(f64), Move { id: u64, levels: bool }
+}
+
+struct SixVoice {
+    kind: u64, note: f64, gain: f64, delay: f64
+    on: bool = false, pitch: i32 = 0, steps: i32 = 0, level: f64 = 0.0
+    sound: str = "", until: f64 = 1e30
+}
+
+struct SixSound { made: u64, pitch: i32, gain: f64, at: f64, count: u64 = 1 }
+
+struct Six {
+    sounds: Map<str, SixSound> = Map.new()
+    voices: Map<u64, SixVoice> = Map.new()
+    by_key: Map<u64, Vec<u64>> = Map.new()
+    drone: u64 = 0, drone_end: u64 = 0
+    settling: u64 = 0, restless: Option<f64> = .None
+    walking: u64 = 0, start: f64 = 0.0, from: i32 = 0, every: f64 = 8.0
+    begun: bool = false, last_up: f64 = 0.0
+}
+
+priv fn Maker.six_place(m: Maker, kind: u64, note: f64) -> (i32, i32) {
+    let root = near_class(m.key.root, 60, true)
+    let gone = m.six.from + std.f64.floor((m.now - m.six.start) / m.six.every + 1e-9).to_i32()
+    let step = WALKS[m.int("walk").to_u64()][if gone < 0 { 0u64 } else { (gone % 4).to_u64() }]
+    let size = m.key.size()
+    let centre = m.key.index(root.to_f64()) + m.int("centre") + js_round((step * size).to_f64() / 7.0).to_i32()
+    let i = m.key.index(note)
+    let middle = std.f64.floor((i + centre).to_f64() / 2.0).to_i32()
+    let index = match kind {
+        0 => i
+        1 => 2 * centre - i
+        2 => middle
+        3 => 2 * centre - middle
+        4 => if i > centre { i - size } else if i < centre { i + size } else { i }
+        _ => centre
+    }
+    let pitch = m.key.note(index)
+    (index - centre, folded(if kind == 0 { pitch } else { folded(pitch, root - 27, root + 40) }))
+}
+
+priv fn Maker.six_level(m: Maker, v: SixVoice, steps: i32) -> f64 {
+    let gain = m.p(LEVELS[v.kind]) * v.gain
+    if v.kind == 0 { return gain }
+    gain * std.f64.pow(2.0, -m.p("fall") * (std.i32.abs(steps).to_f64() / m.key.size().to_f64()))
+}
+
+priv fn Maker.six_rank(m: Maker, kind: u64, note: f64) -> i32 {
+    let (steps, pitch) = m.six_place(kind, note)
+    match m.int("order") {
+        1 => match kind { 1 | 4 => 0, 2 | 3 => 1, _ => 2 }
+        2 => std.i32.abs(steps)
+        3 => -std.i32.abs(steps)
+        4 => pitch
+        5 => -pitch
+        _ => kind.to_i32()
+    }
+}
+
+priv fn Maker.six_walk(mut m: Maker) {
+    if m.six.walking != 0 || m.int("walk") == 0 || m.six.voices.is_empty() { return }
+    let gone = std.f64.floor((m.now - m.six.start) / m.six.every + 1e-9)
+    m.six.walking = m.at(m.six.start + (gone + 1.0) * m.six.every, .Six(.Walk))
+}
+
+priv fn Maker.six_settle(mut m: Maker) {
+    m.cancel(m.six.settling)
+    m.six.settling = 0
+    if m.six.voices.is_empty() { m.six.restless = .None; return }
+    let since = m.six.restless ?? m.now
+    m.six.restless = .Some(since)
+    let rest = m.now + 0.12
+    m.six.settling = if rest <= since + 1.0 { m.at(rest, .Six(.Settle)) } else { m.at(since + 1.0, .Six(.Follow(rest))) }
+}
+
+fn Maker.six_down(mut m: Maker, h: Held) {
+    if m.held.len() == 1 {
+        if !m.six.begun || m.now - m.six.last_up >= m.six.every {
+            m.six.start = m.now
+            m.six.from = 0
+            m.cancel(m.six.walking)
+            m.six.walking = 0
+            m.six_settle()
+        }
+        m.six.begun = true
+    }
+    let human = m.p("human")
+    let ranks: Set<i32> = Set.new()
+    for i in 1u64..6u64 { if m.p(LEVELS[i]) > 0.0 { let _ = ranks.insert(m.six_rank(i, h.note)) } }
+    m.serial += 1
+    let line = m.serial
+    let ids: Vec<u64> = [line]
+    for kind in 1u64..6u64 {
+        let rank = m.six_rank(kind, h.note)
+        let turn: f64 = if m.p("line") > 0.0 { 1.0 } else { 0.0 }
+        for r in ranks.items() { if r < rank { turn += 1.0 } }
+        let late = human * 0.08 * m.rng.next()
+        let gain = h.gain * (1.0 + human * 0.5 * (m.rng.next() - 0.5))
+        let delay = 0.002 + (if ranks.contains(rank) && m.p(LEVELS[kind]) > 0.0 { m.p("delay") * turn } else { 0.0 }) + late
+        let drone = kind == 5 && m.p("hold") > 0.0
+        if drone && m.six.drone != 0 { continue }
+        m.serial += 1
+        let id = m.serial
+        let _ = m.six.voices.insert(id, SixVoice { kind, note: h.note, gain, delay })
+        if drone { m.six.drone = id; let _ = m.at(m.now + delay, .Six(.Begin(id))) }
+        else { ids.push(id) }
+    }
+    m.cancel(m.six.drone_end)
+    m.six.drone_end = 0
+    if m.six.voices.get_cloned(m.six.drone) is .Some(v) { let _ = m.six.voices.insert(m.six.drone, SixVoice { until: 1e30, ..v }) }
+    let _ = m.six.voices.insert(line, SixVoice { kind: 0, note: h.note, gain: h.gain, delay: 0.0 })
+    for id in ids {
+        if id == line { m.six_work(.Begin(id)) }
+        else if m.six.voices.get_cloned(id) is .Some(v) { let _ = m.at(m.now + v.delay, .Six(.Begin(id))) }
+    }
+    let _ = m.six.by_key.insert(h.id, ids)
+    m.six_walk()
+}
+
+priv fn Maker.six_release_drone(mut m: Maker) {
+    let .Some(v) = m.six.voices.get_cloned(m.six.drone) else { return }
+    m.cancel(m.six.drone_end)
+    let until = m.six.last_up + v.delay + m.p("hold")
+    let _ = m.six.voices.insert(m.six.drone, SixVoice { until, ..v })
+    m.six.drone_end = m.at(until, .Six(.Finish(m.six.drone)))
+}
+
+fn Maker.six_up(mut m: Maker, h: Held) {
+    let ids = m.six.by_key.shift_remove(h.id) ?? []
+    for id in ids {
+        let .Some(v) = m.six.voices.get_cloned(id) else { continue }
+        if v.delay <= 0.0 { m.six_work(.Finish(id)) }
+        else {
+            let until = m.now + v.delay
+            let _ = m.six.voices.insert(id, SixVoice { until, ..v })
+            let _ = m.at(until, .Six(.Finish(id)))
+        }
+    }
+    if m.held.is_empty() { m.six.last_up = m.now; m.six_release_drone() }
+}
+
+fn Maker.six_change(mut m: Maker, name: str) {
+    if name == "hold" && m.held.is_empty() { m.six_release_drone() }
+    if name == "walkTime" || name == "walk" {
+        let through = (m.now - m.six.start) / m.six.every
+        let whole = std.f64.floor(through + 1e-9)
+        m.six.every = m.p("walkTime")
+        if name == "walk" { m.six.from = 0; m.six.start = m.now }
+        else { m.six.from += whole.to_i32(); m.six.start = m.now - std.f64.max(0.0, through - whole) * m.six.every }
+        m.cancel(m.six.walking)
+        m.six.walking = 0
+        m.six_walk()
+    }
+    if name != "delay" && name != "order" && name != "human" { m.six_settle() }
+}
+
+priv fn Maker.six_leave(mut m: Maker, key: str) {
+    let .Some(s) = m.six.sounds.get_cloned(key.clone()) else { return }
+    if s.count > 1 { let _ = m.six.sounds.insert(key.clone(), SixSound { count: s.count - 1, ..s }); return }
+    let _ = m.six.sounds.shift_remove(key.clone())
+    m.end(s.made)
+}
+
+priv fn Maker.six_take(mut m: Maker, v: SixVoice, gain: f64, how: str) -> str {
+    let part = PARTS[v.kind]
+    let key = "${m.own(part)}:${v.pitch}"
+    let count: u64 = 1
+    if m.six.sounds.get_cloned(key.clone()) is .Some(s) {
+        count = s.count + 1
+        let play = how == "play"
+        let enough = if m.now - s.at < (if play { 0.02 } else { 0.1 }) {
+            gain <= s.gain * (if play { 1.1 } else { 2.0 })
+        } else { how == "strike" && s.gain > gain * 1.25 }
+        if how == "meet" || (how == "again" && count > 2) || enough {
+            let _ = m.six.sounds.insert(key.clone(), SixSound { count, ..s })
+            return key
+        }
+        m.end(s.made)
+    } else if how != "play" && m.six.sounds.len() >= 48 { return "" }
+    let made = m.start(v.pitch, gain, part)
+    let _ = m.six.sounds.insert(key.clone(), SixSound { made, pitch: v.pitch, gain, at: m.now, count })
+    key
+}
+
+priv fn Maker.six_sing(mut m: Maker, id: u64, voice: SixVoice, share: f64, how: str) {
+    let v = voice.clone()
+    v.on = true
+    let (steps, pitch) = m.six_place(v.kind, v.note)
+    v.steps = steps
+    v.pitch = pitch
+    v.level = m.six_level(v, steps)
+    let before = v.sound.clone()
+    if m.six.sounds.len() >= 48 && m.six.sounds.get_cloned(before.clone()) is .Some(s) && s.count == 1 {
+        m.six_leave(before)
+        before = ""
+    }
+    v.sound = if v.level > 0.0 { m.six_take(v, v.level * share, how) } else { "" }
+    if before != "" {
+        if before == v.sound || v.sound == "" { m.six_leave(before) }
+        else { let _ = m.at(m.now + 0.2, .Six(.Leave(before))) }
+    }
+    let _ = m.six.voices.insert(id, v)
+}
+
+priv fn Maker.six_off(m: Maker, v: SixVoice, levels: bool) -> bool {
+    if !v.on || m.now + 0.5 > v.until { return false }
+    let gain = m.six_level(v, v.steps)
+    if gain <= 0.0 || v.sound == "" { return levels && ((gain > 0.0) != (v.sound != "")) }
+    let (_, pitch) = m.six_place(v.kind, v.note)
+    pitch != v.pitch || (levels && (gain > v.level * 1.2 || gain < v.level / 1.2))
+}
+
+priv fn Maker.six_move(mut m: Maker, levels: bool) {
+    let moving: Map<u64, i32> = Map.new()
+    let turns: Set<i32> = Set.new()
+    for id in m.six.voices.keys() {
+        if m.six.voices.get_cloned(id) is .Some(v) && m.six_off(v, levels) {
+            let _ = moving.insert(id, v.pitch)
+            let _ = turns.insert(v.pitch)
+        }
+    }
+    if moving.is_empty() { return }
+    let gap = std.f64.min(0.06, 0.6 / turns.len().to_f64())
+    for id in moving.keys() {
+        let pitch = moving.get_cloned(id) ?? 0
+        let rank: f64 = 0.0
+        for p in turns.items() { if p < pitch { rank += 1.0 } }
+        let _ = m.at(m.now + 0.03 + rank * gap, .Six(.Move { id, levels }))
+    }
+}
+
+fn Maker.six_work(mut m: Maker, work: SixWork) {
+    match work {
+        .Begin(id) => if m.six.voices.get_cloned(id) is .Some(v) { m.six_sing(id, v, 1.0, if v.kind == 0 { "play" } else { "strike" }) }
+        .Leave(key) => m.six_leave(key)
+        .Finish(id) => {
+            if m.six.drone == id { m.six.drone = 0; m.six.drone_end = 0 }
+            let .Some(v) = m.six.voices.shift_remove(id) else { return }
+            m.six_leave(v.sound)
+            if m.six.voices.get_cloned(m.six.drone) is .Some(d) && d.sound == v.sound && m.six.sounds.get_cloned(d.sound.clone()) is .Some(s) && s.count == 1 && s.gain > d.level * 1.5 {
+                m.end(s.made)
+                let made = m.start(s.pitch, d.level, "centre")
+                let _ = m.six.sounds.insert(d.sound.clone(), SixSound { made, gain: d.level, at: m.now, ..s })
+            }
+        }
+        .Walk => { m.six.walking = 0; m.six_move(true); m.six_walk() }
+        .Settle => { m.six.settling = 0; m.six.restless = .None; m.six_move(true) }
+        .Follow(rest) => { m.six_move(false); m.six.restless = .Some(m.now); m.six.settling = m.at(rest, .Six(.Settle)) }
+        .Move { id, levels } => {
+            let .Some(v) = m.six.voices.get_cloned(id) else { return }
+            if !m.six_off(v, levels) { return }
+            let (_, pitch) = m.six_place(v.kind, v.note)
+            if v.sound == "" { m.six_sing(id, v, 0.75, "strike") }
+            else if v.pitch != pitch { m.six_sing(id, v, 0.75, "meet") }
+            else { m.six_sing(id, v, 1.0, "again") }
+        }
+    }
+}

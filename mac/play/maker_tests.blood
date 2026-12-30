@@ -1,0 +1,42 @@
+namespace town.play
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+priv struct PhrasePatch {
+    maker_id: str, key: MakerKey, parts: Map<str, std.json.Value>
+    @std.Json(omit_empty) preset: Option<str> = .None
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+priv struct PhraseRun {
+    maker: PhrasePatch, values: Map<str, f64>, played: Vec<PhraseNote>, end_sec: f64, made: Vec<PhraseNote>
+}
+
+priv fn read_makers() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { std.sys.Fs.read("play/expected/makers.json")? } catch {
+        std.sys.IoError { .. } => std.sys.Fs.read("expected/makers.json")?
+    }
+}
+
+test "note maker phrases match live-mix" {
+    provide { std.sys.Host } {
+        let runs = std.json.decode_bytes<Vec<PhraseRun>>(read_makers()?)?
+        let makers = maker_catalog()
+        assert makers.len() == 8
+        assert runs.len() == 61
+        for r in runs {
+            let descriptor = makers.get(r.maker.maker_id.clone())?
+            let values = descriptor.values(MakerEntry { maker_id: r.maker.maker_id.clone(), preset: r.maker.preset.clone() })
+            assert values == r.values
+            let m = Maker.new(r.maker.maker_id, r.maker.key, values, r.maker.parts.keys())
+            let got = make_phrase(mut m, r.played, r.end_sec)
+            assert got.len() == r.made.len()
+            for i in 0u64..got.len() {
+                assert got[i].note == r.made[i].note
+                assert got[i].part == r.made[i].part
+                assert std.f64.abs(got[i].gain - r.made[i].gain) <= 1e-9
+                assert std.f64.abs(got[i].at_sec - r.made[i].at_sec) <= 1e-9
+                assert std.f64.abs(got[i].dur_sec - r.made[i].dur_sec) <= 1e-9
+            }
+        }
+    }
+}

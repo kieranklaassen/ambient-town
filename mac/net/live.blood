@@ -24,6 +24,23 @@ pub struct ObjcId { priv raw: u64 }
 
 /// macOS runtime and Foundation bindings for `Live`. Every op is `@target(os: "macos")` and only reached on macOS.
 pub shareable extern service Mac {
+    @target(os: "macos") @objc_class("NSURLSessionWebSocketMessage") fn message_cls() -> ObjcClass
+    @target(os: "macos") @objc("webSocketTaskWithRequest:") fn socket_task(session: ObjcId, request: ObjcId) -> Option<ObjcId>
+    @target(os: "macos") @objc("setMaximumMessageSize:") fn socket_limit(task: ObjcId, bytes: i64)
+    @target(os: "macos") @objc("cancelWithCloseCode:reason:") fn socket_close(task: ObjcId, code: i64, reason: Option<ObjcId>)
+    @target(os: "macos") @objc("initWithString:") fn message_init(obj: ObjcId, text: ObjcId) -> Option<ObjcId>
+    @target(os: "macos") @objc("string") fn message_text(obj: ObjcId) -> Option<ObjcId>
+    @target(os: "macos") @objc("lengthOfBytesUsingEncoding:") fn string_bytes(text: ObjcId, encoding: u64) -> u64
+    @target(os: "macos") @objc("sendMessage:completionHandler:") fn socket_send(task: ObjcId, msg: ObjcId, done: SocketBlock)
+    @target(os: "macos") @objc("receiveMessageWithCompletionHandler:") fn socket_receive(task: ObjcId, done: SocketBlock)
+    @target(os: "macos") @objc("initWithBytes:length:") fn descriptor(obj: ObjcId, data: SocketDescriptor, len: u64) -> Option<ObjcId>
+    @target(os: "macos") @objc("bytes") fn data_bytes(obj: ObjcId) -> u64
+    @target(os: "macos") @c_symbol("_NSConcreteStackBlock") fn stack_block() -> std.ffi.Ptr<u64>
+    @target(os: "macos") @c_symbol("town_net_block_copy") fn block_copy() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @target(os: "macos") @c_symbol("town_net_block_dispose") fn block_dispose() -> std.ffi.CFn<fn(u64) -> ()>
+    @target(os: "macos") @c_symbol("town_net_socket_sent") fn socket_sent() -> std.ffi.CFn<fn(u64, Option<ObjcId>) -> ()>
+    @target(os: "macos") @c_symbol("town_net_socket_received") fn socket_received() -> std.ffi.CFn<fn(u64, Option<ObjcId>, Option<ObjcId>) -> ()>
+
     @target(os: "macos") fn get_class(name: std.ffi.CStr) -> Option<ObjcClass> = "objc_getClass"
     @target(os: "macos") fn allocate_class_pair(superclass: ObjcClass, name: std.ffi.CStr, extra: u64) -> Option<ObjcClass> = "objc_allocateClassPair"
     @target(os: "macos") fn register_class_pair(cls: ObjcClass) = "objc_registerClassPair"
@@ -557,7 +574,7 @@ priv struct LiveState {
     closing: bool = false
 }
 
-priv fn live_open() -> std.sync.Shared<std.sync.Mutex<LiveState>> needs { Mac } {
+priv fn live_open(socket: bool) -> std.sync.Shared<std.sync.Mutex<LiveState>> needs { Mac } {
     if !(std.os.target() is .MacOs) {
         return std.sync.Shared.new_mutex<LiveState>(LiveState {})
     }
@@ -610,7 +627,7 @@ priv fn live_open() -> std.sync.Shared<std.sync.Mutex<LiveState>> needs { Mac } 
     Mac.cfg_set_cache_policy(cfg, NS_CACHE_RELOAD_IGNORING_LOCAL)
     Mac.cfg_set_cred_storage(cfg, .None)
     Mac.cfg_set_timeout_req(cfg, MAX_TIMEOUT_SECS.to_f64())
-    Mac.cfg_set_timeout_res(cfg, MAX_TIMEOUT_SECS.to_f64())
+    if !socket { Mac.cfg_set_timeout_res(cfg, MAX_TIMEOUT_SECS.to_f64()) }
 
     let .Some(session) = Mac.session_with_config(Mac.session_cls(), cfg, delegate, queue) else {
         Mac.release(by_task)
@@ -951,7 +968,7 @@ priv fn live_forget(h: std.sync.Shared<std.sync.Mutex<LiveState>>, id: u64) need
 
 /// Live `Net` layer over macOS `NSURLSession`. Cancels every in-flight request when its scope exits.
 pub layer Live: Net needs { Mac, std.sys.Clock } {
-    let handle: std.sync.Shared<std.sync.Mutex<LiveState>> = live_open()
+    let handle: std.sync.Shared<std.sync.Mutex<LiveState>> = live_open(false)
     defer live_close(move handle)
 
     fn send(move req: Request) -> u64 { live_send(handle, move req) }

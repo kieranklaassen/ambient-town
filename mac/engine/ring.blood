@@ -12,7 +12,8 @@ priv fn pair(samples: u64, width: u64, mode: u64) -> (f32, f32) needs { std.Unsa
 }
 
 // One producer per port. Neither cursor goes backwards, even on a swap.
-fn supply(p: u64, samples: u64, n: u64, width: u64) needs { std.Unsafe } {
+fn supply_at(p: u64, samples: u64, n: u64, width: u64, stamp: f64) needs { std.Unsafe } {
+    tell(p, PERIOD, n)
     let end = word(p, WRITTEN)
     let room = heard(p, USED) + RING - end
     if width == 0 || n > room {
@@ -24,6 +25,7 @@ fn supply(p: u64, samples: u64, n: u64, width: u64) needs { std.Unsafe } {
     let length = std.num.max(1, std.f64.round(0.005 * std.f64.from_bits(word(p, HERTZ))).to_u64())
     let crossing = if previous == mode { 0u64 } else { word(p, CROSSING) }
     let ring = p + 512
+    let interval = RATE / std.f64.from_bits(word(p, HERTZ))
     for i in 0..n {
         let at = samples + i * width * 4
         let (l, r) = pair(at, width, mode)
@@ -36,6 +38,7 @@ fn supply(p: u64, samples: u64, n: u64, width: u64) needs { std.Unsafe } {
         }
         let j = (end + i) % RING * 2
         write(ring, j, l); write(ring, j + 1, r)
+        put(ring + RING * 8, j / 2, std.f64.to_bits(if stamp == 0.0 { 0.0 } else { stamp + interval * i.to_f64() }))
     }
     put(p, PREVIOUS, previous); put(p, CROSSING, crossing)
     tell(p, WRITTEN, end + n)
@@ -44,6 +47,7 @@ fn supply(p: u64, samples: u64, n: u64, width: u64) needs { std.Unsafe } {
 @derive(Copy)
 struct Reader {
     order: u64, lost: u64, running: bool, started: bool
+    target: u64, lag: f64, stamped: bool
     phase: f64, offset: f64, drift: f64, speed: f64
     left: f32, right: f32, fade: u64, rise: u64
     gain: f32, over: f32, remaining: u64, blend: u64
@@ -62,7 +66,27 @@ priv fn steer(mut r: Reader, error: f64, seconds: f64) {
     r.speed = std.f64.max(-0.003, std.f64.min(0.003, r.drift + r.offset * 0.5))
 }
 
-fn receive(p: u64, mix: u64, n: u64, output: u64) -> bool needs { std.Unsafe } {
+@derive(Copy)
+struct Playback { burst: u64, within: u64 = 0, time: f64 = 0.0, delay: f64 = 0.0, safety: f64 = 0.0 }
+
+// The first-frame times already span both safety offsets. Only when we
+// have to count buffers do we add the offsets ourselves.
+priv fn measure_lag(mut r: Reader, p: u64, play: Playback, pos: u64, end: u64, ratio: f64, n: u64) needs { std.Unsafe } {
+    let taken = std.f64.from_bits(word(p + 512 + RING * 8, pos % RING))
+    let valid = taken > 0.0 && play.time > 0.0
+    let delay = word(p, HARDWARE).to_f64() / ratio + play.delay + play.within.to_f64()
+    let lag = if valid {
+        delay + (play.time - taken) - r.phase / ratio - play.safety
+    } else {
+        delay + play.burst.to_f64() + ((end - pos + heard(p, PERIOD) + word(p, IN_SAFETY)).to_f64() - r.phase) / ratio
+    }
+    if r.lag == 0.0 || valid != r.stamped { r.lag = lag }
+    else { r.lag += (lag - r.lag) * n.to_f64() / 480.0 }
+    r.stamped = valid
+    tell(p, LAG, std.f64.round(std.f64.max(0.0, r.lag)).to_u64())
+}
+
+fn receive(p: u64, mix: u64, n: u64, play: Playback) -> bool needs { std.Unsafe } {
     let ptr = std.ffi.MutPtr.from_raw<Reader>(p + 192)
     let r = ptr.read()
     let order = heard(p, WANTED)
@@ -70,7 +94,8 @@ fn receive(p: u64, mix: u64, n: u64, output: u64) -> bool needs { std.Unsafe } {
     if !on && r.order == 0 && r.fade == 0 { return false }
     let rate = if on { std.f64.from_bits(word(p, HERTZ)) } else { RATE }
     let ratio = rate / RATE
-    let target = reserve(word(p, PERIOD), ratio, output)
+    let period = heard(p, PERIOD)
+    let target = reserve(period, ratio, play.burst)
     let lost = heard(p, LOST)
     let end = heard(p, WRITTEN)
     let pos = word(p, USED)
@@ -78,7 +103,13 @@ fn receive(p: u64, mix: u64, n: u64, output: u64) -> bool needs { std.Unsafe } {
     let gain: f32 = if blend == 0 { 1.0 } else { std.f32.from_bits((blend & 0xffffffff).to_u32()) }
     let over: f32 = if blend >> 32 == 2 { 1.0 } else { 0.0 }
     let fresh = on && order != r.order
-    if fresh || !on || r.lost != lost {
+    // A changed period is not clock drift. Leave room for adjacent sizes
+    // when the output unit converts 44.1 kHz to the engine rate.
+    let fill = (end - pos).to_f64() - r.phase + play.within.to_f64() * ratio
+    let error = fill - target.to_f64()
+    let margin = std.f64.max(period.to_f64(), play.burst.to_f64() * ratio) + BLOCK.to_f64()
+    let resize = r.running && (target > r.target + 32 || r.target > target + 32 || std.f64.abs(error) > margin)
+    if fresh || !on || r.lost != lost || resize {
         if r.running { r.fade = JOIN }
         r.running = false; r.lost = lost; r.order = if on { order } else { 0 }
         r.offset = 0.0; r.drift = 0.0; r.speed = 0.0
@@ -96,10 +127,12 @@ fn receive(p: u64, mix: u64, n: u64, output: u64) -> bool needs { std.Unsafe } {
         let skip = end - pos - target
         if skip > 0 { tell(p, STARVED, word(p, STARVED) + skip) }
         pos += skip
-        r.running = true; r.started = true; r.rise = JOIN; r.phase = 0.0
+        r.running = true; r.started = true; r.rise = JOIN; r.phase = 0.0; r.lag = 0.0; r.target = target
+        error = 0.0
     }
     if r.running {
-        steer(mut r, ((end - pos).to_f64() - r.phase - target.to_f64()) / rate, n.to_f64() / RATE)
+        measure_lag(mut r, p, play, pos, end, ratio, n)
+        steer(mut r, error / rate, n.to_f64() / RATE)
     }
     let step = ratio * (1.0 + r.speed)
     let ring = p + 512
@@ -148,7 +181,6 @@ fn receive(p: u64, mix: u64, n: u64, output: u64) -> bool needs { std.Unsafe } {
     if missing > 0 { tell(p, STARVED, word(p, STARVED) + missing) }
     tell(p, USED, pos)
     tell(p, PEAK, std.f32.to_bits(std.f32.min(1.0, peak)).to_u64())
-    if on { tell(p, LAG, frame((word(p, HARDWARE) + target).to_f64() / rate)) }
     ptr.write(r)
     true
 }
@@ -156,11 +188,18 @@ fn receive(p: u64, mix: u64, n: u64, output: u64) -> bool needs { std.Unsafe } {
 fn microphones(clock: u64, n: u64) -> u64 needs { std.Unsafe } {
     if clock == 0 { return 0 }
     let mix = port(clock, 2)
-    let output = heard(clock, RESULT) >> 32
+    let result = heard(clock, RESULT)
+    let burst = word(clock, BURST)
+    let play = Playback {
+        burst: if burst == 0 { result >> 32 } else { burst }, within: word(clock, WITHIN)
+        time: std.f64.from_bits(word(clock, PLAY_TIME)), delay: (result & 0xffffffff).to_f64() * RATE / 1000000000.0
+        safety: std.f64.from_bits(heard(clock, OUT_SAFETY)) * RATE
+    }
+    if burst != 0 { put(clock, WITHIN, play.within + n) }
     if heard(port(clock, 0), WANTED) == 0 && heard(port(clock, 1), WANTED) == 0 { return 0 }
     for i in 0..n { for j in 0..4u64 { write(mix, j * BLOCK + i, 0.0) } }
-    let first = receive(port(clock, 0), mix, n, output)
-    let second = receive(port(clock, 1), mix, n, output)
+    let first = receive(port(clock, 0), mix, n, play)
+    let second = receive(port(clock, 1), mix, n, play)
     if first || second { mix } else { 0 }
 }
 

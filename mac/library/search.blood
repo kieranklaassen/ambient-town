@@ -26,9 +26,18 @@ pub struct SoundEntry {
     pub bpm: Option<f64>
     pub loops: bool
     pub why_silent: Option<str>
+    follows_tuning: bool = false
     pub name_lower: str
     pub name_words: str
     pub more_lower: str
+    pub detail: str = ""
+    pub words: Vec<str> = []
+    pub under: Option<str> = .None
+    pub children: u64 = 0
+    pub instrument: Option<PatchDevice> = .None
+    pub maker: Option<PatchMaker> = .None
+    pub effects: Vec<PatchDevice> = []
+    pub direction: Option<str> = .None
 }
 
 /// One sound pack in the browser's index.
@@ -38,6 +47,7 @@ pub struct PackEntry {
     pub name: str
     pub description: str
     pub sounds: u64
+    pub directions: Option<Vec<PackDirection>> = .None
 }
 
 /// The small index built once by `work` and sent to the window.
@@ -68,7 +78,7 @@ pub fn query_words(query: str) -> Vec<str> {
     out
 }
 
-priv fn join_words(words: [str]) -> str {
+fn join_words(words: [str]) -> str {
     if words.is_empty() { return "" }
     let out = words[0].clone()
     for i in 1..words.len() {
@@ -121,13 +131,17 @@ priv struct SearchHit {
     entry_ix: u64
 }
 
-priv fn score_entry(name_lower: str, more_lower: str, words: [str]) -> Option<u8> {
+priv fn score_entry(name_lower: str, more_lower: str, aliases: [str], words: [str]) -> Option<u8> {
     if words.is_empty() { return .Some(0u8) }
     let in_name = true
     for i in 0..words.len() {
         let w = words[i]
         if name_lower.contains(w) { continue }
-        if !more_lower.contains(w) { return .None }
+        if !more_lower.contains(w) {
+            let alias = false
+            for a in aliases { if a.starts_with(w) { alias = true; break } }
+            if !alias { return .None }
+        }
         in_name = false
     }
     if !in_name { return .Some(2u8) }
@@ -149,10 +163,10 @@ pub fn search_sound_indices(entries: [town.library.SoundEntry], indices: [u64], 
     for order in 0..indices.len() {
         let ix = indices[order]
         let e = entries[ix]
-        let .Some(sc) = score_entry(e.name_lower, e.more_lower, words) else { continue }
+        let .Some(sc) = score_entry(e.name_lower, e.more_lower, e.words, words) else { continue }
         let inexact: u8 = if e.name_words == whole { 0u8 } else { 1u8 }
         let scattered: u8 = if multi && e.more_lower.contains(whole) { 0u8 } else { 1u8 }
-        hits.push(SearchHit { score: sc, inexact, scattered, nested: 0u8, order, entry_ix: ix })
+        hits.push(SearchHit { score: sc, inexact, scattered, nested: if e.under.is_some() { 1u8 } else { 0u8 }, order, entry_ix: ix })
     }
     hits.sort_by({ a, b =>
         if a.score != b.score { return if a.score < b.score { std.Ordering.Less } else { std.Ordering.Greater } }
@@ -271,6 +285,7 @@ pub fn build_index(
     sounds: [town.library.FactorySound],
     packs: [town.library.FactoryPack],
     catalog: town.sound.Catalog,
+    names: Map<str, str> = Map.new(),
 ) -> town.library.Index {
     let sound_packs: Vec<town.library.PackEntry> = []
     let pack_names: Map<str, str> = Map.new()
@@ -311,7 +326,7 @@ pub fn build_index(
         let name_lower = s.name.lower()
         let name_words = join_words(town.library.query_words(s.name))
         let more_lower = join_more_lower(kind_label, fam_label, s.description, pack_name)
-        let why_silent = cannot_make(s, catalog)
+        let why_silent = cannot_make(s, catalog, names)
         let sample_id = "${1_000_000_000u64 + s.number}"
         let url = "factory:${s.id}"
         out.push(town.library.SoundEntry {
@@ -330,6 +345,7 @@ pub fn build_index(
             bpm: s.bpm
             loops: s.loop_crossfade_sec.is_some()
             why_silent
+            follows_tuning: fixed_tuning(s).is_none()
             name_lower
             name_words
             more_lower
@@ -338,9 +354,12 @@ pub fn build_index(
     town.library.Index { sounds: move out, packs: move sound_packs, bank_count }
 }
 
-priv fn missing(device: PatchDevice, catalog: town.sound.Catalog, role: str) -> Option<str> {
+fn missing(device: PatchDevice, catalog: town.sound.Catalog, role: str, names: Map<str, str>) -> Option<str> {
     if device.bypass { return .None }
-    let .Some(about) = catalog.find(device.device_id) else { return .Some("The Mac app does not have this $role yet.") }
+    let .Some(about) = catalog.find(device.device_id) else {
+        if names.get_view_str(device.device_id) is .Some(name) { return .Some("The Mac app does not have the $role $name yet.") }
+        return .Some("The Mac app does not have this $role yet.")
+    }
     if about.library.is_empty() { return .Some("The Mac app does not have the $role ${about.name} yet.") }
     if !about.samples.is_empty() { return .Some("The Mac cannot load the recordings for ${about.name} yet.") }
     if device.preset is .Some(name) {
@@ -350,14 +369,14 @@ priv fn missing(device: PatchDevice, catalog: town.sound.Catalog, role: str) -> 
     .None
 }
 
-priv fn cannot_make(s: FactorySound, catalog: town.sound.Catalog) -> Option<str> {
+priv fn cannot_make(s: FactorySound, catalog: town.sound.Catalog, names: Map<str, str>) -> Option<str> {
     let check = try validate_recipe_tuning(s, "equal")
     if check is .Err(err) { return .Some(err.message()) }
     if s.patch.instrument is .Some(inst) {
-        if missing(inst, catalog, "instrument") is .Some(why) { return .Some(move why) }
+        if missing(inst, catalog, "instrument", names) is .Some(why) { return .Some(move why) }
     }
     for effect in s.patch.effects {
-        if missing(effect, catalog, "effect") is .Some(why) { return .Some(move why) }
+        if missing(effect, catalog, "effect", names) is .Some(why) { return .Some(move why) }
     }
     .None
 }

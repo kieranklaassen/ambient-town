@@ -42,33 +42,65 @@ fn append(mut audio: town.sound.Frames, more: town.sound.Frames, lo: u64, hi: u6
     }
 }
 
-/// One per Record press. The engine supplies exact boundaries: never round a
-/// loop length and step by it (two successive passes can differ by a frame).
-pub struct Recorder { priv hand: Option<town.desk.Heard> = .None, priv tempo: f64 = 0.0 }
+/// The transport turns before the last samples of the old pass arrive.
+/// Keep the compensated clock even while those samples are still in flight.
+pub struct Recorder {
+    priv hand: Option<town.desk.Heard> = .None, priv tempo: f64 = 0.0
+    priv next_at: f64 = 0.0, priv turn: u64 = 0, priv speed: f64 = 1.0
+    priv next: u64 = 0, priv rate: f64 = 0.0
+    priv lag: Option<u64> = .None, priv until: Option<u64> = .None
+}
 
 pub fn Recorder.new() -> Recorder { Recorder {} }
 
-/// Give the previous turn back on the first block of the next. A stopped block
-/// finishes the recording without adding its audio to the layer.
 pub fn Recorder.hear(mut r: Recorder, move block: town.desk.Heard, bpm: f64, brace: Brace) -> Option<Phrase> {
     let .Some(at) = block.at else { return r.finish(bpm, brace) }
+    let step = block.speed / block.frames.rate
+    let count = block.frames.left.len()
+    let relative = at - brace.start
+    let lead = if relative < 0.0 && step > 0.0 { (-relative / step).round().to_u64() } else { 0 }
+    let cut = std.num.min(count, lead)
+    let wrap = brace.looping && std.f64.abs(r.next_at - at - (brace.end - brace.start)) <= step
+    let continuing = r.turn == block.turn
+    if r.rate != block.frames.rate || r.next != block.first { r.lag = .None }
+    if lead > 0 && (r.lag.is_none() || block.seek) { r.lag = .Some(lead) }
+    r.next = block.first + count
+    r.rate = block.frames.rate
+    r.next_at = at + count.to_f64() * step
+    r.speed = block.speed
+    r.turn = block.turn
     let hand = std.mem.replace(mut r.hand, .None)
     match move hand {
         .None => {}
         .Some(old) => {
-            let same = old.turn == block.turn && old.from == block.from && r.tempo == bpm
+            let same = !block.seek && old.from == block.from && r.tempo == bpm
                 && old.frames.rate == block.frames.rate && old.first + old.frames.left.len() == block.first
-            if same { append(mut old.frames, block.frames, 0, block.frames.left.len()) }
+            if same && old.turn == block.turn {
+                append(mut old.frames, block.frames, 0, count)
+                r.hand = .Some(move old)
+                return .None
+            }
+            // On later blocks of the same delayed turn the hand still
+            // belongs to the old turn. A seek never lends it samples.
+            if same && (wrap || continuing) {
+                if wrap { r.lag = .Some(lead) }
+                append(mut old.frames, block.frames, 0, cut)
+                if cut == count { r.hand = .Some(move old); return .None }
+            }
             r.hand = .Some(move old)
-            if same { return .None }
         }
     }
     let last = r.finish(bpm, brace)
+    if cut == count { return last }
+    if cut > 0 {
+        block.first += cut
+        block.frames.left = block.frames.left.slice(cut, count)
+        if !block.frames.right.is_empty() { block.frames.right = block.frames.right.slice(cut, count) }
+    }
     r.tempo = bpm
     if block.frames.right.is_empty() { block.frames.right = block.frames.left.clone() }
     // The web recorder counts from the brace. If its start moves, put the
     // old layer back on the piece only after mapping the beat at landing.
-    let relative = at - brace.start
     block.at = .Some(if relative < 1.0 / block.frames.rate { 0.0 } else { relative })
     r.hand = .Some(move block)
     last

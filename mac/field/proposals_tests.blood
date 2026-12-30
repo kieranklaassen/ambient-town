@@ -1,0 +1,26 @@
+namespace town.field
+
+test "a press answers only the top proposal, even before its wave arrives" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let p = pane(960.0, 239.0, 32.0, 2.0, 120.0)
+        for (id, at) in [("under", 4.0f64), ("top", 5.0), ("past", 32.0)] {
+            a.desk.proposals.push(town.desk.Proposal { id: id.clone(), source: a.desk.piece.session.score.sources[0].clone(),
+                at, sec: 2.0, row: 4, rows: 2, note: "", by: "Painter" })
+        }
+        let w = ui.Scene.new<Msg>(960.0, 239.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(a, mut shell, ui.OutlineText {}, { model, mut v => proposals(mut v, p, town.pro.Look.own(), model.desk) })
+        assert proposal_press(a.desk, p, p.x(5.0), p.y(4.0), mut a.asks)
+        assert !proposal_press(a.desk, p, p.x(7.0), p.y(4.0), mut a.asks)
+        assert !proposal_press(a.desk, p, p.x(5.0), p.y(6.0), mut a.asks)
+        let .Have { part: .Agent, tool: "resolve_proposals", with } = a.asks.all[0].ask else { assert false; return }
+        assert with == std.json.Value.parse(r#"{"answer":"keep","proposalIds":["top"]}"#)?
+        erase_proposals(a.desk, 5, 5.0, 3.0, mut a.asks)
+        let .Have { part: .Agent, tool: "resolve_proposals", with: drop } = a.asks.all[1].ask else { assert false; return }
+        assert drop == std.json.Value.parse(r#"{"answer":"drop","proposalIds":["under"]}"#)?
+        resolve_proposals([], true, mut a.asks)
+        let .Have { part: .Agent, tool: "resolve_proposals", with: all } = a.asks.all[2].ask else { assert false; return }
+        assert all == std.json.Value.parse(r#"{"answer":"keep"}"#)?
+    }
+}

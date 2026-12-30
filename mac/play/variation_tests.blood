@@ -1,0 +1,39 @@
+namespace town.play
+
+@derive(std.Json)
+priv struct ExpectedVariation { url: str, base: std.json.Value, notes: Vec<PhraseNote>, skip: f64 }
+
+test "factory variants play the same notes as live-mix" {
+    provide { std.sys.Host } {
+        let bytes = try { std.sys.Fs.read("play/expected/vary.json")? } catch {
+            std.sys.IoError { .. } => std.sys.Fs.read("expected/vary.json")?
+        }
+        let runs = std.json.decode_bytes<Vec<ExpectedVariation>>(bytes)?
+        assert runs.len() >= 39
+        for r in runs {
+            let .Told(result) = varied_recipe(r.url, r.base) else { std.test.fail_msg(r.url); return }
+            let made = std.json.decode<Written>(result.encode())?
+            std.test.assert_eq(r.url, made.id, r.url[8..r.url.len()])
+            std.test.assert_eq(r.url, made.phrase.notes.len(), r.notes.len())
+            assert std.f64.abs(made.skip_sec - r.skip) < 1e-9
+            for i in 0u64..r.notes.len() {
+                let a = made.phrase.notes[i]
+                let b = r.notes[i]
+                if std.f64.abs(a.at_sec - b.at_sec) > 1e-9 || std.f64.abs(a.dur_sec - b.dur_sec) > 1e-9 ||
+                    std.f64.abs(a.note - b.note) > 1e-9 || std.f64.abs(a.gain - b.gain) > 1e-9 {
+                    std.test.fail_msg("${r.url} note $i: ${std.json.encode(a)}, wanted ${std.json.encode(b)}")
+                }
+            }
+        }
+    }
+}
+
+test "a chord-only variant keeps the patch and refuses invalid addresses" {
+    let base = std.json.Value.parse(r#"{"id":"pad","patch":{"id":"kept"},"phrase":{"notes":[{"note":60,"durSec":5,"atSec":0}]},"durationSec":6}"#)?
+    let .Told(result) = varied_recipe("factory:pad~1~0-0-0-0~2", base) else { assert false; return }
+    assert result.get("patch")? == base.get("patch")?
+    assert std.json.decode<Written>(result.encode())?.phrase.notes[0].note == 64.0
+    for suffix in ["~1~0-0-0-0", "~1~0-0-0-0~-4", "~2~0-0-0-0~1", "~0~5-0-0-0", "~1~5-1-0-0", "~1~5-0-0-0~01"] {
+        assert varied_recipe("factory:pad$suffix", base) is .Refused { .. }
+    }
+}

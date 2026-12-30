@@ -17,10 +17,15 @@ fn mix_edit(c: Call, score: town.score.Score, mut ops: Vec<town.score.Operation>
     if c.name == "set_control" {
         let control = text(c.args, "controlId")
         let parts = std.text.split(control, ".")
-        if parts.len() != 2 || parts[0] == "reverb" || control == "input.monitor" { fail Refusal { why: MISSING } }
+        if parts.len() != 2 || parts[0] == "reverb" { fail Refusal { why: MISSING } }
         if parts[0] != "master" && strip_of(score, parts[0]) is .None { fail Refusal { why: "That strip is missing from the piece." } }
         let pan = parts[1] == "pan"
         let value = number(c.args, "value", 0.0)
+        if control == "input.monitor" {
+            if value < 0.0 || value > 1.0 { fail Refusal { why: "value is out of range for $control." } }
+            ops.push(.Mute { owner: "input", mute: value < 0.5 })
+            return "Set $control"
+        }
         if (pan && value.abs() > 1.0) || (!pan && (value < 0.0 || value > 1.5)) { fail Refusal { why: "value is out of range for $control." } }
         ops.push(.SetStrip { owner: parts[0].clone(), param: if pan { "pan" } else { "level" }, value })
         return "Set $control"
@@ -39,7 +44,7 @@ fn mix_edit(c: Call, score: town.score.Score, mut ops: Vec<town.score.Operation>
 fn control_row(id: str, name: str, value: f64) -> str {
     let pan = id.ends_with(".pan")
     let low: f64 = if pan { -1.0 } else { 0.0 }
-    let high: f64 = if pan { 1.0 } else { 1.5 }
+    let high: f64 = if pan || id == "input.monitor" { 1.0 } else { 1.5 }
     let initial: f64 = if pan { 0.0 } else if id == "master.gain" { 0.8 } else { 1.0 }
     "{\"controlId\":\"$id\",\"name\":\"$name\",\"value\":$value,\"min\":$low,\"max\":$high,\"default\":$initial}"
 }
@@ -64,6 +69,7 @@ fn mix_result(c: Call, score: town.score.Score) -> str {
         let name = if owner == "synth" { "Synth" } else if owner == "clips" { "Clips" } else { "Live input" }
         controls.push(control_row("$owner.level", "$name Level", strip.level))
         controls.push(control_row("$owner.pan", "$name Pan", strip.pan))
+        if owner == "input" { controls.push(control_row("input.monitor", "Live input Hear myself", if strip.mute { 0.0 } else { 1.0 })) }
         if owner == "clips" { continue }
         let channel = if owner == "input" { "input" } else { "instrument" }
         let label = if owner == "input" { "Live input" } else { "Instrument" }

@@ -1,0 +1,305 @@
+namespace town.library
+
+fn as_json<T: std.Json>(x: T) -> std.json.Value {
+    std.json.Value.parse(std.json.encode(x)) catch { _ => .Null }
+}
+
+@derive(std.Json)
+priv struct HandPool {
+    drone: Vec<town.score.Source> = [], pad: Vec<town.score.Source> = [], texture: Vec<town.score.Source> = []
+    oneshot: Vec<town.score.Source> = [], melodic: Vec<town.score.Source> = []
+}
+
+// Field deals from the whole playable bank, independent of the tab, pack and search.
+fn hand_pool(s: State, desk: town.desk.Town) -> town.desk.Outcome {
+    let .Some(index) = s.browser.index else { return .Refused { why: s.browser.load_error.clone() ?? "The sounds could not be read." } }
+    let pool = HandPool {}
+    for entry in index.sounds {
+        if entry.why_silent.is_some() || entry.kind == "beat" { continue }
+        let source = source_for_entry(entry, desk.piece)
+        if s.failed.contains_str(source.id) { continue }
+        if entry.follows_tuning && piece_source_tuning(desk.piece, source.id) != "equal" { continue }
+        if source.duration_sec.is_none() { source.duration_sec = .Some(entry.duration_sec) }
+        if !(source.meta is .Some(meta) && meta.get_view("name").is_some()) {
+            let obj = std.json.object()
+            if source.meta is .Some(.Object { keys, values }) {
+                for i in 0..keys.len() { obj.push(keys.get(i).clone(), values.get(i).clone()) }
+            }
+            obj.push("name", .Str { value: entry.name.clone() })
+            source.meta = .Some(obj.finish())
+        }
+        match entry.kind {
+            "drone" => pool.drone.push(move source)
+            "pad" => pool.pad.push(move source)
+            "texture" => pool.texture.push(move source)
+            "oneshot" => pool.oneshot.push(move source)
+            "melodic" => pool.melodic.push(move source)
+            _ => {}
+        }
+    }
+    .Told(as_json(pool))
+}
+
+priv fn arg(a: std.json.Value, key: str) -> str {
+    if a.get_view(key) is .Some(v) { return v.as_str() ?? "" }
+    ""
+}
+
+priv fn number_arg(a: std.json.Value, key: str, fallback: u64) -> u64 {
+    if a.get_view(key) is .Some(v) { return v.as_u64() ?? fallback }
+    fallback
+}
+
+priv fn answers(text: str, aliases: [str], words: [str]) -> bool {
+    for w in words {
+        if text.contains(w) { continue }
+        let found = false
+        for alias in aliases { if alias.starts_with(w) { found = true; break } }
+        if !found { return false }
+    }
+    true
+}
+
+priv fn device_info(d: Descriptor, full: bool) -> std.json.Value {
+    let obj = std.json.object()
+    obj.push("deviceId", as_json(d.id))
+    obj.push("name", as_json(d.name))
+    obj.push("category", as_json(d.category))
+    obj.push("description", as_json(d.description))
+    if d.fingers { obj.push("fingers", as_json(true)) }
+    if full {
+        let presets = std.json.object()
+        for p in d.presets { presets.push(p.name.clone(), as_json(p.params)) }
+        obj.push("presets", presets.finish())
+        obj.push("parameters", as_json(d.parameters))
+    } else {
+        let names: Vec<str> = []
+        for p in d.presets { names.push(p.name.clone()) }
+        obj.push("presets", as_json(names))
+        obj.push("parameters", as_json(d.parameters.len()))
+        if d.family is .Some(f) { obj.push("family", as_json(f)) }
+        if d.kind == "node" || d.kind == "rack" { obj.push("channelsOnly", as_json(true)) }
+        if d.id == "sampler" || d.id == "grain-synth" || d.id == "zone-sampler" { obj.push("playsSample", as_json(true)) }
+    }
+    obj.finish()
+}
+
+priv fn list_devices(devices: Devices, a: std.json.Value) -> town.desk.Outcome {
+    let category = arg(a, "category")
+    let family = arg(a, "family").lower()
+    for c in devices.instruments { if c.label.lower() == family { family = c.id.clone(); break } }
+    let words = query_words(arg(a, "query"))
+    let rows: Vec<std.json.Value> = []
+    for rank in 0..3 {
+        for d in devices.nodes {
+            if !category.is_empty() && d.category != category { continue }
+            if !family.is_empty() && d.family != .Some(family.clone()) { continue }
+            let title = "${d.id} ${d.name}".lower()
+            let place = if answers(title, [], words) { 0u64 } else if answers(title, d.words, words) { 1u64 } else { 2u64 }
+            if place == rank && (place < 2 || answers("$title ${d.description.lower()}", d.words, words)) { rows.push(device_info(d, false)) }
+        }
+    }
+    let obj = std.json.object()
+    obj.push("total", as_json(rows.len()))
+    obj.push("devices", as_json(rows))
+    .Told(obj.finish())
+}
+
+priv fn list_packs(s: State, a: std.json.Value) -> town.desk.Outcome {
+    let shelf = arg(a, "shelf")
+    let instrument = arg(a, "instrument")
+    let words = query_words(arg(a, "query"))
+    let offset = number_arg(a, "offset", 0)
+    let limit = std.num.min(200u64, number_arg(a, "limit", 60))
+    let rows: Vec<std.json.Value> = []
+    let total = 0u64
+    for p in s.packs {
+        if !shelf.is_empty() && p.shelf != shelf { continue }
+        if !instrument.is_empty() && p.instrument != .Some(instrument.clone()) { continue }
+        let text = "${p.name} ${p.id} ${p.description}"
+        let directions = std.json.object()
+        if p.directions is .Some(group) {
+            for g in group { text.push(" ${g.name}"); directions.push(g.name.clone(), as_json(g.count)) }
+        }
+        if !answers(text.lower(), [], words) { continue }
+        total += 1
+        if total <= offset || rows.len() >= limit { continue }
+        let obj = std.json.object()
+        obj.push("pack", as_json(p.id))
+        obj.push("name", as_json(p.name))
+        obj.push("description", as_json(p.description))
+        obj.push("shelf", as_json(p.shelf))
+        obj.push("presets", as_json(p.count))
+        obj.push("sounds", as_json(p.sounds))
+        obj.push("chains", as_json(p.chains))
+        if p.instrument is .Some(id) {
+            obj.push("instrument", as_json(id))
+            obj.push("directions", directions.finish())
+        }
+        rows.push(obj.finish())
+    }
+    let factory = std.json.object()
+    factory.push("pack", as_json("factory"))
+    factory.push("name", as_json("Factory"))
+    if s.presets.index is .Some(i) { factory.push("presets", as_json(i.bank_count)) }
+    if s.chains.index is .Some(i) { factory.push("chains", as_json(i.bank_count)) }
+    if s.browser.index is .Some(i) { factory.push("sounds", as_json(i.bank_count)) }
+    let result = std.json.object()
+    result.push("total", as_json(total))
+    result.push("offset", as_json(offset))
+    result.push("packs", as_json(rows))
+    result.push("factory", factory.finish())
+    .Told(result.finish())
+}
+
+priv fn effect_ids(row: SoundEntry) -> Vec<str> {
+    let ids: Vec<str> = []
+    for fx in row.effects { ids.push(fx.device_id.clone()) }
+    ids
+}
+
+priv fn patch_info(row: SoundEntry, full: bool) -> std.json.Value {
+    let obj = std.json.object()
+    obj.push("patchId", as_json(row.id))
+    obj.push("type", as_json(if row.instrument.is_some() { "preset" } else { "chain" }))
+    obj.push("name", as_json(row.name))
+    obj.push("category", as_json(row.kind))
+    obj.push("description", as_json(row.description))
+    if row.pack is .Some(id) { obj.push("pack", as_json(id)) }
+    if row.direction is .Some(dir) { obj.push("direction", as_json(dir)) }
+    if row.maker is .Some(maker) { obj.push("noteMaker", as_json(maker.maker_id)) }
+    if full {
+        obj.push("instrument", as_json(row.instrument))
+        obj.push("effects", as_json(row.effects))
+    } else {
+        if row.instrument is .Some(inst) { obj.push("instrument", as_json(inst.device_id)) }
+        obj.push("effects", as_json(effect_ids(row)))
+    }
+    obj.finish()
+}
+
+priv fn list_patches(s: State, a: std.json.Value) -> town.desk.Outcome {
+    let kind = arg(a, "type")
+    let category = arg(a, "category")
+    let pack = arg(a, "pack")
+    let direction = arg(a, "direction").lower()
+    let instrument = arg(a, "instrument")
+    let words = query_words(arg(a, "query"))
+    let offset = number_arg(a, "offset", 0)
+    let limit = std.num.min(400u64, number_arg(a, "limit", 80))
+    let rows: Vec<std.json.Value> = []
+    let total = 0u64
+    if !pack.is_empty() && pack != "factory" && s.packs.find_index({ p => p.id == pack }).is_none() { return .Refused { why: "No such pack. Use list_packs for the names." } }
+    if !direction.is_empty() {
+        let valid = false
+        for p in s.packs {
+            if !pack.is_empty() && pack != p.id { continue }
+            if p.directions is .Some(dirs) && dirs.find_index({ d => d.name.lower() == direction }).is_some() { valid = true; break }
+        }
+        if !valid { return .Refused { why: "No such direction. Use list_packs for the names." } }
+    }
+    for preset in [true, false] {
+        if a.get_view("made") is .Some(m) && m.as_bool() == .Some(true) { break }
+        if !kind.is_empty() && (kind == "preset") != preset { continue }
+        let .Some(index) = (if preset { s.presets.index } else { s.chains.index }) else { continue }
+        for row in index.sounds {
+            if !category.is_empty() && row.kind != category { continue }
+            if !pack.is_empty() && !(if row.pack is .Some(id) { id == pack } else { pack == "factory" }) { continue }
+            if !direction.is_empty() && !(row.direction is .Some(dir) && dir.lower() == direction) { continue }
+            if !instrument.is_empty() && !(row.instrument is .Some(inst) && inst.device_id == instrument) { continue }
+            if !words.is_empty() {
+                let text = "${row.name} ${row.description}"
+                if row.instrument is .Some(inst) { text.push(" ${inst.device_id}") }
+                for fx in row.effects { text.push(" ${fx.device_id}") }
+                if !answers(text.lower(), row.words, words) { continue }
+            }
+            total += 1
+            if total > offset && rows.len() < limit { rows.push(patch_info(row, false)) }
+        }
+    }
+    let obj = std.json.object()
+    obj.push("total", as_json(total))
+    obj.push("offset", as_json(offset))
+    obj.push("patches", as_json(rows))
+    if !rows.is_empty() && offset + rows.len() < total { obj.push("next", as_json(offset + rows.len())) }
+    .Told(obj.finish())
+}
+
+fn edit_errand(s: State, desk: town.desk.Town, tool: str, a: std.json.Value) -> (town.score.Edit, std.json.Value) fails { town.piece.Refused } {
+    let .Some(d) = s.devices else { fail .DoesNotFit { why: s.presets.load_error.clone() ?? "Still reading the presets." } }
+    let answer = std.json.object()
+    if tool == "set_instrument" {
+        let .Some(dev) = descriptor(d, arg(a, "deviceId")) else { fail .DoesNotFit { why: "No such instrument." } }
+        if dev.category != "instrument" { fail .DoesNotFit { why: "Choose an instrument, not an effect." } }
+        for track in desk.piece.session.score.tracks {
+            if track is .Instrument { device, .. } {
+                let params: Map<str, f64> = Map.new()
+                for p in dev.parameters {
+                    if p.get_view("default") is .Some(v) && v.as_f64() is .Some(n) { params.insert(arg(p, "name"), n) }
+                }
+                let inst = std.json.object()
+                inst.push("deviceId", as_json(dev.id))
+                inst.push("name", as_json(dev.name))
+                inst.push("params", as_json(params))
+                answer.push("instrument", inst.finish())
+                let next = town.score.Device { id: device.id.clone(), device_id: dev.id.clone(), params }
+                return (town.score.Edit { label: "Choose ${dev.name}", operations: [.ReplaceDevice { id: device.id.clone(), device: move next }] }, answer.finish())
+            }
+        }
+        fail .DoesNotFit { why: "The piece has no Keys channel." }
+    }
+    let id = arg(a, "patchId")
+    let preset = tool == "load_preset"
+    let append = tool == "add_chain"
+    let channel = arg(a, "channel")
+    let onto = if preset { Channel.Keys } else { match channel {
+        "instrument" => Channel.Keys
+        "sound" => Channel.Sound
+        "input" => Channel.Mic
+        "master" => Channel.Master
+        _ => fail .DoesNotFit { why: "Choose a channel: instrument, sound, input or master." }
+    } }
+    let brush = desk.brush.clone()
+    if onto is .Sound && a.get_view("soundId") is .Some(value) {
+        let .Some(number) = value.as_u64() else { fail .DoesNotFit { why: "Give a sound number." } }
+        brush = .None
+        for src in desk.piece.session.score.sources { if src.id == "$number" { brush = .Some(src.clone()); break } }
+        if brush.is_none() && s.browser.index is .Some(bank) {
+            for e in bank.sounds { if e.sample_id == "$number" { brush = .Some(source_for_entry(e, desk.piece)); break } }
+        }
+        if brush.is_none() { fail .DoesNotFit { why: "No such sound." } }
+    }
+    let .Some(index) = (if preset { s.presets.index } else { s.chains.index }) else { fail .DoesNotFit { why: "Still reading the patches." } }
+    for row in index.sounds {
+        if row.id != id { continue }
+        let effects: Vec<str> = []
+        let edit = patch_edit(desk, d, row, onto, append, brush, mut effects)?
+        answer.push(if append { "added" } else { "loaded" }, as_json(row.name))
+        if append { answer.push("count", as_json(row.effects.len())) }
+        if row.instrument is .Some(inst) { answer.push("instrument", as_json(inst.device_id)) }
+        else { answer.push("channel", as_json(channel)) }
+        answer.push("effects", as_json(effects))
+        return (move edit, answer.finish())
+    }
+    fail .DoesNotFit { why: if preset { "No such preset." } else { "No such chain." } }
+}
+
+fn read_errand(s: State, tool: str, a: std.json.Value) -> town.desk.Outcome {
+    let .Some(d) = s.devices else { return .Refused { why: s.presets.load_error.clone() ?? "Still reading the presets." } }
+    match tool {
+        "list_packs" => list_packs(s, a)
+        "list_patches" => list_patches(s, a)
+        "list_devices" => list_devices(d, a)
+        "get_device" => {
+            let .Some(dev) = descriptor(d, arg(a, "deviceId")) else { return .Refused { why: "No such device. Use list_devices for the names." } }
+            .Told(device_info(dev, true))
+        }
+        "get_patch" => {
+            let id = arg(a, "patchId")
+            if s.presets.index is .Some(p) { for row in p.sounds { if row.id == id { return .Told(patch_info(row, true)) } } }
+            if s.chains.index is .Some(c) { for row in c.sounds { if row.id == id { return .Told(patch_info(row, true)) } } }
+            .Refused { why: "No such patch. Use list_patches for the names." }
+        }
+        _ => .Refused { why: "The new app cannot do this yet." }
+    }
+}

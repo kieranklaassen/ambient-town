@@ -5,7 +5,7 @@ namespace town.panels
 pub enum DragKind { Level, Pan }
 
 @derive(Copy, Eq)
-pub enum TopMenu { None, File, KeepSource, KeyRoot, KeyScale, Tuning, More }
+pub enum TopMenu { None, File, KeepSource, KeyRoot, KeyScale, Tuning, More, Rack, ConfirmNew }
 
 pub enum KeyChoice { Root(u8), Scale(str), Tuning(str) }
 
@@ -40,7 +40,7 @@ pub struct PendingAsk {
 }
 
 @derive(Eq)
-pub enum EditTarget { StripLevel { owner: str } }
+pub enum EditTarget { StripLevel { owner: str }, MasterGain, Parameter { id: str, param: str } }
 
 pub enum Msg {
     Begin
@@ -53,10 +53,18 @@ pub enum Msg {
     KeepNow
     PickKeepSource(str)
     ToggleMenu(TopMenu)
+    Menu(town.pro.MenuEvent)
+    MenuInfo(town.pro.Info)
+    Rack(RackMsg)
+    CarriedEffect { effect: town.desk.CarriedEffect, width: f32, height: f32, keys_x: f32 }
+    Browser
+    Agent
+    Focus
     CloseMenu
     ChangeKey(KeyChoice)
     GoPass(u64)
     NewPiece
+    ConfirmNew
     OpenPiece
     SavePiece
     SaveAs
@@ -110,8 +118,8 @@ pub struct State {
     pub peaks: Vec<PeakEntry> = []
     pub peak_doc: u64 = 0
     pub menu: TopMenu = .None
-    // `desk.turns` when the menu was opened.
-    pub menu_turn: u64 = 0
+    pub popup: town.pro.Menu = town.pro.Menu {}
+    pub rack: Rack = Rack {}
     pub editing: Option<EditTarget> = .None
     pub edit_text: str = ""
     pub pending: Vec<PendingAsk> = []
@@ -316,10 +324,14 @@ priv fn score_has_device_id(score: town.score.Score, id: str) -> bool {
     for g in score.groups {
         for d in g.strip.inserts { if d.id == id { return true } }
     }
+    for r in score.returns {
+        if r.device.id == id { return true }
+        for d in r.strip.inserts { if d.id == id { return true } }
+    }
     false
 }
 
-priv fn fresh_device_id(score: town.score.Score, device_id: str) -> str {
+fn fresh_device_id(score: town.score.Score, device_id: str) -> str {
     let n: u64 = 1
     loop {
         let cand = "$device_id-$n"
@@ -328,7 +340,7 @@ priv fn fresh_device_id(score: town.score.Score, device_id: str) -> str {
     }
 }
 
-priv fn owner_inserts(score: town.score.Score, owner: str) -> Vec<town.score.Device> {
+fn owner_inserts(score: town.score.Score, owner: str) -> Vec<town.score.Device> {
     if owner == "master" { return score.master.inserts.clone() }
     for t in score.tracks {
         match t {
@@ -376,7 +388,7 @@ priv fn parse_db_input(text: str) -> Option<f64> {
 }
 
 /// Sends any user-triggered ask and records the control's title so a `.Refused { why }` answer shows in the info view.
-priv fn ask_named(mut s: State, mut out: town.desk.Asks, title: str, move what: town.desk.Ask) {
+fn ask_named(mut s: State, mut out: town.desk.Asks, title: str, move what: town.desk.Ask) {
     let id = out.ask(move what)
     s.pending.push(PendingAsk { id, title: title.clone() })
 }
@@ -396,6 +408,15 @@ priv fn pick_sound(mut s: State, desk: town.desk.Town, owner: str, mut out: town
     }
 }
 
+fn on_chain(mut s: State, desk: town.desk.Town, tab: town.desk.Tab, owner: str, mut out: town.desk.Asks) {
+    s.before_mix = .None
+    s.bottom = true
+    s.menu = .None
+    if tab is .Sound && owner != "master" { pick_sound(mut s, desk, owner, mut out) }
+    ask_named(mut s, mut out, tab_title(tab), .Take(.Strip { owner: owner.clone() }))
+    ask_named(mut s, mut out, tab_title(tab), .Turn(tab))
+}
+
 priv fn tab_title(tab: town.desk.Tab) -> str {
     match tab {
         .Mix => "Mix"
@@ -410,7 +431,7 @@ priv fn parse_json_or_null(raw: str) -> std.json.Value {
     std.json.Value.parse(raw) catch { std.json.Bad { .. } => std.json.Value.Null }
 }
 
-priv fn layout_json(s: State, tab: town.desk.Tab, shortcuts_open: bool) -> std.json.Value {
+priv fn layout_json(s: State, tab: town.desk.Tab, shortcuts_open: bool, browser: bool, talk: bool, focus: bool) -> std.json.Value {
     let strip_view = match tab {
         .Mix => "mix"
         .Perform => "perform"
@@ -421,6 +442,9 @@ priv fn layout_json(s: State, tab: town.desk.Tab, shortcuts_open: bool) -> std.j
     obj.push("mixer", std.json.Value.Bool { value: tab is .Mix && s.bottom })
     obj.push("barOpen", std.json.Value.Bool { value: s.bottom })
     obj.push("infoView", std.json.Value.Bool { value: s.info_open })
+    obj.push("browserShown", std.json.Value.Bool { value: browser })
+    obj.push("agentOpen", std.json.Value.Bool { value: talk })
+    obj.push("focus", std.json.Value.Bool { value: focus })
     obj.push("shortcutsOpen", std.json.Value.Bool { value: shortcuts_open })
     obj.finish()
 }
@@ -434,9 +458,7 @@ priv fn is_known_unsupported_layout_field(key: str) -> bool {
         || key == "deviceRows"
         || key == "agentPane"
         || key == "agentCols"
-        || key == "browserShown"
         || key == "randomizeOpen"
-        || key == "focus"
         || key == "focusBar"
         || key == "fullScreen"
         || key == "displaySize"
@@ -449,6 +471,8 @@ priv fn handle_set_layout(mut s: State, desk: town.desk.Town, errand: town.desk.
     let bar_open_arg: Option<bool> = .None
     let info_view_arg: Option<bool> = .None
     let shortcuts_arg: Option<bool> = .None
+    let browser = desk.browser
+    let focus = desk.focus
 
     match errand.with {
         .Null => {}
@@ -484,6 +508,12 @@ priv fn handle_set_layout(mut s: State, desk: town.desk.Town, errand: town.desk.
                         return
                     }
                     info_view_arg = .Some(b)
+                } else if k == "browserShown" || k == "focus" {
+                    let .Some(b) = v.as_bool() else {
+                        let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "Those arguments do not fit set_layout: $k expected a boolean." } })
+                        return
+                    }
+                    if k == "browserShown" { browser = b } else { focus = b }
                 } else if k == "shortcutsOpen" {
                     let .Some(b) = v.as_bool() else {
                         let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "Those arguments do not fit set_layout: shortcutsOpen expected a boolean." } })
@@ -521,11 +551,13 @@ priv fn handle_set_layout(mut s: State, desk: town.desk.Town, errand: town.desk.
         }
     }
     if info_view_arg is .Some(open) { s.info_open = open }
+    if browser != desk.browser { ask_named(mut s, mut out, "Browser", .Browser(browser)) }
     if bar_open_arg is .Some(open) {
         s.bottom = open
     } else if strip_view_arg is .Some(sv) && sv == "perform" {
         s.bottom = true
     }
+    if focus != desk.focus { ask_named(mut s, mut out, "Focus mode", .Focus(focus)) }
     if mixer_arg is .Some(want) {
         if want {
             if !(next_tab is .Mix) { s.prev_tab = next_tab }
@@ -546,7 +578,7 @@ priv fn handle_set_layout(mut s: State, desk: town.desk.Town, errand: town.desk.
         next_shortcuts = open
         let _ = out.ask(.Show(if open { town.desk.Sheet.Shortcuts } else { town.desk.Sheet.None }))
     }
-    let _ = out.ask(.Reply { to: errand.id, outcome: .Told(layout_json(s, next_tab, next_shortcuts)) })
+    let _ = out.ask(.Reply { to: errand.id, outcome: .Told(layout_json(s, next_tab, next_shortcuts, browser, desk.talk, focus)) })
 }
 
 /// Finds a sound by numeric id in the score: returns `(optional_track_id, optional_source, display_name)`.
@@ -615,6 +647,7 @@ fn in_hand(desk: town.desk.Town) -> str {
     match desk.hand {
         .Strip { owner } => owner.clone()
         .Clips { ids } => shared_track(desk.piece.session.score, ids) ?? ""
+        .Device { id } => device_owner(desk.piece.session.score, id)
         _ => ""
     }
 }
@@ -777,14 +810,7 @@ pub fn bottom(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pa
     if !s.bottom { return }
     let l = town.pro.Look.of(desk.scheme)
     if desk.tab is .Mix { mixer(s, desk, mut v, l); return }
-    v.row("bottom", ui.Box { h: .Fixed { pt: 300.0 }, gap: 1.0, style: v.style(ui.Style { bg: .Some(l.line) }) }) { mut v =>
-        for track in desk.piece.session.score.tracks {
-            let (id, name) = match track { .Audio { id, name, .. } | .Live { id, name, .. } | .Instrument { id, name, .. } => (id.clone(), name.clone()) }
-            v.col(id, ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(l.space) }) }) { mut v =>
-                v.text("name", name, v.style(l.words(l.muted, l.label_size)))
-            }
-        }
-    }
+    sound_chain(s, desk, mut v, l)
 }
 
 /// Draws the sheets `Settings`, `Shortcuts` and `Find`.
@@ -794,6 +820,10 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
     match move msg {
         // The app sends `WatchPeaks` each time it has read the levels.
         .Begin | .WatchPeaks => sync_peaks(mut s, desk)
+        .CarriedEffect { effect, width, height, keys_x } => carry_effect(mut s, desk, move effect, width, height, keys_x, mut out)
+        .Browser => ask_named(mut s, mut out, "Browser", .Browser(!desk.browser))
+        .Agent => ask_named(mut s, mut out, "Agent", .Talk(!desk.talk))
+        .Focus => ask_named(mut s, mut out, "Focus mode", .Focus(!desk.focus))
         .ScrollMix(x) => s.scroll = x
         .ComputerKeys => {
             let with = parse_json_or_null(if desk.keys.computer { r#"{"on":false}"# } else { r#"{"on":true}"# })
@@ -858,8 +888,24 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
         }
         .ToggleMenu(m) => {
             s.menu = if menu_open(s, desk) && s.menu == m { .None } else { m }
-            s.menu_turn = desk.turns
+            s.popup.take(.Open { key: "top", x: 0.0, y: 0.0 }, desk.turns)
+            cmds.focus(ui.Id.none())
         }
+        .MenuInfo(i) => ask_named(mut s, mut out, i.title, .Say { title: i.title.clone(), text: i.text.clone() })
+        .Menu(e) => {
+            if !menu_open(s, desk) { return }
+            s.popup.take(e, desk.turns)
+            let next: Msg = match move e {
+                .Walk { info, .. } => .MenuInfo(move info)
+                .Pick { id, .. } => if s.menu is .Rack { .Rack(.Pick(move id)) } else { picked(s.menu, desk, id) }
+                .Close => .CloseMenu
+                .Undo => .Undo
+                .Redo => .Redo
+                _ => return
+            }
+            on(mut s, desk, move next, mut out, mut cmds)
+        }
+        .Rack(event) => rack_on(mut s, desk, move event, mut out, mut cmds)
         .CloseMenu => { s.menu = .None }
         .ChangeKey(choice) => {
             s.menu = .None
@@ -869,6 +915,12 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
             }
         }
         .NewPiece => {
+            s.menu = .ConfirmNew
+            s.popup.take(.Open { key: "new", x: 0.0, y: 0.0 }, desk.turns)
+            cmds.focus(ui.Id.none())
+        }
+        .ConfirmNew => {
+            if !menu_open(s, desk) || !(s.menu is .ConfirmNew) { return }
             s.menu = .None
             ask_named(mut s, mut out, "New", .New)
         }
@@ -885,6 +937,7 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
             ask_named(mut s, mut out, "Save As", .SaveAs { path: .None })
         }
         .TurnTab(tab) => {
+            if tab is .Sound && in_hand(desk) == "master" { ask_named(mut s, mut out, "Sound", .Take(.Nothing)) }
             if !(tab is .Mix) { s.before_mix = .None }
             s.bottom = true
             if !(desk.tab is .Perform) && desk.tab != tab {
@@ -907,6 +960,7 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
                 'm' => .ToggleMix
                 'p' => .TogglePerform
                 '?' => .ToggleInfo
+                'q' => .Rack(.Swap)
                 _ => {
                     for row in channels(desk) {
                         if row.selected { break Msg.ToggleSolo { owner: row.owner.clone(), solo: !row.strip.solo } }
@@ -948,13 +1002,7 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
             pick_sound(mut s, desk, owner, mut out)
             ask_named(mut s, mut out, "Channel", .Take(.Strip { owner }))
         }
-        .OpenChain { tab, owner } => {
-            s.before_mix = .None
-            s.bottom = true
-            if tab is .Sound { pick_sound(mut s, desk, owner, mut out) }
-            ask_named(mut s, mut out, tab_title(tab), .Take(.Strip { owner }))
-            ask_named(mut s, mut out, tab_title(tab), .Turn(tab))
-        }
+        .OpenChain { tab, owner } => on_chain(mut s, desk, tab, owner, mut out)
         .ToggleMute { owner, mute } => {
             let label = if mute { "Mute" } else { "Unmute" }
             ask_named(mut s, mut out, "Mute", .Edit(town.score.Edit {
@@ -1070,6 +1118,11 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
         .FocusEdit(field) => if s.editing is .Some(_) { cmds.focus(field) }
         .EditChanged(text) => { s.edit_text = text }
         .CommitEdit => {
+            if s.editing is .Some(.Parameter { id, param }) {
+                let event = RackMsg.Typed { id: id.clone(), param: param.clone(), text: s.edit_text.clone() }
+                rack_on(mut s, desk, move event, mut out, mut cmds)
+            }
+            if s.editing is .Some(.MasterGain) { s.editing = .Some(.StripLevel { owner: "master" }) }
             if s.editing is .Some(.StripLevel { owner, .. }) {
                 if parse_db_input(s.edit_text) is .Some(db) {
                     let lvl = at_level(owner, db)

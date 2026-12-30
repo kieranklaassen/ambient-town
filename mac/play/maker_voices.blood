@@ -1,0 +1,65 @@
+namespace town.play
+
+fn maker_track(part: str) -> str { if part == "" { SYNTH_TRACK } else { "maker:$part" } }
+
+fn device_silent(desk: town.desk.Town, id: str) -> bool {
+    for missing in desk.silent { if missing == id { return true } }
+    false
+}
+
+priv fn instruments(s: State, desk: town.desk.Town, entry: MakerEntry) -> Map<str, town.score.Device> {
+    let result: Map<str, town.score.Device> = Map.new()
+    if entry.bypass == .Some(true) || is_kit_instrument(instrument_id_of(desk.piece.session.score)) { return result }
+    let .Some(parts) = entry.parts else { return result }
+    let .Some(d) = s.makers.get_cloned(entry.maker_id.clone()) else { return result }
+    let choices = voice_instruments(desk)
+    for p in d.parts {
+        let .Some(part) = parts.get_cloned(p.id.clone()) else { continue }
+        if !choices.contains(part.device_id.clone()) || device_silent(desk, part.device_id) { continue }
+        let _ = result.insert(p.id.clone(), town.score.Device {
+            id: "${maker_track(p.id)}:${part.device_id}", device_id: part.device_id.clone()
+            preset: part.preset.clone(), params: part.params.clone() ?? Map.new(), bypass: part.bypass ?? false
+        })
+    }
+    result
+}
+
+fn follow_maker(mut s: State, desk: town.desk.Town, now: f64, changed: bool, mut out: town.desk.Asks) {
+    let score = desk.piece.session.score
+    let entry = maker_of(score)
+    let key = maker_key(score)
+    let devices = instruments(s, desk, entry)
+    let parts = devices.keys()
+    parts.sort()
+    let voices: Vec<town.desk.Voice> = []
+    let different = false
+    for voice in desk.perform.voices {
+        if !voice.id.starts_with("maker:") { voices.push(voice.clone()); continue }
+        let kept = false
+        for part in parts {
+            if voice.id == maker_track(part) && devices.get_cloned(part.clone()) == .Some(voice.device.clone()) { kept = true }
+        }
+        if !kept { different = true }
+    }
+    let replace = parts != s.maker.player.parts
+    for part in parts {
+        let .Some(device) = devices.get_cloned(part.clone()) else { continue }
+        if s.setting.instrument(part) != device.device_id { replace = true }
+        voices.push(town.desk.Voice { id: maker_track(part), device })
+    }
+    // End old notes before their tracks go away. A knob change keeps the same
+    // instrument and must not re-strike a held chord.
+    if replace && s.maker.player.id != "" {
+        s.maker.end_voices(now)
+        send_made(mut s, mut out)
+    }
+    if different || voices.len() != desk.perform.voices.len() {
+        let perform = desk.perform.clone()
+        perform.voices = move voices
+        let _ = out.ask(.Lay(move perform))
+    }
+    if changed || replace || s.setting != entry || (s.maker.player.id != "" && s.maker.player.key != key) {
+        s.maker.set(now, s.makers, entry, key, parts, is_kit_instrument(instrument_id_of(score)), replace)
+        s.setting = move entry
+    }
+}

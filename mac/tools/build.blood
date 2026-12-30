@@ -64,11 +64,11 @@ pub fn resolve_maybe_new(path: str) -> str needs { std.sys.Fs } fails { std.sys.
     std.path.normalize(resolved)
 }
 
-/// Walks up from `start` to find the repository root (containing `.git`).
+/// The Mac mirror has the workspace but no Git metadata.
 pub fn find_repo_root(start: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let cur = std.path.resolve(start)?
     loop {
-        if std.sys.Fs.exists(std.path.join(cur, ".git"))? {
+        if std.sys.Fs.exists(std.path.join(cur, "mac/workspace.blood"))? || std.sys.Fs.exists(std.path.join(cur, ".git"))? {
             return .Some(cur)
         }
         let parent = std.path.parent(cur) catch { _ => return .None }
@@ -200,6 +200,29 @@ pub fn compile_cpp_original(
     let _ = run_cmd(live_mix_dir, "clang++", args)?
 }
 
+/// Check the manifests even for a partial build, so a new original cannot silently disappear.
+priv fn check_manifests(root: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let all = sound_entries()
+    for folder in ["devices", "faust"] {
+        let dir = "$root/cpp/$folder"
+        for file in std.sys.Fs.list(dir)? {
+            let path = "$dir/${file.name}"
+            if folder == "devices" {
+                path = "$path/device.json"
+                if !std.sys.Fs.exists(path)? { continue }
+            } else if !file.name.ends_with(".device.json") { continue }
+            let text = read_utf8(path)?
+            let cursor = std.json.Cursor.new(std.bytes.of_str(text))
+            let id = try { cursor.field("id")?.as_str()? } catch {
+                _ => fail Problem { message: "$path: missing or invalid device id" }
+            }
+            if id != "zone-sampler" && find_entry(all, id).is_none() {
+                fail Problem { message: "$path: no sound or missing reason for $id" }
+            }
+        }
+    }
+}
+
 /// Selects the requested ids (or all mapped entries if `ids` is empty).
 pub fn select_entries(ids: [str]) -> Vec<SoundEntry> fails { Problem } {
     let all = sound_entries()
@@ -238,6 +261,25 @@ pub fn recording_name(id: str, sample: KkfSample, data: [u8], code: str) -> str 
     if sample.channels == 2 { "$id-$stem.stereo.f32" } else { "$id-$stem.f32" }
 }
 
+/// The zone player sends base units directly to KKF and loads its own stereo take.
+pub fn zone_about(compiled: CompiledKkf) -> town.sound.About fails { Problem } {
+    let keys = ["from", "to", "rate", "level", "side", "attack", "release", "loopFrom", "loopTo", "crossfade", "sustainLoop", "tune", "fine", "tone", "volume"]
+    let units = ["s", "s", "", "", "", "s", "s", "s", "s", "s", "", "st", "ct", "Hz", "dB"]
+    let info = compiled.info
+    if info.knobs.len() != keys.len() || info.samples.len() != 1 || info.samples[0].channels != 2 {
+        fail Problem { message: "zone-sampler requires 15 controls and one stereo recording slot" }
+    }
+    let spec = DeviceSpec { id: "zone-sampler", name: "Zone Sampler", kind: "kkf", category: "instrument", notes: true }
+    let entry = SoundEntry { id: spec.id.clone() }
+    for i in 0..keys.len() {
+        let k = info.knobs[i]
+        if k.name != keys[i] { fail Problem { message: "zone-sampler knob $i must be ${keys[i]}" } }
+        spec.params.push(DeviceParam { key: k.name.clone(), name: k.name.clone(), least: k.min, most: k.max, start: k.def, unit: units[i].clone() })
+        entry.knob_maps.push(KnobMap { key: k.name.clone(), kkf: k.name.clone() })
+    }
+    build_about(spec, entry, info, compiled.header, "zone_sampler${lib_suffix()}", [])?
+}
+
 /// Builds libraries, `catalog.json`, and `sources.json` into `out_dir` (refusing paths inside `repo_root`).
 pub fn build_sounds(
     plugins_dir: str,
@@ -257,20 +299,23 @@ pub fn build_sounds(
     let plugins_abs = std.path.resolve(plugins_dir)?
     let live_abs = std.path.resolve(live_mix_dir)?
     let lang_abs = resolve_lang_dir(plugins_abs, lang_dir_opt)?
+    check_manifests(live_abs)?
 
     std.sys.Fs.make_dir_all(out_abs)?
     std.sys.Fs.make_dir_all(scratch_abs)?
 
-    let entries = select_entries(ids)?
+    let selected = [id.clone() for id in ids if id != "zone-sampler"]
+    let entries: Vec<SoundEntry> = if !ids.is_empty() && selected.is_empty() { [] } else { select_entries(selected)? }
     let sounds: Vec<town.sound.About> = []
     for entry in entries {
-        let spec = load_device_spec(live_abs, entry.id)?
         if entry.kkf_path.is_empty() {
+            let spec = load_device_spec(live_abs, entry.id)?
             sounds.push(build_missing_about(spec, entry))
             std.sys.Stdio.eprintln("skip  ${entry.id} (${entry.missing})")
             continue
         }
         let compiled = run_kkf_compile(plugins_abs, entry.kkf_path, scratch_abs, entry.id)?
+        let spec = if entry.kkf_only { wind_spec(entry, compiled.info) } else { load_device_spec(live_abs, entry.id)? }
         let lib_name = "${entry.id}${lib_suffix()}"
         let lib_path = std.path.join(out_abs, lib_name)
         compile_kkf_library(compiled.plugin_dir, lib_path)?
@@ -284,15 +329,18 @@ pub fn build_sounds(
             sample_names.push(dest_name)
         }
 
-        let (about, dropped) = build_about(spec, entry, compiled.info, compiled.header, lib_name.clone(), sample_names)?
+        let about = build_about(spec, entry, compiled.info, compiled.header, lib_name.clone(), sample_names)?
         std.sys.Stdio.eprintln("built ${about.id} -> $lib_name (${about.floats} floats, ${about.knobs.len()} knobs, ${about.presets.len()} presets, latency ${about.latency}, keyed=${about.keyed})")
-        for u in dropped {
-            std.sys.Stdio.eprintln("  unmapped ${about.id}.${u.key}: ${u.reason}")
-        }
         sounds.push(move about)
     }
 
     let catalog = town.sound.Catalog { rate: SAMPLE_RATE, sounds }
+    if ids.is_empty() || selected.len() != ids.len() {
+        let compiled = run_kkf_compile(plugins_abs, "keys/zone_sampler.kkf", scratch_abs, "zone-sampler")?
+        let zone = zone_about(compiled)?
+        compile_kkf_library(compiled.plugin_dir, std.path.join(out_abs, zone.library))?
+        catalog.zone_sampler = .Some(move zone)
+    }
     let json = std.json.encode_pretty(catalog)
     std.sys.Fs.write_atomic(std.path.join(out_abs, "catalog.json"), std.bytes.of_str("$json\n"))?
 

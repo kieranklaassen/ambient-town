@@ -1,0 +1,111 @@
+namespace town.field
+
+// A drawing borrows a stroke's box and level line, but has no source and no place in History.
+struct Sketch { c: town.piece.Stroke, by: str, quarter: f64, text: ui.TextField = ui.TextField {} }
+
+fn Sketch.at(q: Sketch, score: town.score.Score) -> town.piece.Stroke {
+    let c = q.c.clone()
+    let scale = beat(score) / q.quarter
+    c.start_sec *= scale; c.duration_sec *= scale
+    clipped(c, score.transport.brace.length_sec ?? 32.0)
+}
+struct Trace {
+    id: str, first: f32, last: f32, free: bool, moved: bool = false
+    samples: Vec<(f32, f32)> = []
+}
+
+fn begin_trace(mut s: State, p: Pane, x: f32, y: f32, e: ui.InputEvent) {
+    if s.playing { s.held = s.follow }
+    let d = Trace { id: "sketch-${e.time_ns}", first: x, last: x, free: e.mods.opt }
+    sample(mut d, p, x, y)
+    s.trace = .Some(move d)
+}
+
+fn sample(mut d: Trace, p: Pane, x: f32, y: f32) {
+    d.last = x
+    if (x - d.first).abs() > 3.0 { d.moved = true }
+    let step = ((x + p.scroll) / 4.0).round()
+    // A return pass replaces everything beyond the pointer, even across skipped samples.
+    while !d.samples.is_empty() {
+        let (prev, _) = d.samples[d.samples.len()-1]
+        if x >= d.first && prev < step || x < d.first && prev > step { break }
+        let _ = d.samples.pop() catch { _ => break }
+    }
+    d.samples.push((step, y))
+}
+
+fn thousandths(t: f64) -> f64 { (t * 1000.0).round() / 1000.0 }
+
+fn thin(points: Vec<town.piece.Point>, a: u64, b: u64, slack: f64, mut kept: Vec<town.piece.Point>) {
+    let first = points[a]; let last = points[b]
+    let split = a
+    let worst = slack
+    for i in (a + 1)..b {
+        let p = points[i]
+        let line = first.value + (last.value - first.value) * (p.t - first.t) / (last.t - first.t)
+        let off = (p.value - line).abs()
+        if off > worst { split = i; worst = off }
+    }
+    if split == a { kept.push(last.clone()); return }
+    thin(points, a, split, slack, mut kept)
+    thin(points, split, b, slack, mut kept)
+}
+
+fn drawn(d: Trace, p: Pane, grid: Grid, score: town.score.Score) -> town.piece.Stroke {
+    let end = score.transport.brace.length_sec ?? 32.0
+    let g = snap_grid(meter(score), if d.free { 0.0 } else { grid.seconds(score) }, beat(score))
+    let (a, duration) = span(p.sec(d.first).to_f64(), p.sec(if d.moved { d.last } else { d.first }).to_f64(), g, end)
+    let c = town.piece.Stroke { id: d.id.clone(), source: "", start_sec: a, duration_sec: if d.moved { duration } else { std.f64.min(end - a, beat(score) * 4.0) } }
+    let top = d.samples[0].1; let foot = top
+    for (_, y) in d.samples { top = std.f32.min(top, y); foot = std.f32.max(foot, y) }
+    if !d.moved || foot - top < 6.0 {
+        c.row = std.num.min(22u64, p.row_at(std.f32.max(0.0, (top + foot) / 2.0)))
+        return c
+    }
+    let row = p.row_at(std.f32.max(0.0, top))
+    c.rows = std.num.clamp(p.row_at(std.f32.max(0.0, foot)) - row + 1, 2, 4)
+    c.row = std.num.min(row, 24 - c.rows)
+    let range = std.f32.max(1.0, p.y((c.row + c.rows).to_f32()) - top)
+    for i in 0..d.samples.len() {
+        let (step, y) = d.samples[if d.last < d.first { d.samples.len()-1-i } else { i }]
+        let t = thousandths(std.num.clamp(((step * 4.0 / p.second).to_f64() - a) / duration, 0.0, 1.0))
+        let value = hundredths(ui.clamp01(1.0 - (y - top) / range).to_f64())
+        let n = c.automation.len()
+        if n > 0 && c.automation[n-1].t == t { c.automation[n-1].value = value }
+        else { c.automation.push(town.piece.Point { t, value }) }
+    }
+    let n = c.automation.len()
+    if n < 2 { c.automation = []; return c }
+    c.automation[0].t = 0.0; c.automation[n-1].t = 1.0
+    for slack in [0.03f64, 0.045, 0.0675, 0.10125] {
+        let kept: Vec<town.piece.Point> = [c.automation[0].clone()]
+        thin(c.automation, 0, n-1, slack, mut kept)
+        if kept.len() <= 16 { c.automation = move kept; return c }
+    }
+    let even: Vec<town.piece.Point> = []
+    for i in 0u64..16 {
+        let t = thousandths(i.to_f64() / 15.0)
+        even.push(town.piece.Point { t, value: hundredths(c.automation_at(t)) })
+    }
+    c.automation = move even
+    c
+}
+
+fn clipped(c: town.piece.Stroke, end: f64) -> town.piece.Stroke {
+    let room = end - c.start_sec
+    if room <= 1e-6 || room >= c.duration_sec - 1e-6 { return c.clone() }
+    let cut = c.clone()
+    cut.duration_sec = room
+    if c.automation.is_empty() { return cut }
+    let share = room / c.duration_sec
+    cut.automation = []
+    for p in c.automation {
+        if p.t < share { cut.automation.push(town.piece.Point { t: thousandths(p.t / share), value: p.value }) }
+    }
+    cut.automation.push(town.piece.Point { t: 1.0, value: hundredths(c.automation_at(share)) })
+    cut
+}
+
+fn forget(mut s: State, id: str) {
+    if s.sketches.find_index({ q => q.c.id == id }) is .Some(i) { let _ = s.sketches.remove(i) catch { _ => return } }
+}

@@ -67,14 +67,23 @@ pub fn State.choose(mut s: State, move input: Input, mut out: town.desk.Asks) {
     s.list(s.sources.clone(), mut out)
 }
 
+pub fn State.reserve(mut s: State, move name: Option<str>, mut out: town.desk.Asks) {
+    if name == s.reserved { return }
+    s.reserved = move name
+    s.list(s.sources.clone(), mut out)
+}
+
 /// Keep partial messages on the ports still heard. A missing name stays picked.
 pub fn State.list(mut s: State, sources: [Source], mut out: town.desk.Asks) {
     let next: Vec<Port> = []
     s.sources.clear()
     for source in sources {
         s.sources.push(source.clone())
-        if s.input is .None { continue }
-        if s.input is .Named(name) { if source.name != name || !next.is_empty() { continue } }
+        let reserved = s.reserved is .Some(name) && source.name == name
+        if reserved || !(s.input is .All) {
+            if !reserved && !(s.input is .Named(key) && key == source.name) { continue }
+            if next.any({ p => p.source.name == source.name }) { continue }
+        }
         let port = if s.ports.find_index({ p => p.source == source }) is .Some(i) {
             s.ports.remove(i) catch { _ => { continue } }
         } else { Port { source: source.clone() } }

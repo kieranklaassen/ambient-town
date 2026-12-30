@@ -1,0 +1,301 @@
+namespace town.panels
+
+@derive(Copy, Eq)
+pub enum ListKind { Add, Replace, Instrument, Preset, Choice, Channel }
+
+pub struct Rack {
+    pub grip: town.pro.Grip = town.pro.Grip.new()
+    pub moving: bool = false
+    pub carry: Option<(str, f32)> = .None
+    pub over: str = ""
+    pub scroll: f32 = 0.0
+    pub scrolled: str = ""
+    pub list: ListKind = .Add
+    pub target: str = ""
+    pub param: str = ""
+    pub search: str = ""
+}
+
+pub enum RackMsg {
+    Scroll { owner: str, x: f32 }
+    Over(str)
+    Turn { id: str, param: str, turn: town.pro.Turned }
+    Typed { id: str, param: str, text: str }
+    Bypass(str)
+    Remove(str)
+    Carry { id: str, x: f32 }
+    Drop(f32)
+    Cancel
+    Open { list: ListKind, target: str, param: str, x: f32, y: f32 }
+    Swap
+    Search(str)
+    Pick(str)
+}
+
+fn device_owner(score: town.score.Score, id: str) -> str {
+    for d in score.master.inserts { if d.id == id { return "master" } }
+    for t in score.tracks {
+        if t is .Instrument { id: track, device, .. } && device.id == id { return track.clone() }
+        match t {
+            .Instrument { id: track, strip, .. } | .Audio { id: track, strip, .. } | .Live { id: track, strip, .. } => {
+                for d in strip.inserts { if d.id == id { return track.clone() } }
+            }
+        }
+    }
+    for g in score.groups { for d in g.strip.inserts { if d.id == id { return g.id.clone() } } }
+    ""
+}
+
+fn devices(score: town.score.Score, owner: str) -> Vec<town.score.Device> {
+    let all: Vec<town.score.Device> = []
+    for t in score.tracks {
+        if t is .Instrument { id, device, .. } && id == owner { all.push(device.clone()) }
+    }
+    for d in move owner_inserts(score, owner) {
+        if d.id != "$owner-trim" { all.push(move d) }
+    }
+    move all
+}
+
+fn device_at(score: town.score.Score, id: str) -> Option<town.score.Device> {
+    let owner = device_owner(score, id)
+    for d in move devices(score, owner) { if d.id == id { return .Some(move d) } }
+    .None
+}
+
+fn rack_owner(desk: town.desk.Town) -> str {
+    if desk.tab is .Keys { return "synth" }
+    if desk.tab is .Mic { return "input" }
+    let hand = in_hand(desk)
+    if hand == "master" || hand.starts_with("channel-") { return hand }
+    for row in channels(desk) { if row.selected { return row.owner.clone() } }
+    ""
+}
+
+fn silent(desk: town.desk.Town, about: town.sound.About) -> str {
+    if !about.library.is_empty() {
+        for id in desk.silent { if id == about.id { return "The audio engine could not load ${about.name}." } }
+        return ""
+    }
+    if !about.missing.is_empty() { return about.missing.clone() }
+    "${about.name} is not available on the Mac yet."
+}
+
+fn range_of(k: town.sound.Knob) -> town.pro.Range {
+    town.pro.Range {
+        least: k.least.to_f32(), most: k.most.to_f32(), start: k.start.to_f32(), step: 0.0
+        taper: if k.taper == "log" { .Log } else if k.taper == "db" { .Db } else { .Linear }
+    }
+}
+
+fn reading(d: town.score.Device, k: town.sound.Knob) -> f64 { d.params.get(k.key) ?? k.start }
+
+priv fn edit(mut s: State, mut out: town.desk.Asks, title: str, label: str, move op: town.score.Operation, moving: bool = false) {
+    let e = town.score.Edit { label: label.clone(), operations: [move op] }
+    ask_named(mut s, mut out, title, if moving { town.desk.Ask.Moving(move e) } else { town.desk.Ask.Edit(move e) })
+}
+
+priv fn set_param(mut s: State, mut out: town.desk.Asks, d: town.score.Device, k: town.sound.Knob, value: f64, moving: bool = false) {
+    if !std.f64.is_finite(value) { return }
+    let n = std.f64.clamp(value, k.least, k.most)
+    let word = if n == n.floor() { "${n.to_i64()}" } else { "$n" }
+    edit(mut s, mut out, k.name, "${d.id} ${k.key} → $word", .SetParam { device: d.id.clone(), param: k.key.clone(), value: n }, moving)
+}
+
+priv fn cancel_turn(mut s: State, mut out: town.desk.Asks) {
+    s.rack.grip = town.pro.Grip.new()
+    s.rack.carry = .None
+    if s.rack.moving { ask_named(mut s, mut out, "Cancel", .Cancel) }
+    s.rack.moving = false
+}
+
+priv fn turn_knob(mut s: State, desk: town.desk.Town, id: str, param: str, turn: town.pro.Turned, mut out: town.desk.Asks) {
+    let .Some(d) = device_at(desk.piece.session.score, id) else { return }
+    let .Some(a) = desk.catalog.find(d.device_id) else { return }
+    for k in a.knobs {
+        if k.key != param { continue }
+        let current = reading(d, k)
+        if turn is .Reset {
+            if current != k.start { set_param(mut s, mut out, d, k, k.start) }
+            return
+        }
+        match s.rack.grip.take("$id:$param", turn, range_of(k), current.to_f32()) {
+            .Nothing => if turn is .Release && s.rack.moving { cancel_turn(mut s, mut out) }
+            .Moving { value } => {
+                s.rack.moving = true
+                set_param(mut s, mut out, d, k, value.to_f64(), true)
+            }
+            .Done { value } => {
+                s.rack.moving = false
+                set_param(mut s, mut out, d, k, value.to_f64())
+            }
+            .Cancel => cancel_turn(mut s, mut out)
+        }
+        return
+    }
+}
+
+priv fn choose(mut s: State, desk: town.desk.Town, choice: str, mut out: town.desk.Asks) {
+    if !menu_open(s, desk) || !(s.menu is .Rack) { return }
+    s.menu = .None
+    let target = s.rack.target.clone()
+    let score = desk.piece.session.score
+    if s.rack.list is .Channel {
+        let tab: town.desk.Tab = if choice == "synth" { .Keys } else if choice == "input" { .Mic } else { .Sound }
+        on_chain(mut s, desk, tab, choice, mut out)
+        return
+    }
+    if s.rack.list is .Choice || s.rack.list is .Preset {
+        let .Some(d) = device_at(score, target) else { return }
+        let .Some(a) = desk.catalog.find(d.device_id) else { return }
+        if s.rack.list is .Choice {
+            for k in a.knobs {
+                if k.key != s.rack.param { continue }
+                for i in 0u64..k.choices.len() {
+                    if choice == k.choices[i] && reading(d, k) != i.to_f64() { set_param(mut s, mut out, d, k, i.to_f64()); return }
+                }
+            }
+        } else {
+            for p in a.presets {
+                if p.id != choice { continue }
+                let params = std.json.object()
+                let found = false
+                for k in a.knobs {
+                    if !p.params.contains(k.key) { continue }
+                    found = true
+                    params.push(k.key.clone(), std.json.Value.from_f64(p.params.get(k.key) ?? k.start))
+                }
+                if !found { return }
+                edit(mut s, mut out, p.name, "set $target params", .SetParams { device: target, params: params.finish() })
+                return
+            }
+        }
+        return
+    }
+    let .Some(a) = desk.catalog.find(choice) else { return }
+    let device = town.score.Device { id: fresh_device_id(score, choice), device_id: choice.clone(), params: Map.new() }
+    if s.rack.list is .Add {
+        let n = score.master.inserts.len()
+        let index: Option<u64> = if target == "master" && n > 0 && score.master.inserts[n - 1].device_id == "ambient-limiter" { .Some(n - 1) } else { .None }
+        edit(mut s, mut out, "Add effect", "Add $choice", .AddDevice { owner: target, device, index })
+    } else {
+        let .Some(old) = device_at(score, target) else { return }
+        let instrument = s.rack.list is .Instrument
+        if instrument && old.device_id == choice { return }
+        let label = if instrument { "Play ${a.name}" } else { "replace $target with $choice" }
+        edit(mut s, mut out, a.name, label, .ReplaceDevice { id: target, device })
+    }
+}
+
+fn carry_effect(mut s: State, desk: town.desk.Town, move effect: town.desk.CarriedEffect, width: f32, height: f32, keys_x: f32, mut out: town.desk.Asks) {
+    let owner = rack_owner(desk)
+    if !effect.dropped {
+        s.bottom = true
+        s.menu = .None
+        s.before_mix = .None
+        if desk.tab is .Mix || desk.tab is .Perform {
+            if owner == "" { ask_named(mut s, mut out, "Master", .Take(.Strip { owner: "master" })) }
+            ask_named(mut s, mut out, "Add effect", .Turn(.Sound))
+        }
+        return
+    }
+    if !s.bottom || owner == "" || effect.y < height - 320.0 || effect.y >= height - 20.0 { return }
+    let score = desk.piece.session.score
+    let all = devices(score, owner)
+    let start = if desk.tab is .Keys {
+        if effect.x < width - bar_width(desk, width) + 120.0 || effect.x < keys_x || effect.x >= width || effect.x >= keys_x + rack_width(desk, all) { return }
+        if all.is_empty() { return }
+        keys_x + face_width(desk.catalog, all[0]) + 10.0
+    } else if desk.tab is .Sound {
+        let (left, room, _, scroll) = chain_view(s, desk, owner, all, width)
+        if effect.x < left || effect.x >= left + room { return }
+        left - scroll + (if owner == "master" { MASTER_IN } else { 0.0 })
+    } else { return }
+    if effect.x < start { return }
+    let x = start + 10.0
+    let index = 0u64
+    for d in owner_inserts(score, owner) {
+        if d.id == "$owner-trim" { index += 1; continue }
+        if owner == "master" && d.device_id == "ambient-limiter" { break }
+        let w = face_width(desk.catalog, d)
+        if effect.x < x + w / 2.0 { break }
+        x += w + 10.0
+        index += 1
+    }
+    let device = move effect.device
+    device.id = fresh_device_id(score, device.device_id)
+    let label = "Add ${device.device_id}"
+    edit(mut s, mut out, "Add effect", label, .AddDevice { owner, device, index: .Some(index) })
+}
+
+// Distances are measured from the press in window coordinates, not from the start of the scroll.
+priv fn drop_device(mut s: State, desk: town.desk.Town, x: f32, mut out: town.desk.Asks) {
+    let .Some((id, start)) = std.mem.take(mut s.rack.carry) else { return }
+    let score = desk.piece.session.score
+    let owner = device_owner(score, id)
+    let inserts = owner_inserts(score, owner)
+    let .Some(at) = inserts.find_index({ d => d.id == id }) else { return }
+    let to = at
+    let distance = (x - start).abs()
+    while (x > start && to + 1 < inserts.len()) || (x < start && to > 0) {
+        let next = if x > start { to + 1 } else { to - 1 }
+        if inserts[next].id == "$owner-trim" { break }
+        let span = (face_width(desk.catalog, inserts[to]) + face_width(desk.catalog, inserts[next])) / 2.0 + 10.0
+        if distance < span / 2.0 { break }
+        distance -= span
+        to = next
+    }
+    if to != at { edit(mut s, mut out, "Move effect", "move device $id", .MoveDevice { id, index: to }) }
+}
+
+fn rack_on(mut s: State, desk: town.desk.Town, move event: RackMsg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    match move event {
+        .Scroll { owner, x } => { s.rack.scrolled = owner; s.rack.scroll = x }
+        .Over(id) => s.rack.over = id
+        .Turn { id, param, turn } => turn_knob(mut s, desk, id, param, turn, mut out)
+        .Typed { id, param, text } => {
+            let .Some(d) = device_at(desk.piece.session.score, id) else { return }
+            let .Some(a) = desk.catalog.find(d.device_id) else { return }
+            for k in a.knobs {
+                if k.key != param { continue }
+                let n = std.num.parse_f64(text.trim()) catch { std.Malformed { .. } => return }
+                if reading(d, k) != n { set_param(mut s, mut out, d, k, n) }
+            }
+        }
+        .Bypass(id) => {
+            let .Some(d) = device_at(desk.piece.session.score, id) else { return }
+            let label = if d.bypass { "enable $id" } else { "bypass $id" }
+            edit(mut s, mut out, "Bypass", label, .Bypass { device: id, bypass: !d.bypass })
+        }
+        .Remove(id) => edit(mut s, mut out, "Remove effect", "remove device $id", .RemoveDevice { id })
+        .Carry { id, x } => s.rack.carry = .Some((id, x))
+        .Drop(x) => drop_device(mut s, desk, x, mut out)
+        .Cancel => cancel_turn(mut s, mut out)
+        .Open { list, target, param, x, y } => {
+            s.menu = .Rack
+            s.popup.take(.Open { key: "rack", x, y }, desk.turns)
+            cmds.focus(ui.Id.none())
+            s.rack.list = list
+            s.rack.target = target
+            s.rack.param = param
+            s.rack.search = ""
+        }
+        .Swap => {
+            let owner = rack_owner(desk)
+            let target = ""
+            for d in owner_inserts(desk.piece.session.score, owner) {
+                if d.id == "$owner-trim" { continue }
+                if d.id == s.rack.over { target = d.id.clone(); break }
+                if owner != "master" || d.device_id != "ambient-limiter" || target == "" { target = d.id.clone() }
+            }
+            if owner == "" { return }
+            if desk.tab is .Mix || !s.bottom {
+                s.bottom = true
+                ask_named(mut s, mut out, "Swap effect", .Turn(if owner == "synth" { town.desk.Tab.Keys } else if owner == "input" { town.desk.Tab.Mic } else { town.desk.Tab.Sound }))
+            }
+            if target != "" { rack_on(mut s, desk, .Open { list: .Replace, target, param: "", x: 300.0, y: 360.0 }, mut out, mut cmds) }
+        }
+        .Search(text) => s.rack.search = text
+        .Pick(id) => { choose(mut s, desk, id, mut out); cmds.focus(ui.Id.none()) }
+    }
+}

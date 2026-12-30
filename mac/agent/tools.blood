@@ -59,7 +59,8 @@ fn prepare(mut c: Call, desk: town.desk.Town, serial: u64, mut offers: Offers) -
     }
     let ops: Vec<town.score.Operation> = []
     let label = match c.name {
-        "get_state" | "get_mix" | "list_strokes" | "list_sounds" | "get_sound" => return .None
+        "get_state" => return .Some(.Have { part: .Field, tool: "get_loop_offer", with: json("{}") })
+        "get_mix" | "list_strokes" | "list_sounds" | "get_sound" => return .None
         "set_agent_key" | "set_agent_model" | "set_outside_agent" => return .Some(.Have { part: .Agent, tool: c.name.clone(), with: c.args.clone() })
         "set_theme" => return .Some(.Dress(scheme(text(c.args, "theme"))?))
         "new_session" => return .Some(.New)
@@ -71,10 +72,6 @@ fn prepare(mut c: Call, desk: town.desk.Town, serial: u64, mut offers: Offers) -
         "set_tape_speed" => {
             if !(desk.takes.recording is .Off) { fail Refusal { why: "The tape stays at its own speed while a take is being recorded and until that take has played through once. Stop the recording, or ask again when the loop has come round." } }
             fail Refusal { why: "The Mac audio engine cannot change tape speed yet." }
-        }
-        "set_start" => {
-            if flag(c.args, "plain") && (flag(c.args, "another") || c.args.get_view("space") is .Some || c.args.get_view("size") is .Some) { fail Refusal { why: "Give plain, or another with space and size: not both." } }
-            fail Refusal { why: "Starts are not connected to the agent yet." }
         }
         "set_vibe" => {
             if c.args.get_view("id") is .None && c.args.get_view("amount") is .None { fail Refusal { why: "Give id, amount or both." } }
@@ -134,12 +131,46 @@ fn refused_call(c: Call, why: str) -> str {
     outcome(why, true)
 }
 
+const LOOP_OFFER_HINT: str = "A sound dropped on the field is longer than the loop, so its stroke is cut at the loop's end (loopOffer): a window in the middle of the page asks the person whether to extend the loop, and the page takes no other press until it is answered. answer_loop_offer gives their answer: extend true makes the piece long enough for the whole sound, extend false keeps it."
+
+/// Both agents wait for Field to choose the last whole sound that needs a longer loop.
+fn Call.complete(mut c: Call, answer: town.desk.Outcome, desk: town.desk.Town, mut out: town.desk.Asks) -> Option<str> {
+    if c.name == "get_state" {
+        if answer is .Told(offer) && offer is .Object { .. } { c.body = offer.encode() }
+        return .Some(result(c, desk))
+    }
+    if c.name == "add_strokes" {
+        // Keep the result as it was when the edit landed, even if Field cannot answer.
+        if c.body.is_empty() && answer is .Done { c.body = stroke_result(c, desk) }
+        if !c.body.is_empty() {
+            if answer is .Told(offer) && offer is .Object { .. } {
+                let body = "${c.body[0..c.body.len()-1]},\"loopOffer\":${offer.encode()},\"ask\":${quote(LOOP_OFFER_HINT)}}"
+                return .Some(outcome(body, false))
+            }
+            if (answer is .Done || answer is .Told(.Null)) && !c.loop_ids.is_empty() {
+                let id = c.loop_ids.pop() catch { _ => return .Some(outcome(c.body, false)) }
+                c.ask = out.ask(.Have { part: .Field, tool: "offer_loop", with: json("{\"strokeId\":${quote(id)}}") })
+                return .None
+            }
+            return .Some(outcome(c.body, false))
+        }
+    }
+    if answer is .Done && c.again(desk, mut out) { return .None }
+    match answer {
+        .Done | .Rendered(_) | .Picked(_) => .Some(result(c, desk))
+        .Told(what) => .Some(outcome(if c.id == 0 { what.encode() } else { what.as_str() ?? what.encode() }, false))
+        .Refused { why } => .Some(refused_call(c, why))
+    }
+}
+
 fn result(c: Call, desk: town.desk.Town) -> str {
     let score = desk.piece.session.score
     let body = match c.name {
         "get_state" => {
             let rows = sounds(score, .Null, false)
-            "{\"transport\":${transport(desk, "")},\"timeline\":{\"revision\":\"${revision(score)}\",\"strokes\":${count(score)},\"proposals\":${c.waiting},\"canUndo\":${desk.undo.is_some()},\"canRedo\":${desk.redo.is_some()},\"fieldRows\":24,\"sounds\":${array(rows)}},\"session\":{\"name\":${quote(score.name)},\"unsavedChanges\":${desk.unsaved}}}"
+            let offer = if c.body.is_empty() { "" } else { ",\"loopOffer\":${c.body}" }
+            let hints = if c.body.is_empty() { "" } else { ",\"hints\":[${quote(LOOP_OFFER_HINT)}]" }
+            "{\"transport\":${transport(desk, "")},\"timeline\":{\"revision\":\"${revision(score)}\",\"strokes\":${count(score)},\"proposals\":${c.waiting},\"canUndo\":${desk.undo.is_some()},\"canRedo\":${desk.redo.is_some()},\"fieldRows\":24,\"sounds\":${array(rows)}$offer},\"session\":{\"name\":${quote(score.name)},\"unsavedChanges\":${desk.unsaved}}$hints}"
         }
         "list_sounds" | "get_sound" => {
             if flag(c.args, "analyze") { return outcome(MISSING, true) }

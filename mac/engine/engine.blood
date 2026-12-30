@@ -9,11 +9,12 @@ pub struct Engine {
     priv input_names: [Option<str>; 2] = [.None, .None]
     priv listen_at: u64 = 0, priv listening: Vec<town.desk.From> = [], priv waiting: Vec<u64> = []
     priv sources: Map<str, u64>, priv graph: Heap, priv retired: Vec<Heap>
+    priv plugs: Plugs, priv shown: Option<town.score.Score> = .None
 }
 
 /// A desk without speakers, for an export or a test.
 pub fn Engine.offline(sounds: str, catalog: town.sound.Catalog) -> Engine needs { town.sound.Library } {
-    Engine { clock: town.sound.Library.zeroed(CLOCK_WORDS, 8), folder: sounds.clone(), catalog: catalog.clone(), sources: Map.new(), graph: Heap.new(), retired: [] }
+    Engine { clock: town.sound.Library.zeroed(CLOCK_WORDS, 8), folder: sounds.clone(), catalog: catalog.clone(), sources: Map.new(), graph: Heap.new(), retired: [], plugs: Plugs.new() }
 }
 
 /// Opens the way to the speakers. `sounds` is the folder with the compiled sounds.
@@ -55,7 +56,8 @@ pub fn Engine.show(mut e: town.engine.Engine, score: town.score.Score, catalog: 
         }
     }
     e.catalog = catalog.clone()
-    let next = build(score, [], e.folder, e.catalog, e.sources, mut e.graph)
+    let next = build(score, [], e.folder, e.catalog, e.sources, e.plugs, mut e.graph)
+    e.shown = if next.native { .Some(score.clone()) } else { .None }
     tell(e.clock, NEXT, next.root)
     e.retired.push(std.mem.replace(mut e.graph, move next))
 }
@@ -139,26 +141,25 @@ pub fn Engine.note_off(mut _e: town.engine.Engine, _track: str, _id: u32) needs 
 /// Lays a performance over the piece.
 pub fn Engine.lay(mut _e: town.engine.Engine, _perform: town.desk.Perform) needs { std.Unsafe } {}
 
-/// Plays a sound beside the piece, such as a row of the browser.
-pub fn Engine.hear(mut _e: town.engine.Engine, move _frames: town.sound.Frames) needs { std.Unsafe } {}
-pub fn Engine.hush(mut _e: town.engine.Engine) needs { std.Unsafe } {}
-
 /// Peaks of the last rendered block. Both sides are published in one word.
 pub fn Engine.levels(e: town.engine.Engine, mut into: Map<str, town.desk.Level>) needs { std.Unsafe } {
     into.clear()
     for id in e.graph.meters.keys_view() {
         if e.graph.meters.get_cloned(id) is .Some(slot) {
             let pair = heard(slot, 0)
-            into.insert(id.clone(), town.desk.Level { left: std.f32.from_bits((pair & 0xFFFFFFFF).to_u32()), right: std.f32.from_bits((pair >> 32).to_u32()) })
+            let level = town.desk.Level { left: std.f32.from_bits((pair & 0xFFFFFFFF).to_u32()), right: std.f32.from_bits((pair >> 32).to_u32()) }
+            if id == "master" {
+                let value = heard(slot, 4)
+                level.rms = std.f32.from_bits((value & 0xFFFFFFFF).to_u32())
+                if value >> 32 != 0 { level.reduction_db = .Some(std.f32.from_bits(((value >> 32) - 1).to_u32())) }
+            }
+            into.insert(id.clone(), level)
         }
     }
 }
 
-/// Says where the plug-in for a device of the piece is reached (`town.sound.link_play`), or that it is gone.
-pub fn Engine.plug(mut _e: town.engine.Engine, _device: str, _link: Option<u64>) needs { std.Unsafe } {}
-
 /// Plays a stretch faster than it sounds: these strokes alone, or everything when none is named. `links` are copies of the plug-ins made for this bounce, by device.
-pub fn Engine.bounce(e: town.engine.Engine, score: town.score.Score, clips: [str], from: f64, to: f64, _pass: town.desk.Pass, _links: Map<str, u64>) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+pub fn Engine.bounce(e: town.engine.Engine, score: town.score.Score, clips: [str], from: f64, to: f64, _pass: town.desk.Pass, _links: Map<str, u64>) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe, std.sys.Clock, town.sound.Wake, town.sound.Sleep } {
     let job = e.job(score, clips, from, to, _pass, _links)
     let out = job.run()
     job.finish()
@@ -170,6 +171,8 @@ fn nothing() -> town.sound.Frames { town.sound.Frames { rate: RATE, left: [], ri
 /// The live desk lives until process exit. Ask its worker to close the unit without waiting.
 pub fn Engine.finish(move e: Engine) needs { town.sound.Library, std.Unsafe } {
     if e.speakers || e.last_input != 0 { tell(e.clock, QUIT, 1); return }
+    clear_previews(e.clock, 0)
+    for p in e.plugs.wakes.values_view() { town.sound.Library.free(p) }
     for p in e.waiting { town.sound.Library.free(p) }
     if e.listen_at != 0 { town.sound.Library.free(e.listen_at) }
     for slot in e.sources.values_view() { unpin(word(slot, 0)); town.sound.Library.free(slot) }

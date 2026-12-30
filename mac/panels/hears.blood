@@ -10,6 +10,7 @@ pub fn hears(s: State, desk: town.desk.Town, move event: ui.InputEvent) -> ui.Re
     if event.kind is .Blur && s.held.len() > 0 { return .Send(.ReleaseAll) }
     // The window takes the keys back while a fader or a dial is still held.
     if event.kind is .Key { key: .Escape, .. } && s.drag is .Some(_) { return .Send(.DragCancel) }
+    if event.kind is .Key { key: .Escape, .. } && (s.rack.grip.active() || s.rack.carry is .Some(_)) { return .Send(.Rack(.Cancel)) }
     if event.kind is .Key { key: .Escape, .. } && menu_open(s, desk) { return .Send(.CloseMenu) }
     // A key let go counts whatever else is held by then.
     if event.kind is .KeyUp { key: .Char { ch } } {
@@ -18,6 +19,7 @@ pub fn hears(s: State, desk: town.desk.Town, move event: ui.InputEvent) -> ui.Re
         for held in s.held { if held == '?' { return .Send(.Release(held)) } }
     }
     if desk.typing || mods.cmd || mods.ctrl || mods.opt { return .Pass }
+    if event.kind is .Key { key: .Escape, repeat: false } && desk.focus && desk.sheet is .None { return .Send(.Focus) }
     let (ch, repeat) = match event.kind {
         .KeyUp { .. } => return .Pass
         .Key { key: .F { n }, repeat } if !mods.shift && n >= 1 && n <= 8 => {
@@ -34,6 +36,7 @@ pub fn hears(s: State, desk: town.desk.Town, move event: ui.InputEvent) -> ui.Re
     let key = letter(ch)
     let own = match key {
         'm' => !mods.shift
+        'q' => !mods.shift && !menu_open(s, desk)
         's' => !mods.shift && !desk.keys.computer
         'p' => mods.shift || ch == 'P'
         '?' => ch == '?' || mods.shift

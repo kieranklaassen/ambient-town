@@ -63,7 +63,7 @@ priv fn ChordMenu.options(menu: ChordMenu, setup: ChordSetup, bpm: f64) -> Vec<C
     options
 }
 
-fn chord_options(s: State, score: town.score.Score, menu: ChordMenu, l: town.pro.Look, mut v: ui.View<Msg>) {
+fn chord_options(s: State, score: town.score.Score, menu: ChordMenu, mut picks: Vec<Pick>) {
     let setup = sounding_chords(s, score)
     let bpm = bpm_of(score)
     for option in menu.options(setup, bpm) {
@@ -75,18 +75,18 @@ fn chord_options(s: State, score: town.score.Score, menu: ChordMenu, l: town.pro
             .Length => .Length(n)
             .Octave => .Octave(n)
         }
-        menu_row(mut v, "option-$n", option.label, menu.selected(setup) == n, l, menu.title(), menu.about(setup, bpm), .Chord(action))
+        menu_row(mut picks, "option-$n", option.label, menu.selected(setup) == n, menu.title(), menu.about(setup, bpm), .Chord(action))
     }
 }
 
-priv fn setting(mut v: ui.View<Msg>, menu: ChordMenu, setup: ChordSetup, bpm: f64, l: town.pro.Look) {
+priv fn setting(mut v: ui.View<Msg>, menu: ChordMenu, setup: ChordSetup, bpm: f64, l: town.pro.Look, open: town.pro.Menu) {
     let title = menu.title()
     let label = "Mixed"
     for item in menu.options(setup, bpm) { if item.value == menu.selected(setup) { label = item.label.clone() } }
     v.row(title, ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
         v.text("name", title, v.style(l.words(l.muted, l.hint_size)))
         hover_info(mut v, .None, title, menu.about(setup, bpm))
-        dropdown_cell(mut v, "value", label, false, l, title, menu.about(setup, bpm), .ToggleMenu { menu: .Chords(menu) })
+        dropdown_cell(mut v, title, label, open, l, title, menu.about(setup, bpm))
     }
 }
 
@@ -102,8 +102,7 @@ fn spelled(notes: str) -> str {
 }
 
 priv fn swap_caption(mut v: ui.View<Msg>, choices: Vec<ChordChoice>, held: bool, l: town.pro.Look) {
-    let pad = if v.width() >= 640.0 { 6.0 } else { 0.0 }
-    v.col("caption", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { pad: ui.Insets.xy(pad, 0.0) }) }) { mut v =>
+    v.col("caption", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { pad: ui.Insets.xy(6.0, 0.0) }) }) { mut v =>
         v.text("for", "Swap for", v.style(l.words(l.muted, l.hint_size)))
         if choices[0].shared is .Some(_) {
             v.row("legend", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 4.0 }) { mut v =>
@@ -185,11 +184,9 @@ fn draw_chords(s: State, desk: town.desk.Town, l: town.pro.Look, mut v: ui.View<
     for name in names { for n in name.keys { if n < low { low = n }; if n > high { high = n } } }
     while low % 12 != 0 && low % 12 != 5 { low -= 1 }
     while high % 12 != 4 && high % 12 != 11 { high += 1 }
-    let width = std.f32.min(700.0, v.width())
-    let short = v.height() < 650.0 && v.width() >= 980.0
-    let card_w = std.f32.max(1.0, width / (if width < 480.0 { 2.0 } else { 4.0 }) - 26.0)
+    let card_w = CHORDS_WIDTH / 4.0 - 26.0
     v.scroll("chords", ui.Box {
-        w: .Fixed { pt: width }, h: .Fixed { pt: if short { 220.0 } else { 300.0 } }, gap: if short { 3.0 } else { 7.0 }
+        w: .Fixed(CHORDS_WIDTH), h: .Fixed(300.0), gap: 7.0
         style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(8.0) })
     }) { mut v =>
         v.row("head", ui.Box { h: .Hug, justify: .SpaceBetween }) { mut v =>
@@ -197,25 +194,26 @@ fn draw_chords(s: State, desk: town.desk.Town, l: town.pro.Look, mut v: ui.View<
             v.text("key", "In ${chord_key_name(lock)}", v.style(l.words(l.muted, l.label_size)))
             hover_info(mut v, desk.info, "Key", "The chords are in the key set in Play.")
         }
-        v.row("transport", ui.Box { h: .Hug, gap: if width >= 600.0 { 14.0 } else { l.gap }, align: .Center }) { mut v =>
+        v.row("transport", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
             v.row("transport-button", ui.Box { w: .Fixed { pt: 128.0 }, h: .Hug }) { mut v =>
                 town.pro.button(mut v, "play", if playing { "■ Stop" } else { "▶ Play the loop" }, town.pro.Press { fill: true },
                     info_of(if playing { "Stop chords" } else { "Play chords" }, if playing { "Stops the chords and lets go of the notes they hold." } else {
                     "Plays the four chords on the instrument, one after the other and round again. While the field plays they keep time with it."
                 }), l, say, .Chord(.Play(!playing)))
             }
-            tick_button(mut v, "hold", "Hold", hold is .Some(_), l, "Hold", if hold is .Some(h) {
+            town.pro.tick(mut v, "hold", "Hold", town.pro.Press { on: hold is .Some(_) }, info_of("Hold", if hold is .Some(h) {
                 "On: the loop stays on chord ${h + 1}. Press another card to move there, or swap the held chord in the row under the cards. Off, the four go round again."
-            } else { "Stays on one chord instead of going round: chord $place, the card with the frame. From there you move on by hand, with a press on another card or on a swap." }, .Chord(.Hold(hold is .None)), if width >= 460.0 { "one chord" } else { "" })
-            tick_button(mut v, "drift", "Drift", setup.drift, l, "Drift", if setup.drift {
+            } else { "Stays on one chord instead of going round: chord $place, the card with the frame. From there you move on by hand, with a press on another card or on a swap." }), l, say, .Chord(.Hold(hold is .None)))
+            v.text("hold-hint", "one chord", v.style(l.words(l.muted, l.label_size)))
+            town.pro.tick(mut v, "drift", "Drift", town.pro.Press { on: setup.drift }, info_of("Drift", if setup.drift {
                 "On: each time the loop has come round, one chord is replaced by a new one that fits its neighbours. The second, third and fourth take turns and the first stays as home. Nothing drifts while Hold is on."
-            } else { "Lets the chords move on by themselves: each time the loop has come round, one of them is replaced by a new one that fits its neighbours. The first chord stays as home." }, .Chord(.Drift(!setup.drift)), if width >= 600.0 { "one changes each round" } else { "" })
+            } else { "Lets the chords move on by themselves: each time the loop has come round, one of them is replaced by a new one that fits its neighbours. The first chord stays as home." }), l, say, .Chord(.Drift(!setup.drift)))
+            v.text("drift-hint", "one changes each round", v.style(l.words(l.muted, l.label_size)))
             v.spacer("gap", .Fill, .Hug)
             small_button(mut v, "new", "New four", l, "New four", "Composes four new chords in the current feel and key, in place of all four. One undo step.", .Chord(.Generate(.None)))
         }
-        let columns = if width < 480.0 { 2u64 } else { 4u64 }
         let tracks: Vec<ui.GridTrack> = []
-        for _ in 0u64..columns { tracks.push(.Fr { n: 1.0 }) }
+        for _ in 0u64..4u64 { tracks.push(.Fr { n: 1.0 }) }
         v.grid("cards", ui.Box { h: .Hug, gap: 8.0 }, tracks, { mut v =>
             for i in 0u64..4u64 {
                 let name = names[i]
@@ -225,13 +223,13 @@ fn draw_chords(s: State, desk: town.desk.Town, l: town.pro.Look, mut v: ui.View<
                 for choice in rows[i] {
                     if choice.current { numeral = choice.numeral.clone(); notes = spelled(choice.notes); break }
                 }
-                v.col("card-$i", ui.Box { w: .Fill, h: .Fixed { pt: if short { 90.0 } else { 120.0 } }, justify: .SpaceBetween, style: v.style(ui.Style {
+                v.col("card-$i", ui.Box { w: .Fill, h: .Fixed(120.0), justify: .SpaceBetween, style: v.style(ui.Style {
                     pad: ui.Insets.all(6.0), bg: .Some(if sounding { l.accent_soft } else { l.press }), radius: l.panel_radius
                     border_w: 2.0, border: .Some(if i == slot { l.accent } else { ui.Color.clear() })
                 }) }) { mut v =>
                     v.text("number", "${i + 1}", v.style(l.words(l.muted, l.hint_size)))
                     v.row("chord", ui.Box { h: .Hug, align: .Baseline, gap: 6.0 }) { mut v =>
-                        let size: f32 = if short { l.title_size } else { 2.0 }
+                        let size: f32 = 2.0
                         let room = card_w - 6.0 - v.measure_text(numeral, l.font(l.label_size))
                         let measured = v.measure_text(name.label, l.font(size, .Medium))
                         if measured > room && measured > 0.0 { size = std.f32.max(l.hint_size, size * room / measured) }
@@ -257,35 +255,17 @@ fn draw_chords(s: State, desk: town.desk.Town, l: town.pro.Look, mut v: ui.View<
                 }
             }
         }
-        if width < 640.0 {
-            v.row("swap-head", ui.Box { h: .Hug, gap: 12.0, align: .Center }) { mut v =>
-                setting(mut v, .Colour(.Some(slot)), setup, bpm, l)
-                swap_caption(mut v, choices, hold == .Some(slot), l)
-            }
-        }
         v.row("swaps", ui.Box { h: .Hug, gap: 2.0, align: .Center }) { mut v =>
-            if width >= 640.0 {
-                setting(mut v, .Colour(.Some(slot)), setup, bpm, l)
-                swap_caption(mut v, choices, hold == .Some(slot), l)
-            }
+            setting(mut v, .Colour(.Some(slot)), setup, bpm, l, s.keys.menu)
+            swap_caption(mut v, choices, hold == .Some(slot), l)
             small_button(mut v, "left", "‹", l, "Step left", "Moves chord $place one step to the left in the row of swaps: to its nearest relative, the gentlest change there is. From the first it goes round to the last. Key: [.", .Chord(.Nudge(-1)))
-            if width < 510.0 {
-                v.grid("ring", ui.Box { h: .Hug, gap: 2.0 }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)]) { mut v =>
-                    for choice in choices { swap_choice(mut v, choice, place, l) }
-                }
-            } else { for choice in choices { swap_choice(mut v, choice, place, l) } }
+            for choice in choices { swap_choice(mut v, choice, place, l) }
             small_button(mut v, "right", "›", l, "Step right", "Moves chord $place one step to the right in the row of swaps: to its nearest relative on that side. From the last it goes round to the first. Key: ].", .Chord(.Nudge(1)))
             small_button(mut v, "any", "Any", l, "New chord", "Replaces chord $place alone with a new one chosen to fit its neighbours; the other three stay. Chord $place is the card with the frame.", .Chord(.Generate(.Some(slot))))
         }
         let menus = [ChordMenu.Colour(.None), .Feel, .Rhythm, .Length, .Octave]
-        if width < 660.0 {
-            v.grid("settings", ui.Box { h: .Hug, gap: 4.0 }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)]) { mut v =>
-                for menu in menus { setting(mut v, menu, setup, bpm, l) }
-            }
-        } else {
-            v.row("settings", ui.Box { h: .Hug, justify: .SpaceBetween }) { mut v =>
-                for menu in menus { setting(mut v, menu, setup, bpm, l) }
-            }
+        v.row("settings", ui.Box { h: .Hug, justify: .SpaceBetween }) { mut v =>
+            for menu in menus { setting(mut v, menu, setup, bpm, l, s.keys.menu) }
         }
     }
 }

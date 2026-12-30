@@ -23,6 +23,7 @@ struct Browser {
     waiting: Map<u64,Pending> = Map.new()
     tab: str = "Styles", group: str = "", search: str = "", menu: str = ""
     style: str = "", variation: u64 = 0, picked: u64 = 0
+    drag: Option<BlockDrag> = .None
     grip: town.pro.Grip = town.pro.Grip.new(), now: f32 = 0.0
     why: str = ""
 }
@@ -113,6 +114,7 @@ fn handle(mut b: Browser, mut strength: f32, desk: town.desk.Town, move msg: Msg
         }
         .Title(name) => { b.title = move name; return }
         .Stars => { b.only_stars = !b.only_stars; return }
+        .Section => { let shown = !b.shelf.picks.section; show_section(mut b,shown); return }
         .Chance(kind) => {
             let variation = b.variation
             let _ = chance(mut b,kind,variation)
@@ -142,6 +144,7 @@ fn handle(mut b: Browser, mut strength: f32, desk: town.desk.Town, move msg: Msg
                 next = town.paint.placed(v,id,0.0,0.0)
             }
             else if where == "Stretch" {
+                show_section(mut b,true)
                 let tempo: view Vec<town.score.Tempo> = desk.piece.session.score.tempo
                 let bpm = if tempo.is_empty() { 120.0 } else { tempo[0].bpm }
                 next = town.paint.placed(v,"",desk.at*bpm/60.0,16.0)
@@ -158,16 +161,11 @@ fn handle(mut b: Browser, mut strength: f32, desk: town.desk.Town, move msg: Msg
             }
         }
         .Dial(key,event) => {
-            if event is .Hover { .. } {
-                if key == "strength" { let _ = out.ask(.Say { title: "Strength", text: "Sets how strongly the picture shows behind the strokes." }) }
-                if key == "grain" { let _ = out.ask(.Say { title: "Grain", text: "Sets the film grain over the whole picture." }) }
-            }
             let value = if key == "strength" { strength.to_f64() } else { town.paint.number(set,"grain",0.5) }
             let first: f32 = if key == "strength" { 0.7 } else { 0.5 }
             let source = ""
             for spec in knobs(b.book,town.paint.text(v,"kind")) {
                 if spec.id == key {
-                    if event is .Hover { .. } { let _ = out.ask(.Say { title: spec.name.clone(), text: spec.what.clone() }) }
                     let (n,by) = settings(v,spec); value = n; source = move by; first = spec.first.to_f32()
                 }
             }
@@ -196,7 +194,7 @@ fn handle(mut b: Browser, mut strength: f32, desk: town.desk.Town, move msg: Msg
     if !v.is_null() { let _ = save(town.paint.replace(set,ix,next),mut out) }
 }
 
-priv fn answer(mut b: Browser, mut strength: f32, set: std.json.Value, move e: town.desk.Errand, mut out: town.desk.Asks) {
+priv fn answer(mut b: Browser, mut strength: f32, set: std.json.Value, move e: town.desk.Errand, mut out: town.desk.Asks) needs { std.sys.Fs } {
     let outcome: town.desk.Outcome = .Refused { why: "The new app cannot do this yet." }
     if e.tool == "get_visuals" { outcome = .Told(describe(b,set,strength)) }
     if e.tool == "list_visual_styles" {
@@ -222,11 +220,18 @@ priv fn answer(mut b: Browser, mut strength: f32, set: std.json.Value, move e: t
         if e.with is .Object { keys, .. } {
             for i in 0..keys.len() {
                 let key = keys[i].clone()
-                if key != "tab" && key != "select" && key != "behindStrength" {
+                if key != "tab" && key != "select" && key != "behindStrength" && key != "section" {
                     let _ = out.ask(.Reply { to: e.id, outcome: .Refused { why: "The Mac app cannot change $key yet." } })
                     return
                 }
             }
+        }
+        if e.with.get_view("section") is .Some(value) {
+            let .Some(shown) = value.as_bool() else {
+                let _ = out.ask(.Reply { to: e.id, outcome: .Refused { why: "Give true or false for section." } })
+                return
+            }
+            show_section(mut b,shown)
         }
         if e.with.get_view("tab") is .Some(t) { let _ = out.ask(.Side(if t.as_bool() ?? false { .Visuals } else { .Library })) }
         if e.with.get_view("select") is .Some(n) { b.picked = (n.as_u64() ?? 1).saturating_sub(1); b.tab = "In piece" }

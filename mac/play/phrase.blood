@@ -1,0 +1,53 @@
+namespace town.play
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+struct PhraseNote {
+    at_sec: f64
+    dur_sec: f64
+    note: f64
+    gain: f64 = 0.8
+    @std.Json(omit_empty) part: Option<str> = .None
+}
+
+@derive(Copy)
+priv struct PhraseInput { at: f64, on: bool, id: u64 }
+
+fn make_phrase(mut maker: Maker, notes: Vec<PhraseNote>, end: f64) -> Vec<PhraseNote> {
+    let inputs: Vec<PhraseInput> = []
+    for id in 0u64..notes.len() {
+        let n = notes[id]
+        if n.dur_sec <= 0.0 || !std.f64.is_finite(n.at_sec) || !std.f64.is_finite(n.dur_sec) { continue }
+        let at = std.f64.max(0.0, n.at_sec)
+        inputs.push(PhraseInput { at, id, on: true })
+        inputs.push(PhraseInput { at: at + n.dur_sec, id, on: false })
+    }
+    inputs.sort_by({ a, b =>
+        if a.at < b.at || (a.at == b.at && !a.on && b.on) { std.Ordering.Less }
+        else if a.at > b.at || (a.at == b.at && a.on && !b.on) { std.Ordering.Greater }
+        else if a.id < b.id { std.Ordering.Less }
+        else if a.id > b.id { std.Ordering.Greater }
+        else { std.Ordering.Equal }
+    })
+    for input in inputs {
+        if input.at > end { break }
+        maker.advance(input.at)
+        if input.on {
+            let n = notes[input.id]
+            if std.f64.is_finite(n.note) { maker.press(input.id, n.note, n.gain) }
+        } else { maker.release(input.id) }
+        maker.advance(input.at)
+    }
+    maker.advance(end)
+    let ends: Map<u64, f64> = Map.new()
+    for e in maker.events { if !e.on { let _ = ends.insert(e.id, e.at) } }
+    let made: Vec<PhraseNote> = []
+    for e in maker.events {
+        if !e.on { continue }
+        let length = (ends.get_cloned(e.id) ?? end) - e.at
+        if length > 0.0 {
+            made.push(PhraseNote { at_sec: e.at, dur_sec: length, note: e.note.to_f64(), gain: e.gain,
+                part: if e.part == "" { .None } else { .Some(e.part.clone()) } })
+        }
+    }
+    made
+}

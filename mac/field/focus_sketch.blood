@@ -1,0 +1,28 @@
+namespace town.field
+
+fn sketch_kind(c: town.piece.Stroke, quarter: f64) -> str {
+    let form = shape(c.automation)
+    let beats = c.duration_sec / quarter
+    if form == "wavers" { return "melodic" }
+    if beats <= 2.0 && (form == "steady" || form == "fades") { return "oneshot" }
+    if beats >= 16.0 && form == "steady" { return "drone" }
+    "pad"
+}
+
+fn hand_fill(mut s: State, desk: town.desk.Town, id: str, mut out: town.desk.Asks) fails { town.piece.Refused } {
+    if s.after.is_some() { return }
+    let .Some(i) = s.sketches.find_index({ q => q.c.id == id }) else { return }
+    let q = s.sketches[i]
+    if !desk.focus || std.text.trim(q.text.value) != "" { fail .DoesNotFit { why: "Sound generation is not connected. An agent can fill the sketch with an existing sound." } }
+    let score = desk.piece.session.score
+    let kind = sketch_kind(q.at(score), beat(score))
+    let .Some(j) = s.deck.slots.find_index({ slot => slot.kind == kind }) else { fail .DoesNotFit { why: "Wait for the hand to load." } }
+    let .Some(sound) = s.deck.slots[j].sound else { fail .DoesNotFit { why: "The hand has no $kind sound." } }
+    let n = std.num.parse_i64(sound.id) catch { _ => fail .DoesNotFit { why: "The sound has no numeric id." } }
+    let args = std.json.object()
+    args.push("soundId", .from_i64(n)); args.push("sketchId", .Str { value: id.clone() })
+    let after = After { id: out.next, sketch: .Some(id.clone()) }
+    let edit = fill_sketch(s, desk, args.finish(), mut after)?
+    after.id = out.ask(.Edit(move edit))
+    s.after = .Some(move after)
+}

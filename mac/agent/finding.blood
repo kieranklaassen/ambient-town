@@ -54,6 +54,7 @@ fn words(mut weights: Map<str, f64>, source: str, weight: f64) {
 
 struct Search {
     data: std.json.Value
+    titles: Vec<str> = []
     entries: Vec<Map<str, f64>> = []
     frequency: Map<str, f64>
 }
@@ -66,7 +67,9 @@ fn Search.build(tools: std.json.Value) -> Search {
         let weights: Map<str, f64> = Map.new()
         let name = text(tool, "name")
         words(mut weights, name, 6.0)
-        words(mut weights, text(tool, "title"), 5.0)
+        let title = text(tool, "title")
+        words(mut weights, title, 5.0)
+        s.titles.push(move title)
         words(mut weights, text(info, "action"), 4.0)
         if name != "find_tools" { words(mut weights, text(tool, "description"), 2.0) }
         words(mut weights, text(info, "place"), 1.0)
@@ -109,6 +112,22 @@ fn Search.rank(s: Search, query: str, area: str) -> Vec<u64> {
 }
 
 fn by_name(tool: std.json.Value) -> str { "${text(tool, "name")}: ${text(tool, "title")}" }
+
+/// Find shows where a control lives, without the model's argument schema.
+fn Search.places(s: Search, args: std.json.Value) -> town.desk.Outcome {
+    let limit = field(args, "limit").as_u64() ?? 5
+    let found = s.rank(text(args, "query"), text(args, "area"))
+    let rows: Vec<str> = []
+    for j in 0..std.num.min(limit, found.len()) {
+        let i = found[j]
+        let info = s.data.at(i) ?? .Null
+        let row = std.json.object()
+        row.push("title", .Str { value: s.titles[i].clone() })
+        for key in ["name", "area", "place", "action"] { row.push(key, field(info, key)) }
+        rows.push(row.finish().encode())
+    }
+    .Told(json("{\"tools\":${array(rows)}}"))
+}
 
 fn Search.full(s: Search, tools: std.json.Value, i: u64) -> str {
     let tool = tools.at(i) ?? .Null

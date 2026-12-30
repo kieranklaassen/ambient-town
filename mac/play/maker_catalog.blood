@@ -1,0 +1,70 @@
+namespace town.play
+
+@derive(std.Json)
+struct MakerParam {
+    name: str, description: str, min: f64, max: f64, taper: str, unit: str
+    @std.Json(rename: "default") plain: f64
+    @std.Json(omit_empty) choices: Option<Vec<str>> = .None
+    @std.Json(omit_empty) step: Option<f64> = .None
+}
+
+@derive(std.Json)
+struct MakerPart { id: str, name: str, description: str }
+
+@derive(std.Json)
+struct MakerSpec {
+    id: str, name: str, description: str, kind: str
+    params: Map<str, MakerParam>, presets: Map<str, Map<str, f64>>, parts: Vec<MakerPart>
+}
+
+// Keep the same wire fields as the library's PatchMaker, without its optional key:
+// the Keys instrument always takes the piece's key.
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+struct MakerDevice {
+    device_id: str
+    @std.Json(omit_empty) preset: Option<str> = .None
+    @std.Json(omit_empty) params: Option<Map<str, f64>> = .None
+    @std.Json(omit_empty) bypass: Option<bool> = .None
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+struct MakerEntry {
+    maker_id: str
+    @std.Json(omit_empty) preset: Option<str> = .None
+    @std.Json(omit_empty) params: Option<Map<str, f64>> = .None
+    @std.Json(omit_empty) parts: Option<Map<str, MakerDevice>> = .None
+    @std.Json(omit_empty) bypass: Option<bool> = .None
+}
+
+fn maker_catalog() -> Map<str, MakerSpec> {
+    let all: Map<str, MakerSpec> = Map.new()
+    for data in MAKER_DATA {
+        let .Ok(spec) = try std.json.decode<MakerSpec>(data) else { continue }
+        let _ = all.insert(spec.id.clone(), spec)
+    }
+    all
+}
+
+fn MakerParam.limit(p: MakerParam, value: f64) -> f64 {
+    if !std.f64.is_finite(value) { return p.plain }
+    std.f64.max(p.min, std.f64.min(p.max, value))
+}
+
+fn MakerParam.settle(p: MakerParam, value: f64) -> f64 {
+    let v = p.limit(value)
+    if p.choices is .None && p.step is .None { return v }
+    let step = p.step ?? 1.0
+    p.limit(p.min + js_round((v - p.min) / step) * step)
+}
+
+fn MakerSpec.values(d: MakerSpec, entry: MakerEntry) -> Map<str, f64> {
+    let values: Map<str, f64> = Map.new()
+    let preset = d.presets.get_cloned(entry.preset.clone() ?? "") ?? Map.new()
+    let params = entry.params.clone() ?? Map.new()
+    for name in d.params.keys() {
+        let .Some(p) = d.params.get_cloned(name.clone()) else { continue }
+        let value = params.get_cloned(name.clone()) ?? (preset.get_cloned(name.clone()) ?? p.plain)
+        let _ = values.insert(name.clone(), p.limit(value))
+    }
+    values
+}

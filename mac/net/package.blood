@@ -5,6 +5,18 @@ Package {
     test_caps: [.Scheduler]
     ffi: Ffi {
         symbols: [
+            "_NSConcreteStackBlock",
+            "initWithBytes:length:",
+            "bytes",
+            "NSURLSessionWebSocketMessage",
+            "webSocketTaskWithRequest:",
+            "setMaximumMessageSize:",
+            "initWithString:",
+            "string",
+            "lengthOfBytesUsingEncoding:",
+            "sendMessage:completionHandler:",
+            "receiveMessageWithCompletionHandler:",
+            "cancelWithCloseCode:reason:",
             "@indirect",
             "objc_getClass",
             "objc_allocateClassPair",

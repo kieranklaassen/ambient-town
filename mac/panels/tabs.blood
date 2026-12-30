@@ -228,14 +228,21 @@ priv fn tab_item(
     })
 }
 
+// The agent sits above the tabs. Only the browser takes width from the bar.
+fn bar_width(desk: town.desk.Town, window: f32) -> f32 {
+    if desk.browser { window - 280.0 } else { window }
+}
+
 /// Draws the row of tabs at the head of the bottom bar.
 pub fn tabs(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.panels.Msg>) {
     let l = town.pro.Look.of(desk.scheme)
     let score = desk.piece.session.score
     let n_sounds = audio_track_count(score)
     let picked = active_sound(desk)
-    let is_master_hand = desk.hand is .Strip { owner } && owner == "master"
+    let is_master_hand = in_hand(desk) == "master"
     let folded = !s.bottom
+    let chain_open = !folded && (desk.tab is .Sound || desk.tab is .Keys || desk.tab is .Mic)
+    let compact = chain_open && bar_width(desk, v.width()) < 940.0
     let (mic_word, mic_on) = mic_note(desk)
     let keys_id = keys_track_id(score)
     let mic_id = mic_track_id(score)
@@ -263,7 +270,7 @@ pub fn tabs(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
                     std.f64.NEG_INFINITY,
                     l.muted,
                     "Mix",
-                    sounds_note(n_sounds),
+                    if compact { "" } else { sounds_note(n_sounds) },
                     false,
                     s.hovered_info,
                     Info {
@@ -289,7 +296,7 @@ pub fn tabs(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
                     snd_db,
                     snd_hue,
                     "Sound",
-                    snd_note,
+                    if compact { "" } else { snd_note },
                     false,
                     s.hovered_info,
                     Info {
@@ -311,7 +318,7 @@ pub fn tabs(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
                     channel_live_db(desk, keys_id, false),
                     keys_hue(),
                     "Keys",
-                    instrument_name(desk),
+                    if compact { "" } else { instrument_name(desk) },
                     false,
                     s.hovered_info,
                     Info {
@@ -333,7 +340,7 @@ pub fn tabs(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
                     channel_live_db(desk, mic_id, true),
                     mic_hue(),
                     "Mic",
-                    mic_word,
+                    if compact { "" } else { mic_word },
                     mic_on,
                     s.hovered_info,
                     Info {
@@ -374,7 +381,8 @@ pub fn tabs(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
 
             // Right: Soloed count, Reset peaks, Desk, Fold
             v.row("end", ui.Box { w: .Hug, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
-                if soloed > 0 {
+                if chain_open { chain_selector(mut v, s, desk, l) }
+                if soloed > 0 && (!chain_open || bar_width(desk, v.width()) >= 1170.0) {
                     v.row("soloed", ui.Box { w: .Hug, h: .Fixed { pt: l.row }, gap: 6.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
                         v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: v.style(ui.Style { bg: .Some(l.solo), radius: 2.0 }) })
                         v.text("count", "$soloed soloed", v.style(l.words(l.text, l.label_size)))

@@ -128,7 +128,8 @@ test "a replacement key continues the talk, runs calls in order and never appear
         let document = town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
         let desk = town.desk.Town { piece: document, catalog: town.sound.Catalog { sounds: [] }, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
         let out = town.desk.Asks.new(.Agent, 12)
-        let c = Chat { draft: "Play it.", open: true }
+        desk.talk = true
+        let c = Chat { draft: "Play it." }
         let a = Access {}
         assert a.given("give", "sk-ant-not-the-right-one")
         c.send(desk)
@@ -193,7 +194,8 @@ test "a replacement key continues the talk, runs calls in order and never appear
 test "key settings replace the talk and leave the draft and status in place on return" {
     provide { std.Unsafe } { provide { System, std.os.Libc, std.sys.SystemFs, std.sys.Clock.Fixed } {
         let desk = sample()?
-        let s = State { chat: Chat { open: true, draft: "Keep this", status: "Stopped." }, connect: json(r#"{"claudeCode":"claude mcp add --scope user ambient-live -- /Applications/town-stdio","codex":"codex mcp add ambient-live -- /Applications/town-stdio"}"#) }
+        desk.talk = true
+        let s = State { chat: Chat { draft: "Keep this", status: "Stopped." }, connect: json(r#"{"claudeCode":"claude mcp add --scope user ambient-live -- /Applications/town-stdio","codex":"codex mcp add ambient-live -- /Applications/town-stdio"}"#) }
         let out = town.desk.Asks.new(.Agent, 1)
         let cmds = ui.Cmds.new<Msg>()
         let pane = ui.key("talk")
@@ -224,6 +226,12 @@ test "key settings replace the talk and leave the draft and status in place on r
                 assert scene.rect_of(pane.child("actions")) is .Some(actions) && actions.y + actions.h <= 390.0
             }
         }
+        on(mut s, desk, .Hide, mut out, mut cmds)
+        assert out.all.len() == 1 && out.all[0].ask is .Talk(false)
+        desk.talk = false
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, { state, mut v => draw(state, desk, mut v) })
+        assert scene.rect_of(pane) is .None && s.chat.draft == "Keep this"
     } }
 }
 
