@@ -5,18 +5,6 @@ priv fn wind(file: str, name: str, terms: str) -> SoundEntry {
     SoundEntry { id, kkf_path: "winds/$file.kkf", display_name: name.clone(), kkf_only: true, terms: terms.clone() }
 }
 
-pub fn wind_spec(entry: SoundEntry, info: KkfInfo) -> DeviceSpec {
-    let params: Vec<DeviceParam> = []
-    for k in info.knobs {
-        let scale = if k.suffix == "%" { 0.01 } else { k.scale }
-        params.push(DeviceParam {
-            key: k.name.clone(), name: k.name.clone(), unit: k.suffix.clone()
-            least: k.min / scale, most: k.max / scale, start: k.def / scale
-        })
-    }
-    DeviceSpec { id: entry.id.clone(), name: entry.display_name.clone(), kind: "kkf", category: "instrument", notes: true, params }
-}
-
 pub fn winds() -> Vec<SoundEntry> {
     [
         wind("flute", "Concert flute", "personal")
