@@ -38,6 +38,7 @@ fn prepare(c: Call, desk: town.desk.Town) -> Option<town.desk.Ask> fails { Refus
     let ops: Vec<town.score.Operation> = []
     let label = match c.name {
         "get_state" | "get_mix" | "list_strokes" | "list_sounds" | "get_sound" => return .None
+        "set_agent_key" | "set_agent_model" | "set_outside_agent" => return .Some(.Have { part: .Agent, tool: c.name.clone(), with: c.args.clone() })
         "set_theme" => return .Some(.Dress(scheme(text(c.args, "theme"))?))
         "new_session" => return .Some(.New)
         // Save writes the file, not the browser's recovery copy (save_now).

@@ -6,15 +6,15 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Dock the agent at the right of the field, or float it as a window | set_layout | no |  |
+| Dock the agent at the right of the field, or float it as a window | set_layout | part | The pane opens on the right only. Panels still refuses set_layout. |
 | Say in words what no command of Find does and have the agent do it, without its window opening | find_tools, undo | no |  |
 | Ask for a kind of sound by what it is for or by its name: something restful or relaxing, to wind down, for sleep, to study or concentrate, to breathe with, binaural beats, isochronic tones, a noise colour, 40 hertz, alpha or delta waves | get_notes | yes | Both pages and the list of topics. |
-| Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | set_outside_agent | part | Settings can ask for both commands and switch the door either way. No switch or copy button in the window yet. |
-| Have the desktop app look on this computer for the API key its agent window runs on, or stop it looking; have it look again; see where the key came from | set_agent_key | no |  |
-| Pick the model the desktop app's agent window and Make ask | set_agent_model | no |  |
+| Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | set_outside_agent | part | The pane has a switch and shows both commands. No copy button yet. |
+| Have the desktop app look on this computer for the API key its agent window runs on, or stop it looking; have it look again; see where the key came from | set_agent_key | part | Keychain, the app's environment and Claude Code's settings. No login shell. |
+| Pick the model the desktop app's agent window and Make ask | set_agent_model | part | An errand or tool picks the next model. No picker or Make yet. |
 | See whose API key the agent on the site asks its model with: your account's own or the server's | set_agent_key | no |  |
-| Give your account an API key of your own for the agent on the site, or the desktop app one from the clipboard; send the app's key to your account; have either forget its key |  | no |  |
-| Open and close the agent pane and the settings and pick a section of them, bring the piece's settings up in the row over the field, open and close the sheet of what plays the Keys, open and close More of the top bar and of the row over the field, and on a small screen open the top bar's menu |  | no |  |
+| Give your account an API key of your own for the agent on the site, or the desktop app one from the clipboard; send the app's key to your account; have either forget its key |  | part | Paste or forget the Mac app's key only. No account transfer. |
+| Open and close the agent pane and the settings and pick a section of them, bring the piece's settings up in the row over the field, open and close the sheet of what plays the Keys, open and close More of the top bar and of the row over the field, and on a small screen open the top bar's menu |  | part | Only the agent pane here. It starts closed. |
 
 ## Making sounds, presets and chains
 
@@ -40,6 +40,23 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Listen to the piece, to one sound in it, to the keys or to the live input, and hear what a change did | listen | no |  |
 | Hear a stretch of the piece, of one sound's channel or of a sound's own recording, or the seam where the loop comes round, as audio | render_audio_preview | no |  |
 
+## Talking to the model
+
+The pane sends one message at a time. The model gets 35 tools and `use_tool`.
+Calls run in order, through the same checks and asks as the door. Stop does not
+undo an ask already sent. New conversation lets the old messages go.
+
+Linux tests used a headless pane, an in-memory Keychain, a private socket and
+`town.net.Test`, not a Mac, real credentials or Anthropic. They checked the
+request, failures and retry, two rounds of calls, stopping and a late answer.
+Actual typing, pasting, scrolling, Keychain prompts and Mac networking have
+not been tried here. The model worker sleeps when idle. The window checks for
+its answers only while a request or change of settings is outstanding.
+
+`agent.json` keeps the model and automatic lookup. A key left there by the
+older app is preserved but never used. Only a person's paste gives the new
+app a key, under `town.ambient.agent.anthropic` in Keychain.
+
 ## The tools of every part
 
 The command is `blood build town.agent.main -o build/town-stdio` from `mac`,
@@ -50,8 +67,7 @@ beside the app's executable for the two connection commands to work.
 
 The Linux tests use the piece that ships with the site. They check the asks,
 not an edit applied to a running Mac app. The app still refuses Edit, Undo and
-Redo. No tool that depends on one of them is marked yes. The agent pane, the
-model and the connection buttons are not part of this build.
+Redo. No tool that depends on one of them is marked yes.
 
 The previous door ran on a Mac: denied calls, listing, reads, seek and stdio.
 The changes below ran on Linux. A stand-in window answered after 32 seconds
@@ -73,7 +89,9 @@ app to call them. Neither wake-ups nor CPU use have been measured here.
 | get_guide, get_notes, find_tools | yes | The local guide, two pages of notes, lookup by name, area or words. No remote station is connected. |
 | set_theme | part | Dress reaches the desk. The Mac window has not been checked for the new colours. |
 | new_session, save_session_file | no | New and Save are still refused by the app. Save is only requested for a piece already on a file, without Save As or an account choice. |
-| ask_app_permission, get_performance, list_proposals, open_session_file, propose_strokes, render_audio_preview, resolve_proposals, save_now, set_age, set_agent_key, set_agent_model, set_app_update, set_depth, set_seed, set_start, set_tape_speed, set_vibe | no | Not built. Save to a file is not the browser's save_now. Open does not check recent files yet. |
+| set_agent_key | part | Reports the source and hint, changes automatic lookup or looks again. No login shell or account. |
+| set_agent_model | part | Reports the choices and saves a choice for the next request. Tested with a stand-in, not a live model. |
+| ask_app_permission, get_performance, list_proposals, open_session_file, propose_strokes, render_audio_preview, resolve_proposals, save_now, set_age, set_app_update, set_depth, set_seed, set_start, set_tape_speed, set_vibe | no | Not built. Save to a file is not the browser's save_now. Open does not check recent files yet. |
 
 **No: routed, the part does not answer yet.** These 208 tools go to the parts
 in `routes.blood`. The groups below are the areas from the tool catalog.
