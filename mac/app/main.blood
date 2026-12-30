@@ -67,12 +67,19 @@ priv fn page_keys(s: State, back: bool, x: f32, room: f32, end: f32, mut v: ui.V
     town.panels.attach_info(mut v, s.panels.hovered_info, town.panels.Info { key, title: "Scroll Keys", text: if back { "Show earlier controls." } else { "Show later controls and effects." } })
 }
 
-priv fn draw_keys(s: State, mut v: ui.View<Msg>) {
-    let width = town.play.keys_width(s.play, s.town) + town.panels.keys_chain_width(s.town)
-    let available = v.width() - (if s.town.browser { 280.0f32 } else { 0.0f32 }) - 120.0
+// The drop target and the row must agree even after resizing or removing a maker.
+priv fn keys_layout(s: State, window: f32) -> (f32, f32, f32, f32, f32) {
+    let blocks = town.play.keys_width(s.play, s.town)
+    let width = blocks + town.panels.keys_chain_width(s.town)
+    let available = window - (if s.town.browser { 280.0f32 } else { 0.0f32 }) - 120.0
     let room = std.f32.max(1.0, if width > available { available - 48.0 } else { available })
     let end = std.f32.max(0.0, width - room)
     let x = if s.panels.rack.scrolled == "synth" { std.f32.min(s.panels.rack.scroll, end) } else { 0.0f32 }
+    (width, room, end, x, window - available + (if end > 0.0 { 24.0 } else { 0.0 }) + blocks - x)
+}
+
+priv fn draw_keys(s: State, mut v: ui.View<Msg>) {
+    let (width, room, end, x, _) = keys_layout(s, v.width())
     v.row("keys", ui.Box { h: .Fixed(300.0), align: .Center }) { mut v =>
         v.scope("strip", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v =>
             town.panels.keys_strip(s.panels, s.town, mut v)
@@ -210,6 +217,13 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
         .Carry(carried) => {
             if carried is .Some(c) && c.dropped { cmds.send(Msg.Field(.Carried(c.clone()))) }
             s.town.carried = move carried
+        }
+        .CarryEffect(carried) => {
+            if carried is .Some(c) && (c.dropped || s.town.carried_effect is .None) {
+                let (_, _, _, _, start) = keys_layout(s, s.width)
+                cmds.send(Msg.Panels(.CarriedEffect { effect: c.clone(), width: s.width, height: s.height, keys_x: start }))
+            }
+            s.town.carried_effect = move carried
         }
         .New => {
             let numbers: Vec<f64> = []
