@@ -1,0 +1,170 @@
+namespace town.cloud
+
+struct Upload {
+    file: ExportFile, uid: str, round: u64, announcement: std.json.Value
+    state: str, error: str = "", hashes: Vec<str> = []
+    job: u64 = 0, req: Option<u64> = .None, announced: bool = false
+    offset: u64 = 0, sent: u64 = 0, size: u64 = EXPORT_SLICE, corrections: u64 = 0
+}
+
+const CHANGED_FILE: str = "The file changed or could not be read. Export the piece again."
+
+fn tenth(n: f64) -> std.json.Value {
+    if !n.is_finite() { return .Null }
+    std.json.Value.from_f64((n * 10.0 + 0.5).floor() / 10.0)
+}
+
+fn sending(k: Kept) -> bool {
+    for f in k.files { if f.state == "sending" || f.state == "waiting" { return true } }
+    false
+}
+
+fn can_keep_last(s: State) -> bool {
+    if s.account is .None || s.server is .None { return false }
+    for f in s.kept.files {
+        if f.round == s.kept.round && (f.state == "local" || f.state == "failed") && (!f.hashes.is_empty() || f.job != 0) { return true }
+    }
+    false
+}
+
+fn exported(mut s: State, move files: Vec<ExportFile>, duration: f64, lufs: f64, peak: f64, b: Bench) needs { std.sys.Random } {
+    let old = std.mem.replace(mut s.kept.files, [])
+    for f in move old {
+        if f.state == "sending" || f.state == "waiting" { s.kept.files.push(move f) }
+    }
+    s.kept.round += 1
+    let piece = if s.link is .Some(link) && link.id is .Some(_) { word(link.name) } else { std.json.Value.Null }
+    for file in move files {
+        let bytes = std.sys.Random.bytes(16) catch { _ => { s.kept.error = "This Mac could not give the export an id."; return } }
+        let uid = std.enc.hex_str(bytes.view_of())
+        let kind = if export_format(file.name) == "mp3" { "audio/mpeg" } else { "audio/wav" }
+        let announcement = wire([("uid", word(uid)), ("name", word(file.name)), ("content_type", word(kind)),
+            ("byte_size", std.json.Value.from_u64(file.bytes)), ("duration", std.json.Value.from_f64(duration)),
+            ("lufs", tenth(lufs)), ("peak", tenth(peak)), ("piece", piece.clone()), ("made_on", word("Mac app"))])
+        let state = if s.kept.on && s.account is .Some(_) { "waiting" } else { "local" }
+        let job = take_seq(mut s)
+        let _ = b.jobs.send(.Export { key: job, job: .Inspect(file.clone()) })
+        s.kept.files.push(Upload { file, uid, round: s.kept.round, announcement, state, job })
+    }
+}
+
+fn queue_last(mut s: State, b: Bench) {
+    for i in 0..s.kept.files.len() {
+        if s.kept.files[i].round != s.kept.round { continue }
+        if s.kept.files[i].state != "local" && s.kept.files[i].state != "failed" { continue }
+        if s.kept.files[i].job == 0 {
+            if s.kept.files[i].hashes.is_empty() { continue }
+            let key = take_seq(mut s)
+            s.kept.files[i].job = key
+            let _ = b.jobs.send(.Export { key, job: .Inspect(s.kept.files[i].file.clone()) })
+        }
+        s.kept.files[i].state = "waiting"
+        s.kept.files[i].size = EXPORT_SLICE
+        s.kept.files[i].corrections = 0
+        s.kept.files[i].announced = false
+    }
+}
+
+priv fn failed_upload(mut f: Upload, why: str) {
+    f.state = "failed"
+    f.error = why.clone()
+}
+
+fn upload_result(mut s: State, key: u64, move result: ExportResult) needs { town.net.Net } {
+    for i in 0..s.kept.files.len() {
+        if s.kept.files[i].job != key { continue }
+        s.kept.files[i].job = 0
+        match move result {
+            .Inspected(.Some(hashes)) => {
+                if !s.kept.files[i].hashes.is_empty() && hashes != s.kept.files[i].hashes {
+                    failed_upload(mut s.kept.files[i], CHANGED_FILE)
+                } else { s.kept.files[i].hashes = move hashes }
+            }
+            .Slice(.Some(body)) => {
+                let path = "/exports/${s.kept.files[i].uid}/audio?offset=${s.kept.files[i].offset}"
+                match piece_request(s, "PUT", path, .Some("application/octet-stream"), move body, AUDIO_TIMEOUT) {
+                    .Ok(id) => s.kept.files[i].req = .Some(id)
+                    .Err(why) => failed_upload(mut s.kept.files[i], why)
+                }
+            }
+            _ => failed_upload(mut s.kept.files[i], CHANGED_FILE)
+        }
+        return
+    }
+}
+
+priv fn retry_slice(mut f: Upload, why: str) {
+    if !f.announced || f.size <= 1048576 { failed_upload(mut f, why); return }
+    f.size /= 2
+    f.sent = f.offset
+}
+
+// Only an announcement or the server's count advances the cursor. In
+// particular, sending the last byte does not mean the account kept it.
+priv fn accepted(mut f: Upload, ans: town.net.Answer, server: str) {
+    let v = std.json.Value.parse_bytes(ans.body.view_of()) catch { _ => .Null }
+    let at = count_at(v, "bytes_received")
+    if ans.status == 409 && f.announced && at >= 0 && at.to_u64() < f.file.bytes && at.to_u64() != f.offset && f.corrections < 4 {
+        f.corrections += 1
+        f.offset = at.to_u64()
+        f.sent = f.offset
+        return
+    }
+    if ans.status >= 500 && ans.status != 507 { retry_slice(mut f, refusal_message(parse_refusal(server, ans))); return }
+    if ans.status < 200 || ans.status >= 300 { failed_upload(mut f, refusal_message(parse_refusal(server, ans))); return }
+    let status = text_at(v, "status")
+    if text_at(v, "uid") != f.uid || count_at(v, "byte_size") != f.file.bytes.to_i64() || at < 0 || at.to_u64() > f.file.bytes || (f.announced && at.to_u64() <= f.offset)
+        || (status != "kept" && status != "receiving") || ((status == "kept") != (at.to_u64() == f.file.bytes)) {
+        failed_upload(mut f, "The server did not confirm this export.")
+        return
+    }
+    f.announced = true
+    f.offset = at.to_u64()
+    f.sent = f.offset
+    if status == "kept" { f.state = "kept" }
+}
+
+fn poll_upload(mut s: State, b: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net } {
+    for i in 0..s.kept.files.len() {
+        if s.kept.files[i].state != "waiting" && s.kept.files[i].state != "sending" { continue }
+        if s.kept.files[i].job != 0 { return }
+        s.kept.files[i].state = "sending"
+        if s.kept.files[i].req is .Some(id) {
+            let status = town.net.Net.look(id)
+            if status is .Pending { sent, .. } {
+                if s.kept.files[i].announced { s.kept.files[i].sent = std.num.min(s.kept.files[i].file.bytes, s.kept.files[i].offset + sent) }
+                return
+            }
+            town.net.Net.forget(id)
+            s.kept.files[i].req = .None
+            let server = s.server ?? DEFAULT_SERVER
+            match move status {
+                .Answered(ans) => {
+                    if ans.status == 401 { force_sign_out(mut s, b, mut out, mut cmds, .Some(ERRAND_SIGNED_OUT)); return }
+                    accepted(mut s.kept.files[i], ans, server)
+                    if s.kept.files[i].state == "kept" || ans.status == 422 { s.kept.refresh = true }
+                }
+                .Failed(reason) => {
+                    let why = net_failure_message(server, reason, false)
+                    if reason is .NotReachable || reason is .TimedOut { retry_slice(mut s.kept.files[i], why) }
+                    else { failed_upload(mut s.kept.files[i], why) }
+                }
+                _ => {}
+            }
+            if s.kept.files[i].state != "sending" { continue }
+        }
+        if !s.kept.files[i].announced {
+            let body = json_body_bytes(s.kept.files[i].announcement)
+            match piece_request(s, "POST", "/exports", .Some("application/json"), move body, REQUEST_TIMEOUT) {
+                .Ok(id) => s.kept.files[i].req = .Some(id)
+                .Err(why) => failed_upload(mut s.kept.files[i], why)
+            }
+        } else {
+            let key = take_seq(mut s)
+            s.kept.files[i].job = key
+            let f = s.kept.files[i]
+            let _ = b.jobs.send(.Export { key, job: .Slice { file: f.file.clone(), offset: f.offset, size: f.size, digest: f.hashes[f.offset / EXPORT_SLICE].clone() } })
+        }
+        return
+    }
+}

@@ -1,0 +1,117 @@
+namespace town.cloud
+
+/// Only Ports supplies paths, never the account or an errand.
+pub struct ExportFile { pub path: str, pub name: str, pub bytes: u64 }
+
+const EXPORT_SLICE: u64 = 8388608
+const EXPORT_MAX: u64 = 1258291200
+const KEEP_SETTING: str = "cloud-keep-exports.json"
+
+pub enum ExportJob {
+    Setting { dir: str, on: bool }
+    Inspect(ExportFile)
+    Slice { file: ExportFile, offset: u64, size: u64, digest: str }
+    Receive(u64)
+    Download { folder: str, name: str, body: Vec<u8> }
+}
+
+pub enum ExportResult {
+    Setting(bool)
+    Inspected(Option<Vec<str>>)
+    Slice(Option<Vec<u8>>)
+    Received(town.net.State)
+    Downloaded(Option<str>)
+}
+
+fn keeping_on(dir: str) -> bool needs { std.sys.Fs } {
+    let data = std.sys.Fs.read("$dir/$KEEP_SETTING") catch {
+        std.sys.IoError { kind, .. } => return kind is .NotFound
+    }
+    let v = std.json.Value.parse_bytes(data.view_of()) catch { _ => return false }
+    v is .Bool { value } && value
+}
+
+fn export_format(name: str) -> str {
+    if name.len() < 5 || name.len() > 484 || name.starts_with(".") { return "" }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c < 32 || c == 127 || c == 47 || c == 92 || c == 58 { return "" }
+    }
+    if std.text.ends_with(name, ".mp3") { "mp3" } else if std.text.ends_with(name, ".wav") { "wav" } else { "" }
+}
+
+priv fn right_kind(name: str, data: [u8]) -> bool {
+    if data.len < 12 { return false }
+    match export_format(name) {
+        "wav" => std.bytes.starts_with(data, "RIFF") && std.bytes.starts_with(data[8..12], "WAVE")
+        "mp3" => std.bytes.starts_with(data, "ID3") || (data[0] == 255 && data[1] >= 224)
+        _ => false
+    }
+}
+
+// Remember the bytes, not just the size or modification time. Check even an
+// export made with keeping off. No later slice can come from a changed block.
+priv fn inspect_export(file: ExportFile) -> Option<Vec<str>> needs { std.sys.Fs } {
+    if file.bytes < 1024 || file.bytes > EXPORT_MAX { return .None }
+    let fd = std.sys.Fs.open(file.path, .ReadNonBlockNoFollow) catch { _ => return .None }
+    defer std.sys.Fs.close_quiet(move fd)
+    let stat = std.sys.Fs.stat_fd(fd) catch { _ => return .None }
+    if stat.len != file.bytes { return .None }
+    let hashes: Vec<str> = []
+    let at = 0u64
+    while at < file.bytes {
+        let size = std.num.min(EXPORT_SLICE, file.bytes - at)
+        let data = std.sys.Fs.read_exact_at(fd, at, size) catch { _ => return .None }
+        if at == 0 && !right_kind(file.name, data.view_of()) { return .None }
+        hashes.push(std.enc.hex_str(std.crypto.sha256(data.view_of())))
+        at += size
+    }
+    .Some(move hashes)
+}
+
+priv fn checked_slice(file: ExportFile, offset: u64, size: u64, digest: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(file.path, .ReadNonBlockNoFollow) catch { _ => return .None }
+    defer std.sys.Fs.close_quiet(move fd)
+    let stat = std.sys.Fs.stat_fd(fd) catch { _ => return .None }
+    if stat.len != file.bytes || offset >= file.bytes { return .None }
+    let start = offset - offset % EXPORT_SLICE
+    let data = std.sys.Fs.read_exact_at(fd, start, std.num.min(EXPORT_SLICE, file.bytes - start)) catch { _ => return .None }
+    if std.enc.hex_str(std.crypto.sha256(data.view_of())) != digest { return .None }
+    let from = offset - start
+    let end = std.num.min(from + size, data.len())
+    if from == 0 && end == data.len() { return .Some(move data) }
+    let slice: Vec<u8> = []
+    slice.push_bytes(data.view_of()[from..end])
+    .Some(move slice)
+}
+
+// Never replace a file, even if another download has just taken its name.
+priv fn download_export(folder: str, name: str, data: [u8]) -> Option<str> needs { std.sys.Fs } {
+    if folder.is_empty() || !right_kind(name, data) { return .None }
+    let stem = slice_str(name, 0, name.len() - 4)
+    let ext = export_format(name)
+    for i in 1..1001u64 {
+        let leaf = if i == 1 { name.clone() } else { "$stem-$i.$ext" }
+        let path = "$folder/$leaf"
+        let fd = std.sys.Fs.open(path, .CreateNew) catch {
+            std.sys.IoError { kind, .. } => { if kind is .Exists { continue }; return .None }
+        }
+        let wrote = try std.sys.Fs.write_all(fd, data)
+        let closed = try std.sys.Fs.close(move fd)
+        if wrote is .Ok(_) && closed is .Ok(_) { return .Some(move leaf) }
+        std.sys.Fs.remove(path) catch { _ => {} }
+        return .None
+    }
+    .None
+}
+
+fn export_work(move job: ExportJob) -> ExportResult needs { std.sys.Fs, town.net.Net } {
+    match move job {
+        .Setting { dir, on } => .Setting((try write_whole(dir, KEEP_SETTING, json_body_bytes(flag(on)))) is .Ok(_))
+        .Inspect(file) => .Inspected(inspect_export(file))
+        .Slice { file, offset, size, digest } => .Slice(checked_slice(file, offset, size, digest))
+        // Net copies the whole answer out of NSData on the last look.
+        .Receive(id) => .Received(town.net.Net.look(id))
+        .Download { folder, name, body } => .Downloaded(download_export(folder, name, body.view_of()))
+    }
+}

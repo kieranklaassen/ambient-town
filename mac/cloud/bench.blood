@@ -4,6 +4,7 @@ namespace town.cloud
 
 /// A job sent from the window thread to `town.cloud.work`.
 pub enum BenchJob {
+    Export { key: u64, job: ExportJob }
     PackStation { key: u64, score: town.score.Score }
     ReadStation { key: u64, piece: std.json.Value }
     /// Reads kept account, link, pending save, and (if an account is kept) the keychain token.
@@ -59,9 +60,11 @@ pub struct PreparedSave {
 
 /// Result returned from `town.cloud.work` back to the window thread.
 pub enum BenchResult {
+    Export { key: u64, result: ExportResult }
     PackedStation { key: u64, packed: Option<(str, str)> }
     ReadStation { key: u64, score: Option<town.score.Score> }
     StartupLoaded {
+        keeping: bool
         account: Option<Account>
         token: Option<Vec<u8>>
         keychain_error: Option<KeychainError>
@@ -124,7 +127,7 @@ pub fn Bench.release(move b: Bench) {
 }
 
 /// Runs jobs from `bench.jobs` until the channel closes, sending results on `bench.results`.
-pub fn work(bench: Bench) needs { std.sys.Fs, Keychain } {
+pub fn work(bench: Bench) needs { std.sys.Fs, Keychain, town.net.Net } {
     loop {
         let job = bench.jobs.recv() catch { std.sync.ChannelClosed => break }
         if run_job(move job) is .Some(res) {
@@ -134,7 +137,7 @@ pub fn work(bench: Bench) needs { std.sys.Fs, Keychain } {
 }
 
 /// Drains and executes all currently queued jobs on `bench` inline (for deterministic tests).
-pub fn drain_bench(bench: Bench) needs { std.sys.Fs, Keychain } {
+pub fn drain_bench(bench: Bench) needs { std.sys.Fs, Keychain, town.net.Net } {
     loop {
         match bench.jobs.try_recv() {
             .Ok(job) => {
@@ -147,8 +150,9 @@ pub fn drain_bench(bench: Bench) needs { std.sys.Fs, Keychain } {
     }
 }
 
-priv fn run_job(move job: BenchJob) -> Option<BenchResult> needs { std.sys.Fs, Keychain } {
+priv fn run_job(move job: BenchJob) -> Option<BenchResult> needs { std.sys.Fs, Keychain, town.net.Net } {
     match move job {
+        .Export { key, job: task } => .Some(.Export { key, result: export_work(move task) })
         .PackStation { key, score } => .Some(.PackedStation { key, packed: pack_score(score) })
         .ReadStation { key, piece } => .Some(.ReadStation { key, score: unpack_score(piece) })
         .LoadStartup { dir, server, score, number, mark } => {
@@ -176,7 +180,7 @@ priv fn run_job(move job: BenchJob) -> Option<BenchResult> needs { std.sys.Fs, K
                     }
                 }
             }
-            .Some(.StartupLoaded { account, token, keychain_error, link, pending, number, mark })
+            .Some(.StartupLoaded { keeping: keeping_on(dir), account, token, keychain_error, link, pending, number, mark })
         }
         .SaveSignIn { dir, server, account, token } => {
             // A different build can update an item it cannot read.
