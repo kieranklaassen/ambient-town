@@ -1,0 +1,46 @@
+namespace town.ports
+
+test "running status and a half-read key cross packets, but not a system message" {
+    let reader = Reader {}
+    assert reader.read(0x92) is .None
+    assert reader.read(60) is .None
+    assert reader.read(0xf8) is .None
+    assert reader.read(127) == .Some(.On { channel: 3, key: 60, force: 0.8 })
+    assert reader.read(60) is .None
+    assert reader.read(0) == .Some(.Off { channel: 3, key: 60, gone: false })
+    let skipped: [u8; 7] = [0xf0, 60, 0xf8, 42, 0xf7, 60, 127]
+    for b in skipped { assert reader.read(b) is .None }
+    assert reader.read(0xe0) is .None && reader.read(127) is .None
+    assert reader.read(127) == .Some(.Bend { channel: 1, value: 1.0 })
+    assert reader.read(0xd1) is .None
+    assert reader.read(127) == .Some(.Press { channel: 2, key: .None, value: 1.0 })
+    assert reader.read(0xaf) is .None && reader.read(60) is .None
+    assert reader.read(0) == .Some(.Press { channel: 16, key: .Some(60), value: 0.0 })
+}
+
+test "a keyboard keeps its key when another arrives and releases it and its pedal once when pulled" {
+    let s = State {}
+    let a = Source { id: 10, name: "Keys" }
+    let b = Source { id: 11, name: "Pads" }
+    s.list([a.clone()])
+    s.receive(10, [0x90, 60])
+    s.receive(10, [100, 60, 110, 0xb0, 64, 127])
+    assert s.take_midi().len() == 2
+    s.list([a, b.clone()])
+    s.receive(11, [0x90, 60, 100])
+    assert s.take_midi().len() == 1
+    s.list([b.clone()])
+    s.list([b.clone()])
+    let gone = s.take_midi()
+    assert gone.len() == 2 && gone[0].name == "Keys"
+    assert gone[0].message == .Off { channel: 1, key: 60, gone: true }
+    assert gone[1].message == .Control { channel: 1, number: 64, value: 0 }
+    s.choose(.Named("Keys"))
+    assert s.take_midi()[0].name == "Pads"
+    s.list([b, Source { id: 12, name: "Keys" }])
+    s.receive(11, [0x90, 60, 100])
+    s.receive(12, [0x90, 61, 100])
+    assert s.take_midi().len() == 1
+    s.choose(.None)
+    assert s.take_midi()[0].message == .Off { channel: 1, key: 61, gone: true }
+}

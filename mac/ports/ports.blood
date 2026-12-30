@@ -5,6 +5,8 @@ namespace town.ports
 pub enum Msg {
     /// Comes once, when the window opens.
     Begin
+    Choose(Input)
+    Read
     /// Comes once for each `out.ask(..)`, with the number that gave.
     Answer(town.desk.Answer)
     /// Something another part or an agent has this part do. It asks a `Reply`.
@@ -13,7 +15,19 @@ pub enum Msg {
     Midi { port: str, bytes: Vec<u8> }
 }
 
-pub struct State { pub ready: bool = false }
+pub struct State {
+    pub ready: bool = false
+    pub input: Input = .All
+    pub sources: Vec<Source> = []
+    /// The window watches this descriptor for a Read, once the client is open.
+    pub wake: Option<i32> = .None
+    pub midi_error: Option<i32> = .None
+    pending: bool = false
+    device: Device = Device {}
+    ports: Vec<Port> = []
+    events: Vec<Event> = []
+    disconnect: Vec<u32> = []
+}
 
 /// Draws the sheets `Export` and `Devices`. It draws nothing until this part is built.
 pub fn draw(_s: town.ports.State, _desk: town.desk.Town, mut _v: ui.View<town.ports.Msg>) {}
@@ -21,8 +35,11 @@ pub fn draw(_s: town.ports.State, _desk: town.desk.Town, mut _v: ui.View<town.po
 pub fn on(mut s: town.ports.State, _desk: town.desk.Town, move msg: town.ports.Msg, mut out: town.desk.Asks, mut _cmds: ui.Cmds<town.ports.Msg>) needs { std.sys.Fs, std.sys.Env } {
     match move msg {
         .Begin => s.ready = true
-        .Answer(_) => {}
+        .Choose(input) => s.choose(move input)
+        .Read => {}
+        .Answer(_) => { return }
         .Do(errand) => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } }) }
         .Midi { .. } => {}
     }
+    s.pending = true
 }

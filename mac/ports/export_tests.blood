@@ -1,0 +1,60 @@
+namespace town.ports
+
+test "24-bit steps round towards the higher step on a tie, and clip at either end" {
+    let sound = town.sound.Frames { rate: 48000.0, left: [-1.0, 0.5, std.f32.NAN, -0.000000059604644775390625], right: [1.25, -0.25, std.f32.INFINITY, 0.000000059604644775390625] }
+    let pcm = encode_wav(sound, .Pcm24).get()?
+    let expected = std.bytes.Bytes.new()
+    let _ = expected.push_hex_decoded("524946463c00000057415645666d7420100000000100020080bb000000650400060018006461746118000000000080ffff7f0000400000e0000000ffff7f000000010000")?
+    assert std.bytes.eq(pcm.view_of(), expected.view_of())
+    let back = read_wav(pcm.view_of()).get()?
+    assert back.left == [-1.0, 0.5, 0.0, 0.0]
+    assert back.right == [8388607.0 / 8388608.0, -0.25, 8388607.0 / 8388608.0, 1.0 / 8388608.0]
+    let raw = encode_wav(sound, .Float32).get()?
+    expected.clear()
+    let _ = expected.push_hex_decoded("524946466800000057415645666d742028000000feff020080bb000000dc05000800200016002000030000000300000000001000800000aa00389b716661637404000000040000006461746120000000000080bf0000a03f0000003f000080be0000c07f0000807f000080b300008033")?
+    assert std.bytes.eq(raw.view_of(), expected.view_of())
+    assert read_wav(raw.view_of()).get()?.right[0] == 1.25
+    for n in 0..raw.len() { assert read_wav(raw.view_range(0, n)) is .None }
+    raw.set(56, 1)
+    assert read_wav(raw.view_of()) is .None
+}
+
+test "a loop ends on the last frame of its lead-in, not the last frame of the render" {
+    let sound = town.sound.Frames { rate: 100.0, left: [2.0, 4.0, 1.0, 0.0, 0.0], right: [0.0, 1.0, 0.0, 0.0, 1.0] }
+    keep_loop(mut sound, 0.02, 0.03)
+    assert sound.left == [1.0, 1.0, 4.0]
+    assert sound.right == [0.0, 0.0, 1.0]
+}
+
+test "a one shot keeps a quarter second after the last sound on either side" {
+    let sound = town.sound.Frames { rate: 8.0, left: [1.0, 0.0, 0.0, 0.0, 0.0], right: [0.0, -0.1, 0.0, 0.0, 0.00001] }
+    trim_to_sound(mut sound)
+    assert sound.left.len() == 4 && sound.right.len() == 4
+    fade_into(mut sound, 0.25)
+    assert sound.left[0] == 0.0 && sound.right[1] == -0.05
+    fade_out(mut sound, 0.25, 0.125)
+    assert sound.right == [0.0, 0.0]
+}
+
+test "the meter agrees with live-mix on the first complete 400 ms block of a 997 Hz tone" {
+    let wave = std.Vec.with_capacity<f32>(3200)
+    for i in 0..3200u64 { wave.push((0.5 * std.f64.sin(2.0 * std.f64.PI * 997.0 * i.to_f64() / 8000.0)).to_f32()) }
+    let level = measure(town.sound.Frames { rate: 8000.0, left: wave.clone(), right: move wave })
+    assert level.peak == 0.5
+    assert std.f64.abs(level.integrated_lufs + 6.006239484643793) < 1e-9
+    assert std.f64.abs(level.true_peak - 0.5031543720729132) < 1e-9
+}
+
+test "a WAV is named by the local minute and reports only sample clipping" {
+    assert export_file_name(2026, 10, 1, 14, 4) == "ambient-town-2026-10-01-1404.wav"
+    assert format_duration(59.6) == "1:00"
+    assert format_file_size(999600) == "1.0 MB"
+    assert format_file_size(17280044) == "17.3 MB"
+    assert format_db(0.42) == "+0.4 dB"
+    assert format_lufs(-16.27) == "-16.3 LUFS"
+    assert level_warning(1.0) is .None
+    assert level_warning(1.5) == .Some("Clips by 3.5 dB: lower the master and export again.")
+    assert max_export_passes(192.0) == 20
+    assert clamp_export_passes(39.9, 20) == 20
+    assert clamp_fade_sec(std.f64.NAN) == 20.0 && clamp_fade_in_sec(std.f64.NAN) == 30.0
+}
