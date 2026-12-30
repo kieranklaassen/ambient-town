@@ -1,0 +1,49 @@
+namespace town.takes
+
+/// One session.json takes[] entry. The audio is a separate zip member.
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+pub struct SavedTake {
+    pub sample_id: u64
+    pub uid: str
+    pub name: str
+    pub file: str
+    pub duration_sec: f64
+    pub channel_count: u64
+    pub sample_rate: f64
+    pub created_at: u64
+    @std.Json(omit_empty) pub notes: Option<Vec<TakeNote>> = .None
+}
+
+/// live-mix encodeWav(bitDepth: 32): WAVE_FORMAT_EXTENSIBLE with the IEEE
+/// float subtype and fact chunk. No normalization, integer clipping or dither.
+fn wav(audio: town.sound.Frames, channels: u64) -> Vec<u8> {
+    let count = audio.left.len()
+    let stride = channels * 4
+    let size = count * stride
+    let bytes = std.bytes.Bytes.with_capacity(size + 80)
+    bytes.push_str("RIFF")
+    bytes.push_u32_le((72 + size).to_u32())
+    bytes.push_str("WAVEfmt ")
+    bytes.push_u32_le(40)
+    bytes.push_u16_le(65534)
+    bytes.push_u16_le(channels.to_u16())
+    bytes.push_u32_le(audio.rate.to_u32())
+    bytes.push_u32_le(audio.rate.to_u32() * stride.to_u32())
+    bytes.push_u16_le(stride.to_u16())
+    bytes.push_u16_le(32)
+    bytes.push_u16_le(22)
+    bytes.push_u16_le(32)
+    bytes.push_u32_le(if channels == 1 { 4 } else { 3 })
+    bytes.push_u32_le(3)
+    bytes.push_bytes([0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113])
+    bytes.push_str("fact")
+    bytes.push_u32_le(4)
+    bytes.push_u32_le(count.to_u32())
+    bytes.push_str("data")
+    bytes.push_u32_le(size.to_u32())
+    for i in 0..count {
+        bytes.push_u32_le(std.f32.to_bits(audio.left[i]))
+        if channels == 2 { bytes.push_u32_le(std.f32.to_bits(audio.right[i])) }
+    }
+    bytes.into_vec()
+}
