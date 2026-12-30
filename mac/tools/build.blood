@@ -64,11 +64,11 @@ pub fn resolve_maybe_new(path: str) -> str needs { std.sys.Fs } fails { std.sys.
     std.path.normalize(resolved)
 }
 
-/// Walks up from `start` to find the repository root (containing `.git`).
+/// The Mac mirror has the workspace but no Git metadata.
 pub fn find_repo_root(start: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let cur = std.path.resolve(start)?
     loop {
-        if std.sys.Fs.exists(std.path.join(cur, ".git"))? {
+        if std.sys.Fs.exists(std.path.join(cur, "mac/workspace.blood"))? || std.sys.Fs.exists(std.path.join(cur, ".git"))? {
             return .Some(cur)
         }
         let parent = std.path.parent(cur) catch { _ => return .None }
