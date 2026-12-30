@@ -3,13 +3,14 @@ namespace town.visuals
 @derive(std.Json)
 struct Made { id: str, kind: str, name: str, look: std.json.Value }
 
-// Keep the two browser storage values together so Save and Star travel together.
+// Keep the browser storage values together so Save and Star travel together.
 @derive(std.Json)
 struct Library { version: u64, looks: Vec<Made> }
 @derive(std.Json)
 struct Picks {
     @std.Json(rename: "ambient-live.visual-looks") library: Library
     @std.Json(rename: "ambient-live.starred") stars: Vec<str>
+    @std.Json(rename: "ambient-live.visuals-section") section: bool = false
 }
 struct Shelf {
     path: str = "", ready: bool = false, original: Option<str> = .None

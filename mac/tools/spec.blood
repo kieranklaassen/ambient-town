@@ -38,12 +38,6 @@ pub struct KnobMap {
     pub values: Vec<f64> = []
 }
 
-/// A live-mix parameter that the KKF version lacks, kept out of `About.knobs` and reported during build.
-pub struct UnmappedKnob {
-    pub key: str
-    pub reason: str
-}
-
 /// How one live-mix device (or KKF-only wind) maps onto KKF and its original implementation.
 pub struct SoundEntry {
     pub id: str
@@ -55,8 +49,6 @@ pub struct SoundEntry {
     pub terms: str = "free"
     /// Overrides where a KKF knob name, scale, decibel conversion, or choice table differs from default.
     pub knob_maps: Vec<KnobMap> = []
-    /// Live-mix parameters that KKF intentionally lacks (reported during build, kept out of `knobs`).
-    pub unmapped: Vec<UnmappedKnob> = []
     /// Custom C++ source paths for non-spec originals (`cpp/...` in live-mix, or `engine/src/...` in repo if `cpp_from_repo`).
     pub cpp_sources: Vec<str> = []
     /// True when `cpp_sources` are relative to the ambient-town repository rather than live-mix.
@@ -111,11 +103,6 @@ pub struct KkfHeader {
     pub latency: u32 = 0
 }
 
-pub struct MatchedKnobs {
-    pub knobs: Vec<town.sound.Knob>
-    pub dropped: Vec<UnmappedKnob>
-}
-
 /// Converts a live-mix camelCase key (`lowCut`, `scLowCut`) to KKF's snake_case (`low_cut`, `sc_low_cut`).
 pub fn camel_to_snake(s: str) -> str {
     let out = std.bytes.Bytes.with_capacity(s.len() + 4)
@@ -151,45 +138,16 @@ priv fn approx_eq(a: f64, b: f64) -> bool {
 }
 
 /// Matches live-mix parameters against KKF knobs, checking every name, index, and scaled range.
-/// Explicitly-declared `unmapped` params are excluded from `knobs` and returned in `dropped`;
-/// any unexpected missing knob, extra KKF knob, duplicate target, or range mismatch fails.
 pub fn match_knobs(
     id: str,
     params: [DeviceParam],
     kkf_knobs: [KkfKnob],
     maps: [KnobMap],
-    unmapped: [UnmappedKnob],
-) -> MatchedKnobs fails { Problem } {
+) -> Vec<town.sound.Knob> fails { Problem } {
     let used: Vec<bool> = Vec.filled(kkf_knobs.len(), false)
     let out: Vec<town.sound.Knob> = []
-    let dropped: Vec<UnmappedKnob> = []
-
-    for u in unmapped {
-        let seen = false
-        for p in params {
-            if p.key == u.key { seen = true; break }
-        }
-        if !seen {
-            fail Problem { message: "$id: unmapped knob '${u.key}' does not exist in live-mix" }
-        }
-    }
 
     for p in params {
-        let skip: Option<UnmappedKnob> = .None
-        for u in unmapped {
-            if u.key == p.key { skip = .Some(u.clone()); break }
-        }
-        if skip is .Some(u) {
-            let snake = camel_to_snake(p.key)
-            for k in kkf_knobs {
-                if k.name == snake || k.name == p.key {
-                    fail Problem { message: "$id: '${p.key}' is marked unmapped, but KKF now has '${k.name}'" }
-                }
-            }
-            dropped.push(move u)
-            continue
-        }
-
         let target = camel_to_snake(p.key)
         let override_scale: Option<f64> = .None
         let map_decibels = false
@@ -276,7 +234,7 @@ pub fn match_knobs(
             fail Problem { message: "$id: KKF knob '${kkf_knobs[j].name}' was not matched by any live-mix param" }
         }
     }
-    MatchedKnobs { knobs: out, dropped }
+    out
 }
 
 /// Parses one live-mix `cpp/devices/<id>/device.json` manifest.
@@ -432,15 +390,15 @@ pub fn build_about(
     hdr: KkfHeader,
     library: str,
     samples: Vec<str>,
-) -> (town.sound.About, Vec<UnmappedKnob>) fails { Problem } {
+) -> town.sound.About fails { Problem } {
     if spec.notes != info.notes {
         fail Problem { message: "${spec.id}: live-mix notes=${spec.notes} but KKF notes=${info.notes}" }
     }
     if hdr.floats != info.floats {
         fail Problem { message: "${spec.id}: kk.h KK_FLOATS=${hdr.floats} disagrees with kkf c JSON floats=${info.floats}" }
     }
-    let matched = match_knobs(spec.id, spec.params, info.knobs, entry.knob_maps, entry.unmapped)?
-    let about = town.sound.About {
+    let knobs = match_knobs(spec.id, spec.params, info.knobs, entry.knob_maps)?
+    town.sound.About {
         id: spec.id.clone()
         name: spec.name.clone()
         kind: spec.kind.clone()
@@ -449,7 +407,7 @@ pub fn build_about(
         notes: info.notes
         floats: hdr.floats
         library: library.clone()
-        knobs: matched.knobs
+        knobs
         presets: spec.presets.clone()
         samples: samples.clone()
         tempo: hdr.tempo
@@ -459,7 +417,6 @@ pub fn build_about(
         missing: ""
         terms: entry.terms.clone()
     }
-    (about, matched.dropped)
 }
 
 /// Builds a `town.sound.About` entry for a device that KKF does not have yet (R3).
@@ -507,7 +464,7 @@ priv fn preset_map(pairs: [(str, f64)]) -> Map<str, f64> {
     m
 }
 
-priv fn mk_preset(name: str, pairs: [(str, f64)]) -> town.sound.Preset {
+fn mk_preset(name: str, pairs: [(str, f64)]) -> town.sound.Preset {
     town.sound.Preset { id: name.clone(), name: name.clone(), params: preset_map(pairs) }
 }
 
@@ -687,7 +644,7 @@ pub fn ts_device_spec(id: str) -> Option<DeviceSpec> {
                 mk_preset("Full wet send", [("mix", 1.0), ("decay", 8.0), ("damping", 0.4), ("size", 1.4), ("breathDepth", 0.0)])
             ]
         })
-        _ => .None
+        _ => extra_spec(id)
     }
 }
 
@@ -742,10 +699,6 @@ pub fn sound_entries() -> Vec<SoundEntry> {
         SoundEntry {
             id: "ember"
             kkf_path: "pads/ember.kkf"
-            unmapped: [
-                UnmappedKnob { key: "voiceMode", reason: "ember.kkf is polyphonic only (no Mono/Legato mode switch; use ember_solo for monophonic)" }
-                UnmappedKnob { key: "glide", reason: "ember.kkf has no portamento/glide knob" }
-            ]
             bands: true
             diff_note: "voice start phases differ (one_by_chance vs golden-ratio) and orig has 16-sample oversampling latency"
         }
@@ -760,9 +713,6 @@ pub fn sound_entries() -> Vec<SoundEntry> {
             kkf_path: "keys/felt.kkf"
             knob_maps: [
                 KnobMap { key: "outputDb", kkf: "output" }
-            ]
-            unmapped: [
-                UnmappedKnob { key: "polyphony", reason: "felt.kkf uses a fixed voice count (no runtime polyphony cap knob)" }
             ]
             cpp_sources: [
                 "cpp/devices/felt-piano/felt_piano_device.cpp",
@@ -820,6 +770,14 @@ pub fn sound_entries() -> Vec<SoundEntry> {
         }
     ]
     for entry in move reverbs() { entries.push(move entry) }
+    for entry in move spatial_effects() { entries.push(move entry) }
+    for entry in move distortion_effects() { entries.push(move entry) }
+    for entry in move effects() { entries.push(move entry) }
+    for entry in move instruments() { entries.push(move entry) }
+    for entry in move extra_effects() { entries.push(move entry) }
+    for entry in move browser_effects() { entries.push(move entry) }
+    for entry in move unavailable_sounds() { entries.push(move entry) }
+    for entry in move winds() { entries.push(move entry) }
     entries
 }
 

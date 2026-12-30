@@ -61,7 +61,7 @@ fn mixer(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.Look) 
     let score = desk.piece.session.score
     let soloed = solo_count(score) > 0
     let master = Channel { owner: "master", track: "master", name: "Master", channel: .Master, strip: town.score.Strip { level: score.master.level, inserts: score.master.inserts.clone(), sends: [] } }
-    let room = v.width() - 280.0 - 121.0
+    let room = bar_width(desk, v.width()) - 121.0
     let visible = std.num.max(1.0f32, room / 120.0).to_u64()
     let end = if rows.len() > visible { (rows.len() - visible).to_f32() * 120.0 } else { 0.0 }
     let x = std.num.min(s.scroll, end)
@@ -106,7 +106,7 @@ priv fn Channel.info(c: Channel, title: str, text: str) -> Info {
     Info { key: "${c.owner}:$title", title: title.clone(), text: text.clone(), scroll: c.scroll }
 }
 
-priv fn draw_strip(mut v: ui.View<Msg>, c: Channel, number: u64, soloed: bool, s: State, desk: town.desk.Town, l: town.pro.Look) {
+fn draw_strip(mut v: ui.View<Msg>, c: Channel, number: u64, soloed: bool, s: State, desk: town.desk.Town, l: town.pro.Look) {
     let (mic, on) = mic_note(desk)
     let dim = quiet(c, soloed) || (c.channel is .Mic && !on)
     let master = c.channel is .Master

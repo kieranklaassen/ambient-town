@@ -4,11 +4,16 @@ namespace town.paint
 // truncate to the same eight bits as its Uint8Array before sampling.
 struct Flare { at: f64, x: f64, y: f64 }
 
-pub fn Follower.cue(mut f: Follower, random: f64) {
+fn Follower.cue(mut f: Follower, serial: u64, place: f64) {
+    if serial == f.cue_serial { return }
+    f.cue_serial = serial
+    if serial == 0 { return }
+    // Spread successive cues through the middle of the field, repeatably.
+    let random = ((serial % 1000) * 617 % 1000).to_f64() / 1000.0
     f.hit_at = f.signals.time
     f.cue_at = f.hit_at
     if f.flares.len() == 12 { let _ = f.flares.remove(0) catch { _ => return } }
-    f.flares.push(Flare { at: f.hit_at, x: f.signals.place, y: 0.2 + 0.6 * random })
+    f.flares.push(Flare { at: f.hit_at, x: place, y: 0.2 + 0.6 * random })
 }
 
 struct Cells { light: Vec<f32> = Vec.filled(8192,0.0f32), whose: Vec<f32> = Vec.filled(10240,0.0f32) }

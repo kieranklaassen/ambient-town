@@ -22,9 +22,9 @@ priv fn in_frames(id: u32, selector: u32) -> u64 needs { HAL } {
     frames
 }
 
-priv fn input_delay(id: u32) -> u64 needs { HAL, HalInput, town.sound.Library, std.Unsafe } {
-    let delay = in_frames(id, 0x6c746e63) + in_frames(id, 0x73616674)
-    let streams = Address { selector: 0x73746d23, scope: 0x696e7074 }
+fn device_delay(id: u32, output: bool) -> u64 needs { HAL, HalInput, town.sound.Library, std.Unsafe } {
+    let delay = if output { property(id, 0x6c746e63, true, 4, 0) } else { in_frames(id, 0x6c746e63) }
+    let streams = Address { selector: 0x73746d23, scope: if output { 0x6f757470 } else { 0x696e7074 } }
     let bytes: u32 = 0
     if HalInput.size(id, mut streams, 0, 0, mut bytes) != 0 || bytes < 4 { return delay }
     let data = town.sound.Library.zeroed(bytes.to_u64(), 1)
@@ -54,10 +54,12 @@ priv fn prepare_input(p: u64, unit: u64, id: u32) -> bool needs { HAL, HalInput,
     put(list, 0, 1); put(list, 2, list + 24)
     put(p, LIST, list); put(p, WIDTH, f.channels.to_u64())
     put(p, UNIT, unit); put(p, DEVICE, id.to_u64())
-    let delay = input_delay(id)
+    let delay = device_delay(id, false)
+    let safety = in_frames(id, 0x73616674)
+    put(p, IN_SAFETY, safety); put(p, IN_TICK, std.f64.to_bits(RATE / HAL.frequency()))
     let period = property(id, 0x6673697a, false, 4, 0)
     put(p, HERTZ, std.f64.to_bits(f.rate)); put(p, PERIOD, period); put(p, HARDWARE, delay)
-    tell(p, LAG, frame((delay + reserve(period, f.rate / RATE, 0)).to_f64() / f.rate))
+    tell(p, LAG, frame((delay + safety + period + reserve(period, f.rate / RATE, 0)).to_f64() / f.rate))
     Core.initialize(unit) == 0 && Core.start(unit) == 0
 }
 
@@ -90,7 +92,7 @@ pub fn record(p: u64, flags: u64, time: u64, _bus: u32, frames: u32, _io: u64) -
         if n <= MAX_CAPTURE {
             put(list, 1, width | ((n * width * 4) << 32))
             if HalInput.render(word(p, UNIT), flags, time, 1, frames, list) == 0 && word(list, 2) != 0 && word(list, 1) >> 32 >= n * width * 4 {
-                supply(p, word(list, 2), n, width)
+                supply_at(p, word(list, 2), n, width, host_frame(time, word(p, IN_TICK)))
                 return 0
             }
         }

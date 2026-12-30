@@ -1,0 +1,45 @@
+namespace town
+
+// The list grants access to session files, never to arbitrary paths from a tool.
+fn recent_files(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/recent.json", 65536) catch { _ => return [] }
+    let paths = std.json.decode_bytes<Vec<str>>(bytes) catch { _ => return [] }
+    let recent: Vec<str> = []
+    for path in move paths {
+        if recent.len() == 12 { break }
+        if path.starts_with("/") && std.text.lower(path).ends_with(".ambient") && (std.sys.Fs.exists(path) ?? false) {
+            recent.push(move path)
+        }
+    }
+    move recent
+}
+
+fn remember(mut s: State, path: str) needs { std.sys.Fs } {
+    if !std.text.lower(path).ends_with(".ambient") { return }
+    let recent: Vec<str> = [path.clone()]
+    for other in s.town.recent {
+        if recent.len() == 12 { break }
+        if other != path { recent.push(other.clone()) }
+    }
+    s.town.recent = move recent
+    std.sys.Fs.make_dir_all(s.kept) catch { _ => return }
+    let _ = try std.sys.Fs.write_atomic("${s.kept}/recent.json", std.bytes.of_str(std.json.encode(s.town.recent)))
+}
+
+// A recovered copy has no save target. Even if the original has since changed,
+// Save asks where to put this one instead of overwriting it.
+fn recover(dir: str) -> Option<town.score.Document> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read("$dir/recovery.ambient") catch { _ => return .None }
+    let doc = town.score.Document.read(bytes) catch { _ => return .None }
+    .Some(move doc)
+}
+
+fn keep_local(mut s: State) -> town.desk.Outcome needs { std.sys.Fs } {
+    s.keep_pending = false
+    try {
+        let bytes = s.town.piece.write()?
+        std.sys.Fs.make_dir_all(s.kept)?
+        std.sys.Fs.write_atomic("${s.kept}/recovery.ambient", bytes)?
+        .Done
+    } catch { _ => .Refused { why: "Could not keep a recovery copy. Save the piece to a file." } }
+}

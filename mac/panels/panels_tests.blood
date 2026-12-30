@@ -84,7 +84,7 @@ test "set_layout validates every field before changing anything and refuses unsu
         assert s.bottom
 
         // Valid field followed by unsupported field: must refuse and change nothing.
-        let bad_args = std.json.Value.parse(r#"{"infoView":false,"barOpen":false,"browserShown":false}"#)?
+        let bad_args = std.json.Value.parse(r#"{"infoView":false,"barOpen":false,"browserShown":false,"agentPane":"floating"}"#)?
         let out1 = town.desk.Asks.new(.Panels, 1)
         let cmds1 = ui.Cmds.new<town.panels.Msg>()
         town.panels.on(mut s, desk, .Do(town.desk.Errand { id: 10, tool: "set_layout", with: bad_args }), mut out1, mut cmds1)
@@ -93,7 +93,7 @@ test "set_layout validates every field before changing anything and refuses unsu
         assert out1.all.len() == 1
         let .Reply { to, outcome: .Refused { why } } = out1.all[0].ask else { assert false; return }
         assert to == 10
-        assert std.text.contains(why, "browserShown")
+        assert std.text.contains(why, "agentPane")
 
         // Supported fields all valid: applies and replies with layout state.
         let ok_args = std.json.Value.parse(r#"{"infoView":false,"barOpen":true,"stripView":"perform"}"#)?
@@ -265,7 +265,12 @@ test "File closes on a choice or Escape at the window, and Save As asks for a fr
         let _ = send(mut s, desk, .ToggleMenu(.File))
         assert send(mut s, desk, .SaveAs).all[0].ask is .SaveAs { path: .None }
         assert s.menu is .None
-        assert send(mut s, desk, .NewPiece).all[0].ask is .New
+        assert send(mut s, desk, .NewPiece).all.is_empty() && s.menu is .ConfirmNew
+        let .Send(cancel) = hears(s, desk, input(.Key { key: .Escape, repeat: false })) else { assert false; return }
+        assert send(mut s, desk, move cancel).all.is_empty() && s.menu is .None
+        assert send(mut s, desk, .ConfirmNew).all.is_empty()
+        let _ = send(mut s, desk, .NewPiece)
+        assert send(mut s, desk, .ConfirmNew).all[0].ask is .New
         assert send(mut s, desk, .OpenPiece).all[0].ask is .Open { path: .None }
         assert send(mut s, desk, .SavePiece).all[0].ask is .Save
         assert send(mut s, desk, .OpenSheet { sheet: .Export, title: "Export" }).all[0].ask is .Show(.Export)
@@ -442,5 +447,238 @@ test "merged sounds have one strip and its EQ goes before the channel compressor
         let limit = send(mut s, desk, .ToggleTool { owner: "master", channel: .Master, tool: .Limit, kind: .Oneshot })
         let .Edit(bypass) = limit.all[0].ask else { assert false; return }
         assert bypass.operations[0] is .Bypass { device, bypass: true } && device == "ambient-limiter-1"
+    }
+}
+
+priv fn filter_desk() -> town.desk.Town needs { std.sys.Fs } fails { std.sys.IoError, town.score.Unreadable } {
+    let desk = test_town()?
+    desk.tab = .Sound
+    desk.hand = .Strip { owner: "master" }
+    let params: Map<str, f64> = Map.new()
+    params.insert("frequency", 4000.0)
+    params.insert("type", 0.0)
+    desk.catalog.sounds.push(town.sound.About {
+        id: "filter", name: "Filter", category: "eq", kind: "node", notes: false, floats: 0, library: "filter.dylib", samples: []
+        knobs: [
+            town.sound.Knob { key: "frequency", index: 1, name: "Frequency", least: 20.0, most: 20000.0, start: 1000.0, unit: "Hz", taper: "log", choices: [] },
+            town.sound.Knob { key: "type", index: 0, name: "Type", least: 0.0, most: 1.0, start: 0.0, choices: ["Low pass", "High pass"] }
+        ]
+        presets: [town.sound.Preset { id: "gentle", name: "Low-pass gentle", params: params.clone() }]
+    })
+    desk.piece.session.score.master.inserts = [
+        town.score.Device { id: "one", device_id: "filter", params },
+        town.score.Device { id: "two", device_id: "filter", params: Map.new() },
+        town.score.Device { id: "limit", device_id: "ambient-limiter", params: Map.new() }
+    ]
+    move desk
+}
+
+priv fn frequency(turn: town.pro.Turned) -> Msg { .Rack(.Turn { id: "one", param: "frequency", turn }) }
+
+test "a chain knob previews until release and Escape at the window cancels it" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        let s = State {}
+        for cancel in [true, false] {
+            let start = send(mut s, desk, frequency(.Grab { x: 0.0, y: 0.0, travel: .Middle, shift: false, free: false }))
+            assert start.all.is_empty()
+            let preview = send(mut s, desk, frequency(.Drag { x: 0.0, y: -20.0, shift: false, free: false }))
+            let .Moving(e) = preview.all[0].ask else { assert false; return }
+            assert e.operations[0] is .SetParam { device, param, value } && device == "one" && param == "frequency" && value > 4000.0
+            if cancel {
+                let .Send(msg) = hears(s, desk, input(.Key { key: .Escape, repeat: false })) else { assert false; return }
+                assert send(mut s, desk, move msg).all[0].ask is .Cancel
+            } else {
+                let done = send(mut s, desk, frequency(.Release))
+                assert done.all.len() == 1 && done.all[0].ask is .Edit(commit) && commit.operations == e.operations
+            }
+            assert send(mut s, desk, frequency(.Release)).all.is_empty()
+        }
+        let reset = send(mut s, desk, frequency(.Reset))
+        assert reset.all[0].ask is .Edit(e) && e.operations[0] is .SetParam { value, .. } && value == 1000.0
+        s.editing = .Some(.Parameter { id: "one", param: "frequency" })
+        s.edit_text = "1400"
+        let typed = send(mut s, desk, .CommitEdit)
+        assert typed.all[0].ask is .Edit(e) && e.operations[0] is .SetParam { value, .. } && value == 1400.0
+    }
+}
+
+priv fn pick_row(mut s: State, desk: town.desk.Town, list: ListKind, target: str, id: str) -> town.desk.Asks {
+    let _ = send(mut s, desk, .Rack(.Open { list, target: target.clone(), param: "type", x: 0.0, y: 0.0 }))
+    send(mut s, desk, .Menu(.Pick { id: id.clone(), choice: false }))
+}
+
+priv struct MenuPress { desk: town.desk.Town, panels: State, asks: town.desk.Asks }
+
+priv fn draw_menu(p: MenuPress, mut v: ui.View<Msg>) {
+    v.stack("window", ui.Box { h: .Fill }) { mut v => menus(p.panels, p.desk, mut v) }
+}
+
+priv fn press_menu(mut p: MenuPress, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    on(mut p.panels, p.desk, move msg, mut p.asks, mut cmds)
+    move cmds
+}
+
+test "mouse up still picks the row when the pressed menu takes focus from the window" {
+    provide { std.sys.Host } {
+        for file in [false, true] {
+            let p = MenuPress { desk: filter_desk()?, panels: State {}, asks: town.desk.Asks.new(.Panels, 1) }
+            let open: Msg = if file { .ToggleMenu(.File) } else { .Rack(.Open { list: .Choice, target: "one", param: "type", x: 150.0, y: 40.0 }) }
+            let _ = send(mut p.panels, p.desk, move open)
+            let w = ui.Scene.open<Msg>(128, 1280.0, 720.0)
+            w.prefer(.Instant)
+            let sh = ui.FakeShell {}
+            let _ = w.step_with(p, mut sh, ui.OutlineText {}, draw_menu)
+            w.input_with(mut p, .Down { x: 280.0, y: 82.0 }, draw_menu, press_menu)
+            p.desk.typing = true
+            w.invalidate()
+            let _ = w.step_with(p, mut sh, ui.OutlineText {}, draw_menu)
+            w.input_with(mut p, .Up { x: 280.0, y: 82.0 }, draw_menu, press_menu)
+            assert !menu_open(p.panels, p.desk)
+            let last = p.asks.all[p.asks.all.len() - 1].ask
+            if file { assert last is .Open { .. } }
+            else { assert last is .Edit(e) && e.operations[0] is .SetParam { param, value, .. } && param == "type" && value == 1.0 }
+        }
+    }
+}
+
+test "a chain choice edits its device and adding to Master leaves the limiter last" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        let s = State {}
+        let choice = pick_row(mut s, desk, .Choice, "one", "High pass")
+        assert choice.all[0].ask is .Edit(e) && e.operations[0] is .SetParam { device, param, value } && device == "one" && param == "type" && value == 1.0
+        let preset = pick_row(mut s, desk, .Preset, "two", "gentle")
+        assert preset.all[0].ask is .Edit(e) && e.operations[0] is .SetParams { device, params } && device == "two" && params.get_view("frequency") is .Some(n) && n.as_f64() == .Some(4000.0)
+        let add = pick_row(mut s, desk, .Add, "master", "filter")
+        assert add.all[0].ask is .Edit(e) && e.operations[0] is .AddDevice { owner, index: .Some(2), device } && owner == "master" && device.device_id == "filter"
+        let bypass = send(mut s, desk, .Rack(.Bypass("two")))
+        assert bypass.all[0].ask is .Edit(e) && e.operations[0] is .Bypass { device, bypass: true } && device == "two"
+        let _ = send(mut s, desk, .Rack(.Carry { id: "one", x: 560.0 }))
+        let drop = send(mut s, desk, .Rack(.Drop(780.0)))
+        assert drop.all[0].ask is .Edit(e) && e.operations[0] is .MoveDevice { id, index: 1 } && id == "one"
+        let remove = send(mut s, desk, .Rack(.Remove("one")))
+        assert remove.all[0].ask is .Edit(e) && e.operations[0] is .RemoveDevice { id } && id == "one"
+        let keys = pick_row(mut s, desk, .Channel, "master", "synth")
+        assert keys.all[0].ask is .Take(.Strip { owner }) && owner == "synth" && keys.all[1].ask is .Turn(.Keys)
+    }
+}
+
+test "only the browser takes width from a chain, and its Master gain edits the strip" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        let s = State {}
+        assert bar_width(desk, 1280.0) == 1000.0
+        desk.browser = false
+        desk.talk = true
+        assert bar_width(desk, 1280.0) == 1280.0
+        s.editing = .Some(.MasterGain)
+        s.edit_text = "0"
+        let gain = send(mut s, desk, .CommitEdit)
+        assert gain.all[0].ask is .Edit(e) && e.operations[0] is .SetStrip { owner, param, value } && owner == "master" && param == "level" && value == 1.0
+    }
+}
+
+test "Q swaps the hovered effect else the last before Limit, never a typed q" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        let s = State {}
+        desk.typing = true
+        assert hears(s, desk, input(.Text { text: "q" })) is .Pass
+        desk.typing = false
+        let _ = press_key(mut s, desk, 'q')
+        assert s.rack.target == "two" && menu_open(s, desk)
+        let _ = send(mut s, desk, .CloseMenu)
+        let _ = send(mut s, desk, .Rack(.Over("one")))
+        let _ = press_key(mut s, desk, 'q')
+        let swap = send(mut s, desk, .Rack(.Pick("filter")))
+        assert swap.all[0].ask is .Edit(e) && e.operations[0] is .ReplaceDevice { id, device } && id == "one" && device.device_id == "filter"
+    }
+}
+
+test "a missing library explains silence, as does one that failed to load" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        let a = desk.catalog.sounds[0].clone()
+        assert silent(desk, a) == ""
+        desk.silent = ["filter"]
+        assert silent(desk, a).contains("could not load")
+        a.library = ""
+        a.missing = "No library for this sound."
+        assert silent(desk, a) == a.missing
+    }
+}
+
+test "layout switches follow the window and Escape leaves focus mode" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        assert send(mut s, desk, .Browser).all[0].ask is .Browser(false)
+        assert send(mut s, desk, .Agent).all[0].ask is .Talk(true)
+        assert send(mut s, desk, .Focus).all[0].ask is .Focus(true)
+        desk.focus = true
+        desk.talk = true
+        let .Send(leave) = hears(s, desk, input(.Key { key: .Escape, repeat: false })) else { assert false; return }
+        assert send(mut s, desk, move leave).all[0].ask is .Focus(false)
+        let args = std.json.Value.parse(r#"{"browserShown":false,"focus":false}"#)?
+        let out = send(mut s, desk, .Do(town.desk.Errand { id: 4, tool: "set_layout", with: args }))
+        assert out.all[0].ask is .Browser(false) && out.all[1].ask is .Focus(false)
+        assert out.all[2].ask is .Reply { outcome: .Told(val), .. } && val.get_view("agentOpen") is .Some(b) && b.as_bool() == .Some(true)
+    }
+}
+
+priv fn carried(x: f32, y: f32, dropped: bool = true, keys_x: f32 = 0.0) -> Msg {
+    let params: Map<str, f64> = Map.new()
+    params.insert("frequency", 4000.0)
+    let device = town.score.Device { id: "one", device_id: "filter", preset: .Some("gentle"), params }
+    .CarriedEffect { effect: town.desk.CarriedEffect { device, x, y, dropped }, width: 1280.0, height: 720.0, keys_x }
+}
+
+test "pickup opens the selected sound or Master; a drop uses the scrolled plate centres and never goes after Limit" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        let s = State { bottom: false }
+        desk.tab = .Mix
+        desk.hand = .Nothing
+        let open = send(mut s, desk, carried(20.0, 80.0, false))
+        assert s.bottom && open.all[0].ask is .Take(.Strip { owner }) && owner == "master" && open.all[1].ask is .Turn(.Sound)
+        desk.hand = .Strip { owner: "brush-1000000108" }
+        let sound = send(mut s, desk, carried(20.0, 80.0, false))
+        assert sound.all.len() == 1 && sound.all[0].ask is .Turn(.Sound)
+        desk.tab = .Sound
+        assert send(mut s, desk, carried(20.0, 80.0, false)).all.is_empty()
+        assert send(mut s, desk, carried(200.0, 500.0)).all.is_empty()
+        desk.browser = false
+        let left = send(mut s, desk, carried(200.0, 500.0))
+        assert left.all[0].ask is .Edit(add) && add.operations[0] is .AddDevice { owner, .. } && owner == "brush-1000000108"
+        desk.browser = true
+        desk.hand = .Strip { owner: "master" }
+        for (x, y) in [(900.0f32, 399.0f32), (900.0, 700.0), (412.0, 550.0), (530.0, 550.0), (1250.0, 550.0)] {
+            assert send(mut s, desk, carried(x, y)).all.is_empty()
+        }
+        let first = send(mut s, desk, carried(700.0, 550.0))
+        assert first.all[0].ask is .Edit(e) && e.operations[0] is .AddDevice { index: .Some(0), .. }
+        let _ = send(mut s, desk, .Rack(.Scroll { owner: "master", x: 160.0 }))
+        let middle = send(mut s, desk, carried(700.0, 550.0))
+        let .Edit(e) = middle.all[0].ask else { assert false; return }
+        let .AddDevice { owner, index: .Some(1), device } = e.operations[0] else { assert false; return }
+        assert owner == "master" && device.id == "filter-1" && device.preset == .Some("gentle") && device.params.get("frequency")? == 4000.0
+        let end = send(mut s, desk, carried(1170.0, 550.0))
+        assert end.all[0].ask is .Edit(last) && last.operations[0] is .AddDevice { index: .Some(2), .. }
+    }
+}
+
+test "a Keys drop measures from the scrolled origin, after the instrument and hidden trim" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        desk.tab = .Keys
+        let s = State {}
+        let strip = town.score.Strip { sends: [], inserts: [town.score.Device { id: "synth-trim", device_id: "utility", params: Map.new() }, town.score.Device { id: "filter-1", device_id: "filter", params: Map.new() }] }
+        desk.piece.session.score.tracks = [.Instrument { id: "synth", name: "Keys", destination: .Master, strip, device: town.score.Device { id: "voice", device_id: "sine", params: Map.new() } }]
+        assert send(mut s, desk, carried(450.0, 500.0, true, 520.0)).all.is_empty()
+        let drop = send(mut s, desk, carried(770.0, 500.0, true, 520.0))
+        assert drop.all[0].ask is .Edit(e) && e.operations[0] is .AddDevice { owner, index: .Some(1), device } && owner == "synth" && device.id == "filter-2"
+        let last = send(mut s, desk, carried(770.0, 500.0, true, 350.0))
+        assert last.all[0].ask is .Edit(e) && e.operations[0] is .AddDevice { index: .Some(2), .. }
     }
 }

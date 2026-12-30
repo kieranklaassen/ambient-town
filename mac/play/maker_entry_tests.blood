@@ -1,0 +1,165 @@
+namespace town.play
+
+test "A maker lays its instrument before playing, keeps it through edits and gives it back on a new piece" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let patch = r#"{"maker":{"makerId":"mirror-on-d","params":{"mode":0,"fold":0,"delay":0},"parts":{"mirror":{"deviceId":"pluck","preset":"Soft","params":{"tone":0.4}}}}}"#
+        let desk = make_town(BUILT_IN_INSTRUMENT, .Some(patch))?
+        desk.catalog.sounds.push(town.sound.About { id: "pluck", name: "Pluck", notes: true, floats: 0, kind: "instrument", category: "", knobs: [], presets: [], samples: [], library: "pluck" })
+        desk.perform.scene = .Some("verse")
+        desk.perform.energy = 0.6
+        let _ = desk.perform.levels.insert("keys", 0.3)
+        desk.perform.voices.push(town.desk.Voice { id: "guest", device: town.score.Device { id: "guest-device", device_id: "pluck", params: Map.new() } })
+        let s = State {}
+        let out = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .PointerKeyDown { index: 0 }, mut out)
+        let .Lay(first) = out.all[0].ask else { assert false; return }
+        assert first.voices.len() == 2 && first.voices[0].id == "guest"
+        assert first.scene == .Some("verse") && first.energy == 0.6 && first.levels.get_cloned("keys") == .Some(0.3)
+        let voice = first.voices[1]
+        assert voice.id != SYNTH_TRACK && voice.device.device_id == "pluck" && voice.device.preset == .Some("Soft")
+        assert voice.device.params.get_cloned("tone") == .Some(0.4)
+        let .NoteOn { track, note } = out.all[1].ask else { assert false; return }
+        assert track == voice.id
+        desk.perform = first.clone()
+        let edit = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .ToggleKeyboard, mut edit)
+        assert edit.all.is_empty()
+        let entry = maker_of(desk.piece.session.score)
+        let parts = entry.parts.clone() ?? Map.new()
+        let _ = parts.insert("mirror", MakerDevice { device_id: "pluck", preset: .Some("Bright") })
+        entry.parts = .Some(move parts)
+        desk.piece.session.score.meta = .Some(std.json.Value.parse("{\"maker\":${maker_json(entry).encode()}}")?)
+        send_msg(mut s, desk, .ToggleKeyboard, mut edit)
+        assert edit.all.len() == 1
+        let .Lay(next) = edit.all[0].ask else { assert false; return }
+        assert next.voices[1].device.id == voice.device.id && next.voices[1].device.preset == .Some("Bright")
+        desk.perform = next.clone()
+        let fallback = town.desk.Asks.new(.Play, 1)
+        desk.silent = ["pluck"]
+        send_msg(mut s, desk, .ToggleKeyboard, mut fallback)
+        let .NoteOff { track: old, id } = fallback.all[0].ask else { assert false; return }
+        assert old == track && id == note.id
+        let .Lay(plain) = fallback.all[1].ask else { assert false; return }
+        assert plain.voices.len() == 1 && plain.voices[0].id == "guest"
+        assert fallback.all[2].ask is .NoteOn { track: "synth", .. }
+        desk.perform = plain.clone()
+        desk.silent.clear()
+        let restore = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .ToggleKeyboard, mut restore)
+        let .Lay(back) = restore.all[1].ask else { assert false; return }
+        assert back.voices[1].device.id == voice.device.id
+        desk.perform = back.clone()
+        desk.piece.number += 1
+        desk.piece.session.score.meta = .None
+        let change = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .ToggleKeyboard, mut change)
+        let .Lay(clear) = change.all[1].ask else { assert false; return }
+        assert clear.voices.len() == 1 && clear.voices[0].id == "guest" && clear.scene == .Some("verse")
+    }
+}
+
+test "The maker errands describe the saved voice and make a single undoable edit" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
+        desk.catalog.sounds.push(town.sound.About { id: "pluck", name: "Pluck", notes: true, floats: 0, kind: "instrument", category: "", knobs: [], presets: [], samples: [] })
+        let s = State {}
+        let read = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, errand("list_note_makers", "{}")?, mut read)
+        let .Reply { to: 71, outcome: .Told(info) } = read.all[0].ask else { assert false; return }
+        let .List { items } = info.get("noteMakers")? else { assert false; return }
+        assert items.len() == 8 && info.get("now")?.get("maker")? is .Null
+        let set = town.desk.Asks.new(.Play, 1)
+        let args = r#"{"maker":"six-voices","params":{"line":0.33},"preset":"All six","parts":{"mirror":"pluck"},"on":false}"#
+        send_msg(mut s, desk, errand("set_note_maker", args)?, mut set)
+        assert set.all.len() == 2
+        let .Edit(edit) = set.all[0].ask else { assert false; return }
+        assert edit.label == "Notes by Six Voices From One Line"
+        let .SetMeta { patch } = edit.operations[0] else { assert false; return }
+        desk.piece.session.score.meta = .Some(patch.clone())
+        let .Reply { to: 71, outcome: .Told(now) } = set.all[1].ask else { assert false; return }
+        assert now.get("parts")?.get("mirror")?.as_str() == .Some("pluck")
+        assert now.get("params")?.get("line")?.as_f64() == .Some(0.33)
+        assert now.get("on")?.as_bool() == .Some(false)
+        let again = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, errand("set_note_maker", args)?, mut again)
+        assert again.all.len() == 1 && again.all[0].ask is .Reply { outcome: .Told(_), .. }
+        send_msg(mut s, desk, errand("list_note_makers", r#"{"maker":"six-voices"}"#)?, mut again)
+        let .Reply { outcome: .Told(detail), .. } = again.all[1].ask else { assert false; return }
+        assert detail.get("now")? == now && detail.get("partInstruments")?.encode() == r#"["pluck"]"#
+        for bad in ["{}", r#"{"on":1}"#, r#"{"other":true}"#, r#"{"preset":"missing"}"#, r#"{"params":{"line":2}}"#, r#"{"parts":{"mirror":"kit"}}"#, r#"{"parts":{"missing":"keys"}}"#, r#"{"maker":"none","on":true}"#] {
+            let failed = town.desk.Asks.new(.Play, 1)
+            send_msg(mut s, desk, errand("set_note_maker", bad)?, mut failed)
+            assert failed.all.len() == 1 && failed.all[0].ask is .Reply { to: 71, outcome: .Refused { .. } }
+        }
+    }
+}
+
+test "A held key follows external maker changes, kits pass through and chords share the maker timer" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .Some(r#"{"maker":{"makerId":"unknown"}}"#))?
+        let s = State {}
+        let out = town.desk.Asks.new(.Play, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        on(mut s, desk, .PointerKeyDown { index: 0 }, mut out, mut cmds)
+        assert note_events(out) == ["on synth 48"]
+        let patch = r#"{"maker":{"makerId":"hexatonic-walker"}}"#
+        desk.piece.session.score.meta = .Some(std.json.Value.parse(patch)?)
+        on(mut s, desk, .ToggleKeyboard, mut out, mut cmds)
+        assert out.all[1].ask is .NoteOff { id: 48, .. } && s.maker.waiting() && cmds.len() == 1
+        on(mut s, desk, .Chord(.Play(true)), mut out, mut cmds)
+        assert cmds.len() == 1 && s.maker.pressed.len() > 1
+        let .Some(.After { msg, .. }) = cmds.pop() else { assert false; return }
+        std.sys.Clock.TestControl.advance(std.time.millis(300))
+        on(mut s, desk, move msg, mut out, mut cmds)
+        assert cmds.len() == 1
+        on(mut s, desk, .Chord(.Play(false)), mut out, mut cmds)
+        desk.piece.session.score.meta = .None
+        on(mut s, desk, .ToggleKeyboard, mut out, mut cmds)
+        assert !s.pending && !s.maker.waiting()
+        let kit = make_town("drum-kit", .Some(patch))?
+        let plain = town.desk.Asks.new(.Play, 1)
+        on(mut s, kit, .PointerKeyDown { index: 1 }, mut plain, mut cmds)
+        assert !s.pending && plain.all[0].ask is .NoteOn { .. }
+    }
+}
+
+test "Choosing from a menu retains shared voices, passes history on and closes after a pick" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .Some(r#"{"maker":{"makerId":"six-voices","parts":{"mirror":{"deviceId":"pluck"},"middle":{"deviceId":"bass"}}}}"#))?
+        let s = State {}
+        let out = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .Menu(.Open { key: "maker", x: 100.0, y: 120.0 }), mut out)
+        assert s.keys.menu.walk.open && key_picks(s, desk).len() == 9
+        send_msg(mut s, desk, .Menu(.Undo), mut out)
+        send_msg(mut s, desk, .Menu(.Redo), mut out)
+        assert out.all[0].ask is .Undo && out.all[1].ask is .Redo
+        send_msg(mut s, desk, .Menu(.Pick { id: "mirror-on-d", choice: false }), mut out)
+        assert !s.keys.menu.walk.open
+        let .Edit(edit) = out.all[2].ask else { assert false; return }
+        let .SetMeta { patch } = edit.operations[0] else { assert false; return }
+        desk.piece.session.score.meta = .Some(patch.clone())
+        let selected = maker_of(desk.piece.session.score)
+        assert selected.maker_id == "mirror-on-d" && selected.voice_ids() == ["mirror"] && selected.instrument("mirror") == "pluck"
+        send_msg(mut s, desk, .Notes(.Choose("")), mut out)
+        let .Edit(remove) = out.all[3].ask else { assert false; return }
+        let .SetMeta { patch: clear } = remove.operations[0] else { assert false; return }
+        assert clear.get("maker")? is .Null && remove.label == "Notes as they are played"
+    }
+}
+
+test "A knob sends Moving and finishes the same edit even when the last value is already in the piece" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .Some(r#"{"maker":{"makerId":"six-voices"}}"#))?
+        let s = State {}
+        let out = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .Notes(.Turn { name: "line", event: .Grab { x: 0.0, y: 0.0, travel: .Middle, shift: false, free: false } }), mut out)
+        send_msg(mut s, desk, .Notes(.Turn { name: "line", event: .Drag { x: 0.0, y: 65.0, shift: false, free: false } }), mut out)
+        let .Moving(edit) = out.all[0].ask else { assert false; return }
+        let .SetMeta { patch } = edit.operations[0] else { assert false; return }
+        desk.piece.session.score.meta = .Some(patch.clone())
+        send_msg(mut s, desk, .Notes(.Turn { name: "line", event: .Release }), mut out)
+        let .Edit(done) = out.all[1].ask else { assert false; return }
+        let .SetMeta { patch: final_patch } = done.operations[0] else { assert false; return }
+        assert done.label == "Line of Six Voices From One Line" && desk.piece.session.score.meta == .Some(final_patch.clone()) && !s.moving
+    }
+}

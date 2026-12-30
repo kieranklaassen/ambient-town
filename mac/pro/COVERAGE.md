@@ -21,8 +21,9 @@ part does with them. The measures and states are in [Pro UI](../../docs/pro-ui.m
 | Change tabs | yes | The chosen tab has a line under it. A bar tab can show a count or word beside its name. The caller still draws any sign or meter. |
 | Press one of a joined group | yes | The ground is 24 points high, 28 for tools, not the bare kit's 20. Buttons fill the space inside it. Each has its own info, press and off state. The chosen tool is filled with the accent. |
 | Tick a box | yes | The box and its words make one button. |
-| Use a chip | no | |
-| Type in a field or search a list | no | |
+| Narrow a list with a named chip | yes | The count and colour dot are optional. A chosen All can be raised instead of filled. The caller decides when there is room for counts. |
+| Type in a field | yes | Blood edits one line. The caller keeps the selection and history in `ui.TextField`, marks invalid entries and binds Return, Escape or step keys. |
+| Search a list or type in Find | yes | Escape or the cross clears a library search. Find sends Escape to the caller instead. The caller supplies the tally and the list, and omits the tally in a narrow flexible layout. Fixed widths below 160 hide it here. |
 | Open a menu under a button or at the pointer and walk its rows | yes | Control-click opens it at the pointer. The arrows wrap and skip headings, notes and controls that are off. A choice stays open. Pass `Town.turns` to `Menu.take` and draw `Menu.at(turns)` to dismiss on resize or loss of focus. |
 | Open and shut parts of a menu | yes | A click, Enter or Space toggles a part. `Menu.folds` remembers the open parts between menus. Notes wrap at spaces. |
 | Pick from a row of cells | yes | Actions, choices, signs and switches wrap onto more lines as needed. Each enabled cell is a stop. The mark follows its id when other rows change. A cell keeps the menu open unless `shuts` is set. |
@@ -70,7 +71,7 @@ itself, nor with a screen reader.
 On Linux, scene tests cover the amount stops, dragging past both ends, the
 wheel over the scale, and one end on release, Escape or a window turn. The
 four amounts in Randomize were compared with the web in headless renders in
-Graphite and Paper. On the Mac page, a click and keys set Chords, dragging
+all nine schemes. On the Mac page, a click and keys set Chords, dragging
 Speed past the end stopped at 100 and disabled +, and Escape kept Pattern
 at 20 on reopening. The page has no piece or undo history.
 
@@ -88,3 +89,13 @@ Controls that were off took no click.
 
 After the fix, clicking a segment in the Mac window left no ring. The joined
 groups drew at 24 and 28 points. None of the five has been tried with a screen reader.
+
+On Linux, scene tests cover typing after a click, replacing selected text,
+Return, clearing a search and returning focus, Escape in Find, Tab past off
+controls and Space on a chip. Headless renders in Graphite, Paper and Dusk
+were compared with the web. The search and chips use the library's measures,
+not the bare kit's in the captures. The running web library also has the
+rounded chips and taller search. In a Mac window, selecting and replacing
+text, typing immediately after clicking clear, Escape in search and Find,
+choosing a coloured chip and correcting an invalid Seed worked. The page
+uses sample counts. App shortcuts, composition and a screen reader are untested.

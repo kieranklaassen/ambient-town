@@ -196,6 +196,11 @@ fn State.listen(mut s: State, mut out: town.desk.Asks) needs { CoreMidi, town.so
         s.device.changed = changed
         s.list(endpoints(false), mut out)
         s.destinations = endpoints(true)
+        let inputs: Vec<str> = []
+        let outputs: Vec<str> = []
+        for source in s.sources { inputs.push(source.name.clone()) }
+        for dest in s.destinations { outputs.push(dest.name.clone()) }
+        let _ = out.ask(.MidiPorts { inputs, outputs })
     }
     for endpoint in s.disconnect { let _ = CoreMidi.disconnect(s.device.port, endpoint) }
     s.disconnect.clear()

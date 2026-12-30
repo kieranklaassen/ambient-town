@@ -6,6 +6,8 @@ pub enum Msg {
     /// Comes once, when the window opens.
     Begin
     Tick
+    Say(town.pro.Info)
+    Section, Lane(ui.InputEvent, (f32,f32,f32,f32), ui.Id, u64)
     Tab(str), Search(str), Group(str), Style(str), Pick(u64), Variation(u64)
     Menu(str), Add, Remove, Place(str), Change(str, str)
     Title(str), Stars, Chance(str), Action(str,std.json.Value)
@@ -98,6 +100,11 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             for p in s.browser.presets { s.follower.presets.insert("${p.kind}/${p.id}",p.data.clone()) }
         }
         .Tick => s.ticking = false
+        .Lane(e,axis,id,index) => lane_input(mut s.browser,desk,e,axis,id,index,mut out,mut cmds)
+        .Say(info) => {
+            let _ = out.ask(.Say { title: move info.title, text: move info.text })
+            return
+        }
         other => handle(mut s.browser,mut s.strength,desk,move other,mut out)
     }
     if !s.ticking && !s.failed {
@@ -180,7 +187,7 @@ pub fn close(s: State) needs { Metal, Work, std.Unsafe } {
 pub fn show<Parent>(mut s: State, desk: town.desk.Town, scene: ui.Scene<Parent>, mut sh: ui.Window) needs { Metal, Work, std.Unsafe, ui.WindowHost, ui.MacUnsafeHost, std.sys.Clock, std.sys.Stdio } {
     if !s.due || s.failed { return }
     s.due = false
-    let paper = ui.Id.root().child("window").child("town").child("middle").child("paper")
+    let paper = ui.key("window").child("town").child("middle").child("right").child("upper").child("paper")
     let .Some(area) = scene.rect_of(paper) else { return }
     if area.w < 1.0 || area.h < 1.0 { return }
     let .Some(slot) = ui.ExternalSlot.new(1) else { return }

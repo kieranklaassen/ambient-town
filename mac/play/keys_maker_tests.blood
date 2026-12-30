@@ -1,0 +1,119 @@
+namespace town.play
+
+test "Two Roads starts on beat zero of its last rhythm after forget" {
+    let k = KeysMaker {}
+    k.set(0.0, maker_catalog(), MakerEntry { maker_id: "two-roads", preset: .Some("First lamps") }, MakerKey {}, [], false)
+    k.player.road.cell = [1.3, 0.7]
+    k.player.road.beat = 1
+    k.forget(0.1)
+    k.note_on(0.2, 60, 261.63, 0.5)
+    k.tick(0.25)
+    assert !k.events.is_empty()
+    k.events.clear()
+    k.tick(1.25)
+    assert k.events.is_empty()
+    k.tick(1.55)
+    assert !k.events.is_empty()
+}
+
+test "Mirror moves held notes first and then echoes in release order" {
+    let k = KeysMaker {}
+    let catalog = maker_catalog()
+    let entry = std.json.decode<MakerEntry>(r#"{"makerId":"mirror-on-d","params":{"mode":0,"delay":1,"fold":0}}"#)?
+    k.set(0.0, catalog, entry, MakerKey {}, ["mirror"], false)
+    for n in [60u32, 62u32, 64u32] { k.note_on(0.0, n, hz(n.to_f64()), 0.5) }
+    k.tick(1.0)
+    assert k.events.len() == 3
+    let ids: Vec<u32> = []
+    for e in k.events { if e is .On { id, .. } { ids.push(id) } }
+    k.events.clear()
+    k.note_off(1.1, 62)
+    k.note_off(1.2, 60)
+    // Move far enough that no new pitch shares one of the original attacks.
+    k.set(1.3, catalog, entry, MakerKey { root: 4 }, ["mirror"], false)
+    let ended: Vec<u32> = []
+    for e in k.events { if e is .Off { id, .. } { ended.push(id) } }
+    assert ended == [ids[2], ids[1], ids[0]]
+}
+
+@derive(std.Json)
+priv struct MakerHand { maker: str, steps: Vec<Vec<std.json.Value>> }
+
+priv fn read_hands() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { std.sys.Fs.read("play/expected/keys_maker.json")? } catch {
+        std.sys.IoError { .. } => std.sys.Fs.read("expected/keys_maker.json")?
+    }
+}
+
+test "each KeysMaker hand matches every event and timer transition" {
+    provide { std.sys.Host } {
+        let hands = std.json.decode_bytes<Vec<MakerHand>>(read_hands()?)?
+        let catalog = maker_catalog()
+        assert hands.len() == 8
+        for hand in hands {
+            let k = KeysMaker {}
+            for i in 0u64..hand.steps.len() {
+                let step = hand.steps[i]
+                let .Some(now) = step[0].as_f64() else { assert false; return }
+                let .List { items: op } = step[1] else { assert false; return }
+                let .List { items: events } = step[2] else { assert false; return }
+                let label = "${hand.maker} step $i ${op[0].encode()}"
+                match op[0].as_str() ?? "" {
+                    "set" => {
+                        let entry = std.json.decode<Option<MakerEntry>>(op[1].encode())? ?? MakerEntry { maker_id: "" }
+                        let key = std.json.decode<MakerKey>(op[2].encode())?
+                        let parts = std.json.decode<Vec<str>>(op[3].encode())?
+                        let .Some(off) = op[4].as_bool() else { assert false; return }
+                        let .Some(tuning) = TuningId.from_id(op[5].get("tuning")?.as_str() ?? "") else { assert false; return }
+                        k.tuning = KeyTuning { tuning, root: (op[5].get("root")?.as_f64() ?? -1.0).to_i32() }
+                        k.scale = op[6].as_f64() ?? 0.0
+                        if entry.maker_id != "" {
+                            let d = catalog.get(entry.maker_id.clone())?
+                            std.test.assert_eq(label, d.values(entry), std.json.decode<Map<str, f64>>(op[7].encode())?)
+                        } else { assert op[7] is .Null }
+                        k.set(now, catalog, entry, key, parts, off)
+                    }
+                    "on" => k.note_on(now, (op[1].as_f64() ?? 0.0).to_u32(), op[2].as_f64() ?? 0.0, op[3].as_f64() ?? 0.0)
+                    "off" => k.note_off(now, (op[1].as_f64() ?? 0.0).to_u32())
+                    "tick" => { assert k.waiting(); k.tick(now) }
+                    "finger" => {
+                        assert op[2].as_str() == .Some("press")
+                        k.finger((op[1].as_f64() ?? 0.0).to_u32(), .Press, op[3].as_f64() ?? 0.0)
+                    }
+                    "forget" => k.forget(now)
+                    "dispose" => k.dispose(now)
+                    _ => { assert false; return }
+                }
+                std.test.assert_eq<Option<bool>>("$label timer", .Some(k.waiting()), step[3].as_bool())
+                std.test.assert_eq("$label events", k.events.len(), events.len())
+                for j in 0u64..events.len() {
+                    let .List { items: want } = events[j] else { assert false; return }
+                    let what = "$label event $j ${events[j].encode()}"
+                    let expected = (want[1].as_f64() ?? -1.0).to_i32()
+                    match k.events[j] {
+                        .On { id, frequency, gain, part } => {
+                            std.test.assert_eq(what, id.to_i32(), expected)
+                            std.test.assert_eq<Option<i64>>(what, want[0].as_i64(), .Some(1))
+                            std.test.assert_eq(what, part, want[4].as_str() ?? "")
+                            if std.f64.abs(frequency - (want[2].as_f64() ?? -1.0)) > 1e-9 || std.f64.abs(gain - (want[3].as_f64() ?? -1.0)) > 1e-9 {
+                                std.test.fail_msg("$what got $frequency $gain")
+                            }
+                        }
+                        .Off { id, part } => {
+                            std.test.assert_eq(what, id.to_i32(), expected)
+                            std.test.assert_eq<Option<i64>>(what, want[0].as_i64(), .Some(0))
+                            std.test.assert_eq(what, part, want[2].as_str() ?? "")
+                        }
+                        .Finger { id, axis, value } => {
+                            std.test.assert_eq(what, id.to_i32(), expected)
+                            std.test.assert_eq<Option<i64>>(what, want[0].as_i64(), .Some(2))
+                            assert axis == .Press && want[2].as_str() == .Some("press")
+                            assert std.f64.abs(value - (want[3].as_f64() ?? -1.0)) <= 1e-9
+                        }
+                    }
+                }
+                k.events.clear()
+            }
+        }
+    }
+}

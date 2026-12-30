@@ -1,10 +1,10 @@
 namespace town.takes
 
-fn bucket(audio: town.sound.Frames) -> (f32, f32) {
+fn bucket(audio: town.sound.Frames, first: u64) -> (f32, f32) {
     let low: f32 = 0.0
     let high: f32 = 0.0
-    for x in audio.left { low = std.f32.min(low, x); high = std.f32.max(high, x) }
-    for x in audio.right { low = std.f32.min(low, x); high = std.f32.max(high, x) }
+    for i in first..audio.left.len() { low = std.f32.min(low, audio.left[i]); high = std.f32.max(high, audio.left[i]) }
+    for i in first..audio.right.len() { low = std.f32.min(low, audio.right[i]); high = std.f32.max(high, audio.right[i]) }
     (low, high)
 }
 
@@ -24,17 +24,18 @@ fn outline(w: Window, s: Section, first: u64, end: u64, at: f64, newest: bool) -
     g
 }
 
-fn grow(mut d: Deck, b: town.desk.Heard, brace: Brace, bpm: f64) {
-    let .Some(at) = b.at else { d.layer = .None; return }
+fn grow(mut d: Deck, first: u64, brace: Brace) {
+    let .Some(b) = d.recorder.hand else { d.layer = .None; return }
+    let at = brace.start + (b.at ?? 0.0)
     let previous = std.mem.replace(mut d.layer, .None)
     let g = match move previous {
-        .Some(old) if old.turn == b.turn && d.recorder.tempo == bpm => move old
+        .Some(old) if old.turn == b.turn && old.first == b.first => move old
         _ => Ghost { from: "input", first: b.first, start_sec: at, duration_sec: 0.0, newest: true, open: true, reserve: .Some(brace.end - at), turn: b.turn }
     }
-    let (low, high) = bucket(b.frames)
+    let (low, high) = bucket(b.frames, back(first, b.first))
     g.low.push(low)
     g.high.push(high)
-    g.duration_sec = std.f64.min(brace.end - g.start_sec, (b.first + b.frames.left.len() - g.first).to_f64() / b.frames.rate)
+    g.duration_sec = std.f64.min(brace.end - g.start_sec, b.frames.left.len().to_f64() / b.frames.rate)
     d.layer = .Some(move g)
 }
 
@@ -113,8 +114,12 @@ priv fn placed(s: State, score: town.score.Score) -> Vec<town.desk.Ghost> {
 fn publish(mut s: State, desk: town.desk.Town, redraw: bool, mut out: town.desk.Asks) {
     let taking: town.desk.Taking = if s.recording { .On } else if s.arming.is_some() { .Opening } else if s.finishing { .Finishing } else { .Off }
     let source = kept_from(s.source)
-    if !redraw && taking == s.shown.recording && source == s.shown.keep_from { return }
-    let next = town.desk.Takes { recording: taking, keep_from: source, ghosts: placed(s, desk.piece.session.score) }
+    let delay: Option<f64> = if desk.inputs[0] is .On { .. } { .Some(rounded(round_trip(desk)*1000.0, 10.0)) } else { .None }
+    if !redraw && taking == s.shown.recording && source == s.shown.keep_from && s.input.record_wet == s.shown.with_effects && s.layer_fade_db == s.shown.layer_fade_db && delay == s.shown.moved_earlier_ms { return }
+    let next = town.desk.Takes {
+        recording: taking, keep_from: source, ghosts: placed(s, desk.piece.session.score)
+        with_effects: s.input.record_wet, layer_fade_db: s.layer_fade_db, moved_earlier_ms: delay
+    }
     if next != s.shown {
         s.shown = next.clone()
         let _ = out.ask(.Takes(move next))

@@ -1,0 +1,280 @@
+/// The shared clock, attacks and note ownership of live-mix's MakerBase.
+namespace town.play
+
+@derive(std.Json, Eq)
+struct MakerKey {
+    root: i32 = 0
+    steps: Vec<i32> = [0, 2, 4, 5, 7, 9, 11]
+}
+
+fn wrap_step(n: i32, size: i32) -> i32 { ((n % size) + size) % size }
+
+fn MakerKey.size(k: MakerKey) -> i32 { k.steps.len().to_i32() }
+
+fn MakerKey.note(k: MakerKey, i: i32) -> i32 {
+    let step = wrap_step(i, k.size())
+    k.root + 12 * ((i - step) / k.size()) + k.steps[step.to_u64()]
+}
+
+fn MakerKey.index(k: MakerKey, pitch: f64) -> i32 {
+    let start = std.f64.floor((pitch - k.root.to_f64()) / 12.0).to_i32() * k.size()
+    let best = start
+    let distance = 1e30
+    for i in start..(start + k.size() + 1) {
+        let d = std.f64.abs(k.note(i).to_f64() - pitch)
+        if d < distance - 1e-9 { distance = d; best = i }
+    }
+    best
+}
+
+fn MakerKey.snap(k: MakerKey, pitch: f64) -> i32 { k.note(k.index(pitch)) }
+
+fn near_class(pc: i32, home: i32, up_at_six: bool = false) -> i32 {
+    let up = wrap_step(pc - home, 12)
+    if up < 6 || (up == 6 && up_at_six) { home + up } else { home + up - 12 }
+}
+
+fn folded(pitch: i32, low: i32 = 12, high: i32 = 119) -> i32 {
+    let n = pitch
+    while n > high { n -= 12 }
+    while n < low { n += 12 }
+    n
+}
+
+fn unit_gain(g: f64) -> f64 { if !std.f64.is_finite(g) || g < 0.0 { 0.0 } else if g > 1.0 { 1.0 } else { g } }
+
+@derive(Copy)
+struct Held {
+    id: u64
+    note: f64
+    gain: f64
+    at: f64
+}
+
+struct MadeEvent {
+    at: f64
+    on: bool
+    id: u64
+    note: i32
+    gain: f64
+    part: str
+}
+
+struct Attack {
+    event: MadeEvent
+    count: u64 = 1
+}
+
+enum Work {
+    End(u64)
+    Six(SixWork)
+    Mirror(MirrorWork)
+    Companion(CompanionWork)
+    Octave(OctaveWork)
+    Walk(WalkWork)
+    Air(AirWork)
+    Spine(SpineWork)
+    Road(RoadWork)
+}
+
+struct Waiting { at: f64, work: Work }
+
+struct Maker {
+    id: str
+    key: MakerKey
+    params: Map<str, f64>
+    parts: Vec<str>
+    held: Map<u64, Held> = Map.new()
+    tasks: Map<u64, Waiting> = Map.new()
+    attacks: Map<str, Attack> = Map.new()
+    holders: Map<u64, str> = Map.new()
+    events: Vec<MadeEvent> = []
+    now: f64 = 0.0
+    serial: u64 = 0
+    next_id: u64 = 1
+    rng: RandomSource = RandomSource {}
+    six: Six = Six {}
+    mirror: Mirror = Mirror {}
+    companion: Companion = Companion {}
+    octave: Octave = Octave {}
+    walker: Walker = Walker {}
+    air: Air = Air {}
+    spine: Spine = Spine {}
+    road: Road = Road {}
+}
+
+fn Maker.new(id: str, key: MakerKey, params: Map<str, f64>, parts: Vec<str>) -> Maker {
+    let m = Maker { id: id.clone(), key: key.clone(), params: params.clone(), parts: parts.clone() }
+    m.reset()
+    m
+}
+
+fn Maker.reset(mut m: Maker) {
+    match m.id {
+        "six-voices" => { m.six = Six { every: m.p("walkTime") }; m.rng = RandomSource { state: 6 } }
+        "mirror-on-d" => { m.mirror = Mirror {} }
+        "companion-voice" => { m.companion = Companion {} }
+        "rule-of-the-octave" => { m.octave = Octave {} }
+        "hexatonic-walker" => { m.walker = Walker {} }
+        "breath-budget" => { m.air = Air {}; m.rng = RandomSource { state: 1 } }
+        "one-spine" => { m.spine = Spine { length: m.p("chord") } }
+        "two-roads" => {
+            // A fresh phrase starts on beat zero of the last rhythm, even after silence.
+            m.road = Road { cell: m.road.cell.clone() }
+            m.rng = RandomSource { state: m.int("seed").to_u32() }
+        }
+        _ => {}
+    }
+}
+
+fn Maker.p(m: Maker, name: str) -> f64 { m.params.get_cloned(name.clone()) ?? 0.0 }
+fn Maker.int(m: Maker, name: str) -> i32 { js_round(m.p(name)).to_i32() }
+
+fn Maker.at(mut m: Maker, time: f64, move work: Work) -> u64 {
+    m.serial += 1
+    let _ = m.tasks.insert(m.serial, Waiting { at: std.f64.max(time, m.now), work: move work })
+    m.serial
+}
+
+fn Maker.cancel(mut m: Maker, task: u64) { let _ = m.tasks.shift_remove(task) }
+
+fn Maker.advance(mut m: Maker, time: f64) {
+    while !m.tasks.is_empty() {
+        let next: u64 = 0
+        let due = time
+        // Equal times run in the order they were booked.
+        for id in m.tasks.keys_view() {
+            if m.tasks.get_cloned(id) is .Some(task) && (task.at < due || (next == 0 && task.at == due)) {
+                next = id
+                due = task.at
+            }
+        }
+        let .Some(task) = m.tasks.shift_remove(next) else { break }
+        m.now = due
+        match move task.work {
+            .End(id) => m.end(id)
+            .Six(w) => m.six_work(w)
+            .Mirror(w) => m.mirror_work(w)
+            .Companion(w) => m.companion_work(w)
+            .Octave(w) => m.octave_work(w)
+            .Walk(w) => m.walk_work(w)
+            .Air(w) => m.air_work(w)
+            .Spine(w) => m.spine_work(w)
+            .Road(w) => m.road_work(w)
+        }
+    }
+    m.now = std.f64.max(m.now, time)
+}
+
+fn Maker.own(m: Maker, part: str) -> str {
+    for name in m.parts { if name == part { return name.clone() } }
+    ""
+}
+
+fn Maker.off_event(mut m: Maker, event: MadeEvent) {
+    m.events.push(MadeEvent { at: m.now, on: false, ..event.clone() })
+}
+
+/// A handle owns one share in a sounding pitch. A restrike keeps existing shares.
+fn Maker.start(mut m: Maker, pitch: i32, gain: f64, part: str = "") -> u64 {
+    let note = folded(pitch)
+    let on = m.own(part)
+    let key = "${on}:$note"
+    let loud = unit_gain(gain)
+    m.serial += 1
+    let _ = m.holders.insert(m.serial, key.clone())
+    let count: u64 = 1
+    if m.attacks.get_cloned(key.clone()) is .Some(a) {
+        count = a.count + 1
+        let after = m.now - a.event.at
+        if after < 0.02 && !(after > 0.0 && loud > a.event.gain * 1.5) {
+            let _ = m.attacks.insert(key, Attack { count, ..a })
+            return m.serial
+        }
+        m.off_event(a.event)
+    }
+    m.next_id += 1
+    let event = MadeEvent { at: m.now, on: true, id: m.next_id, note, gain: loud, part: on }
+    m.events.push(event.clone())
+    let _ = m.attacks.insert(key, Attack { event, count })
+    m.serial
+}
+
+fn Maker.share(mut m: Maker, handle: u64) -> u64 {
+    let .Some(key) = m.holders.get_cloned(handle) else { return 0 }
+    let .Some(a) = m.attacks.get_cloned(key.clone()) else { return 0 }
+    let _ = m.attacks.insert(key.clone(), Attack { count: a.count + 1, ..a })
+    m.serial += 1
+    let _ = m.holders.insert(m.serial, key)
+    m.serial
+}
+
+fn Maker.end(mut m: Maker, handle: u64) {
+    let .Some(key) = m.holders.shift_remove(handle) else { return }
+    let .Some(a) = m.attacks.get_cloned(key.clone()) else { return }
+    if a.count > 1 { let _ = m.attacks.insert(key, Attack { count: a.count - 1, ..a }); return }
+    let _ = m.attacks.shift_remove(key)
+    m.off_event(a.event)
+}
+
+fn Maker.play(mut m: Maker, note: i32, gain: f64, duration: f64, part: str = "") -> u64 {
+    let made = m.start(note, gain, part)
+    let _ = m.at(m.now + std.f64.max(0.01, duration), .End(made))
+    made
+}
+
+fn Maker.release(mut m: Maker, id: u64) {
+    let .Some(h) = m.held.shift_remove(id) else { return }
+    match m.id {
+        "six-voices" => m.six_up(h)
+        "mirror-on-d" => m.mirror_up(h)
+        "companion-voice" => m.companion_up(h)
+        "rule-of-the-octave" => m.octave_up(h)
+        "hexatonic-walker" => m.walk_up()
+        "breath-budget" => m.air_up(h)
+        "one-spine" => m.spine_up()
+        "two-roads" => m.road_up()
+        _ => {}
+    }
+}
+
+fn Maker.press(mut m: Maker, id: u64, note: f64, gain: f64) {
+    m.release(id)
+    let h = Held { id, note, gain: unit_gain(gain), at: m.now }
+    let _ = m.held.insert(id, h)
+    match m.id {
+        "six-voices" => m.six_down(h)
+        "mirror-on-d" => m.mirror_down(h)
+        "companion-voice" => m.companion_down(h)
+        "rule-of-the-octave" => m.octave_down(h)
+        "hexatonic-walker" => m.walk_down(h)
+        "breath-budget" => m.air_down(h)
+        "one-spine" => m.spine_down()
+        "two-roads" => m.road_down(h)
+        _ => {}
+    }
+}
+
+fn Maker.changed(mut m: Maker, name: str) {
+    match m.id {
+        "six-voices" => m.six_change(name)
+        "mirror-on-d" => m.mirror_change(name)
+        "companion-voice" => m.companion_change(name)
+        "rule-of-the-octave" => m.octave_change(name)
+        "hexatonic-walker" => m.walk_change(name)
+        "breath-budget" => m.air_change(name)
+        "one-spine" => m.spine_change(name)
+        "two-roads" => m.road_change(name)
+        _ => {}
+    }
+}
+
+fn Maker.silence(mut m: Maker, time: f64) {
+    m.advance(time)
+    m.held.clear()
+    m.tasks.clear()
+    for a in m.attacks.values() { m.off_event(a.event) }
+    m.attacks.clear()
+    m.holders.clear()
+    m.reset()
+}

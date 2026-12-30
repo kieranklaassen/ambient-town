@@ -1,0 +1,146 @@
+namespace town.library
+
+@derive(std.Json, Eq)
+struct Setting { name: str, params: Map<str, f64> }
+
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+struct Descriptor {
+    id: str, former_ids: Vec<str>, name: str, kind: str, category: str, description: str
+    insert: bool, words: Vec<str>, presets: Vec<Setting>
+    family: Option<str> = .None, fingers: bool, parameters: Vec<std.json.Value>
+}
+
+@derive(std.Json, Eq)
+struct Category { id: str, label: str }
+
+@derive(std.Json, Eq)
+struct Devices {
+    stock: Vec<Descriptor>, nodes: Vec<Descriptor>, sine: Vec<FactoryPreset>
+    instruments: Vec<Category>, chains: Vec<Category>, effects: Vec<Category>
+}
+
+pub struct Shelves {
+    presets: Index, chains: Index, effects: Index
+    devices: Devices, packs: Vec<FactoryPack>
+}
+
+fn device_data(bytes: [u8]) -> Devices fails { RenderError } {
+    let data = bank_entry(bytes, "devices.json")?
+    let d = std.json.decode_bytes<Devices>(data) catch { _ => { fail .Unreadable { what: "devices.json" } } }
+    for x in d.stock { d.nodes.push(x.clone()) }
+    d.stock.clear()
+    d
+}
+
+fn device_names(d: Devices) -> Map<str, str> {
+    let names: Map<str, str> = Map.new()
+    names.insert("sine", "Sine")
+    for x in d.nodes {
+        names.insert(x.id.clone(), x.name.clone())
+        for id in x.former_ids { names.insert(id.clone(), x.name.clone()) }
+    }
+    names
+}
+
+fn descriptor(d: Devices, id: str) -> Option<view Descriptor> {
+    for i in 0..d.nodes.len() {
+        if d.nodes[i].id == id { return d.nodes.get_view(i) }
+        for old in d.nodes[i].former_ids { if old == id { return d.nodes.get_view(i) } }
+    }
+    .None
+}
+
+priv fn entry(id: str, name: str, category: Category, description: str, pack: Option<str>, direction: Option<str>,
+    instrument: Option<PatchDevice>, effects: [PatchDevice], mode: Mode, d: Devices, names: Map<str, str>, packs: Map<str, str>, catalog: town.sound.Catalog) -> SoundEntry {
+    let source = "".clone()
+    if pack is .Some(key) { source = packs.get(key) ?? "" }
+    if direction is .Some(dir) { source.push(" · $dir") }
+    let detail = "".clone()
+    let why: Option<str> = .None
+    let aliases: Vec<str> = []
+    let more = category.label.clone()
+    if instrument is .Some(inst) {
+        detail = names.get(inst.device_id) ?? "Instrument"
+        more.push(" | $detail")
+        why = missing(inst, catalog, "instrument", names)
+        if descriptor(d, inst.device_id) is .Some(dev) { aliases = dev.words.clone() }
+    }
+    let steps: Vec<PatchDevice> = []
+    for fx in effects {
+        let title = names.get(fx.device_id) ?? "Effect"
+        if mode is .Chains {
+            more.push(" | $title")
+            if steps.is_empty() { detail = title.clone() }
+        }
+        if why.is_none() { why = missing(fx, catalog, "effect", names) }
+        if descriptor(d, fx.device_id) is .Some(dev) { for word in dev.words { aliases.push(word.clone()) } }
+        steps.push(fx.clone())
+    }
+    if mode is .Chains && steps.len() > 1 { detail.push(" +${steps.len() - 1}") }
+    more.push(" | $source | $description")
+    SoundEntry { id: id.clone(), sample_id: id.clone(), number: 0, url: "", name: name.clone(), kind: category.id.clone(),
+        group: category.label.clone(), family: .None, description: description.clone(), pack: pack.clone(), pack_name: move source,
+        duration_sec: 0.0, bpm: .None, loops: false, why_silent: move why, name_lower: name.lower(), name_words: join_words(query_words(name)),
+        more_lower: more.lower(), detail, words: move aliases, instrument: instrument.clone(), effects: move steps, direction: direction.clone() }
+}
+
+// Keep the bank order within each category: this breaks ties in a search.
+fn shelves(bytes: [u8], d: Devices, names: Map<str, str>, catalog: town.sound.Catalog) -> Shelves fails { RenderError } {
+    let packs = read_packs(bytes)?
+    let titles: Map<str, str> = Map.new()
+    let presets = Index { sounds: [], packs: [], bank_count: 0 }
+    let chains = Index { sounds: [], packs: [], bank_count: 0 }
+    let effects = Index { sounds: [], packs: [], bank_count: 0 }
+    for p in packs {
+        titles.insert(p.id.clone(), p.name.clone())
+        if p.count > 0 { presets.packs.push(PackEntry { id: p.id.clone(), name: p.name.clone(), description: p.description.clone(), sounds: p.count, directions: p.directions.clone() }) }
+        if p.chains > 0 { chains.packs.push(PackEntry { id: p.id.clone(), name: p.name.clone(), description: p.description.clone(), sounds: p.chains }) }
+    }
+    let patches = read_presets(bytes)?
+    for c in d.instruments {
+        for p in d.sine {
+            if p.category != c.id { continue }
+            presets.bank_count += 1
+            presets.sounds.push(entry(p.id, p.name, c, p.description, p.pack, p.direction, .Some(p.instrument.clone()), p.effects, .Presets, d, names, titles, catalog))
+        }
+        for p in patches {
+            if p.category != c.id { continue }
+            if p.pack.is_none() { presets.bank_count += 1 }
+            let row = entry(p.id, p.name, c, p.description, p.pack, p.direction, .Some(p.instrument.clone()), p.effects, .Presets, d, names, titles, catalog)
+            row.maker = p.maker.clone()
+            if p.maker is .Some(maker) && maker.parts is .Some(parts) {
+                for key in parts.keys_view() {
+                    if row.why_silent.is_none() && parts.get_view(key) is .Some(inst) { row.why_silent = missing(inst, catalog, "instrument", names) }
+                }
+            }
+            presets.sounds.push(move row)
+        }
+    }
+    let boards = read_chains(bytes)?
+    for c in d.chains {
+        for p in boards {
+            if p.category != c.id { continue }
+            if p.pack.is_none() { chains.bank_count += 1 }
+            chains.sounds.push(entry(p.id, p.name, c, p.description, p.pack, .None, .None, p.effects, .Chains, d, names, titles, catalog))
+        }
+    }
+    for c in d.effects {
+        for x in d.nodes {
+            if !x.insert || x.category != c.id { continue }
+            let head = "effect:${x.id}"
+            let row = entry(head, x.name, c, x.description, .None, .None, .None, [PatchDevice { device_id: x.id.clone() }], .Effects, d, names, titles, catalog)
+            row.children = x.presets.len()
+            if row.children > 0 { row.detail = count_of(row.children, "preset", "presets") }
+            effects.sounds.push(move row)
+            for p in x.presets {
+                let text = "${x.name} on ${p.name}, one of its own presets: every knob where the preset puts it."
+                let child = entry("effect-preset:${x.id}:${p.name}", p.name, c, text, .None, .None, .None,
+                    [PatchDevice { device_id: x.id.clone(), preset: .Some(p.name.clone()) }], .Effects, d, names, titles, catalog)
+                child.under = .Some(head.clone())
+                child.detail = x.name.clone()
+                effects.sounds.push(move child)
+            }
+        }
+    }
+    Shelves { presets, chains, effects, devices: d.clone(), packs }
+}

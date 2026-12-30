@@ -1,0 +1,213 @@
+namespace town.play
+
+// Degrees, with a prefix for the colour: 7, 9, 2 (sus2), 4 (sus4), 3 (turned).
+// A third digit names the bass of a slash chord.
+priv const SPINES: [[i32; 8]; 16] = [
+    [74,73,72,71,6,73,74,45], [6,5,4,3,2,3,4,5], [1,6,2,5,3,6,4,5], [1,4,34,1,6,3,4,34],
+    [76,72,75,71,74,77,43,3], [91,94,91,94,76,94,76,94], [1,72,73,4,45,76,74,5], [1,104,105,21,106,104,102,105],
+    [72,5,72,5,74,1,74,1], [6,4,1,5,6,1,4,2], [4,1,5,2,6,3,6,1], [43,3,74,72,3,6,2,4],
+    [4,405,406,405,94,405,3,301], [1,705,6,503,4,301,2,5], [6,96,4,74,1,91,45,5], [41,45,42,46,24,21,42,43]
+]
+
+priv fn MakerKey.spine_parent(k: MakerKey) -> MakerKey {
+    if k.size() == 7 { return k.clone() }
+    if k.steps.contains(3) && !k.steps.contains(4) { return MakerKey { steps: [0,2,3,5,7,8,10] } }
+    MakerKey {}
+}
+
+priv fn MakerKey.spine_step(k: MakerKey, d: i32) -> i32 {
+    if k.size() == 7 { return d }
+    wrap_step(k.index((k.root + k.spine_parent().steps[d.to_u64()]).to_f64()), k.size())
+}
+
+priv fn MakerKey.spine_tones(k: MakerKey, d: i32, colour: i32) -> Vec<i32> {
+    let steps: Vec<i32> = match colour { 7 => [2,4,6], 9 => [2,6,8], _ => [0,2,4] }
+    if colour == 2 || colour == 4 {
+        let first: i32 = if colour == 2 { 1 } else { 3 }
+        let order: Vec<i32> = [first, 4 - first]
+        steps = [3,6,9]
+        for i in order {
+            let third = k.note(d + i) - k.note(d)
+            if k.note(d + 4) - k.note(d) == 7 && (third == 2 || third == 5) { steps = [0,i,4]; break }
+        }
+    }
+    let over: Vec<i32> = []
+    for s in steps { over.push(k.note(d + s) - k.note(d)) }
+    if colour == 3 && over[2] == 7 && (over[1] == 3 || over[1] == 4) { over[1] = 7 - over[1] }
+    over
+}
+
+priv struct SpineChoice { cost: i32 = 0, steps: Vec<i32> = [] }
+
+priv fn MakerKey.spine_nearest(k: MakerKey, root: i32, degree: i32, colour: i32, chords: Vec<Vec<i32>>) -> Vec<i32> {
+    let parent = k.spine_parent()
+    let found: Vec<SpineChoice> = [SpineChoice {}]
+    for wish in parent.spine_tones(degree, colour) {
+        let next: Vec<SpineChoice> = []
+        for row in found {
+            for step in 0..k.size() {
+                if (wish == 0) != (step == root) || row.steps.contains(step) { continue }
+                let apart = wrap_step(k.steps[step.to_u64()] - parent.steps[degree.to_u64()] - wish, 12)
+                let notes = row.steps.clone()
+                notes.push(step)
+                next.push(SpineChoice { steps: notes, cost: row.cost + smaller(apart, 12 - apart) })
+            }
+        }
+        found = next
+    }
+    let best = SpineChoice { steps: [root], cost: 1000 }
+    for row in found {
+        let same = !chords.is_empty()
+        let first = chords.len() == 7
+        for s in row.steps {
+            if same && !chords[chords.len() - 1].contains(s) { same = false }
+            if first && !chords[0].contains(s) { first = false }
+        }
+        let cost = row.cost + (if same || first { 100 } else { 0 })
+        if cost < best.cost { best = SpineChoice { cost, steps: row.steps.clone() } }
+    }
+    move best.steps
+}
+
+struct SpinePad { notes: Vec<i32> = [], bass: i32, cost: f64 = 0.0 }
+
+priv fn pad_options(classes: Vec<i32>, colour: i32, bass: i32) -> Vec<SpinePad> {
+    let out: Vec<SpinePad> = []
+    for first in 0u64..classes.len() {
+        for oct in -2i32..3 {
+            let last = classes[first] + 12 * oct
+            let notes: Vec<i32> = [last]
+            let sum = last
+            let rub = false
+            for i in 1u64..classes.len() {
+                let gap = wrap_step(classes[(first + i) % classes.len()] - last - 1, 12) + 1
+                if gap == 1 { rub = true }
+                last += gap
+                sum += last
+                notes.push(last)
+            }
+            if notes[0] < -11 || last > 7 { continue }
+            let cost = 0.25 * std.f64.abs(sum.to_f64() / notes.len().to_f64() + 2.0)
+            if first > 0 && (colour == 7 || colour == 9) { cost += 2.0 }
+            if rub { cost += 1.0 }
+            out.push(SpinePad { notes, bass, cost })
+        }
+    }
+    if out.is_empty() {
+        let notes: Vec<i32> = []
+        for n in classes { notes.push(n - 12) }
+        notes.sort()
+        out.push(SpinePad { notes, bass })
+    }
+    out
+}
+
+priv fn pad_move(a: SpinePad, b: SpinePad) -> f64 {
+    let bass = b.bass - a.bass
+    if a.notes.is_empty() { return std.i32.abs(bass).to_f64() }
+    let count = smaller(a.notes.len().to_i32(), b.notes.len().to_i32()).to_u64()
+    let cost: f64 = 0.0
+    for i in 0u64..count {
+        let up = b.notes[i] - a.notes[i]
+        cost += std.i32.abs(up).to_f64() / 3.0
+        if up != 0 && up == bass && (a.notes[i] - a.bass) % 12 == 0 { cost += if i > 0 && i + 1 < count { 1.0 } else { 3.0 } }
+    }
+    if a.notes[count - 1] == b.notes[count - 1] { cost += 1.2 }
+    cost
+}
+
+priv struct PadPath { cost: f64, path: Vec<SpinePad> }
+
+// Keep the cheapest path to each option, including the move back to the start.
+priv fn least_round(options: Vec<Vec<SpinePad>>) -> Vec<SpinePad> {
+    let least: f64 = 1e30
+    let best: Vec<SpinePad> = []
+    for first in options[0] {
+        let paths: Vec<PadPath> = [PadPath { cost: first.cost, path: [first.clone()] }]
+        for i in 1u64..options.len() {
+            let next: Vec<PadPath> = []
+            for pad in options[i] {
+                let cost: f64 = 1e30
+                let chosen: Vec<SpinePad> = []
+                for p in paths {
+                    let total = p.cost + pad_move(p.path[i - 1], pad)
+                    if total < cost - 1e-9 { cost = total; chosen = p.path.clone() }
+                }
+                chosen.push(pad.clone())
+                next.push(PadPath { cost: cost + pad.cost, path: chosen })
+            }
+            paths = next
+        }
+        for p in paths {
+            let total = p.cost + pad_move(p.path[p.path.len() - 1], first)
+            if total < least - 1e-9 { least = total; best = p.path.clone() }
+        }
+    }
+    best
+}
+
+fn MakerKey.voiced_spine(k: MakerKey, spine: u64, shift: i32) -> Vec<SpinePad> {
+    let rows: Vec<Vec<SpinePad>> = []
+    let chords: Vec<Vec<i32>> = []
+    let classes: Vec<Vec<i32>> = []
+    let previous: i32 = -1
+    let last: i32 = -1
+    for code in SPINES[spine] {
+        let d = code % 10 - 1
+        let colour = code / 10 % 10
+        let step = k.spine_step(d)
+        if k.size() != 7 && d != previous && step == last { step = wrap_step(step + (if wrap_step(d - previous, 7) > 3 { -1 } else { 1 }), k.size()) }
+        previous = d
+        last = step
+        let under = if code >= 100 { k.spine_step(code / 100 - 1) } else { step }
+        let basses: Vec<SpinePad> = []
+        let n = k.steps[wrap_step(under + shift, k.size()).to_u64()] - 48
+        while n <= -12 {
+            if n >= -29 { basses.push(SpinePad { bass: n, cost: 0.3 * std.i32.abs(n + 20).to_f64() }) }
+            n += 12
+        }
+        rows.push(basses)
+        let pcs: Vec<i32> = []
+        if k.size() == 7 {
+            let root = wrap_step(step + shift, 7)
+            for over in k.spine_tones(root, colour) { pcs.push((k.steps[root.to_u64()] + over) % 12) }
+        } else {
+            let near = k.spine_nearest(step, d, colour, chords)
+            for s in near { pcs.push(k.steps[wrap_step(s + shift, k.size()).to_u64()]) }
+            chords.push(near)
+        }
+        classes.push(pcs)
+    }
+    let basses = least_round(rows)
+    rows.clear()
+    for i in 0u64..8u64 { rows.push(pad_options(classes[i], SPINES[spine][i] / 10 % 10, basses[i].bass)) }
+    let pads = least_round(rows)
+    let tonic = near_class(k.root, 60, true)
+    for i in 0u64..pads.len() {
+        pads[i].bass += tonic
+        for j in 0u64..pads[i].notes.len() { pads[i].notes[j] += tonic }
+    }
+    pads
+}
+
+fn SpinePad.layout(p: SpinePad, voicing: i32) -> Vec<i32> {
+    let notes = p.notes.clone()
+    let last = notes.len() - 1
+    if voicing == 1 { for i in 1u64..last { notes[i] += 12 } }
+    if voicing == 2 {
+        let index: u64 = 0
+        let shared = false
+        for i in 0u64..notes.len() { if (notes[i] - p.bass) % 12 == 0 { shared = true; index = i; break } }
+        let floor = notes[index]
+        if !shared { floor -= 12 }
+        else if last > 0 {
+            let low = if index == 0 { notes[1] } else { notes[0] }
+            while low - floor < 7 { floor -= 12 }
+        }
+        if floor >= p.bass { notes[index] = floor }
+    }
+    if voicing == 3 { let low = notes[0] - 1; notes.push(low - wrap_step(low - p.bass, 12)) }
+    if voicing == 4 && last > 0 { return [notes[0], notes[last]] }
+    notes.sort()
+    notes
+}

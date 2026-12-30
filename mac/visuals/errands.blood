@@ -17,6 +17,9 @@ fn act(mut b: Browser, desk: town.desk.Town, set: std.json.Value, tool: str, arg
     if r.why != "" { b.why = r.why.clone(); reply = .Refused { why: r.why.clone() } }
     else if !r.tell.is_null() { reply = .Told(r.tell.clone()) }
     if !r.edit.is_null() {
+        if (tool == "add_visual" || tool == "update_visual") && (args.get_view("startBeat").is_some() || args.get_view("lengthBeats").is_some()) {
+            show_section(mut b,true)
+        }
         let id = save(r.edit,mut out)
         if to is .Some(who) { b.waiting.insert(id,Pending { to: who, reply: move reply }) }
     } else if to is .Some(who) { let _ = out.ask(.Reply { to: who, outcome: move reply }) }
@@ -50,7 +53,8 @@ fn describe(b: Browser, set: std.json.Value, strength: f32) -> std.json.Value {
     }
     let result = town.paint.put(set,"list",.Null)
     result = town.paint.put(result,"visuals",.List { items: move items })
-    town.paint.put(result,"shown",town.paint.put(.Null,"behindStrength",.from_f64(strength.to_f64())))
+    let shown = town.paint.put(.Null,"behindStrength",.from_f64(strength.to_f64()))
+    town.paint.put(result,"shown",town.paint.put(shown,"section",.Bool { value: b.shelf.picks.section }))
 }
 
 fn look_words(look: std.json.Value) -> str {

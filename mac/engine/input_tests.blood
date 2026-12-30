@@ -1,5 +1,9 @@
 namespace town.engine
 
+priv fn supply(p: u64, samples: u64, n: u64, width: u64) needs { std.Unsafe } {
+    supply_at(p, samples, n, width, 0.0)
+}
+
 priv fn ready(p: u64, rate: f64) needs { std.Unsafe } {
     put(p, HERTZ, std.f64.to_bits(rate)); put(p, PERIOD, BLOCK); put(p, HARDWARE, 48)
     put(p, WANTED, 9); put(p, ANSWER, 9)
@@ -47,7 +51,7 @@ priv fn clocks(rate: f64, ppm: f64) needs { std.Unsafe, town.sound.Library, std.
         assert fill > 200 && fill < 800
         if block == 22500 { first = word(p, USED) }
         for i in 0..BLOCK { write(mix, i, 0.0); write(mix, BLOCK + i, 0.0) }
-        let _ = receive(p, mix, BLOCK, BLOCK)
+        let _ = receive(p, mix, BLOCK, Playback { burst: BLOCK })
         for i in 0..BLOCK {
             let x = read(mix, i)
             step = std.f32.max(step, std.f32.abs(x - prior)); prior = x
@@ -144,9 +148,10 @@ priv fn monitor(mute: bool) -> town.score.Score {
 }
 
 priv fn feed(p: u64, x: f32, n: u64) needs { std.Unsafe, town.sound.Library } {
-    let data = town.sound.Library.zeroed(n, 4)
-    for i in 0..n { write(data, i, x) }
-    supply(p, data, n, 1)
+    let data = town.sound.Library.zeroed(BLOCK, 4)
+    for i in 0..BLOCK { write(data, i, x) }
+    assert n % BLOCK == 0
+    for _ in 0..(n / BLOCK) { supply(p, data, BLOCK, 1) }
     town.sound.Library.free(data)
 }
 
@@ -163,8 +168,8 @@ test "a muted monitor still records both taps with input latency while stopped a
         assert blocks[7].frames.right[0] == 0.25 && blocks[8].frames.left[0] == 0.0
         e.play(1.0); live(e.clock, p, p + BLOCK * 4, BLOCK)
         let heard = e.heard()
-        assert e.input_state(0) is .On { latency_sec, level, .. } && level == 0.5 && latency_sec == 560.0 / RATE
-        assert heard[0].at == .Some(47440.0 / RATE) && heard[1].at == heard[0].at && heard[2].at == .Some(1.0)
+        assert e.input_state(0) is .On { latency_sec, level, .. } && level == 0.5 && latency_sec == 688.0 / RATE
+        assert heard[0].at == .Some(47312.0 / RATE) && heard[1].at == heard[0].at && heard[2].at == .Some(1.0)
         assert read(p, 0) == 0.0
         town.sound.Library.free(p); e.finish()
     } }
@@ -181,14 +186,14 @@ test "a wet take also subtracts the strip delay, but a named strip does not subt
         e.listen([.DryInput, .Input, .Strip { owner: "mic" }]); e.play(1.0)
         live(e.clock, p, p + BLOCK * 4, BLOCK)
         let h = e.heard()
-        assert h[0].at == .Some(47440.0 / RATE) && h[1].at == .Some(47423.0 / RATE)
+        assert h[0].at == .Some(47312.0 / RATE) && h[1].at == .Some(47295.0 / RATE)
         assert h[2].at == .Some(47983.0 / RATE) && h[1].frames.left[77] == h[0].frames.left[60]
         town.sound.Library.free(p); e.finish()
     } }
 }
 
 test "both microphones join before the fader but neither gets into a bounce" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone(); let p = town.sound.Library.zeroed(BLOCK, 8)
         let s = monitor(false); e.show(s, town.sound.Catalog { sounds: [] })
         for i in 0..2u64 { let mic = port(e.clock, i); ready(mic, RATE); feed(mic, 0.25, 512) }

@@ -7,6 +7,12 @@ fn request_timeline(mut s: State, desk: town.desk.Town, job: town.desk.Errand, m
     let a = job.with
     let after = After { id: out.next, job: .Some(job.clone()) }
     let edit = match job.tool {
+        "fill_sketch" => fill_sketch(s, desk, a, mut after)?
+        "answer_loop_offer" => {
+            only(a, ["extend"])?
+            let .Some(extend) = argument(a, "extend").as_bool() else { fail .DoesNotFit { why: "Give extend: true or false." } }
+            answer_offer(mut s, score, extend, mut after)?
+        }
         "set_start" => start_edit(score, a, mut after)?
         "set_time" => time_edit(score, a)?
         "erase_span" => erase_tool(desk, a, mut after)?
@@ -78,12 +84,25 @@ fn request_timeline(mut s: State, desk: town.desk.Town, job: town.desk.Errand, m
 fn timeline_reply(mut s: State, desk: town.desk.Town, job: town.desk.Errand, after: After) -> town.desk.Outcome {
     let score = desk.piece.session.score
     let tool = job.tool
+    if tool == "fill_sketch" { return filled(mut s, score, after) }
     if tool == "set_start" { return start_reply(score, after) }
     if tool == "set_time" { return time_reply(mut s, score, job.with) }
     if tool == "erase_span" { return erase_reply(score, job.with, after) }
     if tool == "edit_span" { s.part = .None; return part_reply(score, job.with, after) }
     let ids = after.ids
     let answer = std.json.object()
+    if tool == "answer_loop_offer" && after.was is .Some(offer) {
+        answer.push("answered", .Str { value: if argument(job.with, "extend").as_bool() == .Some(true) { "extended" } else { "kept" } })
+        answer.push("offer", offer.clone())
+        let strokes = town.piece.strokes(score)
+        answer.push("strokes", .from_u64(strokes.len()))
+        for c in strokes {
+            if argument(offer, "strokeId").as_str() != .Some(c.id.clone()) { continue }
+            let item = std.json.object()
+            item.push("strokeId", .Str { value: c.id.clone() }); item.push("startSec", number(hundredths(c.start_sec))); item.push("durationSec", number(hundredths(c.duration_sec)))
+            answer.push("stroke", item.finish())
+        }
+    }
     if tool == "set_marker" || tool == "remove_marker" {
         let list = markers(score)
         if !ids.is_empty() && list.find_index({ m => m.id == ids[0] }) is .Some(i) { answer.push("marker", std.json.Value.from_u64(i + 1)) }

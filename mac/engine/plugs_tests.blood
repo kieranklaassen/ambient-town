@@ -1,0 +1,186 @@
+namespace town.engine
+
+priv fn wire() -> u64 needs { std.Unsafe, town.sound.Library } {
+    let p = town.sound.Library.zeroed(1, town.sound.LINK_BYTES)
+    assert town.sound.link_init(p, BLOCK)
+    p
+}
+
+priv fn plug_about(id: str, index: u32) -> town.sound.About {
+    let a = fixture(id, 999)
+    a.knobs = [
+        town.sound.Knob { index, name: "Mix", key: "pA", least: 0.0, most: 4.0, scale: 0.25, start: 0.0, choices: [] },
+        town.sound.Knob { index: 90, name: "Saved", key: "pB", least: 0.0, most: 1.0, start: 0.5, choices: [] }
+    ]
+    move a
+}
+
+priv fn plugged() -> town.score.Score {
+    let s = piece(0, false, false)
+    let d = town.score.Device { id: "fx", device_id: "native:gain", params: Map.new() }
+    d.params.insert("pA", 1.0)
+    s.master.inserts = [d]
+    move s
+}
+
+test "a native instrument takes keys in order while stopped and goes silent on loss" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, town.sound.Wake } {
+        let e = tone(); let link = wire(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        let r = p + BLOCK * 4
+        let s = piece(0, false, false); s.tracks = [instrument("keys", "native:piano")]
+        e.show(s, town.sound.Catalog { sounds: [] })
+        assert e.silent(s) == ["native:piano"]
+        e.plug("keys", .Some(link))
+        assert e.silent(s).is_empty() && e.graph.delay == BLOCK
+        for i in 0..6u64 {
+            live(e.clock, p, r, BLOCK)
+            let (at, n, event) = town.sound.link_take(link, p, r)
+            assert at == i * BLOCK && n == BLOCK && event is .None
+            town.sound.link_finish(link, at, n, p, r)
+        }
+        // Six slices, but just one wake for this mapping.
+        let wake = e.plugs.wakes.get_cloned(link) ?? 0
+        assert wake != 0 && word(wake, 1) == 1 && word(wake, 2) == 0
+        wake_plugs(e.clock); assert word(wake, 1) == 0
+        e.note_on("keys", town.desk.Note { id: 13, hz: 440.0, force: 0.5 })
+        e.bend("keys", 13, 460.0, 0.75, 0.0); e.note_off("keys", 13)
+        live(e.clock, p, r, BLOCK)
+        let (_, _, down) = town.sound.link_take(link, p, r)
+        let (_, _, bend) = town.sound.link_take(link, p, r)
+        let (_, _, up) = town.sound.link_take(link, p, r)
+        assert down is .Some(.Note(note)) && note.id == 13 && note.hz == 440.0 && note.force == 0.5
+        assert bend is .Some(.Bend { id, hz, press }) && id == 13 && hz == 460.0 && press == 0.75
+        assert up is .Some(.Note(off)) && off.hz == 440.0 && off.force == 0.0
+        let (at, n, event) = town.sound.link_take(link, p, r)
+        assert n == BLOCK && event is .None
+        for i in 0..n { assert read(p, i) == 0.0; write(p, i, 0.25) }
+        town.sound.link_finish(link, at, n, p, r)
+        live(e.clock, p, r, BLOCK); assert read(p, 20) == 0.25
+        e.plug("keys", .None); live(e.clock, p, r, BLOCK)
+        assert read(p, 20) == 0.0 && e.silent(s) == ["native:piano"]
+        e.finish(); town.sound.Library.free(link); town.sound.Library.free(p)
+    } }
+}
+
+test "a native insert sends only changed explicit instance knobs and keeps a delayed dry path" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone(); let link = wire(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        let r = p + BLOCK * 4
+        let catalog = town.sound.Catalog { sounds: [plug_about("native:gain", 3), plug_about("fx", 8)] }
+        let s = plugged()
+        e.plug("fx", .Some(link)); e.show(s, catalog); e.play(0.0)
+        assert e.graph.delay == BLOCK
+        for block in 0..7u64 {
+            if block == 1 { e.show(s, catalog) }
+            if block == 2 { s.master.inserts[0].params.insert("pA", 0.0); e.show(s, catalog) }
+            if block == 3 { s.master.inserts[0].bypass = true; e.show(s, catalog) }
+            live(e.clock, p, r, BLOCK)
+            if block == 0 { assert read(p, 127) == 0.0 }
+            if block == 2 { assert read(p, 120) == 0.125 }
+            if block == 3 { assert read(p, 120) == 0.3125 }
+            if block >= 5 { assert read(p, 100) == 0.5 && e.graph.delay == BLOCK }
+            if block == 0 || block == 2 {
+                let (_, _, event) = town.sound.link_take(link, p, r)
+                assert event is .Some(.Knob { knob, value }) && knob == 8 && value == (if block == 0 { 0.25 } else { 0.0 })
+            }
+            let (at, n, event) = town.sound.link_take(link, p, r)
+            assert at == block * BLOCK && n == BLOCK && event is .None
+            for i in 0..n { write(p, i, 0.125) }
+            town.sound.link_finish(link, at, n, p, r)
+        }
+        s.master.inserts[0].bypass = false; e.show(s, catalog)
+        for _ in 0..4 { live(e.clock, p, r, BLOCK) }
+        assert read(p, 0) == 0.5
+        e.plug("fx", .None); live(e.clock, p, r, BLOCK)
+        assert read(p, 0) == 0.5 && e.graph.delay == BLOCK
+        assert e.silent(s) == ["native:gain"]
+        e.finish(); town.sound.Library.free(link); town.sound.Library.free(p)
+    } }
+}
+
+test "a native effect moved to a muted strip advances once while its old path releases" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone(); let link = wire(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        let s = plugged(); let catalog = town.sound.Catalog { sounds: [] }
+        e.plug("fx", .Some(link)); e.show(s, catalog)
+        for i in 0..4u64 {
+            if i == 1 {
+                let strip = plain(); strip.inserts = s.master.inserts.clone(); strip.mute = true
+                s.master.inserts = []; s.tracks = [track("one", strip, .Master, "linear", 0.0)]
+                e.show(s, catalog)
+            }
+            live(e.clock, p, p + BLOCK * 4, BLOCK)
+            let (at, n, _) = town.sound.link_take(link, p, p + BLOCK * 4)
+            assert at == i * BLOCK && n == BLOCK
+            town.sound.link_finish(link, at, n, p, p + BLOCK * 4)
+            let (_, extra, _) = town.sound.link_take(link, p, p + BLOCK * 4)
+            assert extra == 0
+        }
+        e.finish(); town.sound.Library.free(p); town.sound.Library.free(link)
+    } }
+}
+
+test "a native strip aligns with a second strip even when bypassed or missing its answer" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        for bypass in [true, false] {
+            let e = tone(); let link = wire(); let p = town.sound.Library.zeroed(BLOCK, 8)
+            let s = plugged(); let strip = plain()
+            strip.inserts = s.master.inserts.clone(); strip.inserts[0].bypass = bypass
+            s.master.inserts = []
+            s.tracks = [track("dry", plain(), .Master, "linear", 0.0), track("wet", strip, .Master, "linear", 0.0)]
+            let samples = held(480, 0.0); samples.left[19] = 0.25
+            e.give("tone", move samples)
+            e.plug("fx", .Some(link)); town.sound.link_latency(link, 7)
+            e.show(s, town.sound.Catalog { sounds: [] }); e.play(0.0)
+            live(e.clock, p, p + BLOCK * 4, BLOCK)
+            for i in 0..BLOCK { assert read(p, i) == 0.0 }
+            live(e.clock, p, p + BLOCK * 4, BLOCK)
+            for i in 0..BLOCK { assert read(p, i) == (if i == 26 { 0.5 } else { 0.0 }) }
+            e.finish(); town.sound.Library.free(p); town.sound.Library.free(link)
+        }
+    } }
+}
+
+test "a native bounce uses only the worker copy and removes its own delay" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep, std.tasks.PoolTasks } {
+        let e = tone(); let link = wire(); let copy = wire(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        let s = plugged(); e.plug("fx", .Some(link))
+        town.sound.link_latency(link, 11); town.sound.link_offline(copy); town.sound.link_latency(copy, 1)
+        e.show(s, town.sound.Catalog { sounds: [plug_about("native:gain", 3)] })
+        assert e.graph.delay == BLOCK + 11
+        let links: Map<str, u64> = Map.new(); links.insert("fx", copy)
+        let job = e.job(s, [], 0.0, 0.01, town.desk.Pass {}, links)
+        links.insert("fx", link)
+        scope {
+            let worker = fork {
+                let until = std.sys.Clock.now() + 3000000000
+                let prior: f32 = 0.0; let gain: f32 = 0.0; let frames: u64 = 0
+                while frames < 481 && std.sys.Clock.now() < until {
+                    let (at, n, event) = town.sound.link_take(copy, p, p + BLOCK * 4)
+                    if event is .Some(.Knob { knob, value }) && knob == 3 { gain = value }
+                    if n == 0 { continue }
+                    for i in 0..n { let x = read(p, i); write(p, i, prior * gain); prior = x }
+                    town.sound.link_finish(copy, at, n, p, p)
+                    town.sound.link_answer(copy); frames += n
+                }
+                frames
+            }
+            let out = job.run()
+            assert std.tasks.Task.join_ok(move worker) == 481
+            assert !job.failed() && out.left.len() == 480 && out.left[120] == 0.0625 && out.left[479] == 0.125
+        }
+        job.finish()
+        let bad = e.job(s, [], 0.0, 0.01, town.desk.Pass {}, links)
+        assert bad.run().left.is_empty() && bad.failed(); bad.finish()
+        // A separate mapping not marked offline is refused by link_wait.
+        let invalid = wire(); links.insert("fx", invalid)
+        let refused = e.job(s, [], 0.0, 0.01, town.desk.Pass {}, links)
+        assert refused.run().left.is_empty() && refused.failed(); refused.finish()
+        let cancelled = e.job(s, [], 0.0, 0.01, town.desk.Pass {}, links)
+        cancelled.cancel(); assert cancelled.run().left.is_empty() && !cancelled.failed(); cancelled.finish()
+        town.sound.Library.free(invalid)
+        let (_, n, event) = town.sound.link_take(link, p, p + BLOCK * 4)
+        assert n == 0 && event is .None
+        e.finish(); town.sound.Library.free(link); town.sound.Library.free(copy); town.sound.Library.free(p)
+    } }
+}

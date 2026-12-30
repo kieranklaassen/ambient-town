@@ -1,0 +1,91 @@
+namespace town.engine
+
+// The master plays a ramp: its value in units of 1/262144 is the frame
+// number. Return that ramp at the microphone's own clock, delayed by both
+// devices and the 77-frame master insert.
+priv fn loopback(rate: f64, drift: f64, input_first: bool) needs { std.Unsafe, town.sound.Library, town.sound.Dsp } {
+    let e = tone(); let s = monitor(true)
+    s.master.inserts = [town.score.Device { id: "a", device_id: "late", params: Map.new() }]
+    e.show(s, town.sound.Catalog { sounds: [fixture("late", 77)] })
+    let ramp: Vec<f32> = []
+    for i in 0..160000u64 { ramp.push(i.to_f32() / 262144.0) }
+    e.hear(town.sound.Frames { rate: RATE, left: ramp, right: [] }, 0.0, 1.0)
+    e.listen([.Master, .DryInput]); e.play(1.0)
+    let clock = e.clock; let mic = port(clock, 0); ready(mic, rate)
+    put(mic, IN_SAFETY, 21); put(clock, OUT_SAFETY, std.f64.to_bits(16.0 / RATE))
+    let audio = town.sound.Library.zeroed(512, 4)
+    let out = town.sound.Library.zeroed(BLOCK, 8)
+    let origin = 1000000.0
+    let elapsed: u64 = 0
+    let step = RATE / (rate * (1.0 + drift))
+    let taken = origin - 1100.0
+    for cycle in 0..360u64 {
+        let burst: u64 = if cycle < 180 { 512 } else { 256 }
+        let period = if rate == RATE { burst } else { burst / 2 }
+        let now = origin + elapsed.to_f64()
+        put(clock, BURST, burst); put(clock, WITHIN, 0); put(clock, PLAY_TIME, std.f64.to_bits(now))
+        // 1 ms output latency including 16 frames of safety.
+        put(clock, RESULT, (burst << 32) | 1000000)
+        for before in [true, false] {
+            if before == input_first {
+                while taken + period.to_f64() * step <= now - burst.to_f64() {
+                    for i in 0..period {
+                        let music = taken + i.to_f64() * step - origin - 48.0 * RATE / rate - 32.0 - 77.0
+                        write(audio, i, (music / 262144.0).to_f32())
+                    }
+                    supply_at(mic, audio, period, 1, taken)
+                    taken += period.to_f64() * step
+                }
+            }
+            if before {
+                for _ in 0..(burst / BLOCK) { live(clock, out, out + BLOCK * 4, BLOCK) }
+            }
+        }
+        elapsed += burst
+        let blocks = e.heard()
+        if cycle % 180 < 8 { continue }
+        assert blocks.len() == 2 * burst / BLOCK
+        for i in 0..blocks.len() {
+            let b = blocks[i]
+            // Master already subtracts the insert. Dry records what came
+            // out of that insert 77 frames after it went in.
+            let expected = ((b.at ?? 0.0) - 1.0) * RATE - (if i % 2 == 0 { 0.0 } else { 77.0 })
+            let actual = b.frames.left[0].to_f64() * 262144.0
+            assert std.f64.abs(expected - actual) < 1.0
+        }
+        let output = e.output_state()
+        if e.input_state(0) is .On { latency_sec, .. } {
+            let total = latency_sec + output.latency_sec + output.frames.to_f64() / rate
+            assert frame(total) == word(mic, LAG)
+        } else { assert false }
+    }
+    town.sound.Library.free(audio); town.sound.Library.free(out); e.finish()
+}
+
+test "a loopback lands within a frame of Master in either callback order across a change of buffer" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        for first in [true, false] {
+            loopback(RATE, 0.0002, first)
+            loopback(44100.0, -0.0002, first)
+        }
+    } }
+}
+
+test "invalid host times count both buffers, actual fill and both safety offsets" {
+    provide { std.Unsafe } { provide { town.sound.Library } {
+        let stamp = town.sound.Library.zeroed(8, 8)
+        put(stamp, 1, 1234); put(stamp, 7, 1)
+        assert host_frame(stamp, std.f64.to_bits(0.5)) == 0.0
+        put(stamp, 7, 3); assert host_frame(stamp, std.f64.to_bits(0.5)) == 617.0
+        let e = Engine.offline("", town.sound.Catalog { sounds: [] })
+        let mic = port(e.clock, 0); ready(mic, RATE); put(mic, IN_SAFETY, 15)
+        put(e.clock, BURST, 256); put(e.clock, RESULT, (256u64 << 32) | 1000000)
+        put(e.clock, OUT_SAFETY, std.f64.to_bits(16.0 / RATE))
+        feed(mic, 0.5, 512)
+        for _ in 0..2 {
+            let _ = microphones(e.clock, BLOCK)
+            assert word(mic, LAG) == 512 + 128 + 256 + 48 + 15 + 48
+        }
+        town.sound.Library.free(stamp); e.finish()
+    } }
+}

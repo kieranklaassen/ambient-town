@@ -1,0 +1,398 @@
+/// Factory variation is applied to the written notes, before Library changes key or tempo.
+namespace town.play
+
+@derive(Copy)
+struct Variation {
+    seed: u32, chords: f64, speed: f64, pattern: f64, touch: f64, chord: Option<i32>
+}
+
+fn variation_of(url: str) -> Option<Variation> {
+    let fields = url.split("~")
+    if fields.len() != 3 && fields.len() != 4 { return .None }
+    let seed = std.num.parse_u64(fields[1]) catch { _ => 0 }
+    if seed < 1 || seed > 999 || fields[1] != "$seed" { return .None }
+    let amounts: Vec<f64> = []
+    for a in fields[2].split("-") {
+        let n = std.num.parse_u64(a) catch { _ => 101 }
+        if n > 100 || n % 5 != 0 || "$n" != a { return .None }
+        amounts.push(n.to_f64() / 100.0)
+    }
+    if amounts.len() != 4 { return .None }
+    let chord: Option<i32> = .None
+    if fields.len() == 4 {
+        for i in -3i32..4 { if fields[3] == "$i" { chord = .Some(i) } }
+        if chord is .None { return .None }
+    }
+    if amounts == [0.0,0.0,0.0,0.0] && (seed != 1 || (chord ?? 0) == 0) { return .None }
+    .Some(Variation { seed: seed.to_u32(), chords: amounts[0], speed: amounts[1], pattern: amounts[2], touch: amounts[3], chord })
+}
+
+// Each decision gets its own address, so moving a knob doesn't redraw the others.
+@overflow(wrap)
+fn variation_draw(seed: u32, parts: [u32]) -> f64 {
+    let h = seed ^ 0x9e3779b9u32
+    for n in parts {
+        h = (h ^ n) * 0x85ebca6bu32
+        h = (h ^ (h >> 13)) * 0xc2b2ae35u32
+        h = h ^ (h >> 16)
+    }
+    h.to_f64() / 4294967296.0
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+struct Written {
+    id: str, duration_sec: f64, phrase: WrittenPhrase
+    skip_sec: f64 = 0.0, loop_crossfade_sec: f64 = 0.0, kit: bool = false
+    @std.Json(omit_empty) source: Option<str> = .None
+    @std.Json(omit_empty) bpm: Option<f64> = .None
+    @std.Json(omit_empty) tuning: Option<str> = .None
+    @std.Json(omit_empty) words: Option<std.json.Value> = .None
+}
+
+@derive(std.Json)
+struct WrittenPhrase { notes: Vec<PhraseNote> }
+
+fn named_degree(w: Written) -> Option<i32> {
+    let .Some(words) = w.words else { return .None }
+    let .Some(name) = words.get_view("name") else { return .None }
+    let parts = (name.as_str() ?? "").split("{")
+    for i in 1u64..parts.len() {
+        let pair = parts[i].split("}")
+        if pair.len() < 2 { continue }
+        for j in 0u64..7 {
+            let letter = ["C","D","E","F","G","A","B"][j]
+            if pair[0] == letter { return .Some(j.to_i32()) }
+            let pitch = MakerKey {}.steps[j]
+            if pair[0] == "$letter♯" { return .Some(white_degree((pitch + 1).to_f64())) }
+            if pair[0] == "$letter♭" { return .Some(white_degree((pitch - 1).to_f64())) }
+        }
+    }
+    .None
+}
+
+fn white_degree(note: f64) -> i32 {
+    let pc = wrap_step(js_round(note).to_i32(), 12)
+    [0i32,0,1,1,2,3,3,4,4,5,5,6][pc.to_u64()]
+}
+
+fn white_move(note: f64, by: i32) -> f64 {
+    let key = MakerKey {}
+    let degree = white_degree(note)
+    note + (key.note(degree + by) - key.note(degree)).to_f64()
+}
+
+fn named_steps(w: Written, step: i32) -> Option<i32> {
+    if step == 0 { return .Some(0) }
+    let named = named_degree(w)
+    let root = false
+    for n in w.phrase.notes { if named == .Some(white_degree(n.note)) { root = true } }
+    for by in [step, if step > 0 { step - 7 } else { step + 7 }] {
+        let low = 1e30
+        let high = -1e30
+        for n in w.phrase.notes {
+            let moved = white_move(n.note, by)
+            low = std.f64.min(low, moved)
+            high = std.f64.max(high, moved)
+        }
+        if low < 24.0 || high > 96.0 || low > high { continue }
+        if js_round(low).to_i32() % 12 != 11 || (root && wrap_step((named ?? 0) + by, 7) != 6) { return .Some(by) }
+    }
+    .None
+}
+
+@derive(Copy)
+struct Hit { at: f64, dur: f64, note: f64, gain: f64, origin: u32, pitch: u32, turn: u32 = 0 }
+
+priv struct Moment { at: f64, ids: Vec<u64> }
+
+priv fn moments(hits: Vec<Hit>) -> Vec<Moment> {
+    let indexes: Map<u64, u64> = Map.new()
+    let groups: Vec<Moment> = []
+    for i in 0u64..hits.len() {
+        let h = hits[i]
+        let key = h.origin.to_u64() * 2 + h.turn.to_u64()
+        if indexes.get_cloned(key) is .Some(j) { groups[j].ids.push(i) }
+        else {
+            let _ = indexes.insert(key, groups.len())
+            groups.push(Moment { at: h.at, ids: [i] })
+        }
+    }
+    groups.sort_by({ a, b => if a.at < b.at { .Less } else if a.at > b.at { .Greater } else { .Equal } })
+    groups
+}
+
+priv fn upper_pitch(hits: Vec<Hit>, seed: u32, kind: u32) -> Option<u32> {
+    let pitches: Vec<u32> = []
+    for h in hits { if !pitches.contains(h.pitch) { pitches.push(h.pitch) } }
+    if pitches.len() < 3 { return .None }
+    pitches.sort()
+    .Some(pitches[1 + (variation_draw(seed, [kind]) * (pitches.len() - 1).to_f64()).to_u64()])
+}
+
+priv fn speed_hits(mut hits: Vec<Hit>, v: Variation, period: f64, free: bool) {
+    let first = 1e30
+    let last = 0.0
+    let release = 0.0
+    for h in hits {
+        first = std.f64.min(first, h.at)
+        last = std.f64.max(last, h.at)
+        release = std.f64.max(release, h.at + h.dur)
+    }
+    let speed = variation_draw(v.seed, [13])
+    if period > 0.0 && speed < v.speed * 0.5 {
+        if variation_draw(v.seed, [14]) < 0.5 {
+            let lead = if first / 2.0 < 0.03 { first } else { 0.0 }
+            for h in mut hits { h.at = lead + (h.at - lead) / 2.0; h.dur /= 2.0 }
+            let count = hits.len()
+            for i in 0u64..count {
+                let h = hits[i]
+                hits.push(Hit { at: h.at + period / 2.0, turn: 1, ..h })
+            }
+        } else {
+            let lead = if first < 0.03 { first } else { 0.0 }
+            let half: Vec<Hit> = []
+            for h in hits {
+                if h.at - lead < period / 2.0 - 1e-4 { half.push(Hit { at: lead + (h.at - lead) * 2.0, dur: h.dur * 2.0, ..h }) }
+            }
+            if !half.is_empty() && half.len() < hits.len() { hits = move half }
+        }
+    } else if free && last - first > 1e-4 {
+        let rate = std.f64.pow(2.0, (speed * 2.0 - 1.0) * v.speed)
+        let kept: Vec<Hit> = []
+        for h in hits {
+            let at = first + (h.at - first) / rate
+            if at <= last + 1e-4 { kept.push(Hit { at, dur: std.f64.max(0.01, std.f64.min(h.dur / rate, release - at)), ..h }) }
+        }
+        hits = move kept
+    }
+}
+
+priv fn pattern_hits(mut hits: Vec<Hit>, v: Variation, chord: bool, lowest: u32) {
+    if chord {
+        if variation_draw(v.seed, [17]) < v.pattern * 0.4 && upper_pitch(hits, v.seed, 16) is .Some(gone) {
+            let kept: Vec<Hit> = []
+            for h in hits { if h.pitch != gone { kept.push(h) } }
+            hits = move kept
+        }
+        return
+    }
+    let groups = moments(hits)
+    let count = groups.len()
+    let rests = js_round(v.pattern * 0.4 * count.to_f64()).to_u64()
+    if count >= 4 && rests > 0 {
+        let sounding = count - rests
+        let starts: Vec<u64> = []
+        for i in 0u64..count { if i * sounding % count < sounding { starts.push(i) } }
+        let turned = starts[(variation_draw(v.seed, [15]) * starts.len().to_f64()).to_u64()]
+        let kept: Vec<Hit> = []
+        for i in 0u64..count {
+            let keep = (i + turned) * sounding % count < sounding
+            for j in groups[i].ids { if hits[j].pitch == lowest { keep = true } }
+            if keep { for j in groups[i].ids { kept.push(hits[j]) } }
+        }
+        hits = move kept
+    }
+    let single: Vec<u64> = []
+    for g in moments(hits) { if g.ids.len() == 1 { single.push(g.ids[0]) } }
+    if single.len() < 4 { return }
+    let i = 1u64
+    while i + 1 < single.len() {
+        let a = hits[single[i]]
+        let b = hits[single[i+1]]
+        if a.pitch != b.pitch && a.pitch != lowest && b.pitch != lowest && variation_draw(v.seed, [4,a.origin,a.turn]) < v.pattern * 0.35 {
+            hits[single[i]].note = b.note
+            hits[single[i+1]].note = a.note
+            i += 1
+        }
+        i += 1
+    }
+}
+
+priv fn draw_chord(hits: Vec<Hit>, v: Variation) -> i32 {
+    if variation_draw(v.seed, [9]) >= 0.75 * v.chords { return 0 }
+    let choices: Vec<(i32, f64)> = []
+    let total = 0.0
+    let steps: [(i32, f64); 6] = [(-2,4.0),(2,3.0),(3,3.0),(-3,3.0),(1,1.0),(-1,1.0)]
+    for (step, weight) in steps {
+        if (std.i32.abs(step) == 3 && v.chords < 1.0 / 3.0) || (std.i32.abs(step) == 1 && v.chords < 2.0 / 3.0) { break }
+        let low = 1e30
+        let high = -1e30
+        for h in hits {
+            let moved = white_move(h.note, step)
+            low = std.f64.min(low, moved)
+            high = std.f64.max(high, moved)
+        }
+        if low >= 24.0 && high <= 96.0 && js_round(low).to_i32() % 12 != 11 {
+            choices.push((step, weight))
+            total += weight
+        }
+    }
+    let at = variation_draw(v.seed, [10]) * total
+    for (step, weight) in choices { at -= weight; if at < 0.0 { return step } }
+    0
+}
+
+priv fn change_octave(mut hits: Vec<Hit>, i: u64, floor: f64, draw: f64) {
+    let up: f64 = if draw < 0.5 { 12.0 } else { -12.0 }
+    for shift in [up, -up] {
+        let to = hits[i].note + shift
+        if to <= floor + 0.5 || to < 24.0 || to > 96.0 { continue }
+        let free = true
+        for h in hits { if std.f64.abs(h.note - to) <= 0.5 { free = false; break } }
+        if free { hits[i].note = to; return }
+    }
+}
+
+priv fn voice_hits(mut hits: Vec<Hit>, v: Variation, chord: bool, laid: bool, lowest: u32) {
+    let floor = 1e30
+    for h in hits { floor = std.f64.min(floor, h.note) }
+    if chord {
+        if variation_draw(v.seed, [6]) >= 0.4 * v.chords { return }
+        let .Some(moving) = upper_pitch(hits, v.seed, 5) else { return }
+        for i in 0u64..hits.len() {
+            if hits[i].pitch == moving { change_octave(mut hits, i, floor, variation_draw(v.seed, [7])) }
+        }
+    } else if laid {
+        let groups = moments(hits)
+        for j in 1u64..groups.len() {
+            if groups[j].ids.len() != 1 { continue }
+            let i = groups[j].ids[0]
+            let h = hits[i]
+            if h.pitch != lowest && variation_draw(v.seed, [11,h.origin,h.turn]) < v.chords * 0.2 {
+                change_octave(mut hits, i, floor, variation_draw(v.seed, [12,h.origin,h.turn]))
+            }
+        }
+    }
+}
+
+priv fn move_attacks(mut hits: Vec<Hit>, v: Variation, w: Written, period: f64) {
+    let groups = moments(hits)
+    let last = groups.len() - 1
+    let around = if period > 0.0 { period - groups[last].at + groups[0].at } else { 1e30 }
+    let loose = if w.bpm is .None { 0.12 } else { 0.01 }
+    for i in 0u64..groups.len() {
+        let sec = groups[i].at
+        if sec < 0.03 { continue }
+        let before = if i == 0 { around } else { sec - groups[i-1].at }
+        let after = if i == last { around } else { groups[i+1].at - sec }
+        let room = std.f64.min(before, after)
+        if room <= 1e-4 { continue }
+        let h = hits[groups[i].ids[0]]
+        let to = sec + (variation_draw(v.seed, [1,h.origin,h.turn]) * 2.0 - 1.0) * std.f64.min(v.touch * loose, room / 3.0)
+        let latest = if period > 0.0 { std.f64.max(sec, period - 0.02) } else if w.loop_crossfade_sec == 0.0 && sec >= w.duration_sec * 0.75 { sec } else { 1e30 }
+        let delta = std.f64.clamp(to, 0.03, latest) - sec
+        for j in groups[i].ids { hits[j].at += delta }
+    }
+}
+
+// Work on the first pass only when the later passes really repeat it. A held
+// pad, on the other hand, varies its lead-in without shifting its attacks.
+fn vary_written(mut w: Written, v: Variation) -> bool {
+    let notes = w.phrase.notes
+    let read_in_time = w.source is .Some(_) && w.bpm is .Some(_)
+    if notes.is_empty() || (notes.len() == 1 && (read_in_time || w.kit)) { return false }
+    let pitched = !w.kit && w.source is .None
+    let named: Option<i32> = .None
+    if pitched && v.chord is .Some(step) { named = .Some(named_steps(w, step) ?? 0) }
+    if v.chords + v.speed + v.touch + v.pattern == 0.0 && (named ?? 0) == 0 { return false }
+    let loops = w.loop_crossfade_sec > 0.0
+    let held = loops
+    let end = w.skip_sec + w.duration_sec + w.loop_crossfade_sec
+    let hardest = 0.0
+    for n in notes {
+        if n.at_sec > w.skip_sec || n.at_sec + n.dur_sec < end { held = false }
+        hardest = std.f64.max(hardest, n.gain)
+    }
+    let round = if loops && !held { w.duration_sec } else { 0.0 }
+    let passes: Vec<u64> = []
+    let parts: Vec<Vec<(u32, u32, f64, f64)>> = []
+    let last = 0u64
+    let hits: Vec<Hit> = []
+    for n in notes {
+        let pass = if round > 0.0 { std.f64.floor(n.at_sec / round + 1e-9).to_u64() } else { 0u64 }
+        let at = n.at_sec - pass.to_f64() * round
+        let pitch = js_round(n.note * 100.0).to_u32()
+        let origin = js_round(at * 10000.0).to_u32()
+        if round > 0.0 && pass < notes.len() {
+            while parts.len() <= pass { parts.push([]) }
+            parts[pass].push((origin,pitch,n.dur_sec,n.gain))
+        }
+        passes.push(pass)
+        last = std.num.max(last, pass)
+        hits.push(Hit { at, pitch, origin, dur: n.dur_sec, note: n.note, gain: n.gain })
+    }
+    let regular = true
+    if last > 0 {
+        if last >= notes.len() { regular = false }
+        else { for pass in 1u64..(last+1) { if parts[pass] != parts[0] { regular = false; break } } }
+    }
+    let period = if regular { round } else { 0.0 }
+    let laid = regular && !held
+    let kept: Vec<Hit> = []
+    let lowest = 0xffffffffu32
+    for i in 0u64..hits.len() {
+        if regular && passes[i] != 0 { continue }
+        let h = hits[i]
+        if !regular { h.origin = wadd32(h.origin, wmul32(passes[i].to_u32(), 7919)) }
+        if !w.kit { lowest = std.num.min(lowest, h.pitch) }
+        kept.push(h)
+    }
+    hits = move kept
+    let chord = held || moments(hits).len() == 1
+    if v.speed > 0.0 && laid { speed_hits(mut hits, v, period, !loops && w.bpm is .None) }
+    if v.pattern > 0.0 && (chord || laid) { pattern_hits(mut hits, v, chord, lowest) }
+    if pitched {
+        let step = named ?? draw_chord(hits, v)
+        if step != 0 { for h in mut hits { h.note = white_move(h.note, step) } }
+        if v.chords > 0.0 { voice_hits(mut hits, v, chord, laid, lowest) }
+    }
+    let later = 0.0
+    if v.touch > 0.0 {
+        if laid { move_attacks(mut hits, v, w, period) }
+        for h in mut hits {
+            if w.tuning != .Some("whole-cycles") && !w.kit && !read_in_time {
+                let off = variation_draw(v.seed, [3,h.origin,h.pitch,h.turn]) * 2.0 - 1.0
+                h.note += v.touch * 7.0 * off / 100.0
+            }
+            let touch = variation_draw(v.seed, [2,h.origin,h.pitch,js_round(h.dur * 1000.0).to_u32(),h.turn]) * 2.0 - 1.0
+            h.gain *= std.f64.pow(2.0, v.touch * 3.0 * touch / 6.0206)
+        }
+        if held { later = js_round(v.touch * 4.0 * variation_draw(v.seed, [8]) * 1000.0) / 1000.0 }
+    }
+    let peak = 0.0
+    for h in hits { peak = std.f64.max(peak, h.gain) }
+    let level = if peak > 0.0 { hardest / peak } else { 1.0 }
+    let made: Vec<PhraseNote> = []
+    let count = if period > 0.0 { last + 1 } else { 1u64 }
+    let changed = later > 0.0 || count * hits.len() != notes.len()
+    for pass in 0u64..count {
+        for h in hits {
+            let i = made.len()
+            let at = h.at + (if regular { pass.to_f64() * period } else { passes[i].to_f64() * round })
+            let gain = std.f64.clamp(h.gain * level, 0.02, 1.0)
+            if !changed && (at != notes[i].at_sec || h.dur != notes[i].dur_sec || h.note != notes[i].note || gain != notes[i].gain) { changed = true }
+            made.push(PhraseNote { at_sec: at, dur_sec: h.dur + later, note: h.note, gain })
+        }
+    }
+    if changed { w.phrase.notes = move made; w.skip_sec += later }
+    changed
+}
+
+/// Called by Library on the worker as well as when describing the sound.
+pub fn varied_recipe(url: str, base: std.json.Value) -> town.desk.Outcome {
+    let .Ok(w) = try std.json.decode<Written>(base.encode()) else { return .Refused { why: "Cannot read the written notes of this sound." } }
+    if url == "factory:${w.id}" { return .Told(base.clone()) }
+    if !url.starts_with("factory:${w.id}~") { return .Refused { why: "The variation does not name this sound." } }
+    let .Some(v) = variation_of(url) else { return .Refused { why: "The variation needs a seed, four amounts in steps of five and optionally a chord from −3 to 3." } }
+    let before = w.skip_sec
+    let patch = std.json.object()
+    patch.push("id", .Str { value: url[8..url.len()].clone() })
+    if vary_written(mut w, v) {
+        let phrase = std.json.object()
+        phrase.push("notes", maker_json(w.phrase.notes))
+        let original = base.get("phrase") catch { _ => .Null }
+        patch.push("phrase", meta_with_patch(.Some(original), phrase.finish()) ?? .Null)
+        if w.skip_sec != before { patch.push("skipSec", maker_json(w.skip_sec)) }
+    }
+    .Told(meta_with_patch(.Some(base.clone()), patch.finish()) ?? .Null)
+}

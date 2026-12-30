@@ -1229,6 +1229,180 @@ test "unknown fields in score and made survive open and save roundtrip" {
 // 8. Shared piece audio paths, 404 silent sound, and 403 share: "ended"
 // ---------------------------------------------------------------------------
 
+priv fn call_tool(mut s: State, desk: town.desk.Town, bench: Bench, mut asks: Vec<town.desk.Request>, tool: str, args: str) -> town.desk.Outcome needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, town.net.Net, Keychain } {
+    let id = asks.len() + 1u64
+    let value = std.json.Value.parse(args) catch { _ => .Null }
+    drive(mut s, desk, .Do(town.desk.Errand { id, tool: tool.clone(), with: value }), bench, mut asks, 15u64)
+    assert(asks.len() == id)
+    let .Reply { to, outcome } = asks[id - 1u64].ask else { assert(false); return .Done }
+    assert(to == id)
+    outcome.clone()
+}
+
+priv fn sent_exact(req: town.net.Request, method: str, path: str, body: str) {
+    assert(req.method == method && req.url == "$TEST_SERVER$path")
+    assert(req_body_str(req) == body && req.body.len() == body.len())
+}
+
+test "share with an unknown address, list hints and names, and end a share" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+        sign_in_helper(mut s, desk, bench, mut asks, "{\"arrangements\":[{\"id\":7,\"name\":\"Dusk\"}]}")
+        let message = "This piece is shared with that address. An account that has it finds the piece under Shared with you. No mail is sent, so tell them yourself."
+        let listed = "{\"shares\":[{\"id\":9,\"hint\":\"u…@example.org\",\"opened\":false,\"since\":\"2026-12-30T10:00:00Z\"},{\"id\":10,\"hint\":\"j…@example.org\",\"opened\":true,\"name\":\"Jo\",\"since\":\"2026-12-30T10:00:00Z\"}]}"
+        town.net.TestControl.push(ok_json(201u16, "{\"message\":\"$message\"}"))
+        town.net.TestControl.push(ok_json(200u16, listed))
+        let .Told(answer) = call_tool(mut s, desk, bench, mut asks, "share_session", "{\"sessionId\":7,\"email\":\" unknown@example.org \"}") else { assert(false); return }
+        assert(json_str_field(answer, "note") == .Some(message.clone()))
+        assert(contains_str(answer.encode(), "\"sharedWith\":[{\"shareId\":9,\"name\":null,\"hint\":\"u…@example.org\""))
+        assert(contains_str(answer.encode(), "\"name\":\"Jo\""))
+        town.net.TestControl.push(ok_json(200u16, listed))
+        drive(mut s, desk, .SharePanel(.Some(7i64)), bench, mut asks, 8u64)
+        let sheet = sheet_text(s, desk)
+        assert(contains_str(sheet, "one copy") && contains_str(sheet, "u…@example.org") && contains_str(sheet, "Jo · since"))
+        drive(mut s, desk, .AskEnd(.Some(9i64)), bench, mut asks, 1u64)
+        assert(contains_str(sheet_text(s, desk), "Stop sharing with"))
+        town.net.TestControl.push(ok_json(204u16, ""))
+        town.net.TestControl.push(.Fail(.NotReachable))
+        let .Told(ended) = call_tool(mut s, desk, bench, mut asks, "share_session", "{\"sessionId\":7,\"shared\":false,\"shareId\":9}") else { assert(false); return }
+        assert(json_i64_field(ended, "ended") == .Some(9i64) && json_str_field(ended, "notListed") is .Some(_))
+        assert(!contains_str(sheet_text(s, desk), "u…@example.org"))
+        let sent = town.net.TestControl.sent()
+        assert(sent.len() == 7u64)
+        sent_exact(sent[2], "POST", "/arrangements/7/shares", "{\"email_address\":\"unknown@example.org\"}")
+        for i in [3u64, 4u64, 6u64] { sent_exact(sent[i], "GET", "/arrangements/7/shares", "") }
+        sent_exact(sent[5], "DELETE", "/arrangements/7/shares/9", "")
+        town.net.TestControl.push(ok_json(201u16, "{\"message\":\"$message\"}"))
+        town.net.TestControl.push(ok_json(200u16, listed))
+        drive(mut s, desk, .People(.Share { id: 7i64, email: "unknown@example.org" }), bench, mut asks, 8u64)
+        let success = sheet_text(s, desk)
+        assert((find_str(success, "Their email address") ?? success.len()) < (find_str(success, message) ?? 0u64))
+        town.net.TestControl.push(ok_json(422u16, "{\"error\":\"Give an email address.\"}"))
+        drive(mut s, desk, .People(.Share { id: 7i64, email: "bad" }), bench, mut asks, 8u64)
+        let failure = sheet_text(s, desk)
+        assert(!contains_str(failure, message))
+        assert((find_str(failure, "Their email address") ?? failure.len()) < (find_str(failure, "Give an email address.") ?? 0u64))
+        assert_secret_nowhere(TEST_KEPT, s, asks.view_of(), "unknown@example.org")
+    }
+}
+
+priv const SHARED_LIST: str = "{\"arrangements\":[{\"id\":1,\"name\":\"Wind\"}],\"shared\":[{\"id\":7,\"name\":\"Dusk\",\"by\":\"Jo\",\"revision\":3,\"opened\":false}]}"
+
+test "only the owner can share, list people or invite; a member can leave" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+        sign_in_helper(mut s, desk, bench, mut asks, SHARED_LIST)
+        assert(contains_str(sheet_text(s, desk), "Jo shared “Dusk” with you"))
+        desk.sheet = .Account
+        drive(mut s, desk, .SharedNote(true), bench, mut asks, 2u64)
+        assert(!contains_str(sheet_text(s, desk), "Jo shared “Dusk” with you"))
+        assert(call_tool(mut s, desk, bench, mut asks, "share_session", "{\"sessionId\":7}") is .Refused { .. })
+        assert(call_tool(mut s, desk, bench, mut asks, "share_session", "{\"sessionId\":7,\"email\":\"jo@example.org\"}") is .Refused { .. })
+        assert(call_tool(mut s, desk, bench, mut asks, "invite_person", "{}") is .Refused { .. })
+        assert(call_tool(mut s, desk, bench, mut asks, "copy_shared_session", "{\"sessionId\":1}") is .Refused { .. })
+        drive(mut s, desk, .AskRemove(.Some(7i64)), bench, mut asks, 2u64)
+        assert(contains_str(sheet_text(s, desk), "Remove it? It stays with Jo."))
+        assert(town.net.TestControl.sent().len() == 2u64)
+        town.net.TestControl.push(ok_json(204u16, ""))
+        let .Told(left) = call_tool(mut s, desk, bench, mut asks, "share_session", "{\"sessionId\":7,\"shared\":false}") else { assert(false); return }
+        assert(json_bool_field(left, "left") == .Some(true) && s.shared.is_empty())
+        sent_exact(town.net.TestControl.sent()[2], "DELETE", "/arrangements/7/shares/mine", "")
+    }
+}
+
+test "a server copy opens with its own take and sound file after the share ends" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+        sign_in_helper(mut s, desk, bench, mut asks, SHARED_LIST)
+        town.net.TestControl.push(ok_json(201u16, "{\"id\":8,\"name\":\"Dusk 2\",\"updated_at\":\"then\",\"left_out\":[\"Bell\",\"\"]}"))
+        let .Told(copy) = call_tool(mut s, desk, bench, mut asks, "copy_shared_session", "{\"sessionId\":7}") else { assert(false); return }
+        assert(json_i64_field(copy, "copiedFrom") == .Some(7i64) && json_i64_field(copy, "sessionId") == .Some(8i64))
+        assert(contains_str(copy.encode(), "\"leftOut\":[\"Bell\",\"one with no name\"]"))
+        assert(contains_str(sheet_text(s, desk), "Copied as “Dusk 2”"))
+        town.net.TestControl.push(ok_json(200u16, "{\"arrangements\":[{\"id\":8,\"name\":\"Dusk 2\"}],\"shared\":[]}"))
+        drive(mut s, desk, .Shown, bench, mut asks, 8u64)
+        town.net.TestControl.push(ok_json(200u16, "{\"id\":8,\"name\":\"Dusk 2\",\"score\":$TEST_MINIMAL_SCORE,\"takes\":[{\"uid\":\"bells\"}],\"files\":[{\"uid\":\"rain\",\"file\":\"audio/rain.wav\"}]}"))
+        town.net.TestControl.push(ok_bytes(200u16, [1u8]))
+        town.net.TestControl.push(ok_bytes(200u16, [2u8]))
+        drive(mut s, desk, .AskOpenOwn(8i64), bench, mut asks, 12u64)
+        let sent = town.net.TestControl.sent()
+        assert(sent.len() == 7u64)
+        sent_exact(sent[2], "POST", "/arrangements/7/copy", "")
+        sent_exact(sent[5], "GET", "/takes/bells", "")
+        sent_exact(sent[6], "GET", "/sound_files/rain", "")
+        let .Replace(doc) = asks[1].ask else { assert(false); return }
+        assert((try doc.assets.get("audio/bells.wav")) is .Ok(take) && take == [1u8])
+        assert((try doc.assets.get("audio/rain.wav")) is .Ok(file) && file == [2u8])
+    }
+}
+
+test "an invitation address stays on screen and out of files and every reply" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+        drive(mut s, desk, .Begin, bench, mut asks, 5u64)
+        s.email_input = "mara@example.com"
+        s.password_field.set("test")
+        desk.sheet = .Account
+        town.net.TestControl.push(ok_json(201u16, "{\"account\":{\"email\":\"mara@example.com\",\"id\":\"me\",\"invites\":true},\"token\":\"$TEST_TOKEN\"}"))
+        town.net.TestControl.push(.Fail(.NotReachable))
+        town.net.TestControl.push(ok_json(200u16, "{\"invitations\":[]}"))
+        drive(mut s, desk, .SubmitSignIn, bench, mut asks, 10u64)
+        assert(contains_str(sheet_text(s, desk), "No invitation has been made yet."))
+        assert(s.error is .Some(why) && contains_str(sheet_text(s, desk), why))
+        let secret = "test-invitation-0123"
+        let address = "$TEST_SERVER/join#$secret"
+        let fields = "\"id\":8,\"email_address\":\"rain@example.org\",\"state\":\"waiting\",\"expires_at\":\"2026-12-30T10:00:00Z\""
+        let list = "{\"invitations\":[{$fields},{\"id\":4,\"email_address\":\"jo@example.org\",\"state\":\"accepted\",\"name\":\"Jo\"}]}"
+        town.net.TestControl.push(ok_json(201u16, "{$fields,\"address\":\"$address\"}"))
+        town.net.TestControl.push(ok_json(200u16, list))
+        let .Told(made) = call_tool(mut s, desk, bench, mut asks, "invite_person", "{\"email\":\" rain@example.org \"}") else { assert(false); return }
+        assert(json_str_field(made, "invited") == .Some("r…@example.org"))
+        assert(contains_str(sheet_text(s, desk), address))
+        assert(call_tool(mut s, desk, bench, mut asks, "invite_person", "{\"email\":\"other@example.org\"}") is .Refused { .. })
+        town.net.TestControl.push(ok_json(200u16, list))
+        let .Told(rows) = call_tool(mut s, desk, bench, mut asks, "invite_person", "{}") else { assert(false); return }
+        assert(contains_str(rows.encode(), "\"expiresAt\"") && contains_str(rows.encode(), "\"name\":\"Jo\""))
+        drive(mut s, desk, .DismissInvitation, bench, mut asks, 2u64)
+        assert(!contains_str(sheet_text(s, desk), secret))
+        town.net.TestControl.push(ok_json(204u16, ""))
+        town.net.TestControl.push(ok_json(200u16, "{\"invitations\":[]}"))
+        let .Told(cancelled) = call_tool(mut s, desk, bench, mut asks, "invite_person", "{\"cancel\":8}") else { assert(false); return }
+        assert(json_i64_field(cancelled, "cancelled") == .Some(8i64))
+        let sent = town.net.TestControl.sent()
+        assert(sent.len() == 8u64)
+        sent_exact(sent[3], "POST", "/invitations", "{\"email_address\":\"rain@example.org\"}")
+        for i in [2u64, 4u64, 5u64, 7u64] { sent_exact(sent[i], "GET", "/invitations", "") }
+        sent_exact(sent[6], "DELETE", "/invitations/8", "")
+        for hidden in [secret, "rain@example.org", "jo@example.org"] { assert_secret_nowhere(TEST_KEPT, s, asks.view_of(), hidden) }
+        let files = std.sys.Fs.list(TEST_KEPT) catch { _ => [] }
+        assert(files.len() == 1u64 && files[0].name == CLOUD_ACCOUNT_FILE)
+    }
+}
+
 test "shared piece uses arrangement audio paths, names 404 silent sound, and handles 403 share ended" {
     provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
         std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
@@ -1244,7 +1418,7 @@ test "shared piece uses arrangement audio paths, names 404 silent sound, and han
             desk,
             bench,
             mut asks,
-            "{\"arrangements\":[],\"shared\":[{\"id\":99,\"name\":\"SharedSky\",\"updated_at\":\"2026-12-30T09:00:00Z\",\"revision\":4,\"by\":\"Joost\",\"opened\":false}],\"account\":\"acct_mara\"}",
+            "{\"arrangements\":[{\"id\":100,\"name\":\"SharedSky\"}],\"shared\":[{\"id\":99,\"name\":\"SharedSky\",\"updated_at\":\"2026-12-30T09:00:00Z\",\"revision\":4,\"by\":\"Joost\",\"opened\":false}],\"account\":\"acct_mara\"}",
         )
 
         // Open shared piece 99 with 1 take (200) and 1 sound file (404 -> silent!).
@@ -1280,6 +1454,14 @@ test "shared piece uses arrangement audio paths, names 404 silent sound, and han
         assert(s.silent.len() == 1u64 && s.silent[0].name == "Gone.mp3")
         assert(s.link is .Some(lk) && lk.shared_by == .Some("Joost"))
 
+        desk2.unsaved = true
+        desk2.edits += 1u64
+        desk2.piece.session.score.name = "My changes"
+        town.net.TestControl.push(.Fail(.NotReachable))
+        drive(mut s, desk2, .SavePiece, bench, mut asks, 10u64)
+        let waiting = "$TEST_KEPT/$CLOUD_PENDING_DIR/${s.pending[0].key}/$CLOUD_PENDING_FILE"
+        assert(path_exists(waiting))
+
         // Saving over the shared piece checks `/arrangements/99/takes`, and on 403 share: "ended" keeps piece here!
         let sent_save = town.net.TestControl.sent().len()
         town.net.TestControl.push(ok_json(200u16, "{\"takes\":[\"shared-take-1\"]}"))
@@ -1288,7 +1470,31 @@ test "shared piece uses arrangement audio paths, names 404 silent sound, and han
 
         assert(town.net.TestControl.sent()[sent_save].url == "$TEST_SERVER/arrangements/99/takes")
         assert(s.ended is .Some(e) && e.by == "Joost" && e.name == "SharedSky")
-        assert(s.link is .None)
+        assert(s.link is .None && s.shared.is_empty())
+        assert(path_exists(waiting) && asks.len() == 1u64)
+        assert(contains_str(sheet_text(s, desk2), "What is on the field stays as it is"))
+        assert(s.piece_name_input == "SharedSky 2")
+        let top = ui.View.new<Msg>(128, 1280.0, 720.0)
+        draw_notes(s, mut top)
+        let line = "Joost no longer shares “SharedSky” with you. Save keeps it in your own account."
+        assert(contains_str(std.text.from_utf8(top.decl.bytes.clone()) catch { _ => "" }, line))
+        assert(!contains_str(sheet_text(s, desk2), line))
+        drive(mut s, desk2, .EndedNote(true), bench, mut asks, 2u64)
+        assert(asks[1].ask is .Show(.Account))
+        drive(mut s, desk2, .EndedNote(false), bench, mut asks, 2u64)
+        let hidden = ui.View.new<Msg>(128, 1280.0, 720.0)
+        draw_notes(s, mut hidden)
+        assert(!contains_str(std.text.from_utf8(hidden.decl.bytes.clone()) catch { _ => "" }, line))
+        assert(contains_str(sheet_text(s, desk2), "What is on the field stays as it is"))
+        town.net.TestControl.push(ok_json(200u16, "{\"takes\":[]}"))
+        town.net.TestControl.push(ok_json(201u16, "{}"))
+        town.net.TestControl.push(ok_json(201u16, "{\"id\":101,\"name\":\"SharedSky 2\",\"revision\":0}"))
+        drive(mut s, desk2, .SavePiece, bench, mut asks, 15u64)
+        let after = town.net.TestControl.sent()
+        let last = after[after.len() - 1u64]
+        assert(last.method == "POST" && last.url == "$TEST_SERVER/arrangements" && contains_str(req_body_str(last), "My changes"))
+        assert(contains_str(req_body_str(last), "\"name\":\"SharedSky 2\""))
+        assert(!path_exists(waiting))
     }
 }
 
