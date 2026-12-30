@@ -316,6 +316,36 @@ test "the part keeps a near end and rejects less than 50 ms" {
     assert part_on(c, 3.0, 5.0) == .Some((3.0, 5.0))
 }
 
+test "Shift reaches to the closer end and steps the right end without moving the playhead" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        let sh = ui.Window.headless(.Dark)
+        let _ = ask_field(mut w, mut a, "select_span", std.json.Value.parse(r#"{"soundId":1000000115,"fromSec":6,"toSec":8}"#)?)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_DOWN, 2, 190)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_UP, 0, 190)
+        assert a.state.part is .Some(r) && r.a == 5.0 && r.b == 8.0
+        ui.dispatch_with(mut w, mut a, .Stretch(1), show_field, tell_field)
+        assert a.state.part is .Some(r) && r.a == 5.0 && r.b == 8.5
+        assert a.desk.at == 6.0 && a.history.back.is_empty()
+    }
+}
+
+test "Delete cannot cut a hidden part after another editor moved its stroke" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        let _ = ask_field(mut w, mut a, "select_span", std.json.Value.parse(r#"{"soundId":1000000115,"fromSec":6,"toSec":8}"#)?)
+        assert valid_part(a.state, a.desk)
+        let edit = town.piece.change(a.desk.piece.session.score, [first_wind(a).move_time(1.0, 32.0)], [], "Move")?
+        a.history.does(mut a.desk.piece.session.score, move edit)?
+        assert !valid_part(a.state, a.desk)
+        ui.dispatch_with(mut w, mut a, .Act(.Delete), show_field, tell_field)
+        assert a.state.part.is_none() && a.history.back.len() == 1
+        assert first_wind(a).start_sec == 5.0 && first_wind(a).duration_sec == 10.0
+    }
+}
+
 test "a box across Hill wind selects 6 to 8 and a drag carries only those two seconds" {
     provide { std.sys.Host } {
         let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
@@ -414,6 +444,33 @@ test "Option changes a move to a copy and back without adding an undo step" {
         assert a.history.back.len() == 1
         a.history.undo(mut a.desk.piece.session.score)?
         assert first_wind(a).start_sec == 4.0 && town.piece.strokes(a.desk.piece.session.score).len() == 10
+    }
+}
+
+test "a whole 16 second sound at 2 on an 8 second loop offers 18, and only Extend adds an undo" {
+    provide { std.sys.Host } {
+        for extend in [true, false] {
+            let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+            let shorter = town.piece.bars(a.desk.piece.session.score, .None, 4)?
+            a.history.does(mut a.desk.piece.session.score, move shorter)?
+            let sources = a.desk.piece.session.score.sources
+            let .Some(i) = sources.find_index({ c => c.id == "1000000115" }) else { assert false; return }
+            a.desk.brush = .Some(sources[i].clone())
+            a.state.painting = true
+            let w = scene(a)
+            w.input_with(mut a, .Down { x: 280.0, y: 103.0 }, show_field, tell_field)
+            w.input_with(mut a, .Up { x: 280.0, y: 103.0 }, show_field, tell_field)
+            let reply = ask_field(mut w, mut a, "answer_loop_offer", std.json.Value.parse("{\"extend\":$extend}")?)
+            assert reply.get("offer")?.get("extendedBars")?.as_u64() == .Some(9)
+            assert reply.get("stroke")?.get("startSec")?.as_f64() == .Some(2.0)
+            assert reply.get("stroke")?.get("durationSec")?.as_f64() == .Some(if extend { 16.0 } else { 6.0 })
+            assert a.state.offered == "" && a.history.back.len() == (if extend { 3 } else { 2 })
+            if extend {
+                assert a.desk.piece.session.score.transport.brace.length_sec == .Some(18.0)
+                a.history.undo(mut a.desk.piece.session.score)?
+            }
+            assert a.desk.piece.session.score.transport.brace.length_sec == .Some(8.0)
+        }
     }
 }
 

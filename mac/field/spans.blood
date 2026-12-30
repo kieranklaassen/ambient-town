@@ -1,6 +1,42 @@
 namespace town.field
 
-struct Span { a: f64, b: f64, ids: Vec<str> }
+struct Span { a: f64, b: f64, ids: Vec<str>, stamp: Vec<(f64, f64, f64, bool)> = [] }
+
+// Only a change in where the audio lies invalidates a part, not gain, mute or stacking.
+fn stamp(r: Span, all: Vec<town.piece.Stroke>) -> Vec<(f64, f64, f64, bool)> {
+    let marks: Vec<(f64, f64, f64, bool)> = []
+    for id in r.ids {
+        let .Some(i) = all.find_index({ c => c.id == id }) else { continue }
+        let c = all[i]
+        marks.push((c.start_sec, c.duration_sec, c.offset_sec + (c.phase_sec ?? 0.0), c.reversed))
+    }
+    marks
+}
+
+fn hold_part(mut s: State, desk: town.desk.Town, move r: Span) {
+    r.stamp = stamp(r, town.piece.strokes(desk.piece.session.score))
+    s.part = .Some(move r)
+}
+
+fn valid_part(s: State, desk: town.desk.Town) -> bool {
+    let .Some(r) = s.part else { return false }
+    let group = chosen(desk)
+    group.len() == r.ids.len() && r.stamp == stamp(r, group)
+}
+
+fn reach(mut s: State, desk: town.desk.Town, a: f64, b: f64, hit: str, mut out: town.desk.Asks) {
+    let group = chosen(desk)
+    let ids: Vec<str> = []
+    for c in town.piece.strokes(desk.piece.session.score) {
+        if part_on(c, a, b).is_none() { continue }
+        if c.id == hit || group.find_index({ old => old.source == c.source && old.row < c.row + c.rows && c.row < old.row + old.rows }).is_some() {
+            ids.push(c.id.clone())
+        }
+    }
+    if ids.is_empty() { return }
+    hold_part(mut s, desk, Span { a, b, ids: ids.clone() })
+    let _ = out.ask(.Take(.Clips { ids }))
+}
 struct BoxDrag {
     x: f32, y: f32, id: str, mods: ui.Mods, last_x: f32, last_y: f32, moved: bool = false
     carry: bool = false, seconds: f64 = 0.0, rows: i64 = 0
@@ -33,7 +69,7 @@ fn take_span(mut s: State, desk: town.desk.Town, range: Span, mut out: town.desk
     let answer = std.json.object()
     s.mark = ""; s.piece_row = false; s.part = .None
     if cut {
-        s.part = .Some(Span { a: range.a, b: range.b, ids: ids.clone() })
+        hold_part(mut s, desk, Span { a: range.a, b: range.b, ids: ids.clone() })
         let held = std.json.object()
         held.push("fromSec", number(hundredths(range.a))); held.push("toSec", number(hundredths(range.b)))
         held.push("parts", .List { items: move parts })
@@ -41,7 +77,7 @@ fn take_span(mut s: State, desk: town.desk.Town, range: Span, mut out: town.desk
     } else { answer.push("whole", .Str { value: "The two times take in all of each stroke: the strokes are selected, and there is no part." }) }
     answer.push("selectedStrokeIds", .List { items: move selected_ids })
     let _ = out.ask(.Take(.Clips { ids }))
-    if desk.playing is .Stopped { let _ = out.ask(.Seek { sec: seek_at(desk.piece.session.score, range.a) }) }
+    if cut && desk.playing is .Stopped { let _ = out.ask(.Seek { sec: seek_at(desk.piece.session.score, range.a) }) }
     .Told(answer.finish())
 }
 
@@ -120,6 +156,12 @@ fn drag_box(mut s: State, desk: town.desk.Town, p: Pane, move d: BoxDrag, e: ui.
     if !(e.kind is .Up { .. }) { s.box_drag = .Some(move d); return }
     if d.moved && s.part.take() is .Some(range) && !range.ids.is_empty() {
         let _ = take_span(mut s, desk, range, mut out)
+    } else if s.part is .Some(r) {
+        let score = desk.piece.session.score
+        let step = if d.mods.opt || d.mods.cmd { 0.0f64 } else { s.grid.seconds(score) }
+        let at = std.num.clamp(snapped(score, p.sec(d.last_x).to_f64(), step), 0.0, score.transport.brace.length_sec ?? 32.0)
+        if at - r.a < r.b - at { reach(mut s, desk, at, r.b, d.id, mut out) }
+        else { reach(mut s, desk, r.a, at, d.id, mut out) }
     } else if d.id != "" {
         s.part = .None
         let _ = out.ask(.Take(pick(desk.hand, d.id, true, true)))
@@ -128,6 +170,7 @@ fn drag_box(mut s: State, desk: town.desk.Town, p: Pane, move d: BoxDrag, e: ui.
 
 fn show_span(mut v: ui.View<Msg>, p: Pane, s: State, desk: town.desk.Town, l: town.pro.Look) {
     let .Some(range) = s.part else { return }
+    if (s.box_drag.is_none() || s.box_drag is .Some(d) && d.carry) && !valid_part(s, desk) { return }
     for c in town.piece.strokes(desk.piece.session.score) {
         if !range.ids.contains(c.id) || (s.box_drag.is_none() && !selected(desk.hand, c.id)) { continue }
         let .Some((a, b)) = part_on(c, range.a, range.b) else { continue }
@@ -138,7 +181,19 @@ fn show_span(mut v: ui.View<Msg>, p: Pane, s: State, desk: town.desk.Town, l: to
         rect(mut v, x, y, w, h, l.text.with_alpha(0.27), 0.0)
         for edge in [x, x + w] { rect(mut v, edge, y, 1.0, h, l.text.with_alpha(0.8), 0.0) }
         if s.box_drag is .Some(d) && d.carry && d.moved {
-            rect(mut v, x + d.seconds.to_f32() * p.second, y + d.rows.to_f32() * p.row, w, h, l.accent.with_alpha(0.55), 2.0)
+            let left = x + d.seconds.to_f32() * p.second
+            let top = y + d.rows.to_f32() * p.row
+            rect(mut v, left, top, w, h, l.text.with_alpha(0.15), 0.0)
+            let dx = std.f32.max(0.0, (-left / 6.0).floor() * 6.0)
+            while dx < w && left + dx < p.w {
+                for edge in [top, top + h - 1.0] { rect(mut v, left + dx, edge, std.f32.min(3.0, w - dx), 1.0, l.text, 0.0) }
+                dx += 6.0
+            }
+            let dy = 0.0f32
+            while dy < h {
+                for edge in [left, left + w - 1.0] { rect(mut v, edge, top + dy, 1.0, std.f32.min(3.0, h - dy), l.text, 0.0) }
+                dy += 6.0
+            }
         }
     }
 }

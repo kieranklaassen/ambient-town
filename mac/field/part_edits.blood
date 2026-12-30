@@ -153,6 +153,8 @@ fn part_action(mut s: State, desk: town.desk.Town, range: Span, action: Action, 
         if desk.playing is .Stopped { after.seek = .Some(after.until) }
     } else if name == "move" || name == "copy" {
         after.part = .Some(Span { a: range.a + after.delta, b: range.b + after.delta, ids: after.ids.clone() })
+    } else if name != "delete" {
+        after.part = .Some(Span { a: range.a, b: range.b, ids: after.ids.clone() })
     }
     s.part = .None
     after.id = out.ask(.Edit(edit))

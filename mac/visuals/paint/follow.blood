@@ -99,11 +99,9 @@ fn follow(mut s: Signals, mut hit_at: f64, score: town.score.Score, at: f64, dia
     let length = score.transport.brace.length_sec ?? 32.0
     s.time += dt
     s.place = if length > 0.0 { unit(at / length) } else { 0.0 }
-    // Until Perform defaults to 1, 0.5, 0.5, three zeros also mean untouched.
-    let resting = dials.energy == 0.0 && dials.space == 0.0 && dials.tone == 0.0
-    s.energy = if resting { 1.0 } else { unit(dials.energy) }
-    s.space = if resting { 0.5 } else { unit(dials.space) }
-    s.tone = if resting { 0.5 } else { unit(dials.tone) }
+    s.energy = unit(dials.energy)
+    s.space = unit(dials.space)
+    s.tone = unit(dials.tone)
     s.kind_colours = Signals {}.kind_colours
     let levels: Map<str, f64> = Map.new()
     let kinds: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]

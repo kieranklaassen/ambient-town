@@ -3,6 +3,62 @@ namespace town.tools
 
 priv fn eq_near(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol }
 
+test "every live-mix original at 3e6fae9577 except zone sampler is mapped or explained" {
+    let entries = sound_entries()
+    let ids = """
+acid-bass acoustic-guitar afterglow ambient-comp ambient-eq ambient-limiter analog-delay analog-drive around atmosphere aurora auto-filter
+band-pulse bent-blade binaural bloom-reverb bowed-string bowls breath breath-pacer broadcast-desk bronze-vowels buzzing-bridge
+canon cascade cassette-desk chamber-strings channel-strip choir chord-clock chord-harp chorus clarinet climbing-gong clock-room closed-eyes club-kit club-mixer coloured-noise common-air common-tones constellation currents
+deep-roots distance double-bass drone droplets drum-kit dry-brush dusk ear-shift echo-memory ember ensemble-poly ether-reverb expanse
+falling feedback felt-piano fet-limiter fingertip flame-organ flanger flock flute fm-bass fm-glass fog freq-shifter
+generations glimmer glints glitch glitch-kit glow-organ glue-desk graft grain-cloud grain-delay grain-synth guitar
+half-speed hall-reverb hand-horn handpan harp haze horns howl ice imprint iron-desk isochronic ladder-bass late-vibrato lattice lift low-bitrate
+magnet-piano mallets melt micro-looper modal-bells murmuration night-drum noise-floor octaves orbits organ outdoors overtone overtone-singer
+pad-follower patina pedal-steel phaser pitch-shifter plate-reverb prepared-piano prism pulses punch-desk radio re-amp returning-wave reveal reverse-delay rewind ribbon ridge-lines ring ringing-order rose-window rotary
+sampler saturator scale-filter seasons setting-glass shaped-reverb shimmer shortwave sift silent-keys sine-shadow singing-sand size skipping-stone slow-accord solo-cello solo-viola solo-violin spectral-blur spectral-drifter spiral spread spring-reverb spun-wire staircase standing-water step-line stereo-detune stereo-widener still-point stops stretch string-bass string-machine string-section struck-filters sub-bass sustainer swarm-reverb swell sympathetic
+tamer tanpura tape tape-echo tape-loop tape-orchestra thesis three-waves tierce-bells tine-piano tremolo true-peak-limiter turned-time twin-bars two-echoes two-gates
+undervoice underwater unsung-voice valve-desk vessel vintage-digital vinyl vowel-reverb walking-voices warp wavetable weather west-coast wheel-and-dog wind-harp winding-down wire-lantern zither
+compressor convolver-reverb delay eq3 filter parametric-eq utility ducker gate de-hum de-click de-plosive de-noise de-reverb de-ess sine fdn-reverb
+"""
+    for line in ids.split("\n") {
+        for id in line.split(" ") {
+            if id.is_empty() { continue }
+            let entry = find_entry(entries, id) ?? SoundEntry { id: "" }
+            assert entry.id == id && !entry.kkf_only
+        }
+    }
+}
+
+test "winds keep their own names, terms and playing ranges without replacing old instruments" {
+    let all = sound_entries()
+    let personal: u64 = 0
+    let free: u64 = 0
+    for e in all {
+        if !e.kkf_only { continue }
+        if e.terms == "personal" { personal += 1 } else { free += 1 }
+    }
+    assert personal == 30 && free == 26
+    for id in ["kkf-flute", "kkf-clarinet", "baroque-oboe", "classical-bassoon", "baroque-bassoon"] {
+        let e = find_entry(all, id) ?? SoundEntry { id: "" }
+        assert e.terms == "personal" && e.kkf_only
+    }
+    let trumpet = find_entry(all, "trumpet") ?? SoundEntry { id: "" }
+    assert trumpet.terms == "free" && trumpet.kkf_path == "winds/trumpet.kkf"
+}
+
+test "unavailable instruments have reasons and zone sampler belongs to the player" {
+    let entries = sound_entries()
+    assert find_entry(entries, "zone-sampler").is_none()
+    for id in ["string-section", "flute", "clarinet", "hand-horn", "horns", "step-line", "ensemble-poly", "two-gates", "struck-filters", "three-waves", "ribbon", "modal-bells", "handpan", "closed-eyes", "deep-roots", "wavetable", "ridge-lines", "standing-water", "sampler", "grain-synth"] {
+        let entry = find_entry(entries, id) ?? SoundEntry { id: "" }
+        assert entry.kkf_path.is_empty() && !entry.missing.is_empty()
+    }
+    for i in 0..entries.len() {
+        assert entries[i].missing.is_empty() != entries[i].kkf_path.is_empty()
+        for j in 0..i { assert entries[i].id != entries[j].id }
+    }
+}
+
 test "engine recording names preserve the guarded mono and interleaved stereo frame counts" {
     let mono: Vec<u8> = Vec.filled(36, 0)
     mono[19] = 63

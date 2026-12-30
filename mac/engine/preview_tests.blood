@@ -1,0 +1,71 @@
+namespace town.engine
+
+priv fn row_sound(x: f32) -> town.sound.Frames {
+    let samples: Vec<f32> = []
+    for _ in 0..2400 { samples.push(x) }
+    town.sound.Frames { rate: 24000.0, left: samples, right: [] }
+}
+
+test "a stopped preview wakes the master at its own rate, not Painted or the bounce, then rests" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        let s = piece(0, true, false); s.master.level = 0.5
+        s.groups = [town.score.Group { id: "clips", name: "Painted", destination: .Master, strip: plain() }]
+        e.show(s, town.sound.Catalog { sounds: [] }); e.listen([.Master, .Painted])
+        let graph = std.ffi.MutPtr.from_raw<Graph>(e.graph.root)
+        for _ in 0..5 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        assert graph.read().resting && e.heard_at() is .None
+        let _ = e.heard()
+        let audio = row_sound(1.0)
+        for i in 0..1920 { audio.left[i] = -1.0 }
+        e.hear(move audio, 0.08, 0.5)
+        assert e.heard_at() == .Some(0.08)
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        assert read(p, 0) == 0.0 && read(p, 120) == 0.125
+        assert e.heard_at() == .Some(0.08 + 128.0 / RATE)
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        let blocks = e.heard()
+        assert blocks[2].frames.right[120] == 0.25 && blocks[3].frames.left[120] == 0.0
+        let bounce = e.bounce(s, [], 0.0, 0.01, town.desk.Pass {}, Map.new())
+        for x in bounce.left { assert x == 0.0 }
+        for _ in 0..5 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        assert e.heard_at() is .Some(_)
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        assert read(p, 63) == 0.25 && read(p, 64) == 0.0 && e.heard_at() is .None
+        for _ in 0..5 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        assert graph.read().resting
+        e.hear(row_sound(1.0), 0.2, 1.0)
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        assert e.heard_at() is .None && read(p, 90) == 0.0
+        town.sound.Library.free(p); e.finish()
+    } }
+}
+
+test "replacement and hush keep overlapping thirty millisecond releases beside a playing piece" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        e.show(monitor(true), town.sound.Catalog { sounds: [] }); e.play(0.0)
+        e.hear(row_sound(0.5), 0.0, 1.0)
+        for _ in 0..3 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        assert e.heard_at() == .Some(384.0 / RATE)
+        e.hear(row_sound(-1.0), 0.01, 1.0)
+        assert e.heard_at() == .Some(0.01)
+        e.hear(row_sound(0.25), 0.02, 1.0)
+        assert e.heard_at() == .Some(0.02)
+        for _ in 0..2 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        assert e.heard_at() == .Some(0.02 + 256.0 / RATE)
+        e.hush()
+        assert e.heard_at() is .None
+        for block in 0..12u64 {
+            live(e.clock, p, p + BLOCK * 4, BLOCK)
+            assert e.heard_at() is .None
+            for i in 0..BLOCK {
+                let t = (block * BLOCK + i).to_f32()
+                let expected = 0.5 * std.f32.max(0.0, (1184.0 - t) / 1440.0) + 0.25 * std.f32.max(0.0, (1440.0 - t) / 1440.0)
+                assert std.f32.abs(read(p, i) - expected) < 0.000001
+            }
+        }
+        assert e.at() == 2176.0 / RATE
+        town.sound.Library.free(p); e.finish()
+    } }
+}

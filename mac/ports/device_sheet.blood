@@ -89,7 +89,7 @@ priv fn audio_rows(mut v: ui.View<Msg>, l: town.pro.Look, s: State, desk: town.d
             .On { .. } => "On"
             .Refused { .. } => "Refused"
         }
-        cell(mut v, l, "power", label, "Live input: $label", "Switches the live input on or off. The first time, macOS asks for the microphone.", audio_change("set_live_input", "enabled", .Bool { value: !a.requested }), a.requested)
+        cell(mut v, l, "power", label, "Live input", "Switches the live input on or off. With a loopback device, mute the Mic strip to avoid feedback.", audio_change("set_live_input", "enabled", .Bool { value: !a.requested }), a.requested)
     }
     channel_row(mut v, l, "Input channels", "set_input_source", c.channels)
     input_status(mut v, l, "first", input, first)
@@ -107,7 +107,7 @@ priv fn audio_rows(mut v: ui.View<Msg>, l: town.pro.Look, s: State, desk: town.d
     }
     line(mut v, l, "Buffer") { mut v =>
         for (key, label) in [("min", "Min"), ("256", "256"), ("512", "512"), ("1024", "1k"), ("2048", "2k")] {
-            cell(mut v, l, key, label, "Buffer: $key", "How much sound is handed to the output at a time. Smaller is a shorter wait between a key and its sound; larger is safer against crackles in a heavy piece.", audio_change("set_audio_output", "buffer", .Str { value: key.clone() }), c.buffer == key)
+            cell(mut v, l, key, label, "Buffer: $key", "Smaller buffers shorten the wait after a key press. Larger ones help prevent crackles. Changing the buffer during a take can leave a gap.", audio_change("set_audio_output", "buffer", .Str { value: key.clone() }), c.buffer == key)
         }
     }
     if output.get_view("runningOn") is .Some(running) && !running.is_null() {

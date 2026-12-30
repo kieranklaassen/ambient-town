@@ -1,0 +1,97 @@
+namespace town.tools
+
+priv fn mix_amount() -> KnobMap { rename_knob("mix", "amount") }
+
+priv fn lattice_maps() -> Vec<KnobMap> {
+    let maps: Vec<KnobMap> = [mix_amount()]
+    for n in 1..13 {
+        maps.push(rename_knob("customOn$n", "custom_on_$n"))
+        maps.push(rename_knob("customCents$n", "custom_cents_$n"))
+    }
+    maps
+}
+
+pub fn effects() -> Vec<SoundEntry> {
+    [
+        mapped_sound("analog-delay", "effects/delays/analog_delay", [rename_knob("age", "age_amount"), rename_knob("glide", "glide_time"), mix_amount()])
+        mapped_sound("canon", "effects/delays/canon", [
+            rename_knob("interval1", "interval_1"), rename_knob("interval2", "interval_2"), rename_knob("interval3", "interval_3"),
+            rename_knob("interval4", "interval_4"), rename_knob("round", "round_again"), mix_amount()
+        ])
+        mapped_sound("constellation", "effects/delays/constellation", [rename_knob("drift", "wander"), mix_amount()])
+        mapped_sound("echo-memory", "effects/delays/echo_memory", [mix_amount()])
+        mapped_sound("grain-delay", "effects/delays/grain_delay", [rename_knob("pitchSpray", "detune"), mix_amount()])
+        mapped_sound("micro-looper", "effects/delays/micro_looper", [rename_knob("state", "looping"), rename_knob("length", "loop"), rename_knob("drift", "wander"), mix_amount()])
+        mapped_sound("orbits", "effects/delays/orbits", [KnobMap { key: "offset", kkf: "offset", scale: .Some(0.01) }, rename_knob("drift", "wander"), mix_amount()])
+        mapped_sound("prism", "effects/delays/prism", [mix_amount()])
+        mapped_sound("reverse-delay", "effects/delays/reverse_delay", [rename_knob("smooth", "fades"), rename_knob("lowCut", "low_cut_at"), mix_amount()])
+        mapped_sound("skipping-stone", "effects/delays/skipping_stone", [rename_knob("first", "first_skip"), mix_amount()])
+        mapped_sound("tape-echo", "effects/delays/tape_echo", [mix_amount()])
+        mapped_sound("tape-loop", "effects/delays/tape_loop", [rename_knob("length", "loop"), rename_knob("direction", "backwards"), rename_knob("record", "stop_recording"), rename_knob("lowCut", "low_cut_at"), mix_amount()])
+        mapped_sound("two-echoes", "effects/delays/two_echoes", [mix_amount(), rename_knob("output", "volume")])
+
+        mapped_sound("lift", "effects/dynamics/lift", [rename_knob("hear", "only_lift")])
+        mapped_sound("reveal", "effects/dynamics/reveal", [rename_knob("floor", "lowest")])
+        mapped_sound("swell", "effects/dynamics/swell", [mix_amount()])
+
+        mapped_sound("auto-filter", "effects/filters/auto_filter", [
+            rename_knob("slope", "steep"), rename_knob("cutoffHz", "cutoff"), rename_knob("driveDb", "drive"),
+            rename_knob("envAmount", "follow_by"), rename_knob("envAttackMs", "attack"), rename_knob("envReleaseMs", "release"),
+            rename_knob("lfoAmount", "sway_by"), rename_knob("lfoRateHz", "rate"), rename_knob("lfoShape", "shape"), mix_amount()
+        ])
+        mapped_sound("imprint", "effects/filters/imprint", [rename_knob("amount", "strength"), rename_knob("smooth", "smoothing"), mix_amount()])
+        mapped_sound("overtone-singer", "effects/filters/overtone_singer", [rename_knob("glide", "slide"), mix_amount()])
+        mapped_sound("scale-filter", "effects/filters/scale_filter", [mix_amount()])
+
+        mapped_sound("cascade", "effects/grains/cascade", [mix_amount()])
+        mapped_sound("falling", "effects/grains/falling", [mix_amount()])
+        mapped_sound("glints", "effects/grains/glints", [mix_amount()])
+        mapped_sound("glitch", "effects/grains/glitch", [mix_amount()])
+        mapped_sound("grain-cloud", "effects/grains/cloud", [mix_amount()])
+
+        mapped_sound("broadcast-desk", "effects/mastering/broadcast_desk", [rename_knob("gain", "drive"), rename_knob("mix", "mixed")])
+        mapped_sound("cassette-desk", "effects/mastering/cassette_desk", [rename_knob("gain", "drive")])
+        mapped_sound("channel-strip", "effects/mastering/channel_strip", [rename_knob("gain", "gain_in"), rename_knob("dryFeed", "dry"), rename_knob("squashedFeed", "squashed"), rename_knob("drivenFeed", "driven")])
+        mapped_sound("club-mixer", "effects/mastering/club_mixer", [rename_knob("gain", "drive")])
+        mapped_sound("glue-desk", "effects/mastering/glue_desk", [rename_knob("gain", "drive"), rename_knob("ends", "bell_ends"), rename_knob("auto", "by_itself")])
+        mapped_sound("iron-desk", "effects/mastering/iron_desk", [rename_knob("gain", "drive")])
+        mapped_sound("punch-desk", "effects/mastering/punch_desk", [rename_knob("gain", "drive")])
+        mapped_sound("saturator", "effects/mastering/saturator", [rename_knob("driveDb", "drive"), rename_knob("toneDb", "tone"), rename_knob("outputDb", "output"), rename_knob("adaa", "averaged"), mix_amount()])
+        mapped_sound("tamer", "effects/mastering/tamer", [rename_knob("from", "from_hz"), rename_knob("to", "to_hz")])
+        mapped_sound("tape", "effects/mastering/tape", [mix_amount()])
+        mapped_sound("valve-desk", "effects/mastering/valve_desk", [rename_knob("gain", "drive")])
+
+        mapped_sound("band-pulse", "effects/modulation/band_pulse", [rename_knob("offset", "apart")])
+        mapped_sound("breath", "effects/modulation/breath", [rename_knob("in", "inhale"), rename_knob("out", "exhale"), rename_knob("ease", "soft"), mix_amount()])
+        mapped_sound("currents", "effects/modulation/currents", [mix_amount()])
+        mapped_sound("flanger", "effects/modulation/flanger", [rename_knob("delayMs", "time"), rename_knob("stereo", "apart"), mix_amount()])
+        mapped_sound("glimmer", "effects/modulation/glimmer", [mix_amount()])
+        mapped_sound("late-vibrato", "effects/modulation/late_vibrato", [mix_amount()])
+        mapped_sound("murmuration", "effects/modulation/murmuration", [mix_amount()])
+        mapped_sound("phaser", "effects/modulation/phaser", [rename_knob("centerHz", "center"), rename_knob("stereo", "apart"), mix_amount()])
+        mapped_sound("pulses", "effects/modulation/pulses", [rename_knob("accent", "accents"), rename_knob("floor", "level"), mix_amount()])
+        mapped_sound("ring", "effects/modulation/ring", [rename_knob("tune", "free"), rename_knob("wave", "shape"), rename_knob("drift", "wander"), mix_amount()])
+        mapped_sound("rotary", "effects/modulation/rotary", [rename_knob("hornDepth", "horn"), rename_knob("drumDepth", "drum"), rename_knob("acceleration", "eager"), mix_amount()])
+        mapped_sound("tremolo", "effects/modulation/tremolo", [rename_knob("phase", "apart"), rename_knob("drift", "wander"), rename_knob("smooth", "soften"), mix_amount()])
+        mapped_sound("winding-down", "effects/modulation/winding_down", [rename_knob("direction", "quicker"), rename_knob("offset", "apart")])
+
+        mapped_sound("freq-shifter", "effects/pitch/frequency_shifter", [rename_knob("delay", "time"), rename_knob("lfoRate", "lfo"), mix_amount()])
+        mapped_sound("half-speed", "effects/pitch/half_speed", [mix_amount()])
+        mapped_sound("lattice", "effects/pitch/lattice", lattice_maps())
+        mapped_sound("octaves", "effects/pitch/octaves", [])
+        mapped_sound("size", "effects/pitch/size", [mix_amount()])
+        mapped_sound("stops", "effects/pitch/stops", [mix_amount()])
+        mapped_sound("warp", "effects/pitch/warp", [mix_amount()])
+
+        mapped_sound("common-tones", "effects/spectral/common_tones", [rename_knob("floor", "rest"), mix_amount()])
+        mapped_sound("sift", "effects/spectral/sift", [mix_amount()])
+        mapped_sound("spectral-blur", "effects/spectral/spectral_blur", [mix_amount()])
+
+        mapped_sound("buzzing-bridge", "effects/textures/buzzing_bridge", [rename_knob("amount", "firmness"), mix_amount()])
+        mapped_sound("generations", "effects/textures/generations", [mix_amount()])
+        mapped_sound("melt", "effects/textures/melt", [mix_amount()])
+        mapped_sound("pad-follower", "effects/textures/pad_follower", [mix_amount()])
+        mapped_sound("stretch", "effects/textures/stretch", [rename_knob("stretch", "slower"), rename_knob("window", "look")])
+        mapped_sound("sustainer", "effects/textures/sustain", [])
+    ]
+}

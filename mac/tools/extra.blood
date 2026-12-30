@@ -1,0 +1,113 @@
+namespace town.tools
+
+pub fn extra_effects() -> Vec<SoundEntry> {
+    [
+        SoundEntry {
+            id: "stereo-widener", kkf_path: "effects/mastering/stereo_widener.kkf"
+            cpp_sources: ["cpp/devices/stereo-widener/StereoWidener.cpp", "cpp/devices/stereo-widener/stereo_widener_device.cpp", "cpp/devices/stereo-widener/device_api.cpp"]
+        }
+        SoundEntry {
+            id: "true-peak-limiter", kkf_path: "effects/mastering/true_peak_limiter.kkf"
+            cpp_sources: ["cpp/devices/true-peak-limiter/true_peak_limiter_device.cpp", "cpp/devices/true-peak-limiter/device_api.cpp"]
+            knob_maps: [rename_knob("ceilingDb", "ceiling"), rename_knob("releaseMs", "release"), rename_knob("inputGainDb", "push")]
+        }
+        SoundEntry {
+            id: "fet-limiter", kkf_path: "effects/dynamics/fet_limiter.kkf"
+            cpp_sources: ["cpp/faust/fet-limiter.device.cpp"]
+            knob_maps: [rename_knob("inputGain", "input"), rename_knob("outputGain", "output")]
+        }
+        SoundEntry {
+            id: "spectral-drifter", kkf_path: "effects/grains/spectral_drifter.kkf", vector: true, bands: true
+            cpp_sources: ["cpp/devices/spectral-drifter/SpectralDrifter.cpp", "cpp/devices/spectral-drifter/spectral_drifter_device.cpp", "cpp/devices/spectral-drifter/device_api.cpp"]
+            knob_maps: [rename_knob("mix", "amount"), rename_knob("ageMode", "by_hand"), rename_knob("age", "age_by_hand")]
+        }
+    ]
+}
+
+fn param(key: str, name: str, least: f64, most: f64, start: f64, unit: str) -> DeviceParam {
+    DeviceParam { key: key.clone(), name: name.clone(), least, most, start, unit: unit.clone() }
+}
+
+fn choice(key: str, name: str, start: f64, names: Vec<str>) -> DeviceParam {
+    DeviceParam { key: key.clone(), name: name.clone(), least: 0.0, most: (names.len() - 1).to_f64(), start, choices: names.clone() }
+}
+
+priv fn drift(name: str, mix: f64, bloom: f64, direction: f64, season: f64, seed: f64, interval: f64, decay: f64, manual: bool) -> town.sound.Preset {
+    let p = mk_preset(name, [("mix", mix), ("bloom", bloom), ("direction", direction), ("season", season), ("seed", seed), ("interval", interval)])
+    if decay > 0.0 { p.params.insert("decay", decay) }
+    if manual { p.params.insert("ageMode", 1.0); p.params.insert("age", 1.0) }
+    p
+}
+
+pub fn extra_spec(id: str) -> Option<DeviceSpec> {
+    match id {
+        "stereo-widener" => .Some(DeviceSpec {
+            id: id.clone(), name: "Stereo Widener", kind: "wasm", category: "spatial"
+            description: "Stereo width from mono to extra wide: mid/side balance first, then decorrelation and a tiny delay on one side near the top, with the bass narrowed as the rest widens."
+            params: [param("width", "Width", 0.0, 1.0, 0.5, "")]
+            presets: [
+                mk_preset("Mono", [("width", 0.0)])
+                mk_preset("Normal", [("width", 0.5)])
+                mk_preset("Wide", [("width", 0.8)])
+                mk_preset("Ultra wide", [("width", 1.0)])
+                mk_preset("Narrow", [("width", 0.3)])
+                mk_preset("Gently wide", [("width", 0.7)])
+            ]
+        })
+        "true-peak-limiter" => .Some(DeviceSpec {
+            id: id.clone(), name: "True Peak Limiter", kind: "wasm", category: "dynamics"
+            params: [
+                param("ceilingDb", "Ceiling", -20.0, 0.0, -1.0, "dBTP")
+                DeviceParam { key: "releaseMs", name: "Release", least: 10.0, most: 2000.0, start: 100.0, taper: "log", unit: "ms" }
+                param("inputGainDb", "Input gain", -24.0, 24.0, 0.0, "dB")
+            ]
+        })
+        "fet-limiter" => .Some(DeviceSpec {
+            id: id.clone(), name: "FET Limiter", kind: "wasm", category: "dynamics"
+            description: "Fast levelling, driven from the input: a fixed 4:1 compressor with a fast attack that you push with the input gain, followed by a soft ceiling that stops peaks at full scale."
+            params: [param("inputGain", "Input gain", 0.0, 40.0, 0.0, "dB"), param("outputGain", "Output gain", -24.0, 24.0, 0.0, "dB")]
+            presets: [
+                mk_preset("Safety", [("inputGain", 0.0), ("outputGain", 0.0)])
+                mk_preset("Drive", [("inputGain", 12.0), ("outputGain", -6.0)])
+                mk_preset("Squash", [("inputGain", 24.0), ("outputGain", -12.0)])
+                mk_preset("Light touch", [("inputGain", 3.0), ("outputGain", -2.5)])
+                mk_preset("Gentle lift", [("inputGain", 6.0), ("outputGain", -2.0)])
+                mk_preset("Lower ceiling", [("inputGain", 0.0), ("outputGain", -3.0)])
+                mk_preset("Flattened", [("inputGain", 40.0), ("outputGain", -14.2)])
+                mk_preset("Tucked under", [("inputGain", 28.0), ("outputGain", -14.7)])
+            ]
+        })
+        "spectral-drifter" => .Some(DeviceSpec {
+            id: id.clone(), name: "Bloom Spectral Drifter", kind: "wasm", category: "other"
+            description: "The pitch drifter from Bloom: replays the input as overlapping reversed grains whose pitch slides towards a fifth or an octave the longer a sound rings."
+            params: [
+                param("mix", "Mix", 0.0, 1.0, 0.5, "")
+                param("bloom", "Bloom", 0.0, 1.0, 0.5, "")
+                choice("direction", "Direction", 0.0, ["Up", "Down", "Scatter"])
+                choice("season", "Season", 0.0, ["Spring", "Summer", "Autumn", "Winter"])
+                choice("seed", "Seed", 0.0, ["Fundamental", "Odd", "Even"])
+                choice("interval", "Interval", 1.0, ["Fifth", "Octave", "Fifth+Octave", "Atonal"])
+                DeviceParam { key: "decay", name: "Decay", least: 1.0, most: 30.0, start: 5.0, unit: "s", taper: "log" }
+                choice("ageMode", "Age mode", 0.0, ["Auto", "Manual"])
+                param("age", "Age", 0.0, 1.0, 1.0, "")
+            ]
+            presets: [
+                drift("Bloom", 0.5, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, false)
+                drift("Shimmer", 0.4, 0.8, 0.0, 0.0, 0.0, 1.0, 3.0, false)
+                drift("Winter drift", 0.5, 0.6, 1.0, 3.0, 2.0, 3.0, 0.0, false)
+                drift("Scatter", 0.5, 0.7, 2.0, 1.0, 1.0, 2.0, 0.0, false)
+                drift("Octave halo", 0.25, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, true)
+                drift("Sub octave", 0.45, 1.0, 1.0, 2.0, 2.0, 1.0, 0.0, true)
+                drift("Fifth above", 0.4, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, true)
+                drift("Organ stack", 0.5, 1.0, 0.0, 1.0, 1.0, 2.0, 0.0, true)
+                drift("Octaves both ways", 0.5, 1.0, 2.0, 1.0, 2.0, 1.0, 0.0, true)
+                drift("Detune cloud", 0.5, 0.03, 2.0, 1.0, 0.0, 1.0, 0.0, true)
+                drift("Reversed smear", 0.58, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, false)
+                drift("Rising glide", 0.5, 1.0, 0.0, 0.0, 0.0, 3.0, 1.0, false)
+                drift("Slow climb", 0.5, 1.0, 0.0, 0.0, 0.0, 1.0, 30.0, false)
+                drift("Splintered", 0.5, 1.0, 2.0, 1.0, 1.0, 3.0, 0.0, true)
+            ]
+        })
+        _ => browser_spec(id)
+    }
+}
