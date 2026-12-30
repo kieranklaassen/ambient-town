@@ -34,7 +34,7 @@ struct Job {
     dir: Option<str>
     files: Option<Vec<str>> = .None, next: u64 = 0
     part: Option<Part> = .None, instrument: Option<Request> = .None
-    number: u64, bpm: f64, brace: Brace, playhead: f64
+    number: u64, bpm: f64, brace: Brace, playhead: f64, delay: f64
     source: str, recording: Option<u64>, input: bool, tap: town.desk.From, action: Action
 }
 
@@ -151,6 +151,36 @@ priv fn collect(mut d: Deck, id: u64, mut result: Update) needs { std.sys.Clock,
     }
 }
 
+// Keep the tap through the last frame played before Stop. Once the
+// transport stops only the uninterrupted capture clock is still running.
+priv fn tail(mut r: Recorder, mut action: Action, tap: town.desk.From, delay: f64, bpm: f64, brace: Brace, id: u64, mut result: Update) -> bool needs { std.sys.Clock, std.sys.Random } {
+    let lag = r.lag ?? (delay * r.rate).round().to_u64()
+    let end = r.until ?? (r.next + lag)
+    if end <= r.next { return false }
+    r.until = .Some(end)
+    if action is .Audio(b) && b.from == tap {
+        if b.first != r.next || b.seek || b.frames.rate != r.rate { return false }
+        let .Audio(block) = std.mem.replace(mut action, .Sync) else { return false }
+        let count = block.frames.left.len()
+        let keep = end - r.next
+        if count > keep {
+            let more = town.sound.Frames { rate: r.rate, left: [], right: [] }
+            append(mut more, block.frames, keep, count)
+            let at: Option<f64> = if block.at is .Some(pos) { .Some(pos + keep.to_f64()*block.speed/r.rate) } else { .None }
+            action = .Audio(town.desk.Heard { first: end, at, speed: block.speed, turn: block.turn, from: block.from.clone(), frames: more })
+            block.frames.left.truncate(keep)
+            if !block.frames.right.is_empty() { block.frames.right.truncate(keep) }
+        }
+        if block.at.is_none() {
+            block.at = .Some(r.next_at)
+            block.turn = r.turn
+            block.speed = r.speed
+        }
+        if r.hear(move block, bpm, brace) is .Some(p) { bake(mut result, id, false, [move p]) }
+    }
+    r.next < end
+}
+
 priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
     if d.number != j.number { d = Deck { number: j.number } }
     let result = Update { number: j.number }
@@ -186,6 +216,9 @@ priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.s
     }
     let show = true
     let refresh = true
+    if d.recording is .Some(id) && j.recording.is_none() && j.input && !(j.action is .Repatch) {
+        if tail(mut d.recorder, mut j.action, j.tap, j.delay, j.bpm, j.brace, id, mut result) { j.recording = .Some(id) }
+    }
     if d.recording != j.recording || j.action is .Repatch {
         result.finished = d.recording.is_some() && j.recording.is_none()
         d.layer = .None
@@ -194,6 +227,7 @@ priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.s
             bake(mut result, id, false, [move p])
         }
         d.recording = j.recording
+        d.recorder = Recorder.new()
     }
     // Keep a shared channel when switching between played and a single tap.
     let taps = channels(j.source, j.input, j.tap)
@@ -224,8 +258,9 @@ priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.s
             if b.from == j.tap && j.recording is .Some(id) {
                 show = d.grew.is_none() || end < (d.grew ?? 0) || end >= (d.grew ?? 0) + 2048
                 if show { d.grew = .Some(end) }
-                grow(mut d, b, j.brace, j.bpm)
+                let first = b.first
                 if d.recorder.hear(move b, j.bpm, j.brace) is .Some(p) { bake(mut result, id, false, [move p]) }
+                grow(mut d, first, j.brace)
             } else {
                 let interval = (rate * 0.12).round().to_u64()
                 refresh = d.shown.is_none() || end < (d.shown ?? 0) || end >= (d.shown ?? 0) + interval

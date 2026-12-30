@@ -3,7 +3,8 @@ namespace town.takes
 priv fn press(tool: str, key: str, argument: std.json.Value) -> Msg {
     let args: Map<str, std.json.Value> = Map.new()
     if key != "" { args.insert(key.clone(), argument.clone()) }
-    .Press { tool: tool.clone(), with: value(args) }
+    let part = if key == "deviceId" || key == "channels" { town.desk.Part.Ports } else { town.desk.Part.Takes }
+    .Press { part, tool: tool.clone(), with: value(args) }
 }
 
 priv fn choice(mut v: ui.View<Msg>, l: town.pro.Look, key: str, label: str, on: bool, text: str, move action: Msg) {
@@ -27,7 +28,9 @@ pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
         v.col("source", ui.Box { w: .Fixed { pt: 204.0 }, ..column }) { mut v =>
             v.text("input", "Live input", heading)
             v.text("label", "Input", label)
-            let device = s.input.device_id.clone() ?? "default"
+            // Read both choices from Ports when the desk publishes them.
+            let device = "default"
+            let selected = ""
             let next = "default"
             if desk.input_devices is .Some(names) {
                 let found = device == "default"
@@ -36,7 +39,7 @@ pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
                     found = name == device
                 }
             }
-            let title = if device == "default" { "Default input" } else { device.clone() }
+            let title = "Choose input"
             let info = town.pro.Info { title: "Input device", text: "Which device the input is taken from: pick the audio interface the microphone or instrument is plugged into. An input that is on moves to it at once. The choice is kept for the next visit. Press for the next device: $next." }
             town.pro.button(mut v, "device", title, town.pro.Press { off: device == next, fill: true }, info, l, { move i => Msg.Say(move i) }, press("set_input_source", "deviceId", value(next)))
             v.row("channels", group) { mut v =>
@@ -45,7 +48,7 @@ pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
                     ("mono", "Mono", "Adds inputs 1 and 2 together and plays the sum in the middle."),
                     ("left", "In 1", "Takes input 1 alone and plays it in the middle: one microphone or a guitar on the first socket of an interface."),
                     ("right", "In 2", "Takes input 2 alone and plays it in the middle: a source on the second socket of an interface.")
-                ] { choice(mut v, l, mode, title, s.input.mode == mode, text, press("set_input_source", "channels", value(mode))) }
+                ] { choice(mut v, l, mode, title, selected == mode, text, press("set_input_source", "channels", value(mode))) }
             }
             let status = match desk.inputs[0] {
                 .Off => "Off", .Opening => "Opening…", .Refused { why } => why.clone()

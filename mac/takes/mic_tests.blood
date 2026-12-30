@@ -58,24 +58,22 @@ test "Every Mic press asks the corresponding errand and gives hover info" {
         let info = false; let sent = false
         for request in p.r.out.all {
             if request.ask is .Say { title, text } && title != "" && text != "" { info = true }
-            if request.ask is .Have { part: .Takes, tool: name, with } && name == tool && member(with, arg) == expected { sent = true }
+            let target = if arg == "deviceId" || arg == "channels" { town.desk.Part.Ports } else { town.desk.Part.Takes }
+            if request.ask is .Have { part, tool: name, with } && part == target && name == tool && member(with, arg) == expected { sent = true }
         }
         assert info && sent
     }
 }
 
-test "An unknown list is distinct from no devices, and a bad name changes nothing" {
+test "Only Ports can change devices or channels, even alongside a take setting" {
     let b = Bench.new(); defer b.release()
     let r = rig()?
-    r.send(b, .Begin); r.out.all.clear()
-    r.send(b, order(1, "get_live_input", "{}"))
-    assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && member(v, "devices").is_null()
-    r.desk.input_devices = .Some([])
-    r.send(b, order(2, "set_input_source", r#"{"deviceId":"Studio","channels":"left"}"#))
-    assert r.out.all[1].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("no input device") && r.state.input.mode == "stereo"
-    r.desk.input_devices = .Some(["Studio"])
-    r.send(b, order(3, "set_input_source", r#"{"deviceId":"Studio"}"#))
-    assert r.out.all[2].ask is .Reply { outcome: .Told(v), .. } && member(v, "devices").at_view(0) is .Some(d) && text(d, "name") == "Studio" && text(d, "deviceId") == "Studio"
+    r.send(b, .Begin)
+    for args in [r#"{"deviceId":"Studio","layerFadeDb":6}"#, r#"{"channels":"left","layerFadeDb":6}"#] {
+        r.out.all.clear()
+        r.send(b, order(1, "set_input_source", args))
+        assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("Ports") && r.state.layer_fade_db == 0.0
+    }
 }
 
 test "Keep matches note offs across blocks, clips a held note and loses stale keys after a clock gap" {
