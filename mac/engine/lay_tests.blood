@@ -1,0 +1,149 @@
+namespace town.engine
+
+priv fn hand(id: str, sound: str) -> town.desk.Voice {
+    town.desk.Voice { id: "maker:$id", device: town.score.Device { id: "hand:$id", device_id: sound.clone(), params: Map.new() } }
+}
+
+test "lay uses the whole levels map without applying Energy twice or changing a bounce" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
+        let e = tone(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        let s = piece(0, false, false); let strip = plain(); strip.level = 0.5
+        s.tracks = [track("brush-123", strip, .Master, "linear", 0.0)]
+        let catalog = town.sound.Catalog { sounds: [] }
+        let perf = town.desk.Perform { levels: Map.new(), energy: 0.25 }
+        perf.levels.insert("brush-123", 0.5); perf.levels.insert("master", 0.0)
+        e.lay(perf); e.show(s, catalog); e.play(0.0)
+        for _ in 0..3 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        assert read(p, 0) == 0.125
+        assert e.bounce(s, [], 0.0, 0.01, town.desk.Pass {}, Map.new()).left[300] == 0.25
+        let root = e.graph.root
+        perf.levels.clear(); e.lay(perf)
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        assert read(p, 0) == 0.125 && read(p, 1) > 0.125 && read(p, 1) < 0.126
+        for _ in 0..30 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        assert std.f32.abs(read(p, 0) - 0.25) < 0.00001 && root == e.graph.root
+        town.sound.Library.free(p); e.finish()
+    } }
+}
+
+test "lay reports a missing maker once and removes it on reset" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone(); let s = piece(0, false, false); s.tracks = [instrument("synth", "missing")]
+        e.show(s, town.sound.Catalog { sounds: [] })
+        let perf = town.desk.Perform { levels: Map.new(), voices: [hand("a", "absent"), hand("b", "absent")] }
+        e.lay(perf); assert e.silent(s) == ["missing", "absent"]
+        perf.voices.clear(); e.lay(perf); assert e.silent(s) == ["missing"]
+        e.finish()
+    } }
+}
+
+test "lay sums makers ahead of Keys effects and fader, retains held notes on edits, and retires replacements" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+        let folder = std.sys.Env.var("TOWN_TONE") ?? ""
+        if folder == "" { return }
+        let catalog = std.json.decode_bytes<town.sound.Catalog>(std.sys.Fs.read("$folder/catalog.json")?)?
+        catalog.sounds.push(fixture("late", 17))
+        let e = Engine.offline(folder, catalog); let dry = Engine.offline(folder, catalog)
+        let s = piece(0, false, false); s.tracks = [instrument("synth", "tine")]
+        dry.show(s, catalog)
+        let strip = plain(); strip.inserts = [town.score.Device { id: "delay", device_id: "late", params: Map.new() }]
+        let device = town.score.Device { id: "synth", device_id: "tine", params: Map.new() }
+        s.tracks = [town.score.Track.Instrument { id: "synth", name: "Keys", strip, device, destination: .Master }]
+        s.groups = [town.score.Group { id: "clips", name: "Painted", destination: .Master, strip: plain() }]
+        e.show(s, catalog)
+        let perf = town.desk.Perform { levels: Map.new(), voices: [hand("a", "tine"), hand("b", "tine")] }
+        perf.levels.insert("synth", 0.5); e.lay(perf); e.listen([.Keys, .Painted])
+        let note = town.desk.Note { id: 5, hz: 440.0, force: 0.5 }
+        dry.note_on("synth", note); e.note_on("maker:a", note); e.note_on("maker:b", note)
+        let p = town.sound.Library.zeroed(BLOCK, 8); let q = town.sound.Library.zeroed(BLOCK, 8)
+        for _ in 0..3 { live(e.clock, p, p + BLOCK * 4, BLOCK); live(dry.clock, q, q + BLOCK * 4, BLOCK) }
+        let b = e.heard(); assert b[0].notes.len() == 2
+        let peak: f32 = 0.0
+        for i in 17..BLOCK {
+            assert read(p, i) == read(q, i - 17) && b[4].frames.left[i] == read(p, i) && b[5].frames.left[i] == 0.0
+            peak = std.f32.max(peak, std.f32.abs(read(p, i)))
+        }
+        assert peak > 0.0001
+        let .Some(initial) = e.graph.keys.get_view("maker:a") else { assert false; return }
+        let queue = initial.queue
+        perf.voices[0].device.params.insert("tone", 0.5); e.lay(perf)
+        let .Some(edited) = e.graph.keys.get_view("maker:a") else { assert false; return }
+        assert edited.queue == queue && edited.held.contains(5)
+        live(e.clock, p, p + BLOCK * 4, BLOCK); live(dry.clock, q, q + BLOCK * 4, BLOCK)
+        for i in 17..BLOCK { assert read(p, i) == read(q, i - 17) }
+        perf.voices = [hand("a", "wagner_tuba")]; e.lay(perf)
+        let .Some(changed) = e.graph.keys.get_view("maker:a") else { assert false; return }
+        assert changed.queue != queue && !e.graph.keys.contains("maker:b")
+        for _ in 0..3 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        let out = e.heard()
+        assert out[2].frames.left[0] != 0.0 || out[2].frames.left[1] != 0.0
+        for i in 17..BLOCK { assert read(p, i) == 0.0 }
+        town.sound.Library.free(p); town.sound.Library.free(q); e.finish(); dry.finish()
+    } }
+}
+
+test "lay Space preserves dry and wetter plates, and Tone moves in octaves outside its dead band" {
+    assert performed_mix(0.0, 1.0) == 0.0 && performed_mix(0.95, 1.0) == 0.95
+    assert performed_mix(0.5, 0.25) == 0.25 && performed_mix(0.5, 0.75) == 0.7
+    assert corners(0.48) == (18000.0, 20.0) && corners(0.52) == (18000.0, 20.0)
+    assert corners(0.24) == (1800.0, 20.0) && corners(1.0) == (18000.0, 2400.0)
+}
+
+test "lay Space changes only the selected master plate, follows edits and leaves bypass alone" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+        let folder = std.sys.Env.var("TOWN_TONE") ?? ""
+        if folder == "" { return }
+        let catalog = std.json.decode_bytes<town.sound.Catalog>(std.sys.Fs.read("$folder/catalog.json")?)?
+        let e = Engine.offline(folder, catalog); let p = town.sound.Library.zeroed(BLOCK, 8)
+        let s = piece(0, false, false)
+        let plate = town.score.Device { id: "reverb", device_id: "plate-reverb", params: Map.new() }
+        plate.params.insert("mix", 0.5); let other = plate.clone(); other.id = "extra"
+        s.master.inserts = [plate, other]; e.show(s, catalog)
+        let root = e.graph.root
+        let perf = town.desk.Perform { levels: Map.new(), space: 1.0 }
+        e.lay(perf); assert root == e.graph.root
+        for i in 0..3 {
+            if i == 1 { perf.space = 0.25; e.lay(perf); s.master.inserts[0].params.insert("mix", 0.4); e.show(s, catalog) }
+            if i == 2 { s.master.inserts[0].bypass = true; e.show(s, catalog) }
+            live(e.clock, p, p + BLOCK * 4, BLOCK)
+            let g = std.ffi.MutPtr.from_raw<Graph>(e.graph.root).read()
+            let master = std.ffi.MutPtr.from_raw<Strip>(g.strips).read_at(g.count - 1)
+            let a = std.ffi.MutPtr.from_raw<Insert>(master.first).read()
+            let b = std.ffi.MutPtr.from_raw<Insert>(a.next).read()
+            assert read(a.settings, 0) == (if i == 0 { 0.9 } else if i == 1 { 0.2 } else { 0.4 })
+            assert read(b.settings, 0) == 0.5 && a.bypass == (i == 2)
+        }
+        town.sound.Library.free(p); e.finish()
+    } }
+}
+
+test "lay Tone crosses through two real filters and returns to exact dry without a graph rebuild" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp, town.sound.Wake, town.sound.Sleep } {
+        let folder = std.sys.Env.var("TOWN_TONE") ?? ""
+        if folder == "" { return }
+        let catalog = std.json.decode_bytes<town.sound.Catalog>(std.sys.Fs.read("$folder/catalog.json")?)?
+        let e = Engine.offline(folder, town.sound.Catalog { sounds: [] }); let p = town.sound.Library.zeroed(BLOCK, 8)
+        let s = piece(0, false, false); let audio = nothing()
+        for i in 0..480u64 { audio.left.push(0.25 * std.f64.sin(std.f64.TAU * i.to_f64() / 48.0).to_f32()) }
+        let perf = town.desk.Perform { levels: Map.new(), tone: 0.0 }
+        e.lay(perf)
+        e.give("tone", audio.clone()); e.show(s, catalog); e.play(0.0)
+        let root = e.graph.root
+        for _ in 0..15 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        let ptr = std.ffi.MutPtr.from_raw<Colour>(word(e.clock, FILTERS))
+        assert std.f64.abs(ptr.read().wet - (1.0 - std.f64.exp(-4.0))) < 1e-8
+        for _ in 0..90 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        for i in 0..BLOCK { assert std.f32.abs(read(p, i)) < 0.02 }
+        assert e.bounce(s, [], 0.0, 0.01, town.desk.Pass {}, Map.new()).left == audio.left
+        perf.tone = 1.0; e.lay(perf)
+        for _ in 0..90 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        for i in 0..BLOCK { assert std.f32.abs(read(p, i)) < 0.08 }
+        perf.tone = 0.51; e.lay(perf)
+        for _ in 0..30 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        assert ptr.read().wet == 1.0
+        for _ in 0..75 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        assert e.graph.root == root && ptr.read().wet == 0.0
+        for i in 0..BLOCK { assert read(p, i) == audio.left[(299 * BLOCK + i) % 480] }
+        town.sound.Library.free(p); e.finish()
+    } }
+}

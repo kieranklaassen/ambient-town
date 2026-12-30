@@ -304,7 +304,14 @@ pub fn build_sounds(
     std.sys.Fs.make_dir_all(out_abs)?
     std.sys.Fs.make_dir_all(scratch_abs)?
 
-    let selected = [id.clone() for id in ids if id != "zone-sampler"]
+    let zones = ids.is_empty()
+    let ticking = ids.is_empty()
+    let selected: Vec<str> = []
+    for id in ids {
+        if id == "zone-sampler" { zones = true }
+        else if id == "town-tick" { ticking = true }
+        else { selected.push(id.clone()) }
+    }
     let entries: Vec<SoundEntry> = if !ids.is_empty() && selected.is_empty() { [] } else { select_entries(selected)? }
     let sounds: Vec<town.sound.About> = []
     for entry in entries {
@@ -335,11 +342,19 @@ pub fn build_sounds(
     }
 
     let catalog = town.sound.Catalog { rate: SAMPLE_RATE, sounds }
-    if ids.is_empty() || selected.len() != ids.len() {
+    if zones {
         let compiled = run_kkf_compile(plugins_abs, "keys/zone_sampler.kkf", scratch_abs, "zone-sampler")?
         let zone = zone_about(compiled)?
         compile_kkf_library(compiled.plugin_dir, std.path.join(out_abs, zone.library))?
         catalog.zone_sampler = .Some(move zone)
+    }
+    if ticking {
+        let compiled = run_kkf_compile(plugins_abs, "players/town_tick.kkf", scratch_abs, "town-tick")?
+        if !compiled.info.samples.is_empty() { fail Problem { message: "town-tick cannot require a recording" } }
+        let spec = DeviceSpec { id: "town-tick", name: "Metronome", kind: "kkf", category: "instrument", notes: true }
+        let tick = build_about(spec, SoundEntry { id: spec.id.clone() }, compiled.info, compiled.header, "town_tick${lib_suffix()}", [])?
+        compile_kkf_library(compiled.plugin_dir, std.path.join(out_abs, tick.library))?
+        catalog.tick = .Some(move tick)
     }
     let json = std.json.encode_pretty(catalog)
     std.sys.Fs.write_atomic(std.path.join(out_abs, "catalog.json"), std.bytes.of_str("$json\n"))?

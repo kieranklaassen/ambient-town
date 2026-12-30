@@ -1,0 +1,207 @@
+namespace town.panels
+
+@derive(Copy, Eq)
+pub enum DeskDial { Amount, Hiss }
+
+pub enum DeskMsg {
+    Pick(Option<str>), Compare, Off(str), Back(Option<Vec<str>>)
+    Slide(DeskDial, f64), Release, Cancel
+}
+
+fn desk_on(mut s: State, desk: town.desk.Town, move event: DeskMsg, mut out: town.desk.Asks) {
+    let score = desk.piece.session.score
+    let cancel = event is .Cancel
+    let change = match move event {
+        .Pick(id) => town.piece.put_on_desk(score, id, .None, .None) catch {
+            town.piece.Refused.DoesNotFit { why } => { let _ = out.ask(.Say { title: "Desk", text: why }); return }
+            town.piece.Refused.NothingToUndo | town.piece.Refused.NothingToRedo => return
+        }
+        .Compare => town.piece.compare_desks(score)
+        .Off(owner) => town.piece.take_off_desk(score, owner)
+        .Back(owners) => town.piece.put_back_on_desk(score, owners)
+        .Slide(dial, n) => {
+            if s.sliding.is_none() { s.sliding = .Some((dial, false)) }
+            let edit = if dial is .Amount { town.piece.desk_amount(score, n) } else { town.piece.desk_hiss(score, n) }
+            if !edit.operations.is_empty() {
+                s.sliding = .Some((dial, true))
+                ask_named(mut s, mut out, "Desk", .Moving(move edit))
+            }
+            return
+        }
+        .Release | .Cancel => {
+            let .Some((_, true)) = std.mem.take(mut s.sliding) else { return }
+            // History already has the changes and the label from Moving.
+            ask_named(mut s, mut out, "Desk", if cancel { town.desk.Ask.Cancel } else { .Edit(town.score.Edit { operations: [], label: "" }) })
+            return
+        }
+    }
+    if !change.operations.is_empty() { ask_named(mut s, mut out, "Desk", .Edit(move change)) }
+}
+
+fn desk_name(id: str) -> str {
+    for d in town.piece.desks() { if d.id == id { return d.name.clone() } }
+    id.clone()
+}
+
+fn desk_colour(id: str, l: town.pro.Look) -> ui.Color {
+    match id {
+        "iron-desk" => ui.Color.srgb(110, 140, 150, 1.0)
+        "valve-desk" => ui.Color.srgb(200, 180, 120, 1.0)
+        "punch-desk" => ui.Color.srgb(250, 0, 80, 1.0)
+        "glue-desk" => ui.Color.srgb(60, 90, 70, 1.0)
+        "broadcast-desk" => ui.Color.srgb(0, 130, 0, 1.0)
+        "cassette-desk" => ui.Color.srgb(160, 160, 255, 1.0)
+        "club-mixer" => ui.Color.srgb(170, 255, 0, 1.0)
+        _ => l.panel
+    }
+}
+
+priv fn compare(mut v: ui.View<Msg>, mix: town.piece.MixDesk, l: town.pro.Look, wide: bool) {
+    let (other, off) = match mix.last {
+        .Missing => ("the desk before", true)
+        .Plain => ("no desk", false)
+        .On(id) => (desk_name(id), !town.piece.desks().find_index({ d => d.id == id }).is_some())
+    }
+    if !wide && off { return }
+    let label = if wide { "⇄  Compare with $other" } else { "⇄  Compare" }
+    let text = if mix.last is .Missing { "Goes back and forth between this desk and the one before it. There is no other yet: it works once the mix has been put on a desk." }
+        else if off { "The mix was on $other before, which this version of the app cannot play." }
+        else { "Puts the mix back on $other. Press again to come back. Each desk comes back as you left it, with its amount and its hiss. However often it is pressed, it is one step of undo." }
+    town.pro.button(mut v, "compare", label, town.pro.Press { fill: wide, off }, words_for("Compare", text), l, say_sheet, .Desk(.Compare))
+}
+
+fn desk_cell(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, l: town.pro.Look) {
+    let mix = town.piece.mix_desk(desk.piece.session.score)
+    let wide = bar_width(desk, v.width()) >= 880.0
+    if wide { compare(mut v, mix, l, false) }
+    let label = if mix.desk is .Some(id) { desk_name(id) } else { "Desk" }
+    v.row("desk", ui.Box { w: .Hug, h: .Fixed(l.row), gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(l.press), hover_bg: .Some(l.press_over), radius: l.radius }) }) { mut v =>
+        if mix.desk is .Some(id) {
+            v.rect("chip", ui.Box { w: .Fixed(14.0), h: .Fixed(9.0), style: v.style(ui.Style { bg: .Some(desk_colour(id,l)), radius: 2.0 }) })
+        } else { v.canvas("chip", ui.Size { w: 14.0, h: 9.0 }) { mut c, _ => paint_desk_icon(mut c, l.muted) } }
+        v.text("label", if wide { label } else { "Desk" }, v.style(l.words(l.text, l.label_size)))
+    }
+    v.on_click(.ToggleMenu(.Desk))
+    attach_info(mut v, s.hovered_info, Info { key: "tab:desk", title: "Desk", text: "Puts the whole mix on a mixing desk: opens the desks, side by side, each with a word for what it does." })
+}
+
+priv fn drawing(mut c: ui.canvas.Ctx, id: str, ink: ui.Color) {
+    let pen = ui.canvas.StrokeStyle { width: 1.6, ink }
+    match id {
+        "iron-desk" => for (y, w) in [(2.0f32,1.0f32),(7.0,2.0),(14.0,4.0),(22.0,7.0)] {
+            c.line(ui.canvas.Pt.new(0.0,y), ui.canvas.Pt.new(90.0,y), ui.canvas.StrokeStyle { width: w, ink })
+        }
+        "valve-desk" => for (r,w) in [(6.0f32,4.0f32),(13.0,2.5),(19.5,1.5),(25.5,0.8)] {
+            c.arc(ui.canvas.Pt.new(45.0,26.0),r,3.14159,6.28318,ui.canvas.StrokeStyle { width: w, ink })
+        }
+        "punch-desk" | "club-mixer" => for i in 0u64..8 {
+            let x = 6.0+i.to_f32()*11.0
+            if id == "punch-desk" {
+                let h = [26.0f32,17.0,12.0,9.0,7.0,5.0,4.0,3.0][i]
+                c.line(ui.canvas.Pt.new(x,26.0-h),ui.canvas.Pt.new(x,26.0),ui.canvas.StrokeStyle { width: if i == 0 { 11.0 } else { 6.0 }, ink })
+            } else {
+                for j in 0u64..4 {
+                    let y = 4.0+j.to_f32()*6.5
+                    c.line(ui.canvas.Pt.new(x-4.5,y),ui.canvas.Pt.new(x+4.5,y),ui.canvas.StrokeStyle { width: 4.0, ink })
+                }
+            }
+        }
+        "glue-desk" => {
+            for y in [1.5f32,7.0,13.0,19.0,24.5] { c.cubic_bezier(ui.canvas.Pt.new(0.0,y),ui.canvas.Pt.new(36.0,y),ui.canvas.Pt.new(39.0,13.0),ui.canvas.Pt.new(61.0,13.0),pen) }
+            c.line(ui.canvas.Pt.new(60.0,13.0),ui.canvas.Pt.new(90.0,13.0),ui.canvas.StrokeStyle { width: 6.0, ink })
+        }
+        "broadcast-desk" | "cassette-desk" => for i in 0u64..4 {
+            let x = i.to_f32()*22.5
+            let h = if id == "cassette-desk" { 10.0-i.to_f32() } else { 13.0 }
+            let y = if i%2 == 0 { 13.0-h } else { 13.0+h }
+            c.cubic_bezier(ui.canvas.Pt.new(x,13.0),ui.canvas.Pt.new(x+7.0,y),ui.canvas.Pt.new(x+15.0,y),ui.canvas.Pt.new(x+22.5,13.0),pen)
+        }
+        _ => for i in 0u64..13 { let x = i.to_f32()*7.0; c.line(ui.canvas.Pt.new(x,13.0),ui.canvas.Pt.new(x+3.0,13.0),pen) }
+    }
+}
+
+priv fn slider(mut v: ui.View<Msg>, s: State, mix: town.piece.MixDesk, dial: DeskDial, l: town.pro.Look) {
+    let (name, n, high, text) = match dial {
+        .Amount => ("Amount",mix.amount,200.0f32,"How much of the desk there is, on every channel and on the Master at once. At 100 % it is the desk as it was made, at 0 % it adds nothing, and at 200 % it leans on the mix twice as hard.")
+        .Hiss => ("Hiss",mix.hiss,100.0f32,"The noise the desk makes by itself, from none to all it has. It is there under the whole mix, in the silences too. A desk starts with none.")
+    }
+    let on = mix.desk.is_some() && mix.here
+    let info = Info { key: name.clone(), title: name.clone(), text: if on { text } else { "$text Pick a desk first." } }
+    let percent = (n*100.0).round().to_u64()
+    v.col(name, ui.Box { w: .Fixed(215.0), h: .Fixed(35.0), style: v.style(ui.Style { opacity: if on { 1.0 } else { 0.5 } }) }) { mut v =>
+        v.row("label", ui.Box { h: .Fixed(18.0) }) { mut v =>
+            v.text_box("name",name,.Fill,.Hug,v.style(l.words(l.text,l.label_size)))
+            v.text("value","$percent%",v.style(l.words(l.text,l.label_size)))
+        }
+        v.canvas("rail", ui.Size { w: 215.0, h: 12.0 }) { mut c, _ =>
+            let x = 3.0 + 209.0 * percent.to_f32()/high
+            c.line(ui.canvas.Pt.new(3.0,5.0),ui.canvas.Pt.new(212.0,5.0),ui.canvas.StrokeStyle { width: 4.0, ink: l.sunken })
+            c.line(ui.canvas.Pt.new(3.0,5.0),ui.canvas.Pt.new(x,5.0),ui.canvas.StrokeStyle { width: 4.0, ink: l.accent })
+            c.line(ui.canvas.Pt.new(x,1.0),ui.canvas.Pt.new(x,9.0),ui.canvas.StrokeStyle { width: 6.0, ink: l.text })
+        }
+    }
+    v.on_input { move e =>
+        let value = (ui.clamp01((e.x-3.0)/209.0)*high).round().to_f64()/100.0
+        match e.kind {
+            .Down { button: .Left, clicks } if on => .Send(.Desk(.Slide(dial, if clicks < 2 { value } else if dial is .Amount { 1.0 } else { 0.0 })))
+            .Move if s.sliding is .Some((held, _)) && held == dial => .Send(.Desk(.Slide(dial, value)))
+            .Up { button: .Left } if s.sliding is .Some((held, _)) && held == dial => .Send(.Desk(.Release))
+            .Cancel => .Send(.Desk(.Cancel))
+            _ => hover_reply(s.hovered_info, info, e.kind)
+        }
+    }
+}
+
+fn desk_menu(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, l: town.pro.Look) {
+    let mix = town.piece.mix_desk(desk.piece.session.score)
+    let all: Vec<town.piece.Desk> = [town.piece.Desk { id: "", word: "None", name: "As it is", line: "Every channel goes straight to the Master, as clean as it came." }]
+    for d in move town.piece.desks() { all.push(move d) }
+    let current = mix.desk ?? ""
+    let height = if mix.off.is_empty() { 330.0f32 } else { 360.0f32 }
+    let top = std.f32.max(4.0, v.height()-360.0-height)
+    v.stack("desk", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .CloseMenu)
+        v.rect("outside", ui.Box { h: .Fill })
+        v.on_click(.CloseMenu)
+        v.col("position", ui.Box { h: .Fill, align: .End, pad: ui.Insets { top, right: 37.0 } }) { mut v =>
+            v.col("panel", ui.Box { w: .Fixed(478.0), h: .Fixed(height), gap: 6.0, pad: ui.Insets.xy(13.0,8.0), style: v.style(ui.Style { bg: .Some(l.raised), radius: 10.0, border: .Some(l.edge), border_w: 1.0, blocks_input: true }) }) { mut v =>
+                v.row("head", ui.Box { h: .Fixed(19.0), align: .Center, gap: 8.0 }) { mut v =>
+                    v.text_box("title","Desk",.Fill,.Hug,v.style(l.words(l.text,l.text_size)))
+                    if current != "" { v.text("count","${mix.strips} channels on it",v.style(l.words(l.muted,l.label_size))) }
+                    town.pro.word(mut v,"close","esc",town.pro.Press {},words_for("Escape","Closes the panel. The desk stays as it is."),l,say_sheet,.CloseMenu)
+                }
+                for row in 0u64..2 {
+                    v.row("row$row",ui.Box { h: .Fixed(84.0), gap: 6.0 }) { mut v =>
+                        for i in row*4..std.num.min(row*4+4,all.len()) {
+                            let d = all[i]
+                            let selected = d.id == current
+                            let ink = if i == 0 { l.muted } else if d.id == "glue-desk" || d.id == "broadcast-desk" { ui.Color.srgb(255, 255, 255, 1.0) } else { ui.Color.srgb(12, 17, 22, 1.0) }
+                            v.col("tile$i",ui.Box { h: .Fill, pad: ui.Insets.xy(9.0,6.0), justify: .Center, gap: 4.0, style: v.style(ui.Style { bg: .Some(desk_colour(d.id,l)), radius: 4.0, border: .Some(l.text), border_w: if selected { 2.0 } else { 0.0 } }) }) { mut v =>
+                                v.text("word",d.word,v.style(ui.Style { font: l.font(1.14,.Medium), color: .Some(ink) }))
+                                v.canvas("drawing", ui.Size { w: 90.0, h: 26.0 }) { mut c, _ => drawing(mut c,d.id,ink) }
+                                v.text("name",d.name,v.style(l.words(ink,l.hint_size)))
+                            }
+                            v.on_click(.Desk(.Pick(if i == 0 { .None } else { .Some(d.id.clone()) })))
+                            attach_info(mut v,s.hovered_info,Info { key: "desk$i", title: if i == 0 { "No desk" } else { d.name.clone() }, text: d.line.clone() })
+                        }
+                    }
+                }
+                let line = for i in 0u64..all.len() { if s.hovered_info == "desk$i" { break all[i].line.clone() } } else {
+                    for d in all { if d.id == current { break d.line.clone() } } else { "This version cannot play $current. The piece keeps it." }
+                }
+                v.text_box("line",line,.Fill,.Fill,v.style(l.words(l.muted,l.label_size)))
+                v.row("values",ui.Box { h: .Fixed(35.0), gap: 22.0 }) { mut v =>
+                    slider(mut v,s,mix,.Amount,l)
+                    slider(mut v,s,mix,.Hiss,l)
+                }
+                if !mix.off.is_empty() {
+                    v.row("off",ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
+                        v.text_box("who","${mix.off.len()} off the desk",.Fill,.Hug,v.style(l.words(l.muted,l.label_size)))
+                        town.pro.button(mut v,"back","Put back",town.pro.Press { off: !mix.here },words_for("Put back","Gives every channel that is off the desk its strip again, set as the desk is now. One step of undo."),l,say_sheet,.Desk(.Back(.None)))
+                    }
+                }
+                compare(mut v,mix,l,true)
+            }
+        }
+    }
+}

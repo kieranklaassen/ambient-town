@@ -1,0 +1,28 @@
+namespace town
+
+// Compare committed strokes only. The hand can move many times between passes.
+fn age(mut s: State) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.piece.Refused } {
+    if s.changed {
+        let before: Map<str, u64> = Map.new()
+        for i in 0..s.strokes.len() { before.insert(s.strokes[i].id.clone(), i) }
+        let now = town.piece.strokes(s.town.piece.session.score)
+        for stroke in now {
+            if before.get_cloned(stroke.id) is .Some(i) && stroke == s.strokes[i] { continue }
+            s.touched.insert(stroke.id.clone(), s.owed > 0)
+        }
+        s.strokes = move now
+    }
+    if s.owed == 0 { return }
+    let passes = std.mem.replace(mut s.owed, 0)
+    let ops = town.piece.aged(s.town.piece.session.score, passes, s.touched)?
+    s.touched = Map.new()
+    if ops.is_empty() { return }
+    s.history.amends(mut s.town.piece.session.score, ops)?
+    s.strokes = town.piece.strokes(s.town.piece.session.score)
+    prune_selection(mut s)
+    s.engine.show(s.town.piece.session.score, s.town.catalog)
+    s.town.unsaved = true
+    s.town.edits += 1
+    s.changed = true
+    town.cloud.changed_here(mut s.cloud, .Null)
+}

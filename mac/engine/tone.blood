@@ -1,0 +1,93 @@
+namespace town.engine
+
+priv const FILTERS: u64 = 44
+priv const TONE: u64 = 45
+
+@derive(Copy)
+struct Colour {
+    low: town.sound.Sound, high: town.sound.Sound, frequency: u32
+    top: f64 = 18000.0, floor: f64 = 20.0, wet: f64 = 0.0
+    through: bool = false, wait: u64 = 0
+}
+
+fn corners(value: f64) -> (f64, f64) {
+    if value < 0.48 { return (180.0 * std.f64.pow(100.0, value / 0.48), 20.0) }
+    if value > 0.52 { return (18000.0, 20.0 * std.f64.pow(120.0, (value - 0.52) / 0.48)) }
+    (18000.0, 20.0)
+}
+
+fn set_tone(clock: u64, value: f64, catalog: town.sound.Catalog, folder: str) needs { std.Unsafe, town.sound.Library, town.sound.Dsp } {
+    if value >= 0.48 && value <= 0.52 { tell(clock, TONE, 0); return }
+    let (top, floor) = corners(value)
+    tell(clock, TONE, std.f32.to_bits(top.to_f32()).to_u64() | (std.f32.to_bits(floor.to_f32()).to_u64() << 32))
+    open_tone(clock, catalog, folder)
+}
+
+/// This pair belongs to the live clock, not to any one version of the piece.
+/// The catalog may arrive after the dial moved. Publish both sounds at once.
+fn open_tone(clock: u64, catalog: town.sound.Catalog, folder: str) needs { std.Unsafe, town.sound.Library, town.sound.Dsp } {
+    if word(clock, FILTERS) != 0 || word(clock, TONE) == 0 { return }
+    let .Some(a) = catalog.find("filter") else { return }
+    if a.library == "" || a.notes || a.keyed { return }
+    let path = "$folder/${a.library}"
+    let low = town.sound.load(path, a.floats, RATE.to_f32()) catch { _ => { return } }
+    if low.on != 0 { low.release(); return }
+    let high = town.sound.load(path, a.floats, RATE.to_f32()) catch { _ => { low.release(); return } }
+    let frequency: Option<u32> = .None
+    for k in a.knobs {
+        if k.key == "frequency" { frequency = .Some(k.index); continue }
+        let x = if k.key == "q" { 1.0 } else { k.start }
+        town.sound.Dsp.set(low.set, low.state, k.index, k.real(if k.key == "type" { 0.0 } else { x }).to_f32())
+        town.sound.Dsp.set(high.set, high.state, k.index, k.real(if k.key == "type" { 1.0 } else { x }).to_f32())
+    }
+    let .Some(index) = frequency else { low.release(); high.release(); return }
+    let p = town.sound.Library.zeroed(1, std.mem.size_of<Colour>())
+    if p == 0 { low.release(); high.release(); return }
+    std.ffi.MutPtr.from_raw<Colour>(p).write(Colour { low, high, frequency: index })
+    tell(clock, FILTERS, p)
+}
+
+fn close_tone(clock: u64) needs { std.Unsafe, town.sound.Library } {
+    let p = word(clock, FILTERS)
+    if p == 0 { return }
+    let pair = std.ffi.MutPtr.from_raw<Colour>(p).read()
+    pair.low.release(); pair.high.release(); town.sound.Library.free(p)
+}
+
+/// The cutoffs follow with a 20 ms time constant. Open them for 80 ms
+/// before crossing back. The 40 ms crossfade has a 10 ms time constant.
+fn colour(clock: u64, p: u64, scratch: u64, n: u64) needs { town.sound.Dsp, std.Unsafe } {
+    if clock == 0 { return }
+    let at = heard(clock, FILTERS)
+    if at == 0 { return }
+    let ptr = std.ffi.MutPtr.from_raw<Colour>(at)
+    let pair = ptr.read()
+    let target = heard(clock, TONE)
+    let through = target != 0
+    if !through && pair.wet == 0.0 { return }
+    let top = if through { std.f32.from_bits((target & 0xffffffff).to_u32()).to_f64() } else { 18000.0 }
+    let floor = if through { std.f32.from_bits((target >> 32).to_u32()).to_f64() } else { 20.0 }
+    if through != pair.through { pair.wait = if through { 0 } else { 3840 }; pair.through = through }
+    let follow = 1.0 - std.f64.exp(-n.to_f64() / 960.0)
+    pair.top += (top - pair.top) * follow
+    pair.floor += (floor - pair.floor) * follow
+    town.sound.Dsp.set(pair.low.set, pair.low.state, pair.frequency, pair.top.to_f32())
+    town.sound.Dsp.set(pair.high.set, pair.high.state, pair.frequency, pair.floor.to_f32())
+    let side = BLOCK * 4
+    let out = scratch + 2 * side
+    town.sound.Dsp.through(pair.low.run, pair.low.state, p, n, p + side, n, scratch, n, scratch + side, n)
+    town.sound.Dsp.through(pair.high.run, pair.high.state, scratch, n, scratch + side, n, out, n, out + side, n)
+    let goal: f64 = if through { 1.0 } else { 0.0 }
+    for i in 0..n {
+        let w = pair.wet.to_f32()
+        for j in 0..2u64 {
+            let k = i + j * BLOCK
+            let x = read(p, k)
+            write(p, k, x + (read(out, k) - x) * w)
+        }
+        if pair.wait != 0 { pair.wait -= 1 }
+        else { pair.wet += (goal - pair.wet) * 0.002081164700700744 }
+    }
+    if pair.wait == 0 && std.f64.abs(goal - pair.wet) < 1e-7 { pair.wet = goal }
+    ptr.write(pair)
+}

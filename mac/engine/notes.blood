@@ -28,6 +28,17 @@ fn keys(mut h: Heap, mut old: Heap, track: str, device: str) -> u64 needs { town
     queue
 }
 
+fn sound_keys(mut h: Heap, mut old: Heap, id: str, device: town.score.Device, s: town.sound.Sound, catalog: town.sound.Catalog) -> u64 needs { town.sound.Library } {
+    let k = claim_keys(mut h, mut old, id, "${device.id}:${s.state}")
+    let queue = k.queue
+    k.slide = .None
+    if s.note_set != 0 && catalog.find(device.device_id) is .Some(about) {
+        for knob in about.knobs { if knob.key == "slide" { k.slide = .Some(knob.clone()) } }
+    }
+    h.keys.insert(id.clone(), move k)
+    queue
+}
+
 fn Keys.post(mut keys: Keys, touch: Touch, id: u32, hz: f32, force: f32, slide: f32) needs { std.Unsafe } {
     let q = keys.queue
     let end = word(q, 0)

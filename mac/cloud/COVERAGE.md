@@ -41,12 +41,12 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Have each export also kept in the account, or only saved to this computer | set_keep_exports | no |  |
-| See whether the files of the last export got to the account, and how far they are | get_kept_exports, get_state | no |  |
-| Send the last export to the account now: one made with keeping off, or one whose sending failed | set_keep_exports | no |  |
-| See the exports the account keeps, from the website and from the desktop app, and how much room they take | get_kept_exports | no |  |
-| Save a kept export to this computer, whichever machine made it | save_kept_export | no |  |
-| Delete a kept export from the account | delete_kept_export | no |  |
+| Have each export also kept in the account, or only saved to this computer | set_keep_exports | part | On a Mac with a one-drone test bank, Export wrote a WAV and MP3. Rails got identical files with keeping on and neither with it off. The Mac agent ran only in tests. |
+| See whether the files of the last export got to the account, and how far they are | get_kept_exports, get_state | part | Kept showed the result per file on a Mac. A test covers progress over two slices. `get_state` belongs to Agent. |
+| Send the last export to the account now: one made with keeping off, or one whose sending failed | set_keep_exports | part | Keep refused a WAV changed by two bytes, sent the MP3 and sent just the restored WAV on retry. Resuming a partial upload ran only in tests. |
+| See the exports the account keeps, from the website and from the desktop app, and how much room they take | get_kept_exports | part | The Mac showed both origins and their sizes together. The Mac agent ran only in tests. |
+| Save a kept export to this computer, whichever machine made it | save_kept_export | part | The SHA-256 of a 15,346,844-byte WAV from Chromium matched the download on the Mac. A name collision and a short answer ran only in tests. |
+| Delete a kept export from the account | delete_kept_export | part | Deleting after confirmation removed the browser WAV from Rails but not from Downloads. The Mac agent ran only in tests. |
 | See the SoundCloud account that is connected, the cover and the text made from the piece, and where its upload is, with the links to the profile and the track | get_soundcloud | no |  |
 | Find the site where uploading to SoundCloud is done, from a copy with no server, or where the desktop app's account is connected to SoundCloud | get_soundcloud | no |  |
 | Connect a SoundCloud account, connect it again when SoundCloud no longer takes the sign-in, and disconnect it |  | no |  |

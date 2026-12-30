@@ -18,7 +18,6 @@ fn hand_pool(s: State, desk: town.desk.Town) -> town.desk.Outcome {
         if entry.why_silent.is_some() || entry.kind == "beat" { continue }
         let source = source_for_entry(entry, desk.piece)
         if s.failed.contains_str(source.id) { continue }
-        if entry.follows_tuning && piece_source_tuning(desk.piece, source.id) != "equal" { continue }
         if source.duration_sec.is_none() { source.duration_sec = .Some(entry.duration_sec) }
         if !(source.meta is .Some(meta) && meta.get_view("name").is_some()) {
             let obj = std.json.object()
@@ -40,7 +39,7 @@ fn hand_pool(s: State, desk: town.desk.Town) -> town.desk.Outcome {
     .Told(as_json(pool))
 }
 
-priv fn arg(a: std.json.Value, key: str) -> str {
+fn arg(a: std.json.Value, key: str) -> str {
     if a.get_view(key) is .Some(v) { return v.as_str() ?? "" }
     ""
 }
@@ -326,8 +325,7 @@ fn read_errand(s: State, catalog: town.sound.Catalog, tool: str, a: std.json.Val
         let .Some(idx) = s.browser.index else { return .Refused { why: s.browser.load_error.clone() ?? "Still reading the sounds." } }
         let url = arg(a, "url")
         // Play interprets the variation and way; only the base names a bank entry.
-        let end = std.num.min(url.find("~") ?? url.len(), url.find("@") ?? url.len())
-        let id = parse_factory_url(url[0..end].clone()) catch { _ => { return .Refused { why: "Give a factory sound URL." } } }
+        let id = parse_factory_url(url) catch { _ => { return .Refused { why: "Give a factory sound URL." } } }
         let .Some(encoded) = idx.recipes.get_view_str(id) else { return .Refused { why: "There is no such factory sound." } }
         let recipe = std.json.Value.parse(encoded) catch { _ => { return .Refused { why: "The sound's recipe cannot be read." } } }
         return .Told(move recipe)

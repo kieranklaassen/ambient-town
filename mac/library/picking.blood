@@ -185,12 +185,13 @@ fn silent_line(s: State, desk: town.desk.Town) -> str {
                 let reason = s.failed.get(src.id) ?? ""
                 why = if reason.contains("missing") { "The recording is missing." } else if reason.contains("entry") { "The piece does not list its recording." } else { "The recording cannot be read." }
             } else if s.browser.index is .Some(index) {
+                let end = std.num.min(url.find("~") ?? url.len(), url.find("@") ?? url.len())
                 for e in index.sounds {
-                    if e.url != url { continue }
+                    if e.url != url[0..end] { continue }
                     name = e.name.clone()
                     why = e.why_silent.clone() ?? "The instrument or one of its effects could not be played."
                     let failure = s.failed.get(src.id) ?? ""
-                    if failure.starts_with("Not supported yet: tuning") { why = "The Mac can only play this sound in equal tuning." }
+                    if failure.starts_with("The way ") || failure.starts_with("The variation ") { why = failure.clone() }
                     if failure.starts_with("The recording for ") { why = failure.clone() }
                     break
                 }

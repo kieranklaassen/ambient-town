@@ -3,18 +3,17 @@ namespace town.panels
 priv fn sample(mut c: ui.canvas.Ctx, l: town.pro.Look, w: f32) {
     let pen = ui.canvas.StrokeStyle { width: 2.0, ink: l.accent, caps: ui.CAP_ROUND }
     for (x, n) in [(4.0f32, 10.0f32), (14.0, 17.0), (w-17.0, w-5.0)] { c.line(ui.canvas.Pt.new(x, 4.0), ui.canvas.Pt.new(n, 4.0), pen) }
-    for (i, x, y, end, thick) in [(0u64, 0.1f32, 24.0f32, 0.56f32, 8.0f32), (1, 0.36, 35.0, 0.88, 6.0), (2, 0.13, 46.0, 0.42, 7.0), (3, 0.61, 48.0, 0.9, 4.0)] {
+    let k = w / 96.0
+    for (i, x, y, a, b, u, v, end, h, thick) in [(0u64, 10.0f32, 24.0f32, 24.0f32, 17.0f32, 38.0f32, 21.0f32, 54.0f32, 19.0f32, 8.0f32), (4, 34.0, 36.0, 50.0, 32.0, 66.0, 39.0, 84.0, 33.0, 6.0), (6, 12.0, 47.0, 22.0, 44.0, 30.0, 49.0, 40.0, 46.0, 7.0), (1, 58.0, 49.0, 68.0, 47.0, 76.0, 51.0, 86.0, 49.0, 4.0)] {
         let stroke = ui.canvas.StrokeStyle { width: thick, ink: l.clip[i], caps: ui.CAP_ROUND }
-        let mid = (x+end)*w/2.0
-        c.line(ui.canvas.Pt.new(x*w, y), ui.canvas.Pt.new(mid, y-3.0), stroke)
-        c.line(ui.canvas.Pt.new(mid, y-3.0), ui.canvas.Pt.new(end*w, y-2.0), stroke)
+        c.cubic_bezier(ui.canvas.Pt.new(x*k, y), ui.canvas.Pt.new(a*k, b), ui.canvas.Pt.new(u*k, v), ui.canvas.Pt.new(end*k, h), stroke)
     }
     c.line(ui.canvas.Pt.new(w/2.0, 8.0), ui.canvas.Pt.new(w/2.0, 59.0), ui.canvas.StrokeStyle { width: 1.0, ink: l.playhead })
 }
 
 priv fn schemes(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.Look, width: f32) {
     let all = [("Graphite", town.desk.Scheme.Graphite), ("Paper", .Paper), ("Water", .Water), ("Dusk", .Dusk), ("Night", .Night), ("Sand", .Sand), ("Groovebox", .Groovebox), ("Chalk", .Chalk), ("Mist", .Mist)]
-    let w = (width - 230.0) / 5.0
+    let w = (width - 209.0) / 5.0
     v.text("title", "Colour scheme", v.style(l.words(l.muted, l.label_size)))
     for row in 0u64..2 {
         v.row("previews$row", ui.Box { h: .Fixed(92.0), gap: 9.0 }) { mut v =>
@@ -24,7 +23,7 @@ priv fn schemes(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro
                 let chosen = scheme == desk.scheme
                 v.col(name, ui.Box { w: .Fixed(w), h: .Fill, align: .Center, gap: 4.0 }) { mut v =>
                     v.row("ring", ui.Box { h: .Fixed(66.0), pad: ui.Insets.all(3.0), style: v.style(ui.Style { radius: 7.0, border_w: 2.0, border: .Some(if chosen { l.accent } else { ui.Color.clear() }), hover_border: .Some(l.text) }) }) { mut v =>
-                        v.stack("picture", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(theme.ground), radius: 4.0, clip_children: true }) }) { mut v =>
+                        v.stack("picture", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.over_srgb(theme.ground, theme.accent, 0.1)), radius: 4.0, clip_children: true }) }) { mut v =>
                             v.rect("bar", ui.Box { h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(theme.panel) }) })
                             v.canvas("strokes", ui.Size { w: w-6.0, h: 60.0 }) { mut c, _ => sample(mut c, theme, w-6.0) }
                         }
@@ -43,11 +42,11 @@ priv fn schemes(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro
     attach_info(mut v, s.hovered_info, Info { key: "plates", title: "Effects and instruments", text: "This app draws flat plates only. The photographed Studio look is not available here." })
 }
 
-priv fn number(s: State, mut v: ui.View<Msg>, name: str, current: str, label: str, info: str, l: town.pro.Look) {
+priv fn number(s: State, mut v: ui.View<Msg>, name: str, current: str, info: town.pro.Info, l: town.pro.Look) {
     let value = if s.sheets.number == name { s.sheets.draft } else { current }
-    v.field(name, label, value, ui.FieldSpec { w: .Fixed(76.0), h: .Fixed(25.0), style: v.style(ui.Style { bg: .Some(l.field), color: .Some(l.text), font: l.font(l.text_size, .Regular, .Center), radius: l.radius }) }) { move text => Msg.Sheets(.Type { name: name.clone(), value: move text }) }
+    v.field(name, info.title, value, ui.FieldSpec { w: .Fixed(76.0), h: .Fixed(25.0), style: v.style(ui.Style { bg: .Some(l.field), color: .Some(l.text), font: l.font(l.text_size, .Regular, .Center), radius: l.radius }) }) { move text => Msg.Sheets(.Type { name: name.clone(), value: move text }) }
     v.on_key(.Enter, ui.Mods {}, .Sheets(.Apply(name.clone())))
-    v.on_input { move e => if e.kind is .Blur { .Send(.Sheets(.Apply(name.clone()))) } else { hover_reply(s.hovered_info, Info { key: name.clone(), title: label.clone(), text: info.clone() }, e.kind) } }
+    v.on_input { move e => if e.kind is .Blur { .Send(.Sheets(.Apply(name.clone()))) } else { hover_reply(s.hovered_info, Info { key: name.clone(), title: info.title.clone(), text: info.text.clone() }, e.kind) } }
 }
 
 priv fn time_settings(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.Look) {
@@ -65,16 +64,16 @@ priv fn time_settings(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: to
     v.row("tempo", ui.Box { h: .Fixed(34.0), align: .Center, gap: 8.0 }) { mut v =>
         v.text_box("title", "Tempo", .Fill, .Hug, v.style(l.words(l.text, l.text_size)))
         town.pro.button(mut v, "tap", "Tap tempo", town.pro.Press {}, words_for("Tap tempo", "Press in time. The piece takes the tempo of the last few presses."), l, say_sheet, .Sheets(.Tap))
-        number(s, mut v, "tempo", std.json.Value.from_f64(bpm).encode(), "Tempo", "Type 40 to 240 beats per minute. Return sets the tempo and keeps the strokes on their beats.", l)
+        number(s, mut v, "tempo", std.json.Value.from_f64(bpm).encode(), words_for("Tempo", "Type 40 to 240 beats per minute. Return sets the tempo and keeps the strokes on their beats."), l)
         v.text("unit", "bpm", v.style(l.words(l.muted, l.text_size)))
     }
     v.row("signature", ui.Box { h: .Fixed(34.0), align: .Center, justify: .SpaceBetween }) { mut v =>
         v.text("title", "Signature", v.style(l.words(l.text, l.text_size)))
-        number(s, mut v, "signature", "$beats/$unit", "Signature", "Type a time signature, for example 7/8. Each stroke stays on its beat.", l)
+        number(s, mut v, "signature", "$beats/$unit", words_for("Signature", "Type a time signature, for example 7/8. Each stroke stays on its beat."), l)
     }
     v.row("length", ui.Box { h: .Fixed(34.0), align: .Center, justify: .SpaceBetween }) { mut v =>
         v.text("title", "Length in bars", v.style(l.words(l.text, l.text_size)))
-        number(s, mut v, "length", "$bars", "Length", "Shortening the field cuts off what falls beyond its end. Undo brings it back.", l)
+        number(s, mut v, "length", "$bars", words_for("Length", "Shortening the field cuts off what falls beyond its end. Undo brings it back."), l)
     }
     v.text("realign", "Realign", v.style(l.words(l.text, l.text_size)))
     town.pro.joined(mut v, "every", l) { mut v =>
@@ -85,13 +84,14 @@ priv fn time_settings(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: to
 }
 
 fn settings(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.Look, width: f32) {
-    let sections = [("Look", "The colours the whole app is drawn in."), ("Time", "How this piece is read, its tempo, signature, length and realignment."), ("Audio", "The devices the sound goes out to and the live input comes in from."), ("Agent", "Show the agent beside the field or put it away."), ("General", "Keyboard shortcuts and clearing the field.")]
+    let sections = [("Look", "The colours the whole app is drawn in."), ("Time", "How this piece is read, its tempo, signature, length and realignment."), ("Audio", "The devices the sound goes out to and the live input comes in from."), ("Plug-ins", "Find and manage the plug-ins installed on this Mac."), ("Agent", "Show the agent beside the field or put it away."), ("General", "Keyboard shortcuts and clearing the field.")]
     v.row("body", ui.Box { h: .Fill, pad: ui.Insets { left: 9.0, right: 16.0, bottom: 12.0 }, gap: 20.0 }) { mut v =>
         v.col("sections", ui.Box { w: .Fixed(124.0), h: .Fill }) { mut v =>
-            for i in 0u64..5 {
+            for i in 0u64..6 {
                 let (title, text) = sections[i]
                 let selected = s.sheets.section == i
-                v.button_box(title, title, .Fill, .Fixed(28.0), v.style(ui.Style { font: l.font(l.text_size), color: .Some(if selected { l.text } else { l.muted }), bg: .Some(if selected { l.press } else { ui.Color.clear() }), hover_bg: .Some(l.press_over), pad: ui.Insets.xy(8.0, 0.0), radius: l.radius }), .Sheets(.Section(i)))
+                let action: Msg = if i == 3 { .OpenSheet { sheet: .PlugIns, title: "Plug-ins" } } else { .Sheets(.Section(i)) }
+                v.button_box(title, title, .Fill, .Fixed(28.0), v.style(ui.Style { font: l.font(l.text_size), color: .Some(if selected { l.text } else { l.muted }), bg: .Some(if selected { l.press } else { ui.Color.clear() }), hover_bg: .Some(l.press_over), pad: ui.Insets.xy(8.0, 0.0), radius: l.radius }), move action)
                 attach_info(mut v, s.hovered_info, Info { key: "section$i", title: title.clone(), text: text.clone() })
             }
         }
@@ -100,7 +100,7 @@ fn settings(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.Loo
                 0 => schemes(s, desk, mut v, l, width)
                 1 => time_settings(s, desk, mut v, l)
                 2 => town.pro.button(mut v, "devices", "Audio devices…", town.pro.Press {}, words_for("Devices", sections[2].1), l, say_sheet, .OpenSheet { sheet: .Devices, title: "Devices" })
-                3 => town.pro.button(mut v, "agent", if desk.talk { "Hide agent" } else { "Show agent" }, town.pro.Press {}, words_for("Agent", sections[3].1), l, say_sheet, .Sheets(.Talk))
+                4 => town.pro.button(mut v, "agent", if desk.talk { "Hide agent" } else { "Show agent" }, town.pro.Press {}, words_for("Agent", sections[4].1), l, say_sheet, .Sheets(.Talk))
                 _ => {
                     v.row("keys", ui.Box { h: .Fixed(36.0), align: .Center, justify: .SpaceBetween }) { mut v =>
                         v.text("label", "Keys", v.style(l.words(l.text, l.text_size)))

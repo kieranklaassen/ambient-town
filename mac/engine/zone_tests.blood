@@ -74,10 +74,13 @@ test "the compiled zone-sampler plays four layers as one finger, bends, releases
         s.meta = .Some(std.json.Value.parse(r#"{"instrument":{"id":"a"}}"#)?)
         e.show(s, catalog); assert e.silent(s).is_empty()
         e.listen([.Keys]); e.note_on("synth", town.desk.Note { id: 4294967295, hz: 440.0, force: 1.0 })
-        for _ in 0..12 { live(e.clock, p, r, BLOCK) }
+        let preview = e.read(12 * BLOCK - 1)
+        assert preview.rate == RATE && preview.left.len() == 12 * BLOCK - 1 && preview.right.len() == preview.left.len()
         // A 24-frame cycle at 24 kHz repeats in 48 speaker frames, including after a loop.
-        assert read(p, 92) > 0.05 && read(r, 92) < -0.05
-        assert std.f32.abs(read(p, 92) - read(p, 44)) < 0.0001
+        let at = 11 * BLOCK + 92
+        assert preview.left[at] > 0.05 && preview.right[at] < -0.05
+        assert std.f32.abs(preview.left[at] - preview.left[at - 48]) < 0.0001
+        assert std.f32.abs(e.read(1).left[0] - preview.left[12 * BLOCK - 49]) < 0.0001
         e.show(s, catalog); e.bend("synth", 4294967295, 880.0, 1.0, 0.0)
         live(e.clock, p, r, BLOCK)
         assert read(p, 54) > 0.05 && read(r, 54) < -0.05 && read(p, 66) < -0.05
