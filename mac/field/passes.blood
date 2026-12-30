@@ -1,0 +1,48 @@
+namespace town.field
+
+struct PassMark { audio: str, count: u64, on: u64 = 0, out: bool = false }
+
+// Read the actual turns of the clip, including repeated places in a way's order.
+fn pass_mark(desk: town.desk.Town, cycle: Option<f64>, base: str, clip: town.score.Clip) -> PassMark {
+    let score = desk.piece.session.score
+    let length = score.transport.brace.length_sec ?? 32.0
+    let pass = desk.pass
+    if cycle is .Some(sec) && sec > 0.0 && sec != length {
+        pass = ((desk.pass.to_f64() * length + desk.at) / sec + 1e-9).floor().to_u64()
+    }
+    let id = std.num.parse_u64(base) catch { _ => 0 }
+    let factory = id >= 1000000000 && id < 2000000000
+    let mark = PassMark { audio: clip.source_id.clone(), count: if factory { 1 } else { 0 },
+        out: !town.score.sounds_on(score.transport.seed ?? 0.0, clip.id, clip.chance ?? 1.0, pass) }
+    let .Some(turns) = clip.turns else { return mark }
+    let .Some(.List { items }) = turns.get_view("sourceIds") else { return mark }
+    let every = std.num.clamp(argument(turns, "every").as_f64() ?? 1.0, 1.0, 9007199254740991.0).floor().to_u64()
+    let ids: Vec<str> = []
+    let order: Vec<u64> = []
+    for i in 0..items.len() {
+        let .Some(audio) = items[i].as_str() else { continue }
+        let n = ids.find_index({ name => name == audio }) ?? ids.len()
+        if n == ids.len() { ids.push(audio.clone()) }
+        order.push(n)
+    }
+    if !order.is_empty() {
+        mark.count = ids.len()
+        mark.on = order[(pass / every) % order.len()]
+        mark.audio = ids[mark.on].clone()
+    }
+    mark
+}
+
+fn pips(mut v: ui.View<Msg>, r: ui.Rect, mark: PassMark, ink: ui.Color) {
+    if mark.count == 0 || r.h < 14.0 || (r.w >= 72.0 && r.h >= 16.0 && r.h < 20.0) { return }
+    let count = std.num.min(mark.count, 8u64)
+    let left = std.f32.ceil(inset(2.0, r.h, r.h / 2.0)) + 3.0
+    for (width, gap) in [(4.0f32, 2.0f32), (3.0, 2.0), (2.0, 1.0)] {
+        if count.to_f32() * (width + gap) - gap > r.w - 2.0 * left { continue }
+        for i in 0..count {
+            let lit = i == mark.on * count / mark.count
+            rect(mut v, r.x + left + i.to_f32() * (width + gap), r.bottom() - 3.0, width, 3.0, if lit { ink } else { ink.with_alpha(0.35) }, 0.0)
+        }
+        return
+    }
+}

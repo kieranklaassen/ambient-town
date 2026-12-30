@@ -66,7 +66,7 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
         return ("Paint", "Drag across the field to paint the brush. Bigger brush, louder. Lower, further away.\nA click lays the whole sound down from that point, as far as the loop has room. Option lets go of the snap.")
     }
     for track in desk.piece.session.score.tracks {
-        if track is .Audio { id, clips, .. } {
+        if track is .Audio { id, clips, loop_length_sec, .. } {
             let .Some(source) = brush_id(id) else { continue }
             for clip in clips {
                 let r = bounds(p, clip)
@@ -78,7 +78,10 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
                         .Level => return ("Level", "Drag up or down to set the stroke's own level, from −36 to +6 dB.")
                         _ => {}
                     }
-                    return ("Stroke", "A click selects the stroke and a drag moves it, along the loop and through the depth. Command lets go of the snap for a move, Option for a trim. Option-drag carries a copy.\nIts ends trim or loop it. Shift and a click adds it to the selection, or takes it out.")
+                    let mark = pass_mark(desk, loop_length_sec, "$source", clip)
+                    let text = if mark.count == 0 { "" } else if mark.count == 1 { "Same sound every pass. " } else { "Pass ${mark.on + 1} of ${mark.count} different sounds. " }
+                    if mark.out { text = "${text}Chance leaves this stroke out this time. " }
+                    return ("Stroke", "${text}A click selects the stroke and a drag moves it, along the loop and through the depth. Command lets go of the snap for a move, Option for a trim. Option-drag carries a copy.\nIts ends trim or loop it. Shift and a click adds it to the selection, or takes it out.")
                 }
             }
         }

@@ -73,7 +73,7 @@ fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town,
     let (layers, brushes) = visible(score, p)
     let quiet = v.style(ui.Style { opacity: 0.4 })
     for layer in layers {
-        if score.tracks[layer.track] is .Audio { clips, .. } {
+        if score.tracks[layer.track] is .Audio { clips, loop_length_sec, .. } {
             let item = brushes[layer.brush]
             let base = item.source
             let name = item.name.clone()
@@ -84,8 +84,9 @@ fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town,
             let clip = clips[layer.clip]
             let r = bounds(p, clip)
             if r.right() > 0.0 && r.x < p.w && r.y < p.h && r.w >= 1.0 && r.h > 0.0 {
-                let own = clip.source_id != base && desk.shapes.get_view(clip.source_id) is .Some(_)
-                let seconds = if own { seconds_of(score, clip.source_id).to_f32() } else { item.seconds }
+                let mark = pass_mark(desk, loop_length_sec, base, clip)
+                let own = mark.audio != base && desk.shapes.get_view(mark.audio) is .Some(_)
+                let seconds = if own { seconds_of(score, mark.audio).to_f32() } else { item.seconds }
                 let picked = selected(desk.hand, clip.id)
                 let gain = paint(clip, "gain") ?? 0.0
                 if gain != 0.0 {
@@ -96,7 +97,7 @@ fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town,
                 if clip.reversed ?? false { name = "$name  ◀" }
                 if muted { name = "$name  muted" }
                 if clip.chance is .Some(n) && n < 1.0 { name = "$name  ${chance_label(n)}" }
-                v.stack(clip.id, ui.Box { h: .Fill, style: if muted { quiet } else { ui.StyleId.none() } }) { mut v =>
+                v.stack(clip.id, ui.Box { h: .Fill, style: if muted || mark.out { quiet } else { ui.StyleId.none() } }) { mut v =>
                     let mid = r.h / 2.0
                     // PaintRect has no coloured blur. Spread the brush's light over
                     // the same fourteen points in increasingly faint rings.
@@ -117,7 +118,7 @@ fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town,
                         }
                     }
                     rect(mut v, r.x + mid, r.y + 1.0, r.w - r.h, 1.0, light, 0.0)
-                    let shape = desk.shapes.get_view(if own { clip.source_id } else { base })
+                    let shape = desk.shapes.get_view(if own { mark.audio } else { base })
                     if shape is .Some(sound) {
                         wave(mut v, p, r, clip, sound, seconds, body, ink)
                     } else {
@@ -133,6 +134,7 @@ fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town,
                         v.stack("points", ui.Box { h: .Fill }) { mut v => automation(mut v, r, clip, l, s.automating, picked, p.w) }
                     }
                     tag(mut v, r, l, name, if shape is .Some(sound) { sound.kind } else { "" }, ink, clip.fade_in_sec.to_f32() * p.second, label_end)
+                    v.stack("passes", ui.Box { h: .Fill }) { mut v => pips(mut v, r, mark, ink) }
                 }
             }
         }
@@ -250,9 +252,6 @@ fn wave(mut v: ui.View<Msg>, p: Pane, r: ui.Rect, clip: town.score.Clip, sound: 
             let top = inset(x, r.w, mid) + 2.0
             rect(mut v, r.x + x, r.y + top, 1.0, r.h - 2.0 * top, ink.with_alpha(0.55), 0.0)
             rect(mut v, r.x + x - 1.0, r.y + top - 0.5, 3.0, 3.0, ink, 1.5)
-        }
-        if r.h >= 20.0 && r.w >= 18.0 {
-            rect(mut v, r.x + std.f32.ceil(inset(2.0, r.h, mid)) + 3.0, r.bottom() - 3.0, 4.0, 2.0, ink, 0.0)
         }
     }
 }
