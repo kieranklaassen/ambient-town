@@ -910,10 +910,14 @@ test "an idle desk keeps the room stagger and wakes on play with the latest sour
 
 test "chance hashes UTF-16 units and decimal passes as live-mix does" {
     // seededUnit(seed, 'clip', id, pass) * 2^32, from chance.ts under Node.
-    assert draw(chance_key(7.0, "c"), 0) * 4294967296.0 == 825451812.0
-    assert draw(chance_key(7.0, "🌊é"), 1) * 4294967296.0 == 1517814889.0
-    assert draw(chance_key(7.0, "🌊é"), 17) * 4294967296.0 == 4054229715.0
-    assert draw(chance_key(-1.0, "鍵盤🎵"), 1256) * 4294967296.0 == 920175090.0
+    let draws: Vec<(f64, str, u64, f64)> = [
+        (7.0, "c", 0, 825451812.0), (7.0, "🌊é", 1, 1517814889.0),
+        (7.0, "🌊é", 17, 4054229715.0), (-1.0, "鍵盤🎵", 1256, 920175090.0)
+    ]
+    for (seed, id, pass, value) in draws {
+        assert !town.score.sounds_on(seed, id, value / 4294967296.0, pass)
+        assert town.score.sounds_on(seed, id, (value + 1.0) / 4294967296.0, pass)
+    }
 }
 
 test "chance draws once per pass in an export, including an export starting on a later pass" {

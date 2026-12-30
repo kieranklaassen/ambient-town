@@ -1,0 +1,43 @@
+namespace town.score
+
+@overflow(wrap)
+pub fn scramble(value: u32) -> u32 {
+    let h = (value ^ (value >> 16)) * 0x85ebca6b
+    h = (h ^ (h >> 13)) * 0xc2b2ae35
+    h ^ (h >> 16)
+}
+
+/// Hash the two string parts once on the builder. JS counts UTF-16 code units.
+@overflow(wrap)
+pub fn chance_key(seed: f64, id: str) -> u32 {
+    let number = if std.f64.is_finite(seed) { seed.floor().rem_euclid(4294967296.0).to_u32() } else { 0 }
+    let h = scramble(number ^ 0x9e3779b9)
+    for text in ["clip", id.clone()] {
+        let units = std.utf16.utf8_to_utf16(text)
+        h = (h ^ 36) * 0x01000193
+        for unit in units { h = (h ^ unit.to_u32()) * 0x01000193 }
+        h = scramble(h ^ (units.len().to_u32() + 1))
+    }
+    h
+}
+
+/// Feed '#', then the pass in decimal, without making a string on the callback.
+@overflow(wrap)
+pub fn plays_on(key: u32, chance: f64, pass: u64) -> bool {
+    if chance >= 1.0 { return true }
+    if chance <= 0.0 { return false }
+    let h = (key ^ 35) * 0x01000193
+    let place: u64 = 1
+    let length: u32 = 2
+    while place <= pass / 10 { place *= 10; length += 1 }
+    while place != 0 {
+        h = (h ^ (48 + ((pass / place) % 10).to_u32())) * 0x01000193
+        place /= 10
+    }
+    scramble(h ^ length).to_f64() / 4294967296.0 < chance
+}
+
+/// A stroke's chance on its own lane's zero-based pass, before mute or solo.
+pub fn sounds_on(seed: f64, id: str, chance: f64, pass: u64) -> bool {
+    chance >= 1.0 || (chance > 0.0 && plays_on(chance_key(seed, id), chance, pass))
+}
