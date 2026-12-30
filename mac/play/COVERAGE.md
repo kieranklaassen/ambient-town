@@ -31,8 +31,8 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 |---|---|---|---|
 | Play notes | note_on, note_off, play_notes | part | MIDI, agent notes and phrases share the router and maker with the keyboards and chords. Port removal releases its notes and pedal. Push is not wired yet. |
 | Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | Held notes and independent phrase voices send tuned pitch, press and slide. Tested two MPE fingers on one key, pedal and unplug with MIDI messages on Linux, not hardware. A maker's notes have no finger. |
-| Show the glass in the Keys chain, or the small keyboard; choose how its keys lie, its octave and its rows; have fingers settle, and press by moving up a key | set_glass | no |  |
-| Make the glass taller or lower in focus mode | set_glass | no |  |
+| Show the glass in the Keys chain, or the small keyboard; choose how its keys lie, its octave and its rows; have fingers settle, and press by moving up a key | set_glass | part | All 384 reference layouts matched on Linux. Play handles independent fingers, but the window supplies only a mouse pointer, without pressure or contact size. Preferences stay on the machine. |
+| Make the glass taller or lower in focus mode | set_glass | part | Focused Keys draws the glass with a height handle and a double-click reset. Main still owns choosing the focus bar and giving it room. |
 | Latch; scale lock, key and scale | set_play_tools | yes |  |
 | Set the key of the piece | set_play_tools | yes |  |
 | Set the tuning of the piece, and the note it is built on | set_play_tools, set_tuning | yes | The Keys tuning browser and errands set a tuning, its scale where applicable and a separate root or the key. |

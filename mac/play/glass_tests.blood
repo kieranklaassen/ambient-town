@@ -1,0 +1,129 @@
+namespace town.play
+
+test "Glass choices persist outside the piece, validate together and report defaults" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        std.sys.Env.Test.set("TOWN_KEPT", "/kept")
+        let desk = make_town(BUILT_IN_INSTRUMENT,.None)?
+        let s = State {}
+        let out = town.desk.Asks.new(.Play,1)
+        send_msg(mut s,desk,errand("set_glass","{}")?,mut out)
+        assert out.all.len() == 1
+        assert told(out).encode() == r#"{"keysChainShows":"keys","layout":"scale","octave":0,"rows":"auto","settle":true,"slideToPress":true,"slideToPressBy":"this screen has not felt a finger press yet","heightPx":"auto"}"#
+        let patch = r#"{"keysChain":"glass","layout":"ribbon","octave":-1,"rows":3,"settle":false,"slideToPress":false,"heightPx":260}"#
+        send_msg(mut s,desk,errand("set_glass",patch)?,mut out)
+        assert out.all.len() == 2 && told(out).encode() == r#"{"keysChainShows":"glass","layout":"ribbon","octave":-1,"rows":3,"settle":false,"slideToPress":false,"heightPx":260}"#
+        let again = State {}
+        send_msg(mut again,desk,.Begin,mut out)
+        assert again.glass.prefs == s.glass.prefs
+        for bad in [r#"{"keysChain":"keys","layout":"new"}"#,r#"{"rows":7}"#,r#"{"octave":-4}"#,r#"{"heightPx":3.5}"#,r#"{"slideToPress":1}"#] {
+            let no = town.desk.Asks.new(.Play,1)
+            send_msg(mut s,desk,errand("set_glass",bad)?,mut no)
+            assert no.all.len() == 1 && no.all[0].ask is .Reply { outcome: .Refused { .. }, .. }
+            assert s.glass.prefs == again.glass.prefs
+        }
+        desk.focus = true
+        send_msg(mut s,desk,errand("set_glass",r#"{"heightPx":0,"rows":0}"#)?,mut out)
+        assert field_of(told(out),"focusModeShows").as_str() == .Some("play") && field_of(told(out),"heightPx").as_str() == .Some("auto")
+    }
+}
+
+test "The glass lays a scale in fourths, snaps semitones and leaves kit pads alone" {
+    let piece = GlassPiece { scale: ScaleLock {}, locked: true, kit: false, low: false }
+    let sheet = glass_sheet(600.0,230.0,GlassPrefs {},piece)
+    assert sheet.rows == 3 && sheet.columns == 8 && sheet.rows_most == 5
+    assert sheet.key(0,0).name == .Some("C3") && sheet.note_at(1,0) == 53 && sheet.note_at(0,-1) == 47
+    let ribbon = glass_sheet(600.0,230.0,GlassPrefs { layout: .Ribbon },piece)
+    assert ribbon.rows == 1 && ribbon.key(0,1).outside && ribbon.note_at(0,1) == 48
+    piece.kit = true
+    let kit = glass_sheet(600.0,230.0,GlassPrefs {},piece)
+    assert kit.note_at(0,1) == 37 && !kit.key(0,0).root && kit.key(0,1).name == .Some("C♯2")
+}
+
+test "Glass voices bend independently, settle on the key, and let go when the window turns" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT,.None)?
+        let s = State {}
+        let out = town.desk.Asks.new(.Play,1)
+        send_msg(mut s,desk,errand("set_glass",r#"{"keysChain":"glass","rows":1}"#)?,mut out)
+        for id in [1u32,2] {
+            send_msg(mut s,desk,.Glass(.Down { pointer: GlassPointer { id, x: 39.0, y: 50.0 }, width: 624.0, height: 100.0 }),mut out)
+        }
+        let a = s.glass.touches[0].voice
+        let b = s.glass.touches[1].voice
+        assert a != b && note_events(out) == ["on synth $a","on synth $b"]
+        send_msg(mut s,desk,.Glass(.Move(GlassPointer { id: 1, x: 46.0, y: 50.0 })),mut out)
+        assert note_events(out).len() == 2
+        send_msg(mut s,desk,.Glass(.Move(GlassPointer { id: 1, x: 101.4, y: -60.0 })),mut out)
+        assert std.f64.abs(s.glass.touches[0].bend-1.6) < 1e-10 && s.glass.touches[1].bend == 0.0
+        for ms in [120i64,160] {
+            std.sys.Clock.TestControl.advance(std.time.millis(ms))
+            send_msg(mut s,desk,.ChordTick(s.chords.timer),mut out)
+        }
+        let .Bend { id, hz: frequency, press, slide, .. } = out.all[out.all.len()-1].ask else { assert false; return }
+        assert id == a && frequency == hz(50.0).to_f32() && press == 1.0 && slide == 1.0
+        let end = town.desk.Asks.new(.Play,1)
+        send_msg(mut s,desk,.Glass(.Up(1)),mut end)
+        desk.turns += 1
+        send_msg(mut s,desk,.ChordTick(s.chords.timer),mut end)
+        assert note_events(end) == ["off synth $a","off synth $b"] && !s.pending
+    }
+}
+
+test "Glass learns contact size but a pen keeps pressure even with Slide to press" {
+    let piece = GlassPiece { scale: ScaleLock {}, locked: false, kit: false, low: false }
+    let glass = Glass {}
+    let router = NoteRouter {}
+    let sounds: Vec<Sound> = []
+    let p = GlassPointer { x: 50.0, y: 50.0, size: 20.0 }
+    glass.touch(.Down { pointer: p, width: 600.0, height: 100.0 },piece,0.0,mut router,mut sounds)
+    assert glass.prefs.felt && !glass.prefs.by_moving()
+    p.size = 34.0
+    glass.touch(.Move(p),piece,90.0,mut router,mut sounds)
+    glass.tick(290.0,mut router,mut sounds)
+    assert glass.touches[0].press == 1.0
+    glass.prefs.moving = .Some(true)
+    let pen = GlassPointer { id: 2, x: 150.0, y: 50.0, pressure: .Some(0.5), pen: true }
+    glass.touch(.Down { pointer: pen, width: 600.0, height: 100.0 },piece,300.0,mut router,mut sounds)
+    glass.touch(.Move(pen),piece,310.0,mut router,mut sounds)
+    assert glass.touches[1].press == 0.5
+}
+
+priv struct GlassWindow { desk: town.desk.Town, s: State = State {}, sent: Option<Msg> = .None }
+priv fn glass_window(w: GlassWindow, mut v: ui.View<Msg>) { draw(w.s,w.desk,mut v) }
+priv fn record_glass(mut w: GlassWindow, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    w.sent = .Some(move msg)
+    cmds
+}
+
+test "The chain has room for Glass, captures a drag outside it and in focus shows just the glass" {
+    let app = GlassWindow { desk: make_town(BUILT_IN_INSTRUMENT,.None)? }
+    let before = keys_width(app.s,app.desk)
+    app.s.glass.prefs.shown = true
+    assert keys_width(app.s,app.desk) == before + 621.0
+    let shell = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(1024,1280.0,720.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(app,mut shell,ui.OutlineText {},glass_window)
+    let panel = ui.key("keys-tab").child("blocks").child("glass-block")
+    let .Some(i) = w.slab.shown.find(panel.child("surface")) else { assert false; return }
+    let r = w.slab.shown.presented[i]
+    assert r.w == 604.0 && r.h == 230.0
+    let .Some(j) = w.slab.shown.find(panel.child("how").child("moving").child("action")) else { assert false; return }
+    let last = w.slab.shown.presented[j]
+    assert last.x+last.w <= r.x+r.w && last.y+last.h <= 300.0
+    w.input_with(mut app,.Down { x: r.x+25.0, y: r.y+20.0 },glass_window,record_glass)
+    assert app.sent is .Some(.Glass(.Down { .. }))
+    w.input_with(mut app,.Up { x: 2.0, y: 501.0 },glass_window,record_glass)
+    assert app.sent == .Some(.Glass(.Up(0)))
+    app.desk.focus = true
+    app.s.glass.prefs.height = 260
+    w.invalidate()
+    let _ = w.step_with(app,mut shell,ui.OutlineText {},glass_window)
+    let .Some(k) = w.slab.shown.find(ui.key("glass-block").child("surface")) else { assert false; return }
+    assert w.slab.shown.presented[k].h == 260.0 && w.slab.shown.find(ui.key("keys-tab")).is_none()
+    w.input_with(mut app,.Key { key: .Tab },glass_window,record_glass)
+    let _ = w.step_with(app,mut shell,ui.OutlineText {},glass_window)
+    assert w.focused() == ui.key("glass-block").child("height")
+    w.input_with(mut app,.Key { key: .Up },glass_window,record_glass)
+    assert app.sent == .Some(.Glass(.Resize { height: 284, done: true }))
+}
