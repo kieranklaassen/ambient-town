@@ -78,7 +78,7 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
             }
         }
         v.stack("tools", ui.Box { h: .Fill }) { mut v => tools(mut v, l, w, s, desk) }
-        if desk.focus {
+        if hand_visible(desk) {
             v.stack("hand", placed(0.0, h)) { mut v =>
                 v.stack("strip", ui.Box { h: .Fill }) { mut v => focus_strip(mut v, s.deck, w, l, desk.playing is .Playing) }
             }
@@ -252,7 +252,11 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
         .Submit => submit(mut s, desk, mut out)
         .Step(by) => step_entry(mut s, desk, by)
         .Pointer(e, root) => {
-            if desk.focus && focus_pointer(mut s, desk, e, mut out) { return }
+            if hand_visible(desk) {
+                if focus_pointer(mut s, desk, e, mut out) { return }
+            } else if s.card.take().is_some() {
+                let _ = out.ask(.Carry(.None))
+            }
             let id = root.child("typing").child("input")
             if e.kind is .Down { .. } {
                 if s.entry.is_some() { submit(mut s, desk, mut out); return }

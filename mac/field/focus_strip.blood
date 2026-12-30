@@ -1,6 +1,7 @@
 namespace town.field
 
-fn field_height(desk: town.desk.Town, h: f32) -> f32 { if desk.focus { std.f32.max(0.0, h - 60.0) } else { h } }
+fn hand_visible(desk: town.desk.Town) -> bool { desk.focus && desk.focus_bar is .Hand }
+fn field_height(desk: town.desk.Town, h: f32) -> f32 { if hand_visible(desk) { std.f32.max(0.0, h - 60.0) } else { h } }
 fn field_brush(s: State, desk: town.desk.Town) -> Option<town.score.Source> { if desk.focus { s.deck.brush() } else { desk.brush.clone() } }
 
 fn hand_cells(w: f32) -> Vec<Cell> {

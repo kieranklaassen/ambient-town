@@ -78,6 +78,38 @@ test "Option changes a trim at the stationary pointer and survives the Mac relea
     }
 }
 
+test "only Hand takes the bottom rows and Perform toggles the sound without painting" {
+    provide { std.sys.Host } {
+        let doc = town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
+        for bar in [town.desk.FocusBar.Hand, .Play, .Perform] {
+            let a = opened(doc)
+            a.desk.focus = true; a.desk.focus_bar = bar
+            let sound = a.desk.piece.session.score.sources[0].clone()
+            a.state.deck = deck(std.json.Value.parse(r#"{"drone":[],"pad":[],"texture":[],"oneshot":[],"melodic":[]}"#)?, 1)?
+            a.state.deck.slots[0].sound = .Some(sound.clone())
+            a.desk.brush = .None
+            let w = scene(a)
+            ui.dispatch_with(mut w, mut a, .Paint, show_field, tell_field)
+            w.input_with(mut a, .Down { x: 194.0, y: 290.0 }, show_field, tell_field)
+            w.input_with(mut a, .Move { x: 368.0, y: 290.0 }, show_field, tell_field)
+            w.input_with(mut a, .Up { x: 368.0, y: 290.0 }, show_field, tell_field)
+            let all = town.piece.strokes(a.desk.piece.session.score)
+            if a.desk.focus_bar is .Hand { assert all.len() == 10 && a.state.deck.pick == "drone" }
+            else if a.desk.focus_bar is .Play { assert all.len() == 11 && all[10].source == sound.id && all[10].row == 21 }
+            else {
+                assert all.len() == 10 && field_brush(a.state, a.desk) is .Some(b) && b.id == sound.id
+                w.input_with(mut a, .Down { x: 194.0, y: 269.0 }, show_field, tell_field)
+                let .Have { part: .Play, tool: "toggle_sound", with } = a.asks.all[a.asks.all.len()-1].ask else { assert false; return }
+                assert with.get("soundId")?.as_i64() == .Some(1000000101)
+                assert a.desk.hand is .Nothing && a.history.back.is_empty()
+                a.state.deck.slots[4].sound = .Some(doc.session.score.sources[1].clone())
+                let cues = hand_cues(a.state)
+                assert cues.len() == 5 && cues[0] == .Some(sound.clone()) && cues[1].is_none() && cues[4] == .Some(doc.session.score.sources[1].clone())
+            }
+        }
+    }
+}
+
 test "the brush lands under the press on the whole field and after scrolling at two zooms" {
     provide { std.sys.Host } {
         let piece = town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
