@@ -53,6 +53,9 @@ pub struct Town {
     /// The names of the devices an input can open. None until the Mac has been asked.
     pub input_devices: Option<Vec<str>> = .None
     pub input_choice: town.desk.InputChoice = town.desk.InputChoice {}
+    /// All CoreMIDI display names, independent of the keyboard picker.
+    pub midi_inputs: Vec<str> = []
+    pub midi_outputs: Vec<str> = []
     pub output: town.desk.Output = town.desk.Output {}
     pub takes: town.desk.Takes = town.desk.Takes {}
     pub perform: town.desk.Perform
@@ -299,6 +302,9 @@ pub enum Ask {
     Have { part: town.desk.Part, tool: str, with: std.json.Value }
     /// What became of an `Errand`.
     Reply { to: u64, outcome: town.desk.Outcome }
+    MidiPorts { inputs: Vec<str>, outputs: Vec<str> }
+    /// Keep one controller connected alongside the selected keyboard. None releases it.
+    ReserveMidi(Option<str>)
     /// Whole MIDI messages, as bytes. What comes in goes from `ports` to `play`, and what goes out goes to `ports`.
     MidiIn { port: str, bytes: Vec<u8> }, MidiOut { port: str, bytes: Vec<u8> }
     /// A port was unplugged. `play` lets go of all it held.
