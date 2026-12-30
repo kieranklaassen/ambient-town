@@ -1,0 +1,168 @@
+/// Agent errand handlers for `town.cloud`: `save_session`, `list_saved_sessions`,
+/// `open_session`, `delete_saved_session`, `sync_session`, `settle_newer_save`,
+/// and `set_account_name`. Never signs in/out, never exposes a token, and never
+/// puts another person's email address in any answer.
+namespace town.cloud
+
+pub const ERRAND_NO_SERVER: str = "There is no account to save to here: this Mac has no account server configured."
+pub const ERRAND_SIGNED_OUT: str = "Nobody is signed in, so there is no account to save to. Signing in is the person's: ask them to open Account and sign in."
+pub const ERRAND_NO_ACCOUNT_NAME: str = "There is no account here, so there is no name to give one."
+pub const ERRAND_SIGNED_OUT_NAME: str = "Nobody is signed in, so there is no account to name. Signing in is the person's: ask them to open Account and sign in."
+
+/// Sentence when a share ended under the piece on the field, matching `shareEnded` in `tools/sharing.ts`.
+pub fn share_ended_errand_text(ended: ShareEndedInfo) -> str {
+    "${ended.by} no longer shares \"${ended.name}\" with this account. Nothing here was lost: what is on the field is as it was, and it is saved nowhere in the account now. save_session with copy and a name keeps it as a session of the person's own."
+}
+
+/// JSON description of a `SavedSummary` as returned by `save_session`, `list_saved_sessions`, `delete_saved_session`.
+pub fn describe_saved_json(saved: SavedSummary) -> std.json.Value {
+    let b = std.json.object()
+    b.push("sessionId", std.json.Value.from_i64(saved.id))
+    b.push("name", .Str { value: saved.name.clone() })
+    b.push("savedAt", .Str { value: saved.updated_at.clone() })
+    b.finish()
+}
+
+/// JSON description of `list_saved_sessions`.
+pub fn describe_lists_json(
+    sessions: [SavedSummary],
+    shared: Option<Vec<SharedSummary>>,
+    current_id: Option<i64>,
+) -> std.json.Value {
+    let own_buf = std.buf.new<std.json.Value>()
+    for entry in sessions {
+        let b = std.json.object()
+        b.push("sessionId", std.json.Value.from_i64(entry.id))
+        b.push("name", .Str { value: entry.name.clone() })
+        b.push("savedAt", .Str { value: entry.updated_at.clone() })
+        if entry.shared_with > 0i64 {
+            b.push("sharedWithCount", std.json.Value.from_i64(entry.shared_with))
+        }
+        if entry.saved_by is .Some(sb) && !sb.you {
+            b.push("savedBy", .Str { value: (sb.name ?? "someone else").clone() })
+        }
+        let on_field = current_id is .Some(cid) && cid == entry.id
+        b.push("onTheField", .Bool { value: on_field })
+        own_buf.push(b.finish())
+    }
+    let root = std.json.object()
+    root.push("sessions", .List { items: own_buf })
+    if shared is .Some(sh_rows) {
+        let sh_buf = std.buf.new<std.json.Value>()
+        for entry in sh_rows {
+            let b = std.json.object()
+            b.push("sessionId", std.json.Value.from_i64(entry.id))
+            b.push("name", .Str { value: entry.name.clone() })
+            b.push("savedAt", .Str { value: entry.updated_at.clone() })
+            b.push("by", .Str { value: entry.by.clone() })
+            if entry.saved_by is .Some(sb) {
+                if sb.you {
+                    b.push("savedBy", .Str { value: "this account" })
+                } else {
+                    b.push("savedBy", .Str { value: (sb.name ?? "someone else").clone() })
+                }
+            }
+            b.push("opened", .Bool { value: entry.opened })
+            let on_field = current_id is .Some(cid) && cid == entry.id
+            b.push("onTheField", .Bool { value: on_field })
+            sh_buf.push(b.finish())
+        }
+        root.push("sharedWithYou", .List { items: sh_buf })
+    }
+    root.finish()
+}
+
+/// JSON description of `NewerSave` for `sync_session`.
+pub fn describe_newer_json(newer: NewerSave) -> std.json.Value {
+    let b = std.json.object()
+    b.push("savedAt", .Str { value: newer.theirs.updated_at.clone() })
+    b.push("changesHereWouldBeLost", .Bool { value: newer.mine })
+    if newer.saved_by is .Some(who_opt) {
+        b.push("savedBy", .Str { value: (who_opt ?? "someone else").clone() })
+    }
+    b.finish()
+}
+
+/// Counts strokes (clips across audio tracks) and sources in a `town.score.Score`.
+pub fn score_counts(score: town.score.Score) -> (u64, u64) {
+    let strokes: u64 = 0u64
+    for tr in score.tracks {
+        if tr is .Audio { clips, .. } {
+            strokes += clips.len()
+        }
+    }
+    (strokes, score.sources.len())
+}
+
+/// JSON answer for `open_session`.
+pub fn describe_opened_json(
+    id: i64,
+    name: str,
+    updated_at: str,
+    score: town.score.Score,
+    whose: Option<str>,
+    silent: [SilentSound],
+) -> std.json.Value {
+    let (strokes, sounds) = score_counts(score)
+    let b = std.json.object()
+    b.push("sessionId", std.json.Value.from_i64(id))
+    b.push("name", .Str { value: name.clone() })
+    b.push("savedAt", .Str { value: updated_at.clone() })
+    b.push("strokes", std.json.Value.from_u64(strokes))
+    b.push("sounds", std.json.Value.from_u64(sounds))
+    if whose is .Some(by) {
+        b.push("whose", .Str { value: by.clone() })
+    }
+    if unread_sounds_note(silent) is .Some(note) {
+        b.push("note", .Str { value: move note })
+    }
+    b.finish()
+}
+
+/// JSON answer for `delete_saved_session`.
+pub fn describe_deleted_json(deleted_id: i64, remaining: [SavedSummary]) -> std.json.Value {
+    let list = std.buf.new<std.json.Value>()
+    for entry in remaining {
+        list.push(describe_saved_json(entry))
+    }
+    let b = std.json.object()
+    b.push("deleted", std.json.Value.from_i64(deleted_id))
+    b.push("sessions", .List { items: list })
+    b.finish()
+}
+
+/// JSON answer for `settle_newer_save`.
+pub fn describe_settled_json(keep: str, score: town.score.Score) -> std.json.Value {
+    let (strokes, sounds) = score_counts(score)
+    let b = std.json.object()
+    b.push("kept", .Str { value: keep.clone() })
+    b.push("strokes", std.json.Value.from_u64(strokes))
+    b.push("sounds", std.json.Value.from_u64(sounds))
+    b.finish()
+}
+
+/// JSON answer for `set_account_name`.
+pub fn describe_account_name_json(name: Option<str>, was: Option<str>, changed: bool) -> std.json.Value {
+    let b = std.json.object()
+    match name {
+        .Some(n) => b.push("name", .Str { value: n.clone() })
+        .None => b.push("name", .Null)
+    }
+    if changed {
+        match was {
+            .Some(w) => b.push("was", .Str { value: w.clone() })
+            .None => b.push("was", .Null)
+        }
+    }
+    b.finish()
+}
+
+/// Refuses an errand immediately with one `Ask.Reply`.
+pub fn refuse_errand(mut out: town.desk.Asks, id: u64, why: str) {
+    let _ = out.ask(.Reply { to: id, outcome: .Refused { why: why.clone() } })
+}
+
+/// Answers an errand immediately with `Ask.Reply(.Told(val))`.
+pub fn tell_errand(mut out: town.desk.Asks, id: u64, move val: std.json.Value) {
+    let _ = out.ask(.Reply { to: id, outcome: .Told(move val) })
+}

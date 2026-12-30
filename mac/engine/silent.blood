@@ -1,0 +1,36 @@
+namespace town.engine
+
+/// Check each kind once, in signal order within each track. Do not borrow
+/// the running instrument's state to check a library.
+pub fn Engine.silent(e: Engine, score: town.score.Score) -> Vec<str> needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    let ids: Vec<str> = []
+    for track in score.tracks {
+        if track is .Instrument { device, .. } { ids.push(device.device_id.clone()) }
+        match track {
+            .Instrument { strip, .. } => { for d in strip.inserts { ids.push(d.device_id.clone()) } }
+            .Live { strip, .. } => { for d in strip.inserts { ids.push(d.device_id.clone()) } }
+            .Audio { strip, .. } => { for d in strip.inserts { ids.push(d.device_id.clone()) } }
+        }
+    }
+    for g in score.groups { for d in g.strip.inserts { ids.push(d.device_id.clone()) } }
+    for r in score.returns {
+        ids.push(r.device.device_id.clone())
+        for d in r.strip.inserts { ids.push(d.device_id.clone()) }
+    }
+    for d in score.master.inserts { ids.push(d.device_id.clone()) }
+    let seen: Map<str, bool> = Map.new()
+    let out: Vec<str> = []
+    for id in move ids {
+        if seen.contains(id) { continue }
+        seen.insert(id.clone(), true)
+        if e.catalog.find(id) is .Some(a) && a.library != "" {
+            try {
+                let sound = town.sound.load("${e.folder}/${a.library}", a.floats, RATE.to_f32())?
+                sound.release()
+                continue
+            } catch { _ => {} }
+        }
+        out.push(move id)
+    }
+    move out
+}

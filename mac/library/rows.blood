@@ -1,0 +1,353 @@
+namespace town.library
+/// Where the Samples list's sounds come from.
+@derive(Copy, Eq)
+pub enum SourceTab { Factory, Made, Library, Local, Takes }
+
+/// Which subset of the Samples list shows.
+@derive(Copy, Eq)
+pub enum Scope { All, InPiece, Recent, Starred }
+
+/// One row in the flattened virtual list: either a foldable group header or a sound row.
+@derive(Eq)
+pub enum ListRow {
+    Group { key: str, label: str, count: u64, open: bool }
+    Sample { entry_ix: u64 }
+}
+
+/// One kind chip in the Samples head, with its label and how many scoped rows belong to it.
+@derive(Eq)
+pub struct KindChip {
+    pub key: str
+    pub label: str
+    pub count: u64
+}
+
+@derive(Copy, Eq)
+struct ScopeCounts {
+    all: u64 = 0
+    in_piece: u64 = 0
+    recent: u64 = 0
+    starred: u64 = 0
+}
+
+/// Cached UI state and view model for the browser. Recomputed in `on` only when inputs change, never per frame.
+pub struct BrowserState {
+    pub source: town.library.SourceTab = .Factory
+    pub query: str = ""
+    /// `"all"` for every pack, `"factory"` for the bank alone, or a pack id.
+    pub pack: str = "all"
+    pub pack_menu_open: bool = false
+    pub scope: town.library.Scope = .All
+    pub kind: Option<str> = .None
+    pub kinds_open: bool = false
+    pub folded: Set<str> = Set.new()
+    pub starred: Set<str> = Set.new()
+    /// Sample ids picked to paint with lately, newest first.
+    pub recent: Vec<str> = []
+    pub index: Option<town.library.Index> = .None
+    pub load_error: Option<str> = .None
+    pub picked: Option<u64> = .None
+    pub preview: Option<u64> = .None
+    pub generation: u64 = 0
+    pub asking: Option<u64> = .None
+    pub playing: bool = false
+    pub play_on_click: bool = false
+    pub db: f64 = 0.0
+    pub notice: str = ""
+    pub dragging: bool = false
+    pub scroll_y: f32 = 0.0
+    pub viewport: f32 = 0.0
+    pub in_piece: Set<str> = Set.new()
+    pub hidden_out_of_piece: u64 = 0
+    matched_query: str = ""
+    matched_pack: str = ""
+    matches: Vec<u64> = []
+    /// Cached filtered/grouped rows for the virtual list.
+    pub flat: Vec<town.library.ListRow> = []
+    pub kind_chips: Vec<town.library.KindChip> = []
+    pub active_total: u64 = 0
+    pub visible_count: u64 = 0
+    pub piece_applies: bool = false
+    pub list_focused: bool = false
+    counts: ScopeCounts = ScopeCounts {}
+}
+const ROW_H: f32 = 24.0
+/// How many of a thing, in words: `"1 sample"`, `"2825 samples"`.
+fn count_of(count: u64, one: str, many: str) -> str {
+    if count == 1 { "1 $one" } else { "$count $many" }
+}
+
+/// A saved source can have its own id. Match its URL just as picking does.
+priv fn piece_used_sources(piece: town.score.Document) -> Set<str> {
+    let used: Set<str> = Set.new()
+    let tracks = piece.session.score.tracks
+    for i in 0..tracks.len() {
+        if tracks[i] is .Audio { clips, .. } {
+            for j in 0..clips.len() {
+                let _ = used.insert(clips[j].source_id.clone())
+            }
+        }
+    }
+    let urls: Set<str> = Set.new()
+    for source in piece.session.score.sources {
+        if used.contains(source.id) && source.url is .Some(url) { let _ = urls.insert(url.clone()) }
+    }
+    urls
+}
+
+/// Builds a `town.score.Source` for `entry`, reusing the piece's existing source for its url when present.
+pub fn source_for_entry(entry: town.library.SoundEntry, piece: town.score.Document) -> town.score.Source {
+    let sources = piece.session.score.sources
+    for i in 0..sources.len() {
+        if sources[i].url is .Some(url) && url == entry.url {
+            return sources[i].clone()
+        }
+    }
+    let obj = std.json.object()
+    obj.push("name", std.json.Value.Str { value: entry.name.clone() })
+    town.score.Source {
+        id: entry.sample_id.clone()
+        url: .Some(entry.url.clone())
+        duration_sec: .Some(entry.duration_sec)
+        meta: .Some(obj.finish())
+    }
+}
+
+/// Recomputes cached search, pack, scope, kind chips and grouped virtual list rows.
+/// Called in `on` only when the index, query, pack, scope, kind, fold, stars, recent or piece changes.
+fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_scroll: bool) {
+    b.in_piece = piece_used_sources(desk.piece)
+    b.flat.clear()
+    b.kind_chips.clear()
+    b.active_total = 0
+    b.visible_count = 0
+    b.piece_applies = false
+    b.hidden_out_of_piece = 0
+    b.counts = ScopeCounts {}
+
+    if !(b.source is .Factory) {
+        if reset_scroll { b.scroll_y = 0.0 }
+        return
+    }
+    let .Some(idx) = b.index else {
+        if reset_scroll { b.scroll_y = 0.0 }
+        return
+    }
+
+    // 1. Pack filter.
+    let active: Vec<u64> = []
+    for i in 0..idx.sounds.len() {
+        let keep = if b.pack == "all" {
+            true
+        } else if b.pack == "factory" {
+            idx.sounds[i].pack.is_none()
+        } else {
+            idx.sounds[i].pack is .Some(id) && id == b.pack
+        }
+        if keep { active.push(i) }
+    }
+    b.active_total = active.len()
+
+    // Check whether any active sound is in the open piece.
+    for i in 0..active.len() {
+        if b.in_piece.contains(idx.sounds[active[i]].url) {
+            b.piece_applies = true
+            break
+        }
+    }
+    if b.scope is .InPiece && !b.piece_applies {
+        b.scope = .All
+    }
+
+    // 2. Search (matches pick-search.ts).
+    let searching = !town.library.query_words(b.query).is_empty()
+    if b.matched_query != b.query || b.matched_pack != b.pack {
+        b.matches = search_sound_indices(idx.sounds, active, b.query)
+        b.matched_query = b.query.clone()
+        b.matched_pack = b.pack.clone()
+    }
+    let found = b.matches
+
+    // 3. Scope counts and rows.
+    let recent_rank: Map<str, u64> = Map.new()
+    for i in 0..b.recent.len() {
+        let _ = recent_rank.insert(b.recent[i].clone(), i)
+    }
+    let in_piece_rows: Vec<u64> = []
+    let recent_rows: Vec<u64> = []
+    let starred_rows: Vec<u64> = []
+    for i in 0..found.len() {
+        let ix = found[i]
+        let sid = idx.sounds[ix].sample_id
+        if b.in_piece.contains(idx.sounds[ix].url) { in_piece_rows.push(ix) }
+        if recent_rank.contains_str(sid) { recent_rows.push(ix) }
+        if b.starred.contains(sid) { starred_rows.push(ix) }
+    }
+    if !searching && recent_rows.len() > 1 {
+        recent_rows.sort_by({ a, b_ix =>
+            let ra = recent_rank.lookup_str(idx.sounds[a].sample_id) ?? 0
+            let rb = recent_rank.lookup_str(idx.sounds[b_ix].sample_id) ?? 0
+            if ra < rb { std.Ordering.Less }
+            else if ra > rb { std.Ordering.Greater }
+            else { std.Ordering.Equal }
+        })
+    }
+    b.counts = ScopeCounts {
+        all: found.len()
+        in_piece: in_piece_rows.len()
+        recent: recent_rows.len()
+        starred: starred_rows.len()
+    }
+    let scoped: Vec<u64> = match b.scope {
+        .All => found.clone()
+        .InPiece => move in_piece_rows
+        .Recent => move recent_rows
+        .Starred => move starred_rows
+    }
+
+    // 4. Kind chips in first-appearance order across `active`, counted over `scoped`.
+    let group_order: Vec<str> = []
+    let seen_groups: Set<str> = Set.new()
+    for i in 0..active.len() {
+        let g = idx.sounds[active[i]].group
+        if !seen_groups.contains(g) {
+            let _ = seen_groups.insert(g.clone())
+            group_order.push(g.clone())
+        }
+    }
+    let kind_counts: Map<str, u64> = Map.new()
+    for i in 0..scoped.len() {
+        let g = idx.sounds[scoped[i]].group
+        let cur = kind_counts.lookup_str(g) ?? 0
+        let _ = kind_counts.insert(g.clone(), cur + 1)
+    }
+    let kind_valid = false
+    for i in 0..group_order.len() {
+        let key = group_order[i]
+        if b.kind is .Some(k) && k == key { kind_valid = true }
+        let count = kind_counts.lookup_str(key) ?? 0
+        b.kind_chips.push(town.library.KindChip {
+            key: key.clone()
+            label: town.library.sound_group_label(key)
+            count
+        })
+    }
+    if !kind_valid { b.kind = .None }
+
+    // 5. Filter by narrowed kind.
+    let visible: Vec<u64> = match b.kind {
+        .Some(k) => {
+            let out: Vec<u64> = []
+            for i in 0..scoped.len() {
+                if idx.sounds[scoped[i]].group == k { out.push(scoped[i]) }
+            }
+            move out
+        }
+        .None => move scoped
+    }
+    b.visible_count = visible.len()
+
+    // Count matches outside the piece when narrowed to InPiece.
+    if b.scope is .InPiece {
+        let hidden: u64 = 0
+        for i in 0..found.len() {
+            let ix = found[i]
+            if b.in_piece.contains(idx.sounds[ix].url) { continue }
+            if b.kind is .Some(k) && idx.sounds[ix].group != k { continue }
+            hidden += 1
+        }
+        b.hidden_out_of_piece = hidden
+    }
+
+    // 6. Flatten into grouped sections (when not searching and not Recent) or flat rows.
+    let grouped = group_order.len() > 0 && !searching && !(b.scope is .Recent)
+    if grouped {
+        let shown: Set<str> = Set.new()
+        for i in 0..visible.len() {
+            let ix = visible[i]
+            let g = idx.sounds[ix].group
+            if shown.contains(g) { continue }
+            let _ = shown.insert(g.clone())
+            let open = !b.folded.contains(g)
+            b.flat.push(.Group { key: g.clone(), label: sound_group_label(g), count: kind_counts.lookup_str(g) ?? 0, open })
+            if open {
+                for j in i..visible.len() {
+                    if idx.sounds[visible[j]].group == g { b.flat.push(.Sample { entry_ix: visible[j] }) }
+                }
+            }
+        }
+    } else {
+        for ix in visible { b.flat.push(.Sample { entry_ix: ix }) }
+    }
+    if reset_scroll { b.scroll_y = 0.0 }
+    else { b.scroll_y = std.f32.min(b.scroll_y, std.f32.max(0.0, b.flat.len().to_f32() * ROW_H - b.viewport)) }
+}
+
+fn list_at_for(flat: [town.library.ListRow], scroll_y: f32, view_h: f32, window_h: f32) -> ui.ListAt {
+    let count = flat.len()
+    if count == 0 { return ui.ListAt.none() }
+    let vh = if std.f32.is_finite(view_h) && view_h > 0.0 { view_h } else { 400.0f32 }
+    let total_h = count.to_f32() * ROW_H
+    let max_scroll = if total_h > vh { total_h - vh } else { 0.0f32 }
+    let off = std.num.clamp(scroll_y, 0.0, max_scroll)
+    let raw_anchor = (off / ROW_H).to_u64()
+    let anchor = if raw_anchor >= count { count - 1 } else { raw_anchor }
+    let within = off - anchor.to_f32() * ROW_H
+    let top = 0.0f32 - within
+    let first = anchor
+    let vis_rows = std.f32.ceil((window_h + within) / ROW_H).to_u64()
+    let end = std.num.min(count, anchor + vis_rows)
+
+    // Sticky group header: the last Group row at or above `anchor`, pushed out by the next Group row.
+    let sticky: Option<ui.Sticky> = .None
+    let h_row: Option<u64> = .None
+    let r = anchor + 1
+    while vh >= 2.0 * ROW_H && r > 0 && flat[0] is .Group { .. } {
+        r -= 1
+        if flat[r] is .Group { .. } {
+            h_row = .Some(r)
+            break
+        }
+    }
+    if h_row is .Some(hr) {
+        let sy: f32 = 0.0
+        for k in (anchor + 1)..count {
+            if flat[k] is .Group { .. } {
+                let pushed = k.to_f32() * ROW_H - off - ROW_H
+                if pushed < 0.0 { sy = pushed }
+                break
+            }
+        }
+        sticky = .Some(ui.Sticky { row: hr, y: sy })
+    }
+    ui.ListAt { first, end, anchor, top, sticky, count }
+}
+
+/// Ensures row `row_ix` in `b.flat` is visible inside a list viewport of height `view_h`.
+fn scroll_row_into_view(mut b: town.library.BrowserState, row_ix: u64, view_h: f32) {
+    let vh = if std.f32.is_finite(view_h) && view_h > 0.0 { view_h } else { 360.0f32 }
+    let has_groups = vh >= 2.0 * ROW_H && !b.flat.is_empty() && (b.flat[0] is .Group { .. })
+    let pad_top: f32 = if has_groups { ROW_H } else { 0.0 }
+    let row_top = row_ix.to_f32() * ROW_H
+    let row_bot = row_top + ROW_H
+    if row_top < b.scroll_y + pad_top {
+        let next = row_top - pad_top
+        b.scroll_y = if next > 0.0 { next } else { 0.0 }
+    } else if row_bot > b.scroll_y + vh {
+        b.scroll_y = row_bot - vh
+    }
+    let total_h = b.flat.len().to_f32() * ROW_H
+    let max_scroll = if total_h > vh { total_h - vh } else { 0.0f32 }
+    b.scroll_y = std.num.clamp(b.scroll_y, 0.0, max_scroll)
+}
+
+/// Records `sample_id` at the front of `b.recent`, keeping up to 64 unique entries.
+fn note_recent(mut b: town.library.BrowserState, sample_id: str) {
+    let next: Vec<str> = [sample_id.clone()]
+    for i in 0..b.recent.len() {
+        if b.recent[i] != sample_id && next.len() < 64 {
+            next.push(b.recent[i].clone())
+        }
+    }
+    b.recent = move next
+}

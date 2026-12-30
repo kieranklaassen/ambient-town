@@ -23,15 +23,18 @@ pub fn Engine.job(e: Engine, score: town.score.Score, clips: [str], from: f64, t
         if track is .Audio { clips: strokes, .. } {
             for c in strokes {
                 if !chosen.is_empty() && !chosen.contains(c.id) { continue }
-                if sources.get_cloned(c.source_id) is .Some { continue }
-                let live = e.sources.get_cloned(c.source_id) ?? 0
-                if live == 0 { continue }
-                let data = word(live, 0)
-                if data == 0 { continue }
-                let slot = town.sound.Library.zeroed(1, 8)
-                put(data - 8, 0, word(data - 8, 0) + 1)
-                put(slot, 0, data)
-                sources.insert(c.source_id.clone(), slot)
+                let ids = turns(c)
+                ids.push(c.source_id.clone())
+                for id in ids {
+                    if sources.contains(id) { continue }
+                    let slot = town.sound.Library.zeroed(1, 8)
+                    if e.sources.get_cloned(id) is .Some(live) {
+                        let data = word(live, 0)
+                        if data != 0 { put(data - 8, 0, word(data - 8, 0) + 1) }
+                        put(slot, 0, data)
+                    }
+                    sources.insert(id.clone(), slot)
+                }
             }
         }
     }
@@ -69,7 +72,7 @@ pub fn Job.run(j: Job) -> town.sound.Frames needs { town.sound.Library, town.sou
     let prior = Heap.new()
     let g = build(j.score, j.clips, j.folder, j.catalog, j.sources, mut prior)
     let out = nothing()
-    let at = j.start + j.length - j.lead
+    let here = Place { at: j.start + j.length - j.lead }
     let end = j.lead + j.length
     let count = end + j.tail
     let l = g.space(BLOCK, 8)
@@ -77,10 +80,10 @@ pub fn Job.run(j: Job) -> town.sound.Frames needs { town.sound.Library, town.sou
     let done: u64 = 0
     while done < count + g.delay {
         if j.cancelled.load(.Acquire) { g.release(); return nothing() }
-        if done == j.lead { at = j.start }
+        if done == j.lead { here = Place { at: j.start } }
         let boundary = if done < j.lead { j.lead } else if done < end { end } else { count + g.delay }
         let n = std.num.min(BLOCK, boundary - done)
-        at = mix(g.root, at, l, r, n, if done < end { Motion.Play } else { Motion.Tail }, false)
+        here = mix(g.root, here, l, r, n, if done < end { Motion.Play } else { Motion.Tail })
         for i in 0..n {
             if done + i >= g.delay { out.left.push(read(l, i)); out.right.push(read(r, i)) }
         }

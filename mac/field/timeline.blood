@@ -1,8 +1,8 @@
 namespace town.field
 
-pub enum Command { Flag, Add(f64), Remove, Nudge(i64), Name(str), Loop, Whole, Double, Bars(u64) }
+pub enum Command { Flag, Add(f64), Remove, Nudge(i64), Name(str), Loop, Whole, Double, Bars(u64), Age(u64), Seed(u32), Depth(f64) }
 
-enum Hold { Flag(str), End(town.piece.LengthBase) }
+enum Hold { Flag(str), End(town.piece.LengthBase), Depth }
 struct Pull {
     hold: Hold, x: f32, last: f32, second: f32, start: f64, free: bool, moving: bool = false
 }
@@ -13,8 +13,8 @@ fn marker_sec(score: town.score.Score, sec: f64) -> f64 {
     std.f64.round(std.num.clamp(sec, 0.0, (score.transport.brace.length_sec ?? 32.0) - 0.02) * 1000.0) / 1000.0
 }
 
-fn snapped(score: town.score.Score, sec: f64, free: bool) -> f64 {
-    if free { sec } else { snap_grid(meter(score), beat(score), beat(score)).nearest(sec) }
+fn snapped(score: town.score.Score, sec: f64, step: f64) -> f64 {
+    snap_grid(meter(score), step, beat(score)).nearest(sec)
 }
 
 fn marker_name(text: str) -> str {
@@ -35,7 +35,8 @@ fn marker_name(text: str) -> str {
 fn mark(mut s: State, desk: town.desk.Town, id: str, where: Option<f64>, name: Option<str>, remove: bool, serial: u64) -> town.score.Edit fails { town.piece.Refused } {
     let score = desk.piece.session.score
     let list = markers(score)
-    let at = marker_sec(score, where ?? snapped(score, desk.at, desk.playing is .Stopped))
+    let step = if desk.playing is .Stopped { 0.0 } else { std.f64.min(s.grid.seconds(score), bar_sec(score)) }
+    let at = marker_sec(score, where ?? snapped(score, desk.at, step))
     let found = list.find_index({ m => if id == "" { (m.sec - at).abs() <= 0.02 } else { m.id == id } })
     let label = "Set marker"
     if found is .Some(i) {
@@ -74,6 +75,9 @@ fn timeline_edit(mut s: State, desk: town.desk.Town, command: Command, serial: u
     let brace = score.transport.brace
     let end = brace.length_sec ?? 32.0
     match command {
+        .Age(n) => town.piece.age_rows(score, n)?
+        .Seed(n) => town.piece.seed(score, n)?
+        .Depth(amount) => town.piece.depth(score, amount)?
         .Flag => mark(mut s, desk, "", .None, .None, on_marker(desk), serial)?
         .Add(at) => mark(mut s, desk, "", .Some(at), .None, false, serial)?
         .Remove => mark(mut s, desk, s.mark.clone(), .None, .None, true, serial)?
@@ -81,7 +85,8 @@ fn timeline_edit(mut s: State, desk: town.desk.Town, command: Command, serial: u
         .Nudge(by) => {
             let list = markers(score)
             let .Some(i) = list.find_index({ m => m.id == s.mark }) else { fail .DoesNotFit { why: "Select a marker first." } }
-            let at = snapped(score, list[i].sec + beat(score) * by.to_f64(), false)
+            let step = s.grid.beats(meter(score)) * beat(score)
+            let at = snapped(score, list[i].sec + step * by.to_f64(), step)
             mark(mut s, desk, s.mark.clone(), .Some(at), .None, false, serial)?
         }
         .Loop => {
@@ -125,7 +130,10 @@ fn ruler_press(mut s: State, desk: town.desk.Town, p: Pane, x: f32, y: f32, e: u
             s.mark = m.id.clone(); let _ = out.ask(.Take(.Nothing))
             if double { let _ = out.ask(.Seek { sec: seek_at(score, m.sec) }); let _ = out.ask(.Play); return }
             s.pull = .Some(Pull { hold: .Flag(m.id.clone()), x, last: x, second: p.second, start: m.sec, free: e.mods.opt })
-        } else if double { timeline(mut s, desk, .Add(snapped(score, p.sec(x).to_f64(), e.mods.opt)), mut out) }
+        } else if double {
+            let step = if e.mods.opt { 0.0 } else { s.grid.seconds(score) }
+            timeline(mut s, desk, .Add(snapped(score, p.sec(x).to_f64(), step)), mut out)
+        }
         return
     }
     if x < 0.0 { return }
@@ -143,7 +151,11 @@ fn pull_edit(mut s: State, desk: town.desk.Town, d: Pull) -> town.score.Edit fai
     let score = desk.piece.session.score
     let at = d.start + ((d.last - d.x) / d.second).to_f64()
     match d.hold {
-        .Flag(id) => mark(mut s, desk, id, .Some(snapped(score, at, d.free)), .None, false, 0)?
+        .Depth => town.piece.depth(score, (std.num.clamp(at, 0.0, 1.0) * 100.0).round() / 100.0)?
+        .Flag(id) => {
+            let step = if d.free { 0.0 } else { s.grid.seconds(score) }
+            mark(mut s, desk, id, .Some(snapped(score, at, step)), .None, false, 0)?
+        }
         .End(base) => town.piece.bars(score, .Some(base.clone()), std.f64.round(at / bar_sec(score)).to_u64())?
     }
 }
@@ -152,7 +164,7 @@ fn pull(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.desk
     let .Some(d) = s.pull.take() else { return }
     if e.kind is .Mods { d.free = e.mods.opt } else { d.last = e.x - 40.0 }
     let done = e.kind is .Up { .. }
-    if !d.moving && (d.last - d.x).abs() < 3.0 {
+    if !d.moving && !(d.hold is .Depth) && (d.last - d.x).abs() < 3.0 {
         if !done { s.pull = .Some(move d) }
         else if d.hold is .Flag(_) { s.held = false; let _ = out.ask(.Seek { sec: seek_at(desk.piece.session.score, d.start) }) }
         return

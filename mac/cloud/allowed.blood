@@ -1,0 +1,198 @@
+/// The single allowlist every cloud request passes before anything leaves the app.
+/// Mirrors `ALLOWED` in `desktop/account.mjs`, plus the three `/device` requests
+/// under `Gate.Device`, which no other code path can reach.
+namespace town.cloud
+
+/// Which group of endpoints a request is allowed to ask.
+@derive(Copy, Eq, Show)
+pub enum Gate {
+    /// Account API requests (`ALLOWED` in `desktop/account.mjs`). Never reaches `/device`.
+    Account
+    /// Device sign-in, token check and sign-out (`/device` only).
+    Device
+}
+
+/// Returns `true` iff `(method, path)` matches one anchored entry for `gate`,
+/// with nothing before or after.
+pub fn allowed(gate: Gate, method: str, path: str) -> bool {
+    match gate {
+        .Device => {
+            (method == "POST" && path == "/device")
+                || (method == "GET" && path == "/device")
+                || (method == "DELETE" && path == "/device")
+        }
+        .Account => allowed_account(method, path)
+    }
+}
+
+priv fn allowed_account(method: str, path: str) -> bool {
+    // Saved sessions (`arrangements`)
+    (method == "GET" && path == "/arrangements")
+        || (method == "POST" && path == "/arrangements")
+        || (method == "GET" && match_digits_tail(path, "/arrangements/", ""))
+        || (method == "PATCH" && match_digits_tail(path, "/arrangements/", ""))
+        || (method == "DELETE" && match_digits_tail(path, "/arrangements/", ""))
+        // Sharing on a saved session
+        || (method == "GET" && match_digits_tail(path, "/arrangements/", "/shares"))
+        || (method == "POST" && match_digits_tail(path, "/arrangements/", "/shares"))
+        || (method == "DELETE" && match_digits_mid_digits(path, "/arrangements/", "/shares/"))
+        || (method == "DELETE" && match_digits_tail(path, "/arrangements/", "/shares/mine"))
+        || (method == "POST" && match_digits_tail(path, "/arrangements/", "/copy"))
+        // Audio through a shared session
+        || (method == "GET" && match_digits_tail(path, "/arrangements/", "/takes"))
+        || (method == "POST" && match_digits_tail(path, "/arrangements/", "/takes"))
+        || (method == "GET" && match_digits_mid_low_uid(path, "/arrangements/", "/takes/"))
+        || (method == "GET" && match_digits_tail(path, "/arrangements/", "/sound_files"))
+        || (method == "POST" && match_digits_tail(path, "/arrangements/", "/sound_files"))
+        || (method == "GET" && match_digits_mid_low_uid(path, "/arrangements/", "/sound_files/"))
+        // Own takes and sound files
+        || (method == "GET" && path == "/takes")
+        || (method == "POST" && path == "/takes")
+        || (method == "GET" && match_low_uid_tail(path, "/takes/"))
+        || (method == "GET" && path == "/sound_files")
+        || (method == "POST" && path == "/sound_files")
+        || (method == "GET" && match_low_uid_tail(path, "/sound_files/"))
+        // Account name
+        || (method == "PATCH" && path == "/account")
+        // Invitations
+        || (method == "GET" && path == "/invitations")
+        || (method == "POST" && path == "/invitations")
+        || (method == "DELETE" && match_digits_tail(path, "/invitations/", ""))
+        // Published pieces
+        || (method == "GET" && path == "/published")
+        || (method == "POST" && path == "/published")
+        || (method == "PUT" && match_uid_offset(path, "/published/", "/audio?offset="))
+        || (method == "PUT" && match_uid_offset(path, "/published/", "/piece?offset="))
+        || (method == "DELETE" && match_uid_tail(path, "/published/", ""))
+        // SoundCloud
+        || (method == "GET" && path == "/soundcloud/connection")
+        || (method == "DELETE" && path == "/soundcloud/connection")
+        || (method == "POST" && path == "/soundcloud/draft")
+        || (method == "POST" && path == "/soundcloud/uploads")
+        || (method == "GET" && match_uid_tail(path, "/soundcloud/uploads/", ""))
+        || (method == "PUT" && match_uid_offset(path, "/soundcloud/uploads/", "/audio?offset="))
+        || (method == "POST" && match_uid_tail(path, "/soundcloud/uploads/", "/retry"))
+        // Library
+        || (method == "GET" && path == "/library")
+        || (method == "POST" && path == "/library")
+        || (method == "DELETE" && match_digits_tail(path, "/library/", ""))
+        // Kept exports
+        || (method == "GET" && path == "/exports")
+        || (method == "POST" && path == "/exports")
+        || (method == "PUT" && match_uid_offset(path, "/exports/", "/audio?offset="))
+        || (method == "DELETE" && match_uid_tail(path, "/exports/", ""))
+}
+
+priv fn has_prefix(s: str, pre: str) -> bool {
+    if s.len() < pre.len() { return false }
+    for i in 0..pre.len() {
+        if s.byte(i) != pre.byte(i) { return false }
+    }
+    true
+}
+
+priv fn has_suffix(s: str, suf: str) -> bool {
+    if s.len() < suf.len() { return false }
+    let base = s.len() - suf.len()
+    for i in 0..suf.len() {
+        if s.byte(base + i) != suf.byte(i) { return false }
+    }
+    true
+}
+
+priv fn is_digit(b: u8) -> bool { b >= 48u8 && b <= 57u8 }
+
+priv fn is_low_uid_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 122u8) || b == 45u8
+}
+
+priv fn is_uid_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8)
+        || (b >= 65u8 && b <= 90u8)
+        || (b >= 97u8 && b <= 122u8)
+        || b == 95u8
+        || b == 45u8
+}
+
+priv fn all_digits(s: str, from: u64, to: u64) -> bool {
+    if to <= from { return false }
+    for i in from..to {
+        if !is_digit(s.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn all_digits_1_12(s: str, from: u64, to: u64) -> bool {
+    if to <= from || to - from > 12u64 { return false }
+    all_digits(s, from, to)
+}
+
+priv fn all_low_uid(s: str, from: u64, to: u64) -> bool {
+    if to <= from || to - from > 64u64 { return false }
+    for i in from..to {
+        if !is_low_uid_byte(s.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn all_uid(s: str, from: u64, to: u64) -> bool {
+    let n = if to >= from { to - from } else { 0u64 }
+    if n < 8u64 || n > 64u64 { return false }
+    for i in from..to {
+        if !is_uid_byte(s.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn match_digits_tail(path: str, pre: str, suf: str) -> bool {
+    if !has_prefix(path, pre) || !has_suffix(path, suf) { return false }
+    if path.len() <= pre.len() + suf.len() { return false }
+    all_digits(path, pre.len(), path.len() - suf.len())
+}
+
+priv fn match_low_uid_tail(path: str, pre: str) -> bool {
+    if !has_prefix(path, pre) { return false }
+    all_low_uid(path, pre.len(), path.len())
+}
+
+priv fn match_uid_tail(path: str, pre: str, suf: str) -> bool {
+    if !has_prefix(path, pre) || !has_suffix(path, suf) { return false }
+    if path.len() < pre.len() + suf.len() { return false }
+    all_uid(path, pre.len(), path.len() - suf.len())
+}
+
+priv fn match_digits_mid_digits(path: str, pre: str, mid: str) -> bool {
+    if !has_prefix(path, pre) { return false }
+    let i: u64 = pre.len()
+    while i < path.len() && is_digit(path.byte(i)) { i += 1u64 }
+    if i == pre.len() { return false }
+    if path.len() < i + mid.len() { return false }
+    for j in 0..mid.len() {
+        if path.byte(i + j) != mid.byte(j) { return false }
+    }
+    all_digits(path, i + mid.len(), path.len())
+}
+
+priv fn match_digits_mid_low_uid(path: str, pre: str, mid: str) -> bool {
+    if !has_prefix(path, pre) { return false }
+    let i: u64 = pre.len()
+    while i < path.len() && is_digit(path.byte(i)) { i += 1u64 }
+    if i == pre.len() { return false }
+    if path.len() < i + mid.len() { return false }
+    for j in 0..mid.len() {
+        if path.byte(i + j) != mid.byte(j) { return false }
+    }
+    all_low_uid(path, i + mid.len(), path.len())
+}
+
+priv fn match_uid_offset(path: str, pre: str, mid: str) -> bool {
+    if !has_prefix(path, pre) { return false }
+    let i: u64 = pre.len()
+    while i < path.len() && is_uid_byte(path.byte(i)) { i += 1u64 }
+    if !all_uid(path, pre.len(), i) { return false }
+    if path.len() < i + mid.len() { return false }
+    for j in 0..mid.len() {
+        if path.byte(i + j) != mid.byte(j) { return false }
+    }
+    all_digits_1_12(path, i + mid.len(), path.len())
+}

@@ -48,6 +48,22 @@ priv fn show_tabs(desk: town.desk.Town, mut v: ui.View<Msg>) {
     v.col("left", ui.Box { w: .Hug, h: .Fill }) { mut v => draw(State.new(), desk, mut v) }
 }
 
+priv fn show_browser(s: State, mut v: ui.View<Msg>) {
+    let desk = make_test_town(1, 120.0, "{}", move [])
+    if s.browser.picked is .Some(ix) && s.browser.index is .Some(idx) {
+        desk.brush = .Some(source_for_entry(idx.sounds[ix], desk.piece))
+    }
+    v.col("left", ui.Box { w: .Hug, h: .Fill }) { mut v => draw(s, desk, mut v) }
+}
+
+priv fn wheel_browser(mut s: State, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let bench = Bench.new("", "")
+    let out = town.desk.Asks.new(.Library, 1)
+    let _ = on_samples(mut s.browser, make_test_town(1, 120.0, "{}", move []), bench, move m, mut out, mut cmds)
+    Bench.release(move bench)
+    cmds
+}
+
 test "the five tabs switch sides, remember the list and leave Visuals the space below them" {
     provide { std.sys.Host } {
         let desk = make_test_town(1, 120.0, "{}", move [])
@@ -225,6 +241,168 @@ test "a truncated WAV, missing asset, missing entry and unknown URL each explain
             assert (s.failed.get("asset") ?? "").contains("lost.wav")
             assert (s.failed.get("entry") ?? "").contains("entry")
             assert (s.failed.get("other") ?? "").contains("other:7")
+            assert s.silent.contains("4 sounds of this piece are silent")
+            assert s.silent.contains("Take 2: The recording is missing.") && !s.silent.contains("lost.wav")
+            let shell = ui.FakeShell {}
+            for mode in [Mode.Samples, Mode.Presets, Mode.Chains, Mode.Effects] {
+                s.mode = mode
+                let scene = ui.Scene.new<Msg>(280.0, 500.0)
+                let _ = scene.step_with(s, mut shell, ui.OutlineText {}, show_browser)
+                let box = ui.key("left").child("list").child("body").child("failures")
+                assert scene.rect_of(box) is .Some(rect) && rect.h > 0.0 && rect.h <= 84.0
+            }
+        }
+    }
+}
+
+test "Samples lists the bank in groups and ranks the same matches as the live browser" {
+    provide { std.Unsafe } {
+        provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+            let desk = make_test_town(1, 120.0, "{}", move [])
+            let bench = Bench.open(std.sys.Env.var("TOWN_SOUNDS") ?? "")
+            let s = State.new()
+            let out = town.desk.Asks.new(.Library, 1)
+            let cmds = ui.Cmds.new<Msg>()
+            on(mut s, desk, bench, .Begin, mut out, mut cmds)
+            bench.jobs.close()
+            let start = std.sys.Clock.now()
+            work(bench)
+            on(mut s, desk, bench, .ReadIndex, mut out, mut cmds)
+            let indexed = std.sys.Clock.now()
+            assert s.browser.active_total == 2825
+            assert s.browser.flat[0] is .Group { label, count, .. } && label == "Drone" && count == 318
+            let v = ui.View.new<Msg>(1, 1280.0, 720.0)
+            let before = std.sys.Clock.now()
+            draw(s, desk, mut v)
+            let after = std.sys.Clock.now()
+            assert v.decl.kind.len() < 1000
+            let shell = ui.FakeShell {}
+            let scene = ui.Scene.new<Msg>(280.0, 500.0)
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, show_browser)
+            let body = ui.key("left").child("list").child("body")
+            let rows = body.child("list-wrap").child("rows")
+            assert scene.rect_of(body.child("head").child("sources").child("src-takes")) is .Some(r) && r.x + r.w <= 279.0
+            assert scene.rect_of(rows) is .Some(rect) && rect.h > 200.0 && rect.w == 279.0
+            assert scene.rect_of(rows.child("row-0").child("body")) is .Some(rect) && rect.h == 24.0
+            assert scene.rect_of(body.child("foot")) is .Some(rect) && rect.y + rect.h <= 500.0
+            if scene.rect_of(rows) is .Some(area) {
+                let y = area.y + 36.0f32
+                scene.input_with(mut s, .Wheel { x: 100.0, y, dy: 48.0, precise: true }, show_browser, wheel_browser)
+                assert s.browser.scroll_y == 48.0
+                let _ = scene.step_with(s, mut shell, ui.OutlineText {}, show_browser)
+                assert scene.rect_of(rows.child("row-2")) is .Some(r) && r.y == area.y + 24.0
+                scene.input_with(mut s, .Wheel { x: 264.0, y, dy: 100000.0, precise: true }, show_browser, wheel_browser)
+                assert s.browser.scroll_y == s.browser.flat.len().to_f32() * 24.0 - area.h
+                let _ = scene.step_with(s, mut shell, ui.OutlineText {}, show_browser)
+                scene.input_with(mut s, .Wheel { x: 100.0, y: area.y + 8.0, dy: -100000.0, precise: true }, show_browser, wheel_browser)
+                assert s.browser.scroll_y == 0.0
+                let taller = ui.Scene.new<Msg>(280.0, 780.0)
+                let _ = taller.step_with(s, mut shell, ui.OutlineText {}, show_browser)
+                assert s.browser.flat[19] is .Sample { entry_ix } && taller.rect_of(rows.child("row-$entry_ix")) is .Some(r) && r.y == area.y + 456.0
+            }
+            for source in [SourceTab.Made, SourceTab.Library, SourceTab.Local, SourceTab.Takes] {
+                on(mut s, desk, bench, .PickSource(source), mut out, mut cmds)
+                scene.invalidate()
+                let _ = scene.step_with(s, mut shell, ui.OutlineText {}, show_browser)
+                assert scene.rect_of(body.child("source-soon").child("msg")).is_some() && scene.rect_of(rows).is_none()
+            }
+            on(mut s, desk, bench, .PickSource(.Factory), mut out, mut cmds)
+            let reasons: Map<str, u64> = Map.new()
+            let unavailable = 0u64
+            if s.browser.index is .Some(idx) {
+                for ix in 0..idx.sounds.len() {
+                    if idx.sounds[ix].why_silent is .Some(why) {
+                        assert !why.contains("installed")
+                        unavailable = ix
+                        let n = reasons.lookup_str(why) ?? 0
+                        let _ = reasons.insert(why.clone(), n + 1)
+                    }
+                }
+            }
+            for reason in reasons.keys_view() { std.sys.Stdio.eprintln("$reason ${reasons.lookup_str(reason) ?? 0}") }
+            on(mut s, desk, bench, .PickRow(unavailable), mut out, mut cmds)
+            assert !s.browser.notice.is_empty() && reasons.contains_str(s.browser.notice)
+            on(mut s, desk, bench, .Walk { down: false, view_h: 240.0 }, mut out, mut cmds)
+            assert s.browser.scroll_y > 0.0 && out.all[2].ask is .Brush(.Some(_))
+            let queries: Vec<str> = ["drone", "warm pad", "rain", "piano am", "zzzz"]
+            let counts: Vec<u64> = [368, 20, 240, 66, 0]
+            let first: Vec<str> = [
+                "1000008001 1000020073 1000024017 1000024047 1000025005 1000000101 1000000102 1000000104"
+                "1000000108 1000004010 1000012019 1000016033 1000003026 1000007034 1000009023 1000011012"
+                "1000000116 1000001045 1000003066 1000004050 1000005050 1000006049 1000009038 1000009040"
+                "1000000132 1000004089 1000013091 1000015063 1000018083 1000019084 1000000128 1000000377"
+                ""
+            ]
+            for i in 0..queries.len() {
+                let t = std.sys.Clock.now()
+                on(mut s, desk, bench, .Query(queries[i].clone()), mut out, mut cmds)
+                let elapsed = std.sys.Clock.now() - t
+                if i == 0 { std.sys.Stdio.eprintln("Samples ns: index ${indexed - start}, search $elapsed, draw ${after - before}") }
+                let ids = "".clone()
+                if s.browser.index is .Some(idx) {
+                    for j in 0..std.num.min(8u64, s.browser.flat.len()) {
+                        if s.browser.flat[j] is .Sample { entry_ix } {
+                            if j > 0 { ids.push(" ") }
+                            ids.push(idx.sounds[entry_ix].sample_id)
+                        }
+                    }
+                }
+                std.sys.Stdio.eprintln("${queries[i]} ${s.browser.visible_count}: $ids")
+                assert s.browser.visible_count == counts[i] && ids == first[i]
+            }
+            on(mut s, desk, bench, .ClearQuery, mut out, mut cmds)
+            on(mut s, desk, bench, .PickKind(.Some("drone")), mut out, mut cmds)
+            assert s.browser.visible_count == 318
+            on(mut s, desk, bench, .ToggleFold("drone"), mut out, mut cmds)
+            assert s.browser.flat.len() == 1 && s.browser.flat[0] is .Group { count, open, .. } && count == 318 && !open
+            on(mut s, desk, bench, .ToggleFold("drone"), mut out, mut cmds)
+            on(mut s, desk, bench, .ToggleStar("1000000101"), mut out, mut cmds)
+            on(mut s, desk, bench, .PickScope(.Starred), mut out, mut cmds)
+            assert s.browser.visible_count == 1
+            on(mut s, desk, bench, .ToggleStar("1000000101"), mut out, mut cmds)
+            assert s.browser.flat.is_empty()
+            on(mut s, desk, bench, .PickKind(.None), mut out, mut cmds)
+            on(mut s, desk, bench, .PickScope(.All), mut out, mut cmds)
+            on(mut s, desk, bench, .PickPack("concourse"), mut out, mut cmds)
+            assert s.browser.visible_count == 100
+            on(mut s, desk, bench, .PickPack("factory"), mut out, mut cmds)
+            assert s.browser.visible_count == 325
+            out.all.clear()
+            on(mut s, desk, bench, .PickRow(0), mut out, mut cmds)
+            assert out.all.len() == 2 && out.all[0].ask is .Brush(.Some(src)) && src.id == "1000000101" && src.url == .Some("factory:low-drone-d") && src.duration_sec == .Some(16.0)
+            let short = ui.Scene.new<Msg>(280.0, 250.0)
+            let _ = short.step_with(s, mut shell, ui.OutlineText {}, show_browser)
+            assert short.rect_of(rows) is .Some(r) && r.h >= 72.0
+            assert short.rect_of(body.child("foot")) is .Some(r) && r.y + r.h <= 250.0
+            assert out.all[1].ask is .Have { part: .Field, tool, with } && tool == "set_paint_tool" && with.get_view("tool") is .Some(t) && t.as_str() == .Some("paint")
+            on(mut s, desk, bench, .PickScope(.Recent), mut out, mut cmds)
+            assert s.browser.flat[0] is .Sample { entry_ix: 0 }
+            out.all.clear()
+            for raw in [r#"{}"#, r#"{"soundId":999,"rows":2}"#, r#"{"soundId":1000000102,"rows":5}"#, r#"{"soundId":1000000102,"vary":{}}"#, r#"{"soundId":1000000102,"other":true}"#] {
+                let args = std.json.Value.parse(raw) catch { _ => .Null }
+                on(mut s, desk, bench, .Do(town.desk.Errand { id: 42, tool: "set_brush", with: move args }), mut out, mut cmds)
+                assert out.all.len() == 1 && out.all[0].ask is .Reply { to: 42, outcome: .Refused { why } } && !why.is_empty()
+                assert s.browser.recent[0] == "1000000101"
+                out.all.clear()
+            }
+            let args = std.json.Value.parse(r#"{"soundId":1000000102,"rows":3}"#) catch { _ => .Null }
+            on(mut s, desk, bench, .Do(town.desk.Errand { id: 43, tool: "set_brush", with: args.clone() }), mut out, mut cmds)
+            assert out.all.len() == 2 && out.all[0].ask is .Brush(.Some(src)) && src.id == "1000000102"
+            assert out.all[1].ask is .Have { part: .Field, tool, with } && tool == "set_brush" && with == args
+            let expected = std.json.Value.parse(r#"{"brush":{"soundId":1000000102,"name":"Low drone A"},"brushRows":3,"tool":"paint"}"#) catch { _ => .Null }
+            let id = out.all[1].id
+            on(mut s, desk, bench, .Answer(town.desk.Answer { id, outcome: .Told(expected.clone()) }), mut out, mut cmds)
+            assert out.all[2].ask is .Reply { to: 43, outcome: .Told(answer) } && answer == expected
+            out.all.clear()
+            let size = std.json.Value.parse(r#"{"rows":2}"#) catch { _ => .Null }
+            on(mut s, desk, bench, .Do(town.desk.Errand { id: 44, tool: "set_brush", with: size.clone() }), mut out, mut cmds)
+            assert out.all.len() == 1 && out.all[0].ask is .Have { part: .Field, tool, with } && tool == "set_brush" && with == size
+            let request = out.all[0].id
+            for i in 0..2 {
+                on(mut s, desk, bench, .Answer(town.desk.Answer { id: request, outcome: .Refused { why: "Not now" } }), mut out, mut cmds)
+            }
+            assert out.all.len() == 2 && out.all[1].ask is .Reply { to: 44, outcome: .Refused { why } } && why == "Not now"
+            Bench.release(move bench)
         }
     }
 }
@@ -233,6 +411,84 @@ priv fn dummy_ready() -> town.library.Ready {
     let frames = town.sound.Frames { rate: 48000.0, left: [0.0f32, 0.0f32], right: [0.0f32, 0.0f32] }
     let shape = town.desk.Shape { low: [0.0f32], high: [0.0f32], onsets: [], kind: "texture", tempo: .None }
     town.library.Ready { frames, shape }
+}
+
+test "Samples picks and carries the piece's own source, and preview is separate from its render" {
+    provide { std.sys.Host } {
+        let desk = make_test_town(1, 120.0, "{}", move [town.score.Source { id: "mine", url: .Some("factory:wind") }])
+        let bench = Bench.new("", "")
+        let s = State.new()
+        let out = town.desk.Asks.new(.Library, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        let wind = SoundEntry {
+            id: "wind", number: 1, sample_id: "1000000001", url: "factory:wind", name: "Wind", kind: "texture",
+            family: .None, group: "texture", description: "", pack: .None, pack_name: "", duration_sec: 2.0,
+            bpm: .None, loops: false, why_silent: .None, name_lower: "wind", name_words: "wind", more_lower: ""
+        }
+        let _ = bench.index.send(.Ok(Index { sounds: [wind], packs: [], bank_count: 1 }))
+        on(mut s, desk, bench, .Begin, mut out, mut cmds)
+        on(mut s, desk, bench, .ReadIndex, mut out, mut cmds)
+        let piece = drain_jobs(bench)
+        assert piece.len() == 1 && piece[0].preview.is_none()
+        on(mut s, desk, bench, .PickRow(0), mut out, mut cmds)
+        assert out.all[0].ask is .Brush(.Some(src)) && src.id == "mine"
+        assert out.all.len() == 2 && out.all[1].ask is .Have { part: .Field, .. }
+        out.all.clear()
+        let drag = ui.DragEvent { kind: .Move, x: 6.0, y: 3.0, start_x: 0.0, start_y: 0.0, dx: 6.0, dy: 3.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 200.0, h: 24.0 } }
+        on(mut s, desk, bench, .DragRow { entry_ix: 0, ev: drag }, mut out, mut cmds)
+        assert out.all[0].ask is .Carry(.Some(c)) && !c.dropped && c.source.id == "mine"
+        drag.kind = .End
+        on(mut s, desk, bench, .DragRow { entry_ix: 0, ev: drag }, mut out, mut cmds)
+        assert out.all[1].ask is .Carry(.Some(c)) && c.dropped
+        while cmds.pop() is .Some(effect) {
+            if effect is .After { msg: .ClearCarry, .. } { on(mut s, desk, bench, .ClearCarry, mut out, mut cmds) }
+        }
+        assert out.all[2].ask is .Carry(.None)
+        drag.kind = .Cancel
+        on(mut s, desk, bench, .DragRow { entry_ix: 0, ev: drag }, mut out, mut cmds)
+        assert out.all.len() == 4 && out.all[3].ask is .Carry(.None)
+        for pass in 0..3 {
+            if pass == 2 {
+                on(mut s, desk, bench, .Volume(-20.0), mut out, mut cmds)
+                on(mut s, desk, bench, .PlayOnClick, mut out, mut cmds)
+                on(mut s, desk, bench, .PickRow(0), mut out, mut cmds)
+            } else { on(mut s, desk, bench, .HearRow(0), mut out, mut cmds) }
+            let jobs = drain_jobs(bench)
+            assert jobs.len() == 1 && jobs[0].preview.is_some()
+            if pass == 0 { on(mut s, desk, bench, .StopPreview, mut out, mut cmds) }
+            out.all.clear()
+            let _ = bench.results.send(Rendered {
+                source: "mine", url: "factory:wind", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal",
+                has_bpm: false, moves_with_key: false, preview: jobs[0].preview, outcome: .Ok(dummy_ready())
+            })
+            on(mut s, desk, bench, .Check, mut out, mut cmds)
+            if pass == 0 { assert out.all.is_empty() }
+            else if pass == 2 {
+                assert out.all.len() == 1 && out.all[0].ask is .Hear { gain, from, .. } && gain == 0.1 && from == 0.0
+                let answer = town.desk.Answer { id: out.all[0].id, outcome: .Done }
+                on(mut s, desk, bench, .Answer(move answer), mut out, mut cmds)
+                desk.heard_at = .Some(0.25)
+                assert s.browser.playing
+                on(mut s, desk, bench, .HearRow(0), mut out, mut cmds)
+                assert !s.browser.playing && out.all.len() == 2 && out.all[1].ask is .Hush
+                assert drain_jobs(bench).is_empty()
+            }
+            else {
+                assert out.all.len() == 1 && out.all[0].ask is .Hear { gain, .. } && gain == 1.0
+                let answer = town.desk.Answer { id: out.all[0].id, outcome: .Refused { why: "Cannot play yet" } }
+                on(mut s, desk, bench, .Answer(move answer), mut out, mut cmds)
+                assert s.browser.notice == "Cannot play yet" && !s.browser.playing && s.browser.preview.is_none()
+            }
+        }
+        out.all.clear()
+        let _ = bench.results.send(Rendered {
+            source: "mine", url: "factory:wind", piece: 1, shift: piece[0].shift, bpm: piece[0].bpm, tuning: piece[0].tuning.clone(),
+            has_bpm: false, moves_with_key: false, outcome: .Ok(dummy_ready())
+        })
+        on(mut s, desk, bench, .Check, mut out, mut cmds)
+        assert out.all.len() == 2 && out.all[0].ask is .Give { .. } && out.all[1].ask is .Shape { .. }
+        Bench.release(move bench)
+    }
 }
 
 priv fn drain_jobs(bench: town.library.Bench) -> Vec<town.library.Job> {
