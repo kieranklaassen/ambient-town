@@ -1,4 +1,4 @@
-/// The way between the engine and a plug-in, which runs in a program of its own. Both see one piece of memory. The engine never waits for the other side.
+/// The live engine never waits for the plug-in. Only an offline mixer can wait.
 namespace town.sound
 
 // Byte offsets. The engine owns written, queued and dropped; the helper owns
@@ -18,6 +18,7 @@ priv const RECOVERED: u64 = 104
 priv const JUMP: u64 = 112
 priv const CURSOR: u64 = 120
 priv const CAPACITY: u64 = 8192
+priv const OFFLINE: u64 = 0x424F554E4345
 priv const INPUT: u64 = 128
 priv const OUTPUT: u64 = INPUT + CAPACITY * 8
 priv const NOTES: u64 = OUTPUT + CAPACITY * 8
@@ -46,8 +47,9 @@ pub shareable extern service Wake {
 }
 
 /// Lets the helper sleep between requests.
-pub extern service Sleep {
+pub shareable extern service Sleep {
     fn until(addr: u64, value: u64, size: u64, flags: u32, clock: u32, ns: u64) -> i32 = "os_sync_wait_on_address_with_timeout"
+    fn pause(us: u32) -> i32 = "usleep"
 }
 
 /// Call once after the last block of a device request. Never waits for an answer.
@@ -73,6 +75,7 @@ pub fn link_late(link: u64) -> u64 needs { std.Unsafe } {
     if link == 0 { return 0 }
     let delay = read(link)
     let extra = read(link + LATENCY)
+    if delay == OFFLINE && extra <= 0xFFFFFFFF { return extra }
     if delay == 0 || delay > CAPACITY / 2 || extra > 0xFFFFFFFF { return 0 }
     delay + extra
 }
@@ -83,6 +86,35 @@ pub fn link_init(link: u64, delay: u64) -> bool needs { std.Unsafe } {
     for i in 0..16 { publish(link + i * 8, 0) }
     publish(link, if delay == 0 { 512 } else { delay })
     true
+}
+
+/// Marks a fresh mapping for a bounce. No device delay is added to the plug-in's latency.
+pub fn link_offline(link: u64) needs { std.Unsafe } { publish(link, OFFLINE) }
+
+/// Sends one offline block and waits up to two seconds for its exact answer. Abort the bounce on false.
+pub fn link_wait(link: u64, in_l: u64, in_r: u64, out_l: u64, out_r: u64, n: u64) -> bool needs { std.Unsafe, Wake, Sleep, std.sys.Clock } {
+    if link == 0 || n == 0 || n > 128 || read(link) != OFFLINE { return false }
+    let w = read(link + WRITTEN)
+    if w > LIMIT - n || read(link + DONE) != w { return false }
+    transfer(link + INPUT, w, in_l, in_r, n, true)
+    publish(link + WRITTEN, w + n)
+    if std.os.target() is .MacOs { link_wake(link) }
+    let start = std.sys.Clock.now()
+    loop {
+        let done = read(link + DONE)
+        if done == w + n { break }
+        if done < w || done > w + n || std.sys.Clock.now() - start >= 2000000000 { return false }
+        if std.os.target() is .MacOs { let _ = Sleep.until(link + DONE, done, 8, 1, 32, 10000000) }
+        else { let _ = Sleep.pause(50) }
+    }
+    if read(link + FIRST) > w { return false }
+    transfer(link + OUTPUT, w, out_l, out_r, n, false)
+    true
+}
+
+/// Notifies the waiting mixer after the last slice of an offline block.
+pub fn link_answer(link: u64) needs { std.Unsafe, Wake } {
+    if std.os.target() is .MacOs && read(link + DONE) == read(link + WRITTEN) { let _ = Wake.one(link + DONE, 8, 1) }
 }
 
 priv fn copy_sample(dst: u64, src: u64) needs { std.Unsafe } {
@@ -224,7 +256,7 @@ pub fn link_take(link: u64, l: u64, r: u64) -> (u64, u64, Option<LinkEvent>) nee
     let loss = read(link + LOSS)
     let tail = read(link + QUEUED)
     let head = read(link + TAKEN)
-    if delay == 0 || delay > CAPACITY / 2 || w > LIMIT || start >= w || dropped > w || tail > LIMIT || head > tail || tail - head > 256 { return (0, 0, .None) }
+    if delay == 0 || (delay > CAPACITY / 2 && delay != OFFLINE) || w > LIMIT || start >= w || dropped > w || tail > LIMIT || head > tail || tail - head > 256 { return (0, 0, .None) }
     if dropped > start || w - start > CAPACITY {
         publish(link + FIRST, w)
         publish(link + JUMP, 1)

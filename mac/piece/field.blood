@@ -73,24 +73,35 @@ priv fn same_levels(a: Vec<town.score.Breakpoint>, b: Vec<town.score.Breakpoint>
     true
 }
 
-priv fn add_audio(mut ops: Vec<town.score.Operation>, mut known: Map<str, bool>, s: Stroke, audio: AudioIds) fails { Refused } {
+priv fn add_audio(mut ops: Vec<town.score.Operation>, mut known: Map<str, bool>, durations: Map<str, f64>, s: Stroke, audio: town.score.AudioIds) fails { Refused } {
     for id in audio.ids {
         if known.contains(id) { continue }
-        let url = if audio.urls.get_view(id) is .Some(u) { u.to_owned() } else { audio_url(s, id) }
+        let url = if audio.urls.get_view(id) is .Some(u) { u.to_owned() } else { town.score.audio_url(s.source, s.url, id) }
         if url == "" { fail refused("There is no address for sound $id.") }
         known.insert(id.clone(), true)
-        ops.push(.AddSource { index: .None, source: town.score.Source { id: id.clone(), url: .Some(move url), duration_sec: s.source_duration_sec,
+        let duration_sec = if s.source_duration_sec.is_some() { s.source_duration_sec } else { durations.get_cloned(s.source) }
+        ops.push(.AddSource { index: .None, source: town.score.Source { id: id.clone(), url: .Some(move url), duration_sec,
             meta: .Some(member("of", json(sample_number(s.source))?)) } })
     }
 }
 
-priv fn write_strokes(score: town.score.Score, next: Vec<Stroke>, sources: [town.score.Source], commit: bool) -> Vec<town.score.Operation> fails { Refused } {
+/// A hand prepares sounds and sweeps old clips. Derived changes do neither.
+priv struct Writing {
+    commit: bool = false
+    bpm: Option<f64> = .None
+    depth: Option<f64> = .None
+    gone: Map<str, bool> = Map.new()
+    also: Vec<town.score.Operation> = []
+}
+
+priv fn write_strokes(score: town.score.Score, next: Vec<Stroke>, sources: [town.score.Source], how: Writing) -> Vec<town.score.Operation> fails { Refused } {
+    let commit = how.commit
     let ops: Vec<town.score.Operation> = []
     let groups: Map<str, Vec<u64>> = Map.new()
     let wanted: Map<str, str> = Map.new()
     let durations: Map<str, f64> = Map.new()
     let beats: Map<str, f64> = Map.new()
-    let bpm = bpm_of(score)
+    let bpm = how.bpm ?? bpm_of(score)
     let beat = 60.0 / bpm
     for i in 0..next.len() {
         if wanted.contains(next[i].id) { fail refused("Two strokes have the same id.") }
@@ -115,14 +126,17 @@ priv fn write_strokes(score: town.score.Score, next: Vec<Stroke>, sources: [town
             let z = figure(p, "z", 0.0)
             stack.insert(c.id.clone(), z)
             top = std.f64.max(top, z)
-            if !marked(p, "gone") || wanted.contains(c.id) { continue }
+            if (!marked(p, "gone") && !how.gone.contains(c.id)) || wanted.contains(c.id) { continue }
             let n: Option<f64> = if current.get_view(c.id) is .Some(v) { v.as_f64() } else { .None }
-            beats.insert(c.id.clone(), if n is .Some(old) { std.f64.max(0.0, old) } else { round_beat(c.start_sec / beat) })
+            beats.insert(c.id.clone(), if n is .Some(old) { std.f64.max(0.0, old) } else { round_beat(c.start_sec / (60.0 / bpm_of(score))) })
             sweep.push(.RemoveClip { track: id.clone(), id: c.id.clone() })
         }
     }
     let known: Map<str, bool> = Map.new()
-    for x in score.sources { known.insert(x.id.clone(), true) }
+    for x in score.sources {
+        known.insert(x.id.clone(), true)
+        if x.duration_sec is .Some(n) { durations.insert(x.id.clone(), n) }
+    }
     if commit {
         for key in groups.keys() {
             let fresh = !tracks.contains(key)
@@ -134,6 +148,7 @@ priv fn write_strokes(score: town.score.Score, next: Vec<Stroke>, sources: [town
                 for x in sources {
                     if x.id != key { continue }
                     prepare_brush(mut ops, score, x, fresh, duration)?
+                    if x.duration_sec is .Some(length) { durations.insert(key.clone(), length) }
                     known.insert(key.clone(), true)
                     found = true
                     break
@@ -142,17 +157,17 @@ priv fn write_strokes(score: town.score.Score, next: Vec<Stroke>, sources: [town
             }
             if fresh { order.push(key.clone()) }
         }
-        if !ops.is_empty() { lane_lengths(mut ops, score, order) }
+        if !ops.is_empty() { lane_lengths(mut ops, score, order, every_of(score), field_sec(score)) }
     }
-    let sounds: Vec<AudioIds> = []
+    let sounds: Vec<town.score.AudioIds> = []
     for s in next {
         let a = audio_for(s)?
-        if commit { add_audio(mut ops, mut known, s, a)? }
+        if commit { add_audio(mut ops, mut known, durations, s, a)? }
         sounds.push(move a)
     }
     let prepared = ops.len()
     let fades = effective_fades(next.view_of())
-    let amount = std.num.clamp(figure(entry(score.meta, "depth"), "amount", 1.0), 0.0, 1.0)
+    let amount = how.depth ?? depth_of(score)
     for key in order {
         let track = "brush-$key"
         let indices = groups.shift_remove(key) ?? []
@@ -162,7 +177,17 @@ priv fn write_strokes(score: town.score.Score, next: Vec<Stroke>, sources: [town
             for i in 0..clips.len() {
                 existing.insert(clips[i].id.clone(), i)
                 if wanted.get_view(clips[i].id) is .Some(sound) && sound == key { continue }
-                if !marked(entry(clips[i].meta, "paint"), "gone") { ops.push(.RemoveClip { track: track.clone(), id: clips[i].id.clone() }) }
+                if marked(entry(clips[i].meta, "paint"), "gone") { continue }
+                if how.gone.contains(clips[i].id) {
+                    let m = object(clips[i].meta ?? .Null) catch { _ => Map.new() }
+                    let p = object(entry(clips[i].meta, "paint")) catch { _ => Map.new() }
+                    p.insert("gone", .Bool { value: true })
+                    m.insert("paint", value(move p))
+                    let patch: Map<str, std.json.Value> = Map.new()
+                    patch.insert("muted", .Bool { value: true })
+                    patch.insert("meta", value(move m))
+                    ops.push(.UpdateClip { track: track.clone(), id: clips[i].id.clone(), patch: value(move patch) })
+                } else { ops.push(.RemoveClip { track: track.clone(), id: clips[i].id.clone() }) }
             }
         }
         for i in indices {
@@ -195,6 +220,7 @@ priv fn write_strokes(score: town.score.Score, next: Vec<Stroke>, sources: [town
         }
     }
     if !same { ops.push(.SetMeta { patch: member("beats", json(beats)?) }) }
+    ops.append_cloned(how.also)
     if commit && ops.len() > prepared {
         carry(mut ops, score, next, wanted)?
         if !sweep.is_empty() {

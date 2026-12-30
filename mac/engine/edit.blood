@@ -1,0 +1,107 @@
+namespace town.engine
+
+/// A list belongs to the callback once published. Its cells travel with the
+/// graph. A spare word at the end of each persistent state (key) lets us
+/// match the two lists in linear time, including when they change order.
+@derive(Copy)
+struct Link {
+    item: u64, key: u64, next: u64, leaving: bool = false, age: u64 = JOIN
+    wait: u64 = 0, latency: u64 = 0, ceiling: u64 = JOIN
+}
+
+fn link(mut h: Heap, item: u64, key: u64, next: u64, latency: u64) -> u64 needs { town.sound.Library, std.Unsafe } {
+    let p = h.space(1, std.mem.size_of<Link>())
+    std.ffi.MutPtr.from_raw<Link>(p).write(Link { item, key, next, latency })
+    p
+}
+
+fn cell(p: u64) -> Link needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Link>(p).read() }
+
+fn weight(c: Link, i: u64) -> f32 {
+    if i < c.wait { return 0.0 }
+    let at = c.age + i - c.wait
+    if at >= JOIN { return if c.leaving { 0.0 } else { 1.0 } }
+    // The weight is the fraction of the last 240 samples for which this
+    // version was current. Even rapid replacements still sum to unity.
+    if c.leaving { std.num.min(c.ceiling, JOIN - at).to_f32() / JOIN.to_f32() } else { at.to_f32() / JOIN.to_f32() }
+}
+
+/// Unlink a release before the window can reclaim its heap.
+fn advance(head: u64, n: u64) -> u64 needs { std.Unsafe } {
+    let first = head
+    let prev: u64 = 0
+    let p = head
+    while p != 0 {
+        let c = cell(p)
+        if c.age < JOIN {
+            let wait = std.num.min(n, c.wait)
+            c.wait -= wait
+            c.age = std.num.min(JOIN, c.age + n - wait)
+            std.ffi.MutPtr.from_raw<Link>(p).write(c)
+        }
+        if c.leaving && c.age == JOIN {
+            if prev == 0 { first = c.next } else { follow(prev, c.next) }
+        } else { prev = p }
+        p = c.next
+    }
+    first
+}
+
+priv fn follow(p: u64, next: u64) needs { std.Unsafe } {
+    let c = cell(p)
+    c.next = next
+    std.ffi.MutPtr.from_raw<Link>(p).write(c)
+}
+
+/// Match the graph actually heard, even if the window published several.
+/// A retiring node stays at its old place, ahead of the next surviving node.
+fn splice(old: u64, fresh: u64, strips: bool) -> u64 needs { std.Unsafe } {
+    let p = old
+    while p != 0 {
+        let a = cell(p)
+        put(a.key, 0, 0)
+        p = a.next
+    }
+    p = fresh
+    while p != 0 {
+        let c = cell(p)
+        put(c.key, 0, p)
+        c.age = 0; c.wait = c.latency
+        std.ffi.MutPtr.from_raw<Link>(p).write(c)
+        p = c.next
+    }
+    let head = fresh
+    let prev: u64 = 0
+    p = old
+    while p != 0 {
+        let a = cell(p)
+        let next = a.next
+        let q = word(a.key, 0)
+        if q != 0 && !a.leaving {
+            let b = cell(q)
+            b.age = a.age; b.wait = a.wait
+            std.ffi.MutPtr.from_raw<Link>(q).write(b)
+            if strips { inherit(a.item, b.item) }
+            prev = q
+        } else {
+            if !a.leaving { a.leaving = true; a.ceiling = a.age; a.age = 0; a.wait = 0 }
+            a.next = if prev == 0 { head } else { cell(prev).next }
+            std.ffi.MutPtr.from_raw<Link>(p).write(a)
+            if prev == 0 { head = p } else { follow(prev, p) }
+            prev = p
+        }
+        p = next
+    }
+    head
+}
+
+priv fn inherit(old: u64, fresh: u64) needs { std.Unsafe } {
+    let a = std.ffi.MutPtr.from_raw<Strip>(old).read()
+    let dest = std.ffi.MutPtr.from_raw<Strip>(fresh)
+    let b = dest.read()
+    b.clips = splice(a.clips, b.clips, false)
+    b.effects = splice(a.effects, b.effects, false)
+    b.units = splice(a.units, b.units, false)
+    b.paths = splice(a.paths, b.paths, false)
+    dest.write(b)
+}

@@ -2,6 +2,12 @@
 
 Each line is something a person can do in today's app, from `app/frontend/agent/coverage.ts`. "Works" is `no`, `part` or `yes`, and "What is missing" says why it is not `yes`. The part named here answers for the whole action, and asks the others for what they hold.
 
+The new stroke tools below work at the field's `Do` entry, not yet from the app's agent. `mac/agent/routes.blood` still lists add, update, duplicate, split, remove and clear in `WAITING` and sends `set_brush` to Library. Not checked on a Mac.
+
+The Linux bench also sends the five marker, loop and length tools straight to `Do`. The app still holds `set_length` in `WAITING` and handles `set_loop` outside the field. The field includes the lane lengths from `settle` in the same undo step as the loop change. Those tools: Not checked on a Mac.
+
+The previous 18 field tests passed on a Mac. The checks below of marker, loop and length edits were made in the real Mac app and read back from the saved file. The new band click, outside seeks and label placement after a crossfade: Not checked on a Mac.
+
 ## Session and layout
 
 | What a person does | Agent's tools | Works | What is missing |
@@ -12,15 +18,16 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Have the timeline follow the playhead, or stay put | set_timeline_view | part | Button, shortcuts and tool. A hand scroll or stroke drag while playing holds the view until Follow or another Play. The field samples playback while held, so a quick stop and restart can go unnoticed. No saved preference. Not checked on a Mac. |
+| Have the timeline follow the playhead, or stay put | set_timeline_view | part | Button, shortcuts and tool. A hand scroll or stroke drag while playing holds the view until Follow or another Play. A quick stop and restart between samples can go unnoticed. No saved preference. Follow, hold and resume were seen on a Mac before the timer learned to stop, and not since. |
 | Zoom the timeline in and out, and scroll along it | set_timeline_view | part | Keys, wheel, tool and zoom buttons in the row or under More. No pinch or saved view yet. Not checked on a Mac. |
-| Loop on or off | set_loop | no |  |
-| Loop a part of the piece: put the loop brace around a stroke, several strokes, or a selected part of one | set_loop_brace | no |  |
-| Loop the whole piece again | set_loop_brace | no |  |
-| Duplicate the loop: the piece twice as long, with every stroke painted again in its second half | set_length | no |  |
-| Set a marker where the playhead is, or anywhere on the timeline | set_marker | no |  |
-| Send the playhead to a marker, to the next one or the one before; play from a marker | go_to_marker | no |  |
-| Move, name and remove a marker | set_marker, remove_marker | no |  |
+| Loop on or off | set_loop | part | Command-L without a selection. Loop checked on a Mac. The app's agent bypasses the field's lane adjustment. |
+| Loop a part of the piece: put the loop brace around a stroke, several strokes, or a selected part of one | set_loop_brace | part | Loop around the selection checked on a Mac. The band seeks, not drags. With looping on, ruler and field clicks and markers outside the brace seek its start. No span selection or selection across tracks. |
+| Loop the whole piece again | set_loop_brace | yes | Double-click on the partial brace checked on a Mac. |
+| Set the length of the piece | set_length | part | On a Mac, typing 24 s left 9 strokes and dragging the piece end to 18 s left 7. No auto-scroll at the edge. Stepping and typing bars: Not checked on a Mac. |
+| Duplicate the loop: the piece twice as long, with every stroke painted again in its second half | set_length | part | Doubling and undo checked on a Mac. The agent route is missing. |
+| Set a marker where the playhead is, or anywhere on the timeline | set_marker | yes | Markers checked on a Mac. Flag, Shift-M, double-click on the lane or tool. |
+| Send the playhead to a marker, to the next one or the one before; play from a marker | go_to_marker | part | Click, comma, full stop and the tool ask for a seek. Double-click asks for Play too. The tool reports the requested position before transport answers. The click, comma and full stop were tried on a Mac with only the field. Double-click and tool: Not checked on a Mac. |
+| Move, name and remove a marker | set_marker, remove_marker | part | Markers and naming checked on a Mac. Select, drag or nudge, Command-R to name, Delete or the flag to remove. Marker selection stays in the field. Text commits on Return or another field press, not on window blur. |
 | Read the piece by time, in seconds, or by BPM, in bars and beats on a grid | set_time | part | Reads meta.time for the ruler, grid and bar count. No controls or set_time. Not checked on a Mac. |
 | Set the time signature | set_time | no | Reads the saved signature only. Not checked on a Mac. |
 | Set the grid of the field: how far apart its lines are, triplets, and whether what is placed lands on it | set_time | no | Draws and snaps to the browser's fresh grid (quarter notes). The grid preference is not in the piece. Not checked on a Mac. |
@@ -29,40 +36,40 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Read the field, and where each row sits in its depth | list_strokes | part | Uses the brush track for the sound and Town.shapes for the wave. Lists timing, selection and place, filtered by sound and time. The panel continues below row 24. Passes, ways and chords are missing. New sizing not checked on a Mac. |
+| Read the field, and where each row sits in its depth | list_strokes | part | Uses the brush track for the sound and Town.shapes for the wave. Visible strokes stack by paint.z then id, as for a press. Lists timing, selection and place, filtered by sound and time. The panel continues below row 24. Passes, ways and chords are missing. Stacking and sizing: Not checked on a Mac. |
 | See whether a stroke plays the same every pass or its passes differ, how many different passes it has, and which one sounds now | list_strokes, list_sounds | no |  |
 | Pick the tool: select, paint, erase, automate, sketch | set_paint_tool | part | Select and Paint by button, key or tool. Erase, Automate, Sketch and pen input are not built. |
 | Have a pen paint whatever tool is picked while a finger selects, or have both use the tool | set_paint_tool | no |  |
-| Pick the brush and its size | set_brush | part | Paint uses Town.brush from the library at the default two rows. No size control or set_brush yet. |
+| Pick the brush and its size | set_brush | part | Size 1–4 in the row and by tool. The tool knows sources in the score or on the brush, not the whole library. No vary. Not checked on a Mac. |
 | Set how often a new stroke plays another chord | set_brush, add_strokes, list_strokes | no |  |
 | Set how far a new stroke's pace varies | set_brush, add_strokes, list_strokes | no |  |
 | Set how much a new stroke's pattern changes | set_brush, add_strokes, list_strokes | no |  |
 | Set how far a new stroke's touch varies | set_brush, add_strokes, list_strokes | no |  |
 | Open a stroke's menu | select_stroke, vary_strokes, update_strokes, remove_strokes, merge_strokes, split_strokes, set_stroke_chords, list_stroke_ways, set_stroke_way, list_stroke_passes, play_stroke_pass, set_stroke_stay, clean_sound, pull_instrument | no |  |
 | Open the menu of a sample in the list | set_brush, show_channel, clean_sound, pull_instrument | no |  |
-| Paint a stroke; drop a sound on the field | add_strokes | part | Click or drag to paint. The Linux bench applies the edits until piece can. No library drop, audition or add_strokes. |
+| Paint a stroke; drop a sound on the field | add_strokes | part | Click, drag and add_strokes use Piece. No library drop, audition, loop offer, variants, offset, phase or automation arguments. Not checked on a Mac. |
 | Lay a sound as one stroke across the whole piece | add_strokes | no |  |
 | Answer the offer to extend the loop when a sound dropped on the field is longer than it: Extend the loop, or Keep the loop | answer_loop_offer, get_state | no |  |
-| Select a stroke | select_stroke | part | Click or name a stroke. Escape or the open field clears it. The toolbar still shows the piece. |
+| Select a stroke | select_stroke | part | Click or name a stroke. Escape or the open field clears it. The row now shows the stroke and More; level, fades, chords and Clean are disabled. Not checked on a Mac. |
 | Select several strokes together | select_stroke | part | Shift-click adds or removes; the tool can add. Hand holds one brush track only. |
-| Split a stroke in two at a place, or every stroke that lies there | split_strokes | no |  |
+| Split a stroke in two at a place, or every stroke that lies there | split_strokes | part | Command-E at 8 s on the Mac gave 4/4 and 8/6 with offset 4. No menu. Tool: Not checked on a Mac. |
 | Select a part of strokes: the time between two places, on the strokes it was dragged across | select_span | no |  |
 | Copy, cut, paste, delete, duplicate, split, crop, mute or reverse a part of strokes | edit_span | no |  |
 | Carry a part of strokes somewhere else, or a copy of it; nudge it a step | edit_span | no |  |
-| Move, copy, cut, paste, duplicate or nudge several selected strokes together | update_strokes, duplicate_strokes, remove_strokes | part | Drag a selection on one track in time and depth. No copy, cut, paste, duplicate, nudge or tools yet. |
-| Move, resize, repeat, trim a stroke; on or off the grid | update_strokes | part | Command frees a move; Option frees a trim or paint. Option on the body refuses a copy. No brush resize, special endings, full repeat phase handling, custom grid or update_strokes. Not checked on a Mac. |
-| Fade in and out; crossfade two strokes of a sound | update_strokes | no |  |
-| Set a stroke's own level | update_strokes | no |  |
-| Mute, reverse | update_strokes | no |  |
-| Quantize a stroke, or every selected one: put its start and its end on the grid | update_strokes | no |  |
-| Leave a stroke to chance: it sounds on some passes of the loop and sits the others out | update_strokes, add_strokes | no |  |
+| Move, copy, cut, paste, duplicate or nudge several selected strokes together | update_strokes, duplicate_strokes, remove_strokes | part | One track per selection, clipboard local to the field. On a Mac, Right moved 14 to 14.5 s, Left back to 14. Up and Down do not move strokes. Tools and removal of the vertical keys: Not checked on a Mac. |
+| Move, resize, repeat, trim a stroke; on or off the grid | update_strokes | part | Piece handles moves and trims. Command frees a move; Option frees a trim or paint. X11 does not send modifier changes during the drag. Size in the row. No custom grid, offset or phase arguments. Not checked on a Mac. |
+| Fade in and out; crossfade two strokes of a sound | update_strokes | part | Tool only, no crossfade control. Not checked on a Mac. |
+| Set a stroke's own level | update_strokes | part | Tool only. Not checked on a Mac. |
+| Mute, reverse | update_strokes | part | Both keys checked in a saved piece on a Mac. No menu. Row buttons, tool, mirrored wave and muted styling: Not checked on a Mac. |
+| Quantize a stroke, or every selected one: put its start and its end on the grid | update_strokes | part | Command-U in BPM mode. No custom grid. Not checked on a Mac. |
+| Leave a stroke to chance: it sounds on some passes of the loop and sits the others out | update_strokes, add_strokes | part | Tools and a label on the stroke, no menu. Not checked on a Mac. |
 | Draw, move and clear level automation | update_strokes, add_strokes | no |  |
-| Duplicate | duplicate_strokes | no |  |
+| Duplicate | duplicate_strokes | part | Command-D gave start 14 s and length 10 s on the Mac. No menu. Row button and tool: Not checked on a Mac. |
 | Drag a copy of a stroke somewhere else, and leave the stroke where it is | duplicate_strokes | no |  |
-| Cut, copy and paste a stroke | duplicate_strokes, remove_strokes | no |  |
-| Delete | remove_strokes | part | Delete and Backspace remove the selection in the Linux bench. No menu, toolbar action or remove_strokes yet. |
+| Cut, copy and paste a stroke | duplicate_strokes, remove_strokes | part | Cut, paste at 2 s and undo back to the start checked on the Mac. Clipboard stays in the field. No menu. Copy key and tools: Not checked on a Mac. |
+| Delete | remove_strokes | part | Delete, Backspace, row and tool; no menu. Not checked on a Mac. |
 | Erase part of a stroke | erase_span | no |  |
-| Clear the field | clear_strokes | no |  |
+| Clear the field | clear_strokes | part | Tool only. Not checked on a Mac. |
 | Sketch a sound that does not exist yet: draw where it should be and how loud along the way | sketch_sound | no |  |
 | See the sketches on the field: what was drawn, what was said of each and how far its sound is | list_sketches | no |  |
 | Let a sketch go | drop_sketches | no |  |
@@ -75,3 +82,9 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Make a new sound in the place of the one in hand | generate_sound, set_hand | no |  |
 | Drag a sound of the hand onto the field | get_hand, add_strokes | no |  |
 | Leave a sketch without words in focus mode, so the hand fills it | get_hand, fill_sketch | no |  |
+
+## Takes
+
+| What a person does | Agent's tools | Works | What is missing |
+|---|---|---|---|
+| See what is being played on the field, notes and sound, and press a section to keep it | keep_played | part | Draws Town.takes.ghosts and asks Takes to keep one by time and channel. Checked with bench data, not a live buffer. No landing state or grouping across the loop. The press was tried on a Mac. |

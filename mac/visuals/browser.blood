@@ -3,7 +3,7 @@ namespace town.visuals
 @derive(std.Json)
 struct Label { id: str, name: str }
 @derive(std.Json)
-struct Knob { id: str, name: str, first: f64, follows: str = "" }
+struct Knob { id: str, name: str, what: str, first: f64, follows: str = "" }
 @derive(std.Json)
 struct Style {
     id: str, name: str, group: str, what: str, follows: str = ""
@@ -23,7 +23,7 @@ struct Browser {
     waiting: Map<u64,Pending> = Map.new()
     tab: str = "Styles", group: str = "", search: str = "", menu: str = ""
     style: str = "", variation: u64 = 0, picked: u64 = 0
-    turning: str = "", held: f32 = 0.0, now: f32 = 0.0
+    grip: town.pro.Grip = town.pro.Grip.new(), now: f32 = 0.0
     why: str = ""
 }
 
@@ -158,22 +158,35 @@ fn handle(mut b: Browser, mut strength: f32, desk: town.desk.Town, move msg: Msg
             }
         }
         .Dial(key,event) => {
+            if event is .Hover { .. } {
+                if key == "strength" { let _ = out.ask(.Say { title: "Strength", text: "Sets how strongly the picture shows behind the strokes." }) }
+                if key == "grain" { let _ = out.ask(.Say { title: "Grain", text: "Sets the film grain over the whole picture." }) }
+            }
             let value = if key == "strength" { strength.to_f64() } else { town.paint.number(set,"grain",0.5) }
+            let first: f32 = if key == "strength" { 0.7 } else { 0.5 }
             let source = ""
             for spec in knobs(b.book,town.paint.text(v,"kind")) {
-                if spec.id == key { let (n,by) = settings(v,spec); value = n; source = move by }
+                if spec.id == key {
+                    if event is .Hover { .. } { let _ = out.ask(.Say { title: spec.name.clone(), text: spec.what.clone() }) }
+                    let (n,by) = settings(v,spec); value = n; source = move by; first = spec.first.to_f32()
+                }
             }
-            match event {
-                .Hold => { b.turning = key.clone(); b.held = value.to_f32(); b.now = b.held; return }
-                .Turn { by } => {
-                    b.now = std.f32.round(ui.clamp01(b.held+by)*100.0)/100.0
+            let range = town.pro.Range { least: 0.0, most: 1.0, start: first, step: 0.01, whole: true }
+            if event is .Grab { .. } { b.now = value.to_f32() }
+            match b.grip.take(key,event,range,value.to_f32()) {
+                .Nothing => return
+                .Cancel => {
+                    if key == "strength" { strength = b.grip.origin() }
+                    return
+                }
+                .Moving { value: n } => {
+                    b.now = n
                     if key == "strength" { strength = std.f32.max(0.1,b.now) }
                     return
                 }
-                .Done => { if b.turning != key { return }; b.turning = "" }
-                .Reset => return
+                .Done { value: n } => { b.now = n }
             }
-            if key == "strength" { return }
+            if key == "strength" { strength = std.f32.max(0.1,b.now); return }
             let n = std.f64.round(b.now.to_f64()*100.0)/100.0
             if key == "grain" { let _ = save(town.paint.put(set,"grain",.from_f64(n)),mut out); return }
             next = town.paint.turned(v,key,n,source)

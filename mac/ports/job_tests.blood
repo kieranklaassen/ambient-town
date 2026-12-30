@@ -36,9 +36,10 @@ test "each shape goes from a float render to a new PCM file before the errand is
             s.poll(mut out, mut cmds, bench)
             assert s.phase is .None && out.all.len() == 2
             let .Reply { to: 5, outcome: .Told(value) } = out.all[1].ask else { assert false; return }
-            let .Some(.Saved(file)) = s.result else { assert false; return }
+            let .Some(.Saved(render)) = s.result else { assert false; return }
+            let file = render.files[0]
             assert value.get("files")?.at(0)?.get("bytes")?.as_u64() == .Some(file.bytes)
-            assert file.wave.len() == 120 && file.wave.contains(100)
+            assert render.wave.len() == 120 && render.wave.contains(100)
             let back = read_wav(std.sys.Fs.read(file.path)?).get()?
             if shape == "one-shot" {
                 assert back.left.len() == 125 && back.left[0] == 0.0
@@ -89,10 +90,10 @@ test "unsupported formats, layer fades and too many passes stop before Bounce" {
         session.score.transport.brace.length_sec = .Some(192.0)
         let s = State {}
         let out = town.desk.Asks.new(.Ports, 10)
-        for args in [r#"{"format":"both"}"#, r#"{"fadeIn":"layers"}"#, r#"{"passes":21}"#] {
+        for args in [r#"{"format":"other"}"#, r#"{"fadeIn":"layers"}"#, r#"{"passes":21}"#] {
             s.errand(session.score, town.desk.Errand { id: 1, tool: "export_audio", with: std.json.Value.parse(args)? }, mut out)
         }
-        assert out.all[0].ask is .Reply { to: 1, outcome: .Refused { why: "The Mac app cannot write MP3 yet." } }
+        assert out.all[0].ask is .Reply { to: 1, outcome: .Refused { why: "Choose WAV, MP3 or both for the export." } }
         assert out.all[1].ask is .Reply { to: 1, outcome: .Refused { why: "The Mac app cannot fade in by layer yet." } }
         assert out.all[2].ask is .Reply { to: 1, outcome: .Refused { why: "passes 21 is more than an export of this piece has room for: 20 at its length and tempo." } }
     }
@@ -122,9 +123,19 @@ test "a busy export keeps its own reply and a refusal removes the temporary file
     }
 }
 
+test "a loop without its lead is too short, not silent" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let job = Job { path: "/render", folder: "/", settings: Settings { shape: "loop" }, started: 0, length: 1.0, lead: 1.0 }
+        let sound = town.sound.Frames { rate: 100.0, left: std.Vec.filled(100, 0.5f32), right: std.Vec.filled(100, 0.0f32) }
+        assert write_float_wav(job.path, sound)
+        assert finish(job) is .Failed("The render came back too short for this export.")
+        assert !std.sys.Fs.exists(job.path)?
+    }
+}
+
 test "broken, silent and unwritable exports leave no render behind" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
-        let job = Job { path: "/render", folder: "/missing", settings: Settings {}, started: 0, length: 1.0, lead: 0.0 }
+        let job = Job { path: "/render", folder: "/missing", settings: Settings {}, started: 0, length: 2.0 / 48000.0, lead: 0.0 }
         std.sys.Fs.write(job.path, [1, 2, 3])?
         assert finish(job) is .Failed(_) && !std.sys.Fs.exists(job.path)?
         let sound = town.sound.Frames { rate: 48000.0, left: [0.0, 0.0], right: [0.0, 0.0] }

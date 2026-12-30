@@ -1,0 +1,162 @@
+namespace town.piece
+
+priv fn idle() -> town.score.Edit { town.score.Edit { label: "", operations: [] } }
+
+priv fn fields(x: std.json.Value) -> Map<str, std.json.Value> { object(x) catch { _ => Map.new() } }
+
+/// Keep the fields another reader may have put beside this one.
+priv fn setting(score: town.score.Score, key: str, name: str, move v: std.json.Value) -> town.score.Operation {
+    let m = fields(entry(score.meta, key))
+    m.insert(name.clone(), move v)
+    .SetMeta { patch: member(key, value(move m)) }
+}
+
+priv fn depth_of(score: town.score.Score) -> f64 { std.num.clamp(figure(entry(score.meta, "depth"), "amount", 1.0), 0.0, 1.0) }
+priv fn age_rate(n: f64) -> u64 { if n <= 0.5 { 0 } else if n <= 1.5 { 1 } else if n < 3.0 { 2 } else { 4 } }
+priv fn age_of(score: town.score.Score) -> u64 { age_rate(figure(entry(score.meta, "age"), "rows", 0.0)) }
+
+priv fn base_of(score: town.score.Score) -> TimeBase { if text(entry(score.meta, "time"), "by") == "bpm" { .Bpm } else { .Time } }
+
+priv fn time_op(score: town.score.Score, sig: Signature, by: TimeBase) -> town.score.Operation fails { Refused } {
+    let m = fields(entry(score.meta, "time"))
+    let _ = m.shift_remove("by")
+    let _ = m.shift_remove("beats")
+    let _ = m.shift_remove("unit")
+    if by == .Bpm { m.insert("by", json("bpm")?) }
+    if sig.beats != 4 || sig.unit != 4 {
+        m.insert("beats", json(sig.beats)?)
+        m.insert("unit", json(sig.unit)?)
+    } else if by == .Time { return .SetMeta { patch: member("time", .Null) } }
+    .SetMeta { patch: member("time", value(move m)) }
+}
+
+priv fn set_seconds(mut ops: Vec<town.score.Operation>, score: town.score.Score, sec: f64) {
+    if score.transport.brace.length_sec != .Some(sec) { ops.push(.SetLoop { enabled: .None, length_sec: .Set { value: sec } }) }
+}
+
+priv fn set_length(mut ops: Vec<town.score.Operation>, score: town.score.Score, count: u64, bar: f64) fails { Refused } {
+    let written = count.to_f64() * bar / 4.0
+    let old = entry(score.meta, "length")
+    if bars_of(score, bar) != count || (bar != 4.0 && figure(old, "bars", -1.0) != written) || (written != 16.0 && old.is_null()) {
+        ops.push(setting(score, "length", "bars", json(written)?))
+    }
+    set_seconds(mut ops, score, count.to_f64() * bar * 60.0 / bpm_of(score))
+}
+
+priv fn cut_field(all: Vec<Stroke>, end: f64) -> Vec<Stroke> {
+    let kept: Vec<Stroke> = []
+    for s in all {
+        if s.start_sec >= end - 1e-6 { continue }
+        if end_sec(s) <= end + 1e-6 { kept.push(s.clone()) }
+        else { kept.append_move(s.erase_span(end, end_sec(s), "")) }
+    }
+    kept
+}
+
+priv fn timed_sound(sound: town.score.Source) -> bool {
+    let n = sample_number(sound.id)
+    if "$n" != sound.id { return false }
+    if town.score.variant_sound(sound.id) is .Some(base) { return keeps_time(base) }
+    if n >= 1000000000000000 { return false }
+    // A way pass names its listed sound in the source, not in its hashed id.
+    if n >= 4 * FACTORY && entry(sound.meta, "of").as_f64() is .Some(id) && id >= 0.0 && id < 2e9 && id.floor() == id { return keeps_time("${id.to_u64()}") }
+    keeps_time(sound.id)
+}
+
+priv fn move_beats(mut all: Vec<Stroke>, from: f64, next: f64) {
+    let stretch = from / next
+    for i in 0..all.len() {
+        all[i].start_sec = round_beat(all[i].start_sec / (60.0 / from)) * (60.0 / next)
+        if !keeps_time(all[i].source) { continue }
+        all[i].duration_sec *= stretch
+        all[i].offset_sec *= stretch
+        all[i].fade_in_sec *= stretch
+        all[i].fade_out_sec *= stretch
+        if all[i].phase_sec is .Some(phase) { all[i].phase_sec = .Some(phase * stretch) }
+        if all[i].source_duration_sec is .Some(sec) { all[i].source_duration_sec = .Some(sec * stretch) }
+    }
+}
+
+/// A zero end means the piece loops whole.
+priv struct Brace { start: f64 = 0.0, end: f64 = 0.0 }
+
+priv fn fit_brace(a: f64, b: f64, sec: f64) -> Brace {
+    let start = std.f64.max(0.0, std.f64.min(a, b))
+    let end = std.f64.min(sec, std.f64.max(a, b))
+    if start >= sec - 1e-6 { return Brace {} }
+    if end - start < 0.25 {
+        end = std.f64.min(sec, start + 0.25)
+        start = std.f64.max(0.0, std.f64.min(start, end - 0.25))
+    }
+    if start <= 1e-6 { start = 0.0 }
+    if end >= sec - 1e-6 { end = sec }
+    if start == 0.0 && end == sec { Brace {} } else { Brace { start, end } }
+}
+
+priv fn brace_of(score: town.score.Score) -> Brace {
+    let brace = entry(score.meta, "brace")
+    let from = figure(brace, "from", -1.0)
+    let to = figure(brace, "to", -1.0)
+    if from < 0.0 || to <= from { return Brace {} }
+    let beat = 60.0 / bpm_of(score)
+    fit_brace(from * beat, to * beat, field_sec(score))
+}
+
+priv fn marker_name(name: str) -> str {
+    let short = ""
+    let units = 0u64
+    let space = false
+    for c: u32 in name.chars() {
+        if (c >= 9 && c <= 13) || c == 32 || c == 160 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a) ||
+            c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff {
+            space = units > 0
+            continue
+        }
+        if space { short.push(" "); units += 1; space = false }
+        units += if c > 65535 { 2 } else { 1 }
+        if units > 24 { break }
+        short.push(std.text.from_scalar(c))
+        if units == 24 { break }
+    }
+    short
+}
+
+priv fn markers_of(score: town.score.Score) -> Vec<Marker> {
+    let data = entry(score.meta, "markers")
+    let .Some(.List { items }) = data.get_view("list") else { return [] }
+    let last = field_sec(score) - 0.02
+    let out: Vec<Marker> = []
+    for i in 0..items.len() {
+        let id = text(items.get(i), "id")
+        if id == "" || out.find_index({ m => m.id == id }).is_some() { continue }
+        let sec = number(items.get(i), "sec") catch { _ => continue }
+        out.push(Marker { id, sec: nearest(std.num.clamp(sec, 0.0, last) * 1000.0) / 1000.0, name: marker_name(text(items.get(i), "name")) })
+        if out.len() == 64 { break }
+    }
+    out.sort_by { a, b => compare(a.sec, b.sec) }
+    out
+}
+
+priv fn within(marks: Vec<Marker>, end: f64) -> Vec<Marker> {
+    let out: Vec<Marker> = []
+    for m in marks { if m.sec < end - 0.02 { out.push(m.clone()) } }
+    out
+}
+
+priv fn marker_op(score: town.score.Score, marks: Vec<Marker>, data: std.json.Value) -> town.score.Operation fails { Refused } {
+    let list = std.buf.new<std.json.Value>()
+    for mark in marks {
+        let m: Map<str, std.json.Value> = Map.new()
+        if data.get_view("list") is .Some(.List { items }) {
+            for i in 0..items.len() { if text(items.get(i), "id") == mark.id { m = fields(items.get(i)); break } }
+        }
+        m.insert("id", json(mark.id)?)
+        m.insert("sec", json(mark.sec)?)
+        if mark.name == "" { let _ = m.shift_remove("name") } else { m.insert("name", json(mark.name)?) }
+        list.push(value(move m))
+    }
+    let m = fields(data)
+    m.insert("list", .List { items: move list })
+    m.insert("bpm", json(bpm_of(score))?)
+    .SetMeta { patch: member("markers", value(move m)) }
+}

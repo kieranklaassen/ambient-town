@@ -1,0 +1,165 @@
+namespace town.plughost
+
+extern service CF {
+    fn text(s: u64, buffer: u64, size: i64, encoding: u32) -> u8 = "CFStringGetCString"
+    fn release(obj: u64) = "CFRelease"
+    fn data(allocator: u64, bytes: [u8]) -> u64 = "CFDataCreate"
+    fn length(data: u64) -> i64 = "CFDataGetLength"
+    fn bytes(data: u64) -> u64 = "CFDataGetBytePtr"
+    fn encode(allocator: u64, plist: u64, format: i64, options: u64, error: u64) -> u64 = "CFPropertyListCreateData"
+    fn decode(allocator: u64, data: u64, options: u64, format: u64, error: u64) -> u64 = "CFPropertyListCreateWithData"
+}
+
+priv fn narrow(p: u64, limit: u64) -> str needs { std.Unsafe } {
+    let out = std.bytes.Bytes.new()
+    for i in 0..limit {
+        let c = byte(p + i)
+        if c == 0 { break }
+        out.push_byte(c)
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+fn wide(p: u64) -> str needs { std.Unsafe } {
+    let out = std.bytes.Bytes.new()
+    let high = 0u32
+    for i in 0..128 {
+        let c = std.ffi.MutPtr.from_raw<u16>(p + i * 2).read().to_u32()
+        if c == 0 { break }
+        if c >= 0xD800 && c < 0xDC00 { high = c; continue }
+        if c >= 0xDC00 && c <= 0xDFFF {
+            c = if high == 0 { 0xFFFD } else { 0x10000 + (high - 0xD800) * 1024 + c - 0xDC00 }
+        }
+        high = 0
+        let _ = out.push_scalar(c)
+    }
+    out.to_str() catch { _ => "" }
+}
+
+priv fn cf_string(s: u64, tmp: u64) -> str needs { CF, std.Unsafe } {
+    if s == 0 || CF.text(s, tmp, 4096, 0x08000100) == 0 { return "" }
+    narrow(tmp, 4096)
+}
+
+fn suffix(path: str, uid: u32) -> str {
+    let hash = 0u64
+    for c: u32 in path.chars() { hash = (hash * 31 + c.to_u64()) & 0xFFFFFFFF }
+    "${std.text.fmt_hex_u64(hash, 1)}-${std.text.fmt_hex_u64(uid.to_u64(), 1)}"
+}
+
+fn identifier(p: u64, plugin: str, au: bool) -> str needs { Audio, CF, std.Unsafe } {
+    let info = p + CLASS
+    if !au {
+        let hash = 0u64
+        for i in 0..4 { hash = (hash * 31 + uint(info + 4 * i).swap_bytes().to_u64()) & 0xFFFFFFFF }
+        return "VST3-${narrow(info + 52, 64)}-${suffix(plugin, hash.to_u32())}"
+    }
+    let tmp = p + CONTROL
+    if Audio.name(word(p + COMPONENT), tmp) != 0 || word(tmp) == 0 { return "" }
+    let full = cf_string(word(tmp), tmp + 1024)
+    CF.release(word(tmp))
+    let name = try { std.text.split_once(full, ":")?.after.trim() } catch { _ => full.clone() }
+    let folder = match uint(info) {
+        0x61756D75 => "Synths/"
+        0x61756D66 | 0x61756678 => "Effects/"
+        0x6175676E => "Generators/"
+        0x6175706E => "Panners/"
+        0x61756D78 => "Mixers/"
+        0x61756D69 => "MidiEffects/"
+        _ => ""
+    }
+    let path = "AudioUnit:$folder${std.text.replace(plugin, ":", ",")}"
+    let id = uint(info) ^ uint(info + 4) ^ uint(info + 8)
+    "AudioUnit-$name-${suffix(path, id)}"
+}
+
+fn proxy(name: str) -> bool { name.starts_with("MIDI CC") || name.starts_with("MIDI Ch.") }
+
+priv fn vst_text(c: u64, id: u32, x: f64, tmp: u64) -> str needs { Vst, std.Unsafe } {
+    int(tmp, 0)
+    if Vst.text(method(c, 10), c, id, x, tmp) == 0 { return wide(tmp) }
+    "$x"
+}
+
+fn vst_knobs(p: u64) -> Vec<town.plugins.Knob> needs { Vst, std.Unsafe } {
+    let c = word(p + CONTROLLER)
+    let info = p + CONTROL
+    let out: Vec<town.plugins.Knob> = Vec.new()
+    for i in 0..word(p + KNOB_COUNT) {
+        if uint(p + KNOBS + i * 16 + 4) != 0 { continue }
+        if Vst.info(method(c, 9), c, i.to_i32(), info) != 0 { continue }
+        let name = wide(info + 4)
+        let id = uint(info)
+        let value = Vst.get(method(c, 14), c, id)
+        let initial = std.ffi.MutPtr.from_raw<f64>(info + 776).read()
+        let flags = uint(info + 788)
+        let count = uint(info + 772)
+        let steps = if count == 0 || count >= 0x7FFFFFFF { 0u32 } else { count + 1 }
+        let choices: Vec<str> = Vec.new()
+        if steps >= 2 && steps <= 64 {
+            for j in 0..steps.to_u64() { choices.push(vst_text(c, id, j.to_f64() / count.to_f64(), info + 1024)) }
+        }
+        out.push(town.plugins.Knob { index: i.to_u32(), id: "$id", name, label: wide(info + 516), value, initial,
+            text: vst_text(c, id, value, info + 1024), steps, choices, automatable: (flags & 1) != 0, bypass: (flags & 65536) != 0 })
+    }
+    out
+}
+
+priv fn au_text(unit: u64, id: u32, flags: u32, kind: u32, x: f32, tmp: u64) -> str needs { Audio, CF, std.Unsafe } {
+    if (flags & 0x00200000) != 0 {
+        int(tmp, id)
+        put(tmp + 8, tmp + 24)
+        put(tmp + 16, 0)
+        sample(tmp + 24, x)
+        int(tmp + 28, 24)
+        if Audio.get(unit, 33, 0, 0, tmp, tmp + 28) == 0 && word(tmp + 16) != 0 {
+            let s = word(tmp + 16)
+            defer CF.release(s)
+            return cf_string(s, tmp + 32)
+        }
+    }
+    if kind == 2 { return if x < 0.5 { "Off" } else { "On" } }
+    let text = ""
+    text.push_f64_trimmed(x.to_f64(), 6)
+    text
+}
+
+fn au_knobs(p: u64) -> Vec<town.plugins.Knob> needs { Audio, CF, std.Unsafe } {
+    let unit = word(p + 2048)
+    let info = p + CONTROL
+    let tmp = info + 1024
+    let out: Vec<town.plugins.Knob> = Vec.new()
+    for i in 0..word(p + KNOB_COUNT) {
+        let id = uint(p + KNOBS + 16 * i)
+        int(info + 104, 104)
+        if Audio.get(unit, 4, 0, id, info, info + 104) != 0 { continue }
+        defer release_info(info)
+        if Audio.current(unit, id, 0, 0, info + 108) != 0 { continue }
+        let kind = uint(info + 80)
+        let flags = uint(info + 96)
+        let low = value(info + 84)
+        let range = value(info + 88) - low
+        let actual = value(info + 108)
+        let normal = if range > 0.0 { (actual - low) / range } else { 0.0f32 }
+        let initial = if range > 0.0 { (value(info + 92) - low) / range } else { 0.0f32 }
+        let name = if (flags & 0x08000000) != 0 { cf_string(word(info + 72), tmp) } else { narrow(info, 52) }
+        let label = match kind { 3 => "%", 4 => "s", 8 => "Hz", 13 => "dB", 24 => "ms", 26 => cf_string(word(info + 56), tmp), _ => "" }
+        let steps = if (kind == 1 || kind == 2) && range >= 1.0 && range < 1000000.0 { range.to_u32() + 1 } else { 0u32 }
+        let choices: Vec<str> = Vec.new()
+        let text = au_text(unit, id, flags, kind, actual, tmp)
+        if steps >= 2 && steps <= 64 {
+            for j in 0..steps.to_u64() {
+                choices.push(au_text(unit, id, flags, kind, low + j.to_f32(), tmp))
+            }
+        }
+        out.push(town.plugins.Knob { index: i.to_u32(), id: "$id", name, label, value: normal.to_f64(), initial: initial.to_f64(),
+            text, steps, choices, automatable: (flags & 0x01000000) == 0, bypass: false })
+    }
+    out
+}
+
+fn release_info(info: u64) needs { CF, std.Unsafe } {
+    if (uint(info + 96) & 16) == 0 { return }
+    if word(info + 72) != 0 { CF.release(word(info + 72)) }
+    if uint(info + 80) == 26 && word(info + 56) != 0 { CF.release(word(info + 56)) }
+}

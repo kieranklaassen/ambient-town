@@ -1,0 +1,416 @@
+/// Pro UI's number model: ranges with linear, log and dB tapers, gesture grip and formatting.
+namespace town.pro
+
+/// How a control's travel maps between 0..1 and its numeric range.
+@derive(Copy, Eq)
+pub enum Taper { Linear, Log, Db }
+
+/// A numeric parameter's bounds, resting value, step and taper.
+@derive(Copy)
+pub struct Range {
+    pub least: f32
+    pub most: f32
+    pub start: f32 = 0.0
+    pub step: f32 = 1.0
+    pub taper: town.pro.Taper = .Linear
+    pub whole: bool = false
+    /// When true (as on Pro UI's level fader), arrow and Page keys move by `n * step`.
+    pub by_step: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Travel {
+    Fader { length: f32 }
+    Middle
+    Ring { size: f32 }
+}
+
+/// Knob coordinates are in points from the middle of the dial.
+@derive(Copy, Eq)
+pub enum Turned {
+    Hover { ring: bool }
+    Grab { x: f32, y: f32, travel: town.pro.Travel, shift: bool, free: bool }
+    Mods { shift: bool, free: bool }
+    Drag { x: f32, y: f32, shift: bool, free: bool }
+    Release
+    Cancel
+    Reset
+    Step { steps: f32 }
+    End { high: bool }
+}
+
+/// What `Grip.take` tells the caller's `on` handler to apply.
+@derive(Copy, Eq)
+pub enum Given {
+    Nothing
+    Moving { value: f32 }
+    Done { value: f32 }
+    Cancel
+}
+
+/// One active drag across a part's number controls. Keep one in the part's State.
+pub struct Grip {
+    priv held: str = ""
+    priv start_value: f32 = 0.0
+    priv last_value: f32 = 0.0
+    priv place: f32 = 0.0
+    priv last_x: f32 = 0.0
+    priv last_y: f32 = 0.0
+    priv moved: bool = false
+    priv travel: town.pro.Travel = .Middle
+    priv over_ring: str = ""
+    priv shift: bool = false
+    priv free: bool = false
+}
+
+priv fn db_gain(db: f64) -> f64 { std.f64.pow(10.0, db / 60.0) }
+
+priv fn clamp_f64(v: f64, lo: f64, hi: f64) -> f64 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+priv fn step_decimals(step: f64) -> u32 {
+    if !(step > 0.0) { return 0u32 }
+    let d: u32 = 0u32
+    let s = step
+    while d < 6u32 {
+        let r = std.f64.round(s)
+        if (s - r).abs() < 1e-6 { break () }
+        s = s * 10.0
+        d += 1u32
+    }
+    d
+}
+
+priv fn snap_f64(v: f64, step: f64, from: f64) -> f64 {
+    if !(step > 0.0) { return v }
+    let q = from + std.f64.round((v - from) / step) * step
+    // Trim floating-point representation tails to match JS `toFixed(decimals(step) + 2)`.
+    let p = std.f64.pow(10.0, (step_decimals(step) + 2u32).to_f64())
+    let out = std.f64.round(q * p) / p
+    if out == 0.0 { 0.0 } else { out }
+}
+
+priv fn step_offset(least: f64, step: f64) -> f64 {
+    if !(step > 0.0) || !std.f64.is_finite(least) { return 0.0 }
+    let o = least - std.f64.round(least / step) * step
+    if o.abs() < step * 1e-6 { 0.0 } else { o }
+}
+
+/// Maps `value` into 0..1 along `r`'s taper.
+pub fn Range.place(r: town.pro.Range, value: f32) -> f32 {
+    let a = r.least.to_f64()
+    let b = r.most.to_f64()
+    if a == b { return 0.0 }
+    let v = clamp_f64(value.to_f64(), a, b)
+    let p: f64 = match r.taper {
+        .Log => if a * b > 0.0 {
+            std.f64.ln(v / a) / std.f64.ln(b / a)
+        } else {
+            (v - a) / (b - a)
+        }
+        .Db => {
+            let ga = db_gain(a)
+            let gb = db_gain(b)
+            (db_gain(v) - ga) / (gb - ga)
+        }
+        .Linear => (v - a) / (b - a)
+    }
+    clamp_f64(p, 0.0, 1.0).to_f32()
+}
+
+/// Maps normalized `place` (0..1) back to a value in `r`.
+pub fn Range.value(r: town.pro.Range, place: f32) -> f32 {
+    let a = r.least.to_f64()
+    let b = r.most.to_f64()
+    let p = clamp_f64(place.to_f64(), 0.0, 1.0)
+    let v: f64 = match r.taper {
+        .Log => if a * b > 0.0 {
+            a * std.f64.pow(b / a, p)
+        } else {
+            a + p * (b - a)
+        }
+        .Db => {
+            let ga = db_gain(a)
+            let gb = db_gain(b)
+            60.0 * std.f64.log10(ga + p * (gb - ga))
+        }
+        .Linear => a + p * (b - a)
+    }
+    v.to_f32()
+}
+
+/// Where a fill arc or bar starts: `least` for dB or one-sided ranges, `0` for bipolar ranges.
+pub fn Range.zero(r: town.pro.Range) -> f32 {
+    if r.taper is .Db { return r.least }
+    if r.least < 0.0 && r.most > 0.0 { 0.0 } else { r.least }
+}
+
+/// Snaps `value` to `r`'s step (1/10 with `fine`, 1/1000 with `free`) and clamps to `[least, most]`.
+pub fn Range.clean(r: town.pro.Range, value: f32, fine: bool = false, free: bool = false) -> f32 {
+    let base = r.step.to_f64()
+    let step: f64 = if r.whole {
+        if free && base > 1.0 { 1.0 } else if base > 0.0 { base } else { 1.0 }
+    } else {
+        let factor = if free { 0.001 } else if fine { 0.1 } else { 1.0 }
+        base * factor
+    }
+    let off = step_offset(r.least.to_f64(), base)
+    let snapped = snap_f64(value.to_f64(), step, off)
+    let clamped = clamp_f64(snapped, r.least.to_f64(), r.most.to_f64())
+    if clamped == 0.0 { 0.0 } else { clamped.to_f32() }
+}
+
+/// How far one arrow press moves on a linear range: at least `step`, or 0.5% of the span.
+pub fn Range.stride(r: town.pro.Range) -> f32 {
+    let all = r.most.to_f64() - r.least.to_f64()
+    let st = r.step.to_f64()
+    if !r.whole && std.f64.is_finite(all) && st > 0.0 {
+        let half_pct = snap_f64(all / 200.0, st, 0.0)
+        let s = if half_pct > st { half_pct } else { st }
+        if s > 0.0 { s.to_f32() } else { (all / 100.0).to_f32() }
+    } else if st > 0.0 {
+        st.to_f32()
+    } else {
+        1.0
+    }
+}
+
+/// Moves `value` by `steps` keyboard steps (1, -1, 0.1, -0.1, 10, -10).
+pub fn Range.step_by(r: town.pro.Range, value: f32, steps: f32) -> f32 {
+    let fine = steps.abs() < 1.0
+    if r.by_step {
+        let s = if r.step > 0.0 { r.step } else { 1.0 }
+        return r.clean(value + steps * s, fine, false)
+    }
+    if r.taper is .Linear {
+        return r.clean(value + steps * r.stride(), fine, false)
+    }
+    let next = r.clean(r.value(r.place(value) + steps * 0.01), fine, false)
+    if (next - value).abs() < 1e-7 && steps != 0.0 {
+        let dir: f32 = if steps > 0.0 { 1.0 } else { -1.0 }
+        let s = if r.step > 0.0 { r.step } else { 1.0 }
+        r.clean(value + dir * s * (if fine { 0.1 } else { 1.0 }), fine, false)
+    } else {
+        next
+    }
+}
+
+/// Creates an idle `Grip` with no control held.
+pub fn Grip.new() -> town.pro.Grip { town.pro.Grip {} }
+
+/// Whether `key` is the control currently held in a drag.
+pub fn Grip.holding(g: town.pro.Grip, key: str) -> bool { g.held == key }
+
+/// Whether any number control is currently held in a drag.
+pub fn Grip.active(g: town.pro.Grip) -> bool { g.held != "" }
+
+/// The value at the start of the active (or just-cancelled) drag, for restoring on `Given.Cancel`.
+pub fn Grip.origin(g: town.pro.Grip) -> f32 { g.start_value }
+
+/// Applies one `Turned` gesture event for `key` and returns what the caller should do.
+pub fn Grip.take(mut g: town.pro.Grip, key: str, turned: town.pro.Turned, range: town.pro.Range, current: f32) -> town.pro.Given {
+    match turned {
+        .Hover { ring } => {
+            g.over_ring = if ring { key.clone() } else { "" }
+            .Nothing
+        }
+        .Mods { shift, free } => {
+            if g.held == key {
+                g.shift = shift
+                g.free = free
+            }
+            .Nothing
+        }
+        .Grab { x, y, travel, shift, free } => {
+            g.held = key.clone()
+            g.start_value = current
+            g.last_value = current
+            g.last_x = x
+            g.last_y = y
+            g.travel = travel
+            g.shift = shift
+            g.free = free
+            g.moved = false
+            g.place = range.place(current)
+            .Nothing
+        }
+        .Drag { x, y, shift, free } => {
+            if g.held != key { return .Nothing }
+            let rate: f32 = if shift { 0.1 } else { 1.0 }
+            let dx = x - g.last_x
+            let dy = y - g.last_y
+            let first = !g.moved
+            if first {
+                if std.f32.hypot(dx, dy) < 3.0 { return .Nothing }
+                dx -= std.f32.clamp(dx, -4.0, 4.0)
+                dy -= std.f32.clamp(dy, -4.0, 4.0)
+                g.moved = true
+            }
+            let prev_x = g.last_x
+            let prev_y = g.last_y
+            g.last_x = x
+            g.last_y = y
+            match g.travel {
+                // Only the displayed value stops at the end of the line.
+                .Fader { length } => { g.place -= dy * rate / length }
+                .Middle => { g.place = ui.clamp01(g.place + (dx - dy) * rate / KNOB_TRAVEL) }
+                .Ring { size } => {
+                    if first || std.f32.hypot(x, y) <= size / 8.0 { return .Nothing }
+                    let turn = std.f32.atan2(x, -y) - std.f32.atan2(prev_x, -prev_y)
+                    if turn >= KNOB_TWO_PI * 0.5 { turn -= KNOB_TWO_PI }
+                    if turn < -KNOB_TWO_PI * 0.5 { turn += KNOB_TWO_PI }
+                    let past: f32 = 40.0 / 280.0
+                    g.place = std.f32.clamp(g.place + turn * rate / KNOB_SWEEP, -past, 1.0 + past)
+                }
+            }
+            let v = range.clean(range.value(g.place), shift, free)
+            if v != g.last_value {
+                g.last_value = v
+                return .Moving { value: v }
+            }
+            .Nothing
+        }
+        .Release => {
+            if g.held != key { return .Nothing }
+            g.held = ""
+            if g.last_value != g.start_value {
+                .Done { value: g.last_value }
+            } else {
+                .Nothing
+            }
+        }
+        .Cancel => {
+            if g.held != key { return .Nothing }
+            g.held = ""
+            .Cancel
+        }
+        .Reset => {
+            if g.held == key { g.held = "" }
+            let v = range.clean(range.start, true, false)
+            if v != current { .Done { value: v } } else { .Nothing }
+        }
+        .Step { steps } => {
+            if g.held != "" { return .Nothing }
+            let v = range.step_by(current, steps)
+            if v != current { .Done { value: v } } else { .Nothing }
+        }
+        .End { high } => {
+            if g.held != "" { return .Nothing }
+            let target = if high { range.most } else { range.least }
+            let v = range.clean(target, true, false)
+            if v != current { .Done { value: v } } else { .Nothing }
+        }
+    }
+}
+
+priv fn fmt_fixed(v: f64, places: u32, signed: bool) -> str {
+    let mult = std.f64.pow(10.0, places.to_f64())
+    let scaled = std.f64.round(v.abs() * mult).to_u64()
+    if scaled == 0u64 {
+        if places == 0u32 { return "0" }
+        let out = "0."
+        for _ in 0u32..places { out = "${out}0" }
+        return out
+    }
+    let prefix = if v < 0.0 { "−" } else if signed { "+" } else { "" }
+    if places == 0u32 {
+        return "${prefix}${scaled}"
+    }
+    let div = std.f64.pow(10.0, places.to_f64()).to_u64()
+    let whole = scaled / div
+    let frac = scaled % div
+    let fstr = "${frac}"
+    while fstr.len() < places.to_u64() { fstr = "0${fstr}" }
+    "${prefix}${whole}.${fstr}"
+}
+
+/// Formats `value` as `(number, unit)` using U+2212 (`−`) for negatives and pan as `L25`/`C`/`R25`.
+pub fn format_number(value: f32, range: town.pro.Range, unit: str, signed: bool = false, floor: str = "") -> (str, str) {
+    if floor != "" && value <= range.least {
+        return (floor.clone(), unit.clone())
+    }
+    if unit == "pan" {
+        let span = if range.most.abs() > range.least.abs() { range.most.abs() } else { range.least.abs() }
+        let norm = if span > 0.0 { value.to_f64() / span.to_f64() } else { 0.0 }
+        let n = std.f64.round(norm * 50.0).to_i64()
+        if n == 0i64 { return ("C", "") }
+        if n < 0i64 { return ("L${-n}", "") }
+        return ("R${n}", "")
+    }
+    let v = value.to_f64()
+    let mag = v.abs()
+    if unit == "Hz" && mag >= 999.5 {
+        let places: u32 = if mag >= 9995.0 { 1u32 } else { 2u32 }
+        return (fmt_fixed(v / 1000.0, places, signed), "kHz")
+    }
+    if unit == "ms" && mag >= 999.5 {
+        let places: u32 = if mag >= 9995.0 { 1u32 } else { 2u32 }
+        return (fmt_fixed(v / 1000.0, places, signed), "s")
+    }
+    let small = unit == "s" && mag > 0.0 && mag < 0.0995
+    let n = if small { v * 1000.0 } else { v }
+    let shown_unit = if small { "ms" } else if unit == "deg" { "°" } else { unit.clone() }
+    let base_dec = step_decimals(range.step.to_f64())
+    let places: u32 = if small {
+        if base_dec > 3u32 { base_dec - 3u32 } else { 0u32 }
+    } else {
+        base_dec
+    }
+    let size = n.abs()
+    if shown_unit == "ms" && size < 9.95 && size > 0.0 && !range.whole && places < 1u32 {
+        places = 1u32
+    }
+    if shown_unit == "Hz" && size < 0.995 && size > 0.0 && places < 2u32 {
+        places = 2u32
+    }
+    let most = places + 2u32
+    let near = range.step.to_f64() * (if small { 1000.0 } else { 1.0 }) / 100.0
+    let eps = if near > 0.0 { near } else { 1e-9 }
+    while places < most {
+        let m = std.f64.pow(10.0, places.to_f64())
+        let rounded = std.f64.round(n * m) / m
+        if (n - rounded).abs() <= eps { break () }
+        places += 1u32
+    }
+    (fmt_fixed(n, places, signed), shown_unit)
+}
+
+/// Formats a fader scale mark (`+6`, `0`, `−6`, `−12`, `−24`, `−48`) with U+2212.
+pub fn format_signed_mark(v: f32) -> str {
+    let n = std.f64.round(v.to_f64()).to_i64()
+    if n == 0i64 { return "0" }
+    if n > 0i64 { return "+${n}" }
+    "−${-n}"
+}
+
+priv fn key_to_turned(key: ui.KeyIn, mods: ui.Mods) -> Option<town.pro.Turned> {
+    if mods.cmd || mods.ctrl || mods.opt { return .None }
+    let one: f32 = if mods.shift { 0.1 } else { 1.0 }
+    match key {
+        .Up | .Right => .Some(.Step { steps: one })
+        .Down | .Left => .Some(.Step { steps: -one })
+        .PageUp => .Some(.Step { steps: 10.0 })
+        .PageDown => .Some(.Step { steps: -10.0 })
+        .Home => .Some(.End { high: false })
+        .End => .Some(.End { high: true })
+        .Delete | .Backspace => .Some(.Reset)
+        _ => .None
+    }
+}
+
+priv fn is_tight_unit(unit: str) -> bool {
+    unit == "%" || unit == "°" || unit == "×"
+}
+
+priv fn draw_readout<Msg>(mut v: ui.View<Msg>, number: str, unit: str, off: bool, l: town.pro.Look) {
+    let num_ink = if off { l.off } else { l.text }
+    let unit_ink = if off { l.off } else { l.muted }
+    let gap: f32 = if unit == "" || is_tight_unit(unit) { 0.0 } else { 3.0 }
+    v.row("readout", ui.Box { w: .Hug, h: .Hug, gap, align: .Center }) { mut v =>
+        v.text("num", number, v.style(l.words(num_ink, l.number_size)))
+        if unit != "" {
+            v.text("unit", unit, v.style(l.words(unit_ink, l.number_size)))
+        }
+    }
+}

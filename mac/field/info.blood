@@ -5,13 +5,14 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
     let seconds = length.to_u64()
     let top = town.pro.Look.own().bar
     if y < top || s.more {
-        let (title, dx) = tool_at(w, s.more, meter(desk.piece.session.score).bpm, x, y)
+        let (title, dx) = tool_at(w, s, desk, x, y)
         if y < top || title != "" { return tool_info(s, title, dx, seconds) }
     }
     let p = pane(w - 40.0, h - top - 40.0, length, s.zoom, scroll_at(s, desk, w - 40.0))
     if x < 40.0 {
         if y < top + 20.0 { return ("Depth", "Heads the ruler down the left of the field: what a stroke's height does to its sound. Depth is at 100 percent, set with Depth in the toolbar.") }
-        if y < top + 40.0 { return ("Set marker", "Sets a marker where the playhead is: a place to send the playhead back to. While it plays the marker lands on the nearest step of the snap, since a press never lands on the moment that was meant.\nKey: Shift+M.") }
+        if y < top + 40.0 && on_marker(desk) { return ("Remove marker", "Removes the marker where the playhead stands. Key: Shift+M.") }
+        if y < top + 40.0 { return ("Set marker", "Sets a marker where the playhead is: a place to send the playhead back to. Key: Shift+M.") }
         for i in 0u64..5 {
             let mark = top + 40.0 + p.y(1.0 + i.to_f32() * 5.5)
             if x < 5.0 && y >= mark && y < mark + 15.0 { return ("Depth level", "A stroke with its middle at this height plays at ${-3 * i.to_i64()} dB against one at the top of the field.") }
@@ -23,15 +24,32 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
         return ("Playhead", "The place in the loop that is playing now, or that Play starts from.")
     }
     if y < top + 20.0 {
+        if brace_part(desk.piece.session.score) is .Some((a, b)) {
+            if at >= p.x(a) && at < p.x(b) && y < top + 8.0 {
+                return ("Loop brace", "The loop is around ${clock(a, 0.01)} to ${clock(b, 0.01)}. Click to place the playhead, or double-click to return to the whole piece. Command+L loops the selection or switches looping on and off.")
+            }
+        }
         if meter(desk.piece.session.score).bpm && y >= top + 2.0 && at < p.x(length) - 10.0 {
             return ("Bar ruler", "The bars of the piece, counted from one. Zoom in to read the counts within a bar and then the parts of a count.")
         }
         if y < top + 2.0 || at >= p.x(length) - 10.0 {
-            return ("Loop brace", "The brace on the ruler is the loop: the whole piece, $seconds seconds. It is lit while the loop is on (Ctrl+L). With a stroke or a part selected, Ctrl+L puts a brace around that alone.\nDrag its end to make the piece longer or shorter, in steps of 2 s. Held at the edge of the pane, the drag runs on. A shorter piece loses what lies past its new end, and one undo brings it back.\nWith the end focused the arrow keys step it by 2 s, Shift by 8 s. Length above the ruler types it in seconds, and Double there duplicates the loop.")
+            return ("Loop brace", "The whole piece is $seconds seconds. Command+L loops the selected strokes or switches the loop on and off. Drag the end to change the length in bars. A shorter piece loses what lies past its new end, and one undo brings it back.")
         }
         return ("Time ruler", "The time along the loop, from 0:00 to its end at ${clock(length, 1.0)}. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.\nThe brace on it is the loop itself, lit while the loop is on: its end drags to make the piece longer or shorter.\nCtrl+L with a stroke or a part selected puts the brace around it: the loop then comes round on that stretch alone, and a click outside it puts the playhead at its start.\nCtrl and the wheel zoom in and out around the pointer. Zoomed in, the wheel alone moves along the loop.\nOn a touch screen two fingers pinch to zoom, and moved together they carry the loop along.")
     }
-    if y < top + 40.0 { return ("Markers", "Places to send the playhead to. Double-click here to set one; the flag at the left sets one where the playhead is. A key or a pad can be given to each in Key Map and MIDI Map.\nKey: Shift+M.") }
+    if y < top + 40.0 {
+        if marker_at(p, desk.piece.session.score, at) is .Some(m) {
+            return (if m.name == "" { "Marker" } else { m.name.clone() }, "A click puts the playhead here, at ${clock(m.sec.to_f32(), 0.01)}. Double-click to play. Drag to move; Option frees it from the grid. Command+R names it, Delete removes it. Comma and full stop go to the previous and next markers.")
+        }
+        return ("Markers", "Places to send the playhead to. Double-click to set one here. Option lets go of the grid.")
+    }
+    if ghost_at(p, desk, at, y - top - 40.0, s.painting) is .Some((i, corner)) {
+        if corner { return ("Keep this section", "Keeps this section of what you just played as a stroke, where it is drawn, with any tool in hand. The other sections stay as they are.") }
+        let g = desk.takes.ghosts[i]
+        let what = if g.from == .Input { "you just played into the live input" } else { "you just played" }
+        let notes = if g.notes.len() == 0 { "" } else if g.notes.len() == 1 { " and 1 note" } else { " and ${g.notes.len()} notes" }
+        return ("Played, not kept", "${std.f64.round(g.sec * 10.0) / 10.0} s$notes $what, drawn where it would land. It is only remembered for now: it does not sound again and is not saved until you keep it. Press it to keep this section as a stroke.")
+    }
     if s.painting {
         if desk.brush is .None { return ("Paint", "Pick a sound in the browser to paint with, or drag one onto the field.\nUntil then a click puts the playhead there and lets go of the selection. Ctrl+drag sketches a sound to be made instead.\nHeight is depth: a stroke at the top sounds near, and lower down it plays quieter, duller, off to a side and further into the room.") }
         return ("Paint", "Drag across the field to paint the brush. Bigger brush, louder. Lower, further away.\nA click lays the whole sound down from that point, as far as the loop has room. Alt lets go of the snap. While the loop is not playing, the brush sounds for as long as it is held. Ctrl+drag sketches a sound to be made instead.")
@@ -49,8 +67,17 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
     ("Select", "Drag a stroke to move it. Ends trim or loop, top corners fade, the line sets its level.\nA click on the open field lets go of the selection and puts the playhead there. A drag from the open field across strokes selects the part of each that lies inside it: whole strokes where it takes all of them. Ctrl+drag sketches a sound to be made instead.\nHeight is depth: a stroke at the top sounds near, and lower down it plays quieter, duller, off to a side and further into the room.")
 }
 
+fn size_at(dx: f32) -> u64 { std.num.min(4u64, 1 + (std.num.max(0.0f32, dx - 30.0) / 26.0).to_u64()) }
+
 fn tool_info(s: State, title: str, dx: f32, seconds: u64) -> (str, str) {
     let text = match title {
+        "Size" => return ("Brush size", "${size_at(dx)} rows tall. Two rows play at the sound's own level. With Select this also sizes the selected strokes.")
+        "Sound" => return ("Sound", if s.painting { "The sound painted by the brush." } else { "The sound of the selected stroke, or the number selected." })
+        "Mute" => return ("Mute", "Silences the selected strokes, or brings them back. Key: 0.")
+        "Delete" => return ("Delete", "Takes the selected strokes off the field. Key: Delete.")
+        "Duplicate" => return ("Duplicate", "Copies the selection after itself, or at the start if there is no room. Key: Command+D.")
+        "Reverse" => return ("Reverse", "Plays the selected strokes backwards, or forwards again. Key: R.")
+        "Level" | "Fades" | "Clean" | "Chords" => return (title.clone(), "Changing this here is not built yet.")
         "More" => return ("More", "Opens the rest of the tools under this row: what has no room in it as it stands. A wider window shows it in the row.")
         "Select" => return ("Select", "Drag a stroke to move it. Ends trim or loop.\nKey: 1.")
         "Paint" => return ("Paint", "Drag across the field to paint the brush. Bigger brush, louder. Lower, further away.\nPick a sound in the browser to paint with.\nKey: 2, or B.")
@@ -82,5 +109,7 @@ fn tool_info(s: State, title: str, dx: f32, seconds: u64) -> (str, str) {
         "Seed" => "The number the piece takes its choices from."
         _ => return ("In hand", "The tools for the field, then the settings of what is in hand. Follow and the zoom close the row.")
     }
+    if title == "Double" { return (title.clone(), "$text Key: Command+Shift+D.") }
+    if title == "Length" || title == "Bars" { return (title.clone(), "$text Type a value or step by one bar with Up and Down. Enter keeps it, Escape cancels.") }
     (title.clone(), "$text\nNot built yet.")
 }

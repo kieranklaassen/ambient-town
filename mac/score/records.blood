@@ -420,11 +420,11 @@ impl std.Json for Session {
         Session {
             format: need<str>(mut f, "format")?,
             version: need<u64>(mut f, "version")?,
-            name: need<str>(mut f, "name")?,
-            saved_at: need<std.json.Value>(mut f, "savedAt")?,
+            name: (f.fields.shift_remove("name") ?? .Null).as_str() ?? "",
+            saved_at: f.fields.shift_remove("savedAt") ?? .Str { value: "" },
             score: need<Score>(mut f, "score")?,
-            made: need<std.json.Value>(mut f, "made")?,
-            takes: need<std.json.Value>(mut f, "takes")?,
+            made: f.fields.shift_remove("made") ?? list(.Null),
+            takes: f.fields.shift_remove("takes") ?? list(.Null),
             files: maybe<std.json.Value>(mut f, "files")?,
             extra: move f
         }

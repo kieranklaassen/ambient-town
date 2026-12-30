@@ -36,38 +36,63 @@ fn bounds(p: Pane, clip: town.score.Clip) -> ui.Rect {
     ui.Rect.new(p.x(clip.start_sec.to_f32()), p.y(row), clip.duration_sec.to_f32() * p.second, p.y(rows))
 }
 
+struct Layer { track: u64, clip: u64, brush: u64, z: f64, id: str }
+struct Brush { source: str, name: str, seconds: f32, colour: u64 }
+
+// The same z and id tie-break as Piece, without decoding off-screen strokes or their automation.
+fn visible(score: town.score.Score, p: Pane) -> (Vec<Layer>, Vec<Brush>) {
+    let stack: Vec<Layer> = []
+    let brushes: Vec<Brush> = []
+    for i in 0..score.tracks.len() {
+        let .Audio { id, name, clips, .. } = score.tracks[i] else { continue }
+        let .Some(key) = brush_id(id) else { continue }
+        let base = "$key"
+        let order = brushes.len()
+        let colour = order
+        for source in score.sources {
+            if source.id == base && source.meta is .Some(meta) {
+                let n = argument(meta, "colour").as_u64() ?? 0
+                if n >= 1 && n <= 6 { colour = n - 1 }
+                break
+            }
+        }
+        brushes.push(Brush { source: base.clone(), name: brush_name(score, base, name), seconds: seconds_of(score, base).to_f32(), colour })
+        for j in 0..clips.len() {
+            let c = clips[j]
+            if c.start_sec.to_f32() >= p.sec(p.w) || (c.start_sec + c.duration_sec).to_f32() <= p.sec(0.0) { continue }
+            stack.push(Layer { track: i, clip: j, brush: order, z: paint(c, "z") ?? 0.0, id: c.id.clone() })
+        }
+    }
+    stack.sort_by { a, b => if a.z == b.z { a.id.cmp(b.id) } else if a.z < b.z { .Less } else { .Greater } }
+    (move stack, move brushes)
+}
+
 fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town) {
     let empty = town.desk.Shape { low: [], high: [], onsets: [], kind: "", tempo: .None }
     let score = desk.piece.session.score
-    let order = 0u64
-    for track in score.tracks {
-        if track is .Audio { id, name: fallback, clips, .. } {
-            let .Some(key) = brush_id(id) else { continue }
-            let base = "$key"
-            let index = order
-            order += 1
-            if clips.len() == 0 { continue }
-            let name = brush_name(score, base, fallback)
-            let length = seconds_of(score, base).to_f32()
-            for source in score.sources {
-                if source.id == base && source.meta is .Some(meta) {
-                    if meta.get_view("colour") is .Some(n) {
-                        let colour = n.as_u64() ?? 0
-                        if colour >= 1 && colour <= 6 { index = colour - 1 }
-                    }
-                    break
-                }
-            }
-            let (body, ink) = brush(index)
-            for clip in clips {
-                let r = bounds(p, clip)
-                if r.right() <= 0.0 || r.x >= p.w || r.y >= p.h || r.w < 1.0 || r.h <= 0.0 { continue }
+    let (layers, brushes) = visible(score, p)
+    let quiet = v.style(ui.Style { opacity: 0.4 })
+    for layer in layers {
+        if score.tracks[layer.track] is .Audio { clips, .. } {
+            let item = brushes[layer.brush]
+            let base = item.source
+            let name = item.name.clone()
+            let (body, ink) = brush(item.colour)
+            let fill = l.panel.mix_srgb(body, 0.17)
+            let edge = l.sunken.mix_srgb(body, 0.6)
+            let light = fill.mix_srgb(body, 0.38)
+            let clip = clips[layer.clip]
+            let r = bounds(p, clip)
+            if r.right() > 0.0 && r.x < p.w && r.y < p.h && r.w >= 1.0 && r.h > 0.0 {
                 let own = clip.source_id != base && desk.shapes.get_view(clip.source_id) is .Some(_)
-                let seconds = if own { seconds_of(score, clip.source_id).to_f32() } else { length }
+                let seconds = if own { seconds_of(score, clip.source_id).to_f32() } else { item.seconds }
                 let picked = selected(desk.hand, clip.id)
-                v.stack(clip.id, ui.Box { h: .Fill }) { mut v =>
+                let muted = clip.muted ?? false
+                if clip.reversed ?? false { name = "$name  ◀" }
+                if muted { name = "$name  muted" }
+                if clip.chance is .Some(n) && n < 1.0 { name = "$name  ${chance_label(n)}" }
+                v.stack(clip.id, ui.Box { h: .Fill, style: if muted { quiet } else { ui.StyleId.none() } }) { mut v =>
                     let mid = r.h / 2.0
-                    let fill = l.panel.mix_srgb(body, 0.17)
                     // PaintRect has no coloured blur. Spread the brush's light over
                     // the same fourteen points in increasingly faint rings.
                     for i in 1u64..8 {
@@ -75,14 +100,24 @@ fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town)
                         let glow = fill.with_alpha(0.16 * (1.0 - d / 16.0))
                         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.x - d, r.y - d, r.w + 2.0 * d, r.h + 2.0 * d), radius: mid + d, fill: ui.Color.clear(), border_color: glow, border_w: 2.0 })
                     }
-                    let _ = v.paint_rect(ui.PaintRect { at: r, fill, radius: mid, border_w: if picked { 2.0 } else { 1.0 }, border_color: if picked { ink } else { l.sunken.mix_srgb(body, 0.6) } })
-                    rect(mut v, r.x + mid, r.y + 1.0, r.w - r.h, 1.0, fill.mix_srgb(body, 0.38), 0.0)
+                    let line = if picked { ink } else { edge }
+                    let thick = if picked { 2.0f32 } else { 1.0f32 }
+                    let _ = v.paint_rect(ui.PaintRect { at: r, fill, radius: mid, border_w: if muted { 0.0 } else { thick }, border_color: line })
+                    if muted {
+                        let x = std.f32.max(0.0, r.x + mid)
+                        while x < std.f32.min(p.w, r.right() - mid) {
+                            rect(mut v, x, r.y, 3.0, thick, line, 0.0)
+                            rect(mut v, x, r.bottom() - thick, 3.0, thick, line, 0.0)
+                            x += 6.0
+                        }
+                    }
+                    rect(mut v, r.x + mid, r.y + 1.0, r.w - r.h, 1.0, light, 0.0)
                     if desk.shapes.get_view(if own { clip.source_id } else { base }) is .Some(sound) {
                         wave(mut v, p, r, clip, sound, seconds, body, ink)
-                        tag(mut v, r, l, name, sound.kind, ink)
+                        tag(mut v, r, l, name, sound.kind, ink, clip.fade_in_sec.to_f32() * p.second)
                     } else {
                         wave(mut v, p, r, clip, empty, seconds, body, ink)
-                        tag(mut v, r, l, name, "", ink)
+                        tag(mut v, r, l, name, "", ink, clip.fade_in_sec.to_f32() * p.second)
                     }
                 }
             }
@@ -90,21 +125,37 @@ fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town)
     }
 }
 
-fn tag(mut v: ui.View<Msg>, r: ui.Rect, l: town.pro.Look, name: str, kind: str, ink: ui.Color) {
+fn chance_label(n: f64) -> str {
+    for (a, b) in [(3u64, 4u64), (2, 3), (1, 2), (1, 3), (1, 4)] {
+        if (n - a.to_f64() / b.to_f64()).abs() < 1e-6 { return "$a in $b" }
+    }
+    "${std.f64.round(n * 100.0).to_u64()}%"
+}
+
+fn tag(mut v: ui.View<Msg>, r: ui.Rect, l: town.pro.Look, name: str, kind: str, ink: ui.Color, fade_in: f32) {
     if r.w < 72.0 || r.h < 16.0 { return }
-    let x = r.x + 1.0 + std.num.max(6.0f32, r.h / 2.0 - 6.0)
+    // Piece already includes the crossfade with a neighbour in the clip's fade.
+    let x = r.x + 1.0 + std.num.max(6.0f32, r.h / 2.0 - 6.0) + fade_in
     if x < 0.0 { return }
     let y = r.y + (if r.h >= 60.0 { 4.0f32 } else { r.h / 2.0 - 8.0 })
     let start: f32 = if kind == "" { 6.0 } else { 23.0 }
     let font = ui.Font { scale: l.label_size, face: ui.FACE_MEDIUM }
-    let room = r.right() - x - start - 12.0
+    let room = r.right() - x - start - 8.0
+    if room < 0.0 { return }
     let text = name.clone()
-    let end = name.len()
-    while end > 0 && v.measure_text(text, font) > room {
-        end = name.floor_char_boundary(end - 1)
-        text = "${name[0..end]}…"
+    let measured = v.measure_text(text, font)
+    if measured > room {
+        let lo = 0u64
+        let hi = name.len()
+        while lo + 1 < hi {
+            let mid = (lo + hi) / 2
+            if v.measure_text("${name[0..name.floor_char_boundary(mid)]}…", font) <= room { lo = mid } else { hi = mid }
+        }
+        text = "${name[0..name.floor_char_boundary(lo)]}…"
+        measured = v.measure_text(text, font)
+        if measured > room { return }
     }
-    let width = v.measure_text(text, font) + start + 6.0
+    let width = measured + start + 4.0
     v.stack("tag", ui.Box { h: .Fill }) { mut v =>
         rect(mut v, x, y, width, 16.0, l.sunken.with_alpha(0.76), 8.0)
         let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x + start, y, width - start, 16.0), font, color: l.text })
@@ -196,6 +247,13 @@ fn outline(mut v: ui.View<Msg>, levels: Vec<f32>, start: u64, r: ui.Rect, reach:
     let y = r.y + r.h / 2.0
     let prev = r.x + start.to_f32() * 2.0
     let a: f32 = 0.0
+    let last_x = prev
+    let last_y = a
+    let low = -1e9f32
+    let high = 1e9f32
+    // A single straight edge can cover several columns while it stays within
+    // a fraction of a point of every sample. Keep the slopes that still fit.
+    let tolerance = if scale > 1.0 { 0.18f32 } else { 0.06f32 }
     for i in 0u64..levels.len() {
         let first = std.num.max(i, reach) - reach
         let end = std.num.min(levels.len(), i + reach + 1)
@@ -203,9 +261,19 @@ fn outline(mut v: ui.View<Msg>, levels: Vec<f32>, start: u64, r: ui.Rect, reach:
         for k in first..end { sum += levels[k] }
         let b = std.num.min(r.h / 2.0, sum / (end - first).to_f32() * scale)
         let x = r.x + (start + i).to_f32() * 2.0 + 1.0
-        band(mut v, prev, y - a, prev, y + a, x, y - b, x, y + b, ink, ink)
-        prev = x
-        a = b
+        let slope = (b - a) / (x - prev)
+        if slope < low || slope > high {
+            band(mut v, prev, y - a, prev, y + a, last_x, y - last_y, last_x, y + last_y, ink, ink)
+            prev = last_x
+            a = last_y
+            low = -1e9
+            high = 1e9
+        }
+        low = std.num.max(low, (b - a - tolerance) / (x - prev))
+        high = std.num.min(high, (b - a + tolerance) / (x - prev))
+        last_x = x
+        last_y = b
     }
-    if r.right() - prev <= 3.0 { band(mut v, prev, y - a, prev, y + a, r.right(), y, r.right(), y, ink, ink) }
+    if last_x > prev { band(mut v, prev, y - a, prev, y + a, last_x, y - last_y, last_x, y + last_y, ink, ink) }
+    if r.right() - last_x <= 3.0 { band(mut v, last_x, y - last_y, last_x, y + last_y, r.right(), y, r.right(), y, ink, ink) }
 }
