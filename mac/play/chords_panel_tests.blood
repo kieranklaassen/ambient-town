@@ -8,7 +8,10 @@ priv struct KeysWindow {
 }
 
 priv fn show_keys(app: KeysWindow, mut v: ui.View<Msg>) {
-    draw(app.state, app.desk, mut v)
+    v.stack("window", ui.Box { h: .Fill }) { mut v =>
+        draw(app.state, app.desk, mut v)
+        menus(app.state, app.desk, mut v)
+    }
 }
 
 priv fn record_key(mut app: KeysWindow, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -39,32 +42,36 @@ priv fn press_control(mut window: ui.Scene<Msg>, mut app: KeysWindow, id: ui.Id,
     assert app.hit == .Some(expected.clone())
 }
 
-test "Keys tab draws Play, the cards, swaps, settings, popover and keyboard with working info and presses" {
+test "Keys tab draws Play, the cards, swaps, settings, anchored menu and keyboard with working info and presses" {
     let app = KeysWindow { desk: make_town(BUILT_IN_INSTRUMENT, .None)? }
     let shell = ui.FakeShell {}
     let w = ui.Scene.open<Msg>(1024, 1280.0, 720.0)
     w.prefer(.Instant)
     let _ = w.step_with(app, mut shell, ui.OutlineText {}, show_keys)
-    let root = ui.key("keys-tab")
+    let root = ui.key("window").child("keys-tab")
     let blocks = root.child("blocks")
     let chords = blocks.child("chords")
     press_control(mut w, mut app, blocks.child("play-block").child("setup").child("inputs").child("action"), .ToggleKeyboard)
     press_control(mut w, mut app, blocks.child("play-block").child("ticks-row").child("latch-toggle").child("box"), .ToggleLatch)
-    press_control(mut w, mut app, chords.child("transport").child("hold").child("action"), .Chord(.Hold(true)))
+    press_control(mut w, mut app, chords.child("transport").child("hold").child("box"), .Chord(.Hold(true)))
     press_control(mut w, mut app, chords.child("swaps").child("choice-2"), .Chord(.Swap(2)))
     let play = chords.child("transport").child("transport-button").child("play").child("action")
     press_control(mut w, mut app, play, .Chord(.Play(true)))
     press_control(mut w, mut app, chords.child("cards").child("card-2"), .Chord(.Pick(2)))
     press_control(mut w, mut app, chords.child("swaps").child("any").child("action"), .Chord(.Generate(.Some(0))))
-    press_control(mut w, mut app, chords.child("settings").child("Feel").child("value").child("action"), .ToggleMenu { menu: .Chords(.Feel) })
-    app.state.keys.menu = .Chords(.Feel)
+    let feel = chords.child("settings").child("Feel").child("Feel")
+    let r = bounds(w, feel)
+    let open = town.pro.MenuEvent.Open { key: "Feel", x: r.x, y: r.y + r.h }
+    press_control(mut w, mut app, feel, .Menu(open.clone()))
+    app.state.keys.menu.take(open)
     w.invalidate()
     let _ = w.step_with(app, mut shell, ui.OutlineText {}, show_keys)
-    let panel = root.child("picker").child("frame").child("middle").child("panel")
-    assert w.slab.shown.find(panel) is .Some(_)
-    assert w.slab.shown.find(panel.child("menu").child("menu-list")) is .Some(_)
-    press_control(mut w, mut app, panel.child("menu").child("menu-list").child("option-2").child("action"), .Chord(.Feel(2)))
-    app.state.keys.menu = .None
+    let panel = ui.key("window").child("Feel").child("place").child("panel")
+    let at = bounds(w, panel)
+    assert at.x == r.x && at.y == r.y + r.h
+    press_control(mut w, mut app, panel.child("rows").child("row").index(2), .Menu(.Pick { id: "option-2", choice: false }))
+    assert key_picks(app.state, app.desk)[2].msg == .Some(.Chord(.Feel(2)))
+    app.state.keys.menu.take(.Close)
     app.state.keyboard = true
     w.invalidate()
     let _ = w.step_with(app, mut shell, ui.OutlineText {}, show_keys)
@@ -79,7 +86,7 @@ test "Play and Stop have the same hit area and progress leaves the keys picture 
         let w = ui.Scene.open<Msg>(1024, 1280.0, 720.0)
         w.prefer(.Instant)
         let _ = w.step_with(app, mut shell, ui.OutlineText {}, show_keys)
-        let chords = ui.key("keys-tab").child("blocks").child("chords")
+        let chords = ui.key("window").child("keys-tab").child("blocks").child("chords")
         let play = chords.child("transport").child("transport-button").child("play").child("action")
         let picture = chords.child("cards").child("card-0").child("keys")
         let rect = bounds(w, play)
@@ -97,19 +104,42 @@ test "Play and Stop have the same hit area and progress leaves the keys picture 
     }
 }
 
-test "The cards, swaps and settings stay inside narrow windows" {
+test "The cards, swaps and settings keep their natural width in narrow windows" {
     assert spelled("A C E A E") == "A C E"
     assert spelled("E♭ F♯ B♭ E♭") == "E♭ F♯ B♭"
     let app = KeysWindow { desk: make_town(BUILT_IN_INSTRUMENT, .None)? }
     let shell = ui.FakeShell {}
-    let chords = ui.key("keys-tab").child("blocks").child("chords")
+    let tab = ui.key("window").child("keys-tab")
+    let chords = tab.child("blocks").child("chords")
     for width in [360.0f32, 480.0f32, 640.0f32, 980.0f32] {
         let small = ui.Scene.open<Msg>(1024, width, 480.0)
         let _ = small.step_with(app, mut shell, ui.OutlineText {}, show_keys)
         let edge = bounds(small, chords)
-        for id in [chords.child("cards").child("card-3"), chords.child("swaps").child("any"), chords.child("settings").child("Octave").child("value"), chords.child("settings").child("Each chord").child("value")] {
+        assert bounds(small, tab).w == keys_width(app.state, app.desk) && bounds(small, tab).h == 300.0
+        for id in [chords.child("cards").child("card-3"), chords.child("swaps").child("any"), chords.child("settings").child("Octave").child("Octave"), chords.child("settings").child("Each chord").child("Each chord")] {
             let r = bounds(small, id)
-            assert r.x >= edge.x && r.x + r.w <= edge.x + edge.w && r.x + r.w <= width
+            assert r.x >= edge.x && r.x + r.w <= edge.x + edge.w
         }
     }
+}
+
+test "Keys reports the full width through Notes, the shared controls and Writes" {
+    let app = KeysWindow { desk: make_town(BUILT_IN_INSTRUMENT, .Some(r#"{"maker":{"makerId":"six-voices"}}"#))? }
+    let shell = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(2048, 2100.0, 720.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(app, mut shell, ui.OutlineText {}, show_keys)
+    let blocks = ui.key("window").child("keys-tab").child("blocks")
+    let writes = bounds(w, blocks.child("writes"))
+    assert writes.x + writes.w == keys_width(app.state, app.desk) && writes.h == 300.0
+    let example = bounds(w, blocks.child("writes").child("example"))
+    assert example.x >= writes.x && example.x + example.w <= writes.x + writes.w
+    let controls = blocks.child("maker-controls")
+    let head = controls.child("head")
+    press_control(mut w, mut app, head.child("power").child("action"), .Notes(.Power))
+    press_control(mut w, mut app, head.child("remove").child("action"), .Notes(.Choose("")))
+    let preset = head.child("preset")
+    let r = bounds(w, preset)
+    press_control(mut w, mut app, preset, .Menu(.Open { key: "preset", x: r.x, y: r.y + r.h }))
+    assert bounds(w, controls.child("dials").child("line")).w > 0.0
 }

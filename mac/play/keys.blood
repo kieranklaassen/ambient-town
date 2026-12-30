@@ -115,17 +115,6 @@ pub fn plays_low(desk: town.desk.Town) -> bool {
     false
 }
 
-/// Which picker is open in the Keys tab.
-@derive(Copy, Eq)
-pub enum KeysMenu {
-    None
-    KeyRoot
-    Scale
-    Tuning
-    TuningRoot
-    Chords(town.play.ChordMenu)
-}
-
 /// Local state of the computer keyboard, on-screen keyboard and Play block toggles.
 pub struct KeysState {
     /// On: the letters A-L and the row above play notes and Z/X shift the octave. Off: letters are shortcuts.
@@ -134,8 +123,8 @@ pub struct KeysState {
     pub octave_offset: i32 = 0
     /// Whether the scale lock snaps played notes to the piece's key and scale.
     pub scale_on: bool = false
-    /// Open inline picker in the Keys tab.
-    pub menu: town.play.KeysMenu = .None
+    pub menu: town.pro.Menu = town.pro.Menu {}
+    menu_turn: u64 = 0
     /// Computer keys currently held down: lowercase ASCII letter -> MIDI note started at key-down.
     pub held_keys: Map<u32, u32> = Map.new()
     /// On-screen keys currently held by the pointer: index in `COMPUTER_KEYS` -> MIDI note started.
@@ -236,154 +225,82 @@ priv fn is_latched_note(sounding: u32, latched: Vec<u32>) -> bool {
     false
 }
 
-priv fn draw_open_menu(
-    s: town.play.State,
-    desk: town.desk.Town,
-    l: town.pro.Look,
-    mut v: ui.View<town.play.Msg>,
-) {
+fn key_picks(s: State, desk: town.desk.Town) -> Vec<Pick> {
     let score = desk.piece.session.score
     let scale = key_of(score)
     let piece_tuning = tunings_of(score).piece.tuning
     let explicit_root = piece_tuning_root_of(score)
-    let info = desk.info.clone()
-
-    let title = match s.keys.menu {
-        .None => return
-        .KeyRoot => "Key"
-        .Scale => "Scale"
-        .Tuning => "Tunings"
-        .TuningRoot => "Root of the tuning"
-        .Chords(menu) => menu.title()
-    }
-    v.col("menu", ui.Box {
-        w: .Fixed { pt: 220.0 }
-        h: .Fixed { pt: 202.0 }
-        gap: 4.0
-        style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(l.space) })
-    }) { mut v =>
-        v.row("menu-head", ui.Box { h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
-            v.text("menu-title", title, v.style(l.words(l.muted, l.label_size)))
-            small_button(
-                mut v,
-                "menu-close",
-                "×",
-                l,
-                "Close",
-                "Closes this list.",
-                .ToggleMenu { menu: .None },
-            )
+    let picks: Vec<Pick> = []
+    match s.keys.menu.key {
+        "scale-root" => for root in 0i32..12i32 {
+            menu_row(mut picks, "$root", note_name(root), scale.root == root, "Key", KEY_INFO, .SetKeyRoot { root })
         }
-        v.scroll("menu-list", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
-            match s.keys.menu {
-                .None => {}
-                .Chords(menu) => chord_options(s, score, menu, l, mut v)
-                .KeyRoot => {
-                    for root_u in 0u64..12u64 {
-                        let root = root_u.to_i32()
-                        let name = note_name(root)
-                        menu_row(
-                            mut v,
-                            "root-${root}",
-                            name,
-                            scale.root == root,
-                            l,
-                            "Key",
-                            "The note the scale starts on. The scale lock snaps to this key and the chords are built in it. It is saved with the arrangement, and a change is one undo step.",
-                            .SetKeyRoot { root },
-                        )
-                    }
-                }
-                .Scale => {
-                    for sc_ix in 0u64..10u64 {
-                        let sc = ALL_SCALES[sc_ix]
-                        menu_row(
-                            mut v,
-                            "scale-${sc.id()}",
-                            sc.label(),
-                            scale.scale == sc,
-                            l,
-                            "Scale",
-                            "Which notes belong to the key: the ones the scale lock lets through and the chords are made of. A five-note scale gives the chords the seven-note scale it is cut from.",
-                            .SetScale { scale: sc },
-                        )
-                    }
-                }
-                .Tuning => {
-                    for k_ix in 0u64..6u64 {
-                        let kind = ALL_TUNING_KINDS[k_ix]
-                        v.text("kind-${kind.id()}", kind.label(), v.style(l.words(l.muted, l.hint_size)))
-                        hover_info(mut v, info.clone(), kind.label(), "Heads one kind of tuning: ${kind.about()}.")
-                        for t in kind.tunings() {
-                            let loaded = t == piece_tuning
-                            let row_info = "${t.label()}. ${t.about()} ${if loaded { "It is what the piece is in now." } else { "A click takes it for the piece." }}"
-                            menu_row(
-                                mut v,
-                                "tuning-${t.id()}",
-                                t.label(),
-                                loaded,
-                                l,
-                                "Tuning",
-                                row_info,
-                                .SetTuning { tuning: t },
-                            )
-                        }
-                    }
-                }
-                .TuningRoot => {
-                    let follow_label = "${note_name(scale.root)}, the key"
-                    let root_info = "The note the tuning is built on: the picture starts there, and chords near it are the purest. The key, on top, goes along with the key of the piece."
-                    menu_row(
-                        mut v,
-                        "troot-key",
-                        follow_label,
-                        explicit_root is .None,
-                        l,
-                        "Root",
-                        root_info,
-                        .SetTuningRoot { root: .None },
-                    )
-                    for root_u in 0u64..12u64 {
-                        let root = root_u.to_i32()
-                        let name = note_name(root)
-                        menu_row(
-                            mut v,
-                            "troot-${root}",
-                            name,
-                            explicit_root == .Some(root),
-                            l,
-                            "Root",
-                            root_info,
-                            .SetTuningRoot { root: .Some(root) },
-                        )
-                    }
-                }
+        "scale-name" => for sc in ALL_SCALES {
+            menu_row(mut picks, sc.id(), sc.label(), scale.scale == sc, "Scale", SCALE_INFO, .SetScale { scale: sc })
+        }
+        "scale-tuning" => for kind in ALL_TUNING_KINDS {
+            picks.push(Pick { id: kind.id(), label: kind.label(), on: false, info: info_of(kind.label(), "Heads one kind of tuning: ${kind.about()}."), msg: .None })
+            for t in kind.tunings() {
+                let loaded = t == piece_tuning
+                let text = "${t.label()}. ${t.about()} ${if loaded { "It is what the piece is in now." } else { "A click takes it for the piece." }}"
+                menu_row(mut picks, t.id(), t.label(), loaded, "Tuning", text, .SetTuning { tuning: t })
             }
+        }
+        "tuning-root" => {
+            menu_row(mut picks, "key", "${note_name(scale.root)}, the key", explicit_root is .None, "Root", ROOT_INFO, .SetTuningRoot { root: .None })
+            for root in 0i32..12i32 {
+                menu_row(mut picks, "$root", note_name(root), explicit_root == .Some(root), "Root", ROOT_INFO, .SetTuningRoot { root: .Some(root) })
+            }
+        }
+        _ => {
+            for menu in [ChordMenu.Colour(.None), .Feel, .Rhythm, .Length, .Octave, .Colour(.Some(0)), .Colour(.Some(1)), .Colour(.Some(2)), .Colour(.Some(3))] {
+                if s.keys.menu.key == menu.title() { chord_options(s, score, menu, mut picks); return picks }
+            }
+            maker_options(s, desk, mut picks)
+        }
+    }
+    picks
+}
+
+priv const KEY_INFO: str = "The note the scale starts on. The scale lock snaps to this key and the chords are built in it. It is saved with the arrangement, and a change is one undo step."
+priv const SCALE_INFO: str = "Which notes belong to the key: the ones the scale lock lets through and the chords are made of. A five-note scale gives the chords the seven-note scale it is cut from."
+priv const ROOT_INFO: str = "The note the tuning is built on: the picture starts there, and chords near it are the purest. The key, on top, goes along with the key of the piece."
+
+pub fn menus(s: town.play.State, desk: town.desk.Town, mut v: ui.View<town.play.Msg>) {
+    let m = s.keys.menu
+    if !m.walk.open || s.keys.menu_turn != desk.turns || desk.tab != .Keys || desk.sheet != .None { return }
+    let picks = key_picks(s, desk)
+    let title = if picks.is_empty() { m.key.clone() } else { picks[0].info.title.clone() }
+    town.pro.menu(mut v, m.key, m, title, town.pro.Look.of(desk.scheme), say, menu_event) { mut rows =>
+        for p in picks {
+            if p.msg is .None { rows.note(p.label, p.info) }
+            else { rows.option(p.id, p.label, p.on, p.info) }
         }
     }
 }
 
+const PLAY_WIDTH: f32 = 252.0
+const CHORDS_WIDTH: f32 = 700.0
+const NOTES_WIDTH: f32 = 248.0
+const CONTROLS_WIDTH: f32 = 584.0
+const WRITES_WIDTH: f32 = 216.0
+
+/// Main scrolls these blocks and the instrument strip as a single row.
+pub fn keys_width(s: town.play.State, desk: town.desk.Town) -> f32 {
+    let made = s.makers.contains(maker_of(desk.piece.session.score).maker_id)
+    PLAY_WIDTH + CHORDS_WIDTH + NOTES_WIDTH + 2.0 + (if made { CONTROLS_WIDTH + WRITES_WIDTH + 2.0 } else { 0.0 })
+}
+
 pub fn draw_keys_tab(s: town.play.State, desk: town.desk.Town, mut v: ui.View<town.play.Msg>) {
     let l = town.pro.Look.of(desk.scheme)
-    let narrow = v.width() < 980.0
-    let height: f32 = if v.height() < 650.0 { 220.0 } else { 300.0 }
-    v.stack("keys-tab", ui.Box { h: .Fixed { pt: height }, style: v.style(ui.Style { bg: .Some(l.ground) }) }) { mut v =>
-        if narrow {
-            v.scroll("blocks", ui.Box { gap: 1.0 }) { mut v =>
-                draw_play(s, desk, l, mut v)
-                draw_chords(s, desk, l, mut v)
-            }
-        } else {
-            v.row("blocks", ui.Box { gap: 1.0 }) { mut v =>
-                draw_play(s, desk, l, mut v)
-                draw_chords(s, desk, l, mut v)
-                v.spacer("chain", .Fill, .Fill)
-            }
-        }
-        if s.keys.menu != .None {
-            ui.kit.popover(mut v, "picker", true, .Dark, ui.kit.PopoverConfig { width: 222.0, pad: 0.0, align: .Center }, .ToggleMenu { menu: .None }) { mut v =>
-                draw_open_menu(s, desk, l, mut v)
-            }
+    let width = keys_width(s, desk)
+    v.stack("keys-tab", ui.Box { w: .Fixed(width), h: .Fixed(300.0), style: v.style(ui.Style { bg: .Some(l.ground) }) }) { mut v =>
+        let entry = maker_of(desk.piece.session.score)
+        let spec = s.makers.get_cloned(entry.maker_id.clone())
+        v.row("blocks", ui.Box { w: .Fixed(width), h: .Fill, gap: 1.0 }) { mut v =>
+            draw_play(s, desk, l, mut v)
+            draw_chords(s, desk, l, mut v)
+            draw_notes(s, desk, entry, spec, l, mut v)
         }
         if s.keyboard {
             let width = std.f32.min(v.width() - 20.0, 650.0)
@@ -406,8 +323,8 @@ priv fn draw_play(s: State, desk: town.desk.Town, l: town.pro.Look, mut v: ui.Vi
     let info = desk.info.clone()
         // Play block: Key, Scale, Tuning, Latch, Scale lock, Computer keys.
         v.scroll("play-block", ui.Box {
-            w: .Fixed { pt: 252.0 }
-            h: .Fixed { pt: if v.height() < 650.0 { 220.0 } else { 300.0 } }
+            w: .Fixed(PLAY_WIDTH)
+            h: .Fixed(300.0)
             gap: 7.0
             style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(l.space) })
         }) { mut v =>
@@ -416,57 +333,21 @@ priv fn draw_play(s: State, desk: town.desk.Town, l: town.pro.Look, mut v: ui.Vi
             // Key + Scale row.
             v.row("key-row", ui.Box { h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                 v.text("key-label", "Key", v.style(l.words(l.muted, l.label_size)))
-                dropdown_cell(
-                    mut v,
-                    "scale-root",
-                    note_name(scale.root),
-                    s.keys.menu == .KeyRoot,
-                    l,
-                    "Key",
-                    "The note the scale starts on. The scale lock snaps to this key and the chords are built in it. It is saved with the arrangement, and a change is one undo step.",
-                    .ToggleMenu { menu: .KeyRoot },
-                )
-                dropdown_cell(
-                    mut v,
-                    "scale-name",
-                    scale.scale.label(),
-                    s.keys.menu == .Scale,
-                    l,
-                    "Scale",
-                    "Which notes belong to the key: the ones the scale lock lets through and the chords are made of. A five-note scale gives the chords the seven-note scale it is cut from.",
-                    .ToggleMenu { menu: .Scale },
-                )
+                dropdown_cell(mut v, "scale-root", note_name(scale.root), s.keys.menu, l, "Key", KEY_INFO)
+                dropdown_cell(mut v, "scale-name", scale.scale.label(), s.keys.menu, l, "Scale", SCALE_INFO)
             }
 
             // Tuning + optional Root row.
             v.row("tuning-row", ui.Box { h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                 v.text("tuning-label", "Tuning", v.style(l.words(l.muted, l.label_size)))
                 let tuning_info = "The piece is in ${tuning_name(piece_tuning, .Some(now_root))}. ${piece_tuning.about()} A press opens the list of tunings, where each can be heard before it is taken. What has a tuning of its own keeps it."
-                dropdown_cell(
-                    mut v,
-                    "scale-tuning",
-                    tuning_label,
-                    s.keys.menu == .Tuning,
-                    l,
-                    "Tuning",
-                    tuning_info,
-                    .ToggleMenu { menu: .Tuning },
-                )
+                dropdown_cell(mut v, "scale-tuning", tuning_label, s.keys.menu, l, "Tuning", tuning_info)
                 if piece_tuning != .Equal {
                     let root_cell_label = match explicit_root {
                         .Some(r) => note_name(r)
                         .None => note_name(scale.root)
                     }
-                    dropdown_cell(
-                        mut v,
-                        "tuning-root",
-                        root_cell_label,
-                        s.keys.menu == .TuningRoot,
-                        l,
-                        "Root",
-                        "The note the tuning is built on: the picture starts there, and chords near it are the purest. The key, on top, goes along with the key of the piece.",
-                        .ToggleMenu { menu: .TuningRoot },
-                    )
+                    dropdown_cell(mut v, "tuning-root", root_cell_label, s.keys.menu, l, "Root", ROOT_INFO)
                 }
             }
 
@@ -477,16 +358,7 @@ priv fn draw_play(s: State, desk: town.desk.Town, l: town.pro.Look, mut v: ui.Vi
                 } else {
                     "Keeps a note sounding after its key is let go, until the same key is pressed again: a way to lay a drone under the field. It holds what the keys, MIDI and a Push play, not the chords. Notes the latch holds are part of an export."
                 }
-                tick_button(
-                    mut v,
-                    "latch-toggle",
-                    "Latch",
-                    s.router.latch,
-                    l,
-                    "Latch",
-                    latch_info,
-                    .ToggleLatch,
-                )
+                town.pro.tick(mut v, "latch-toggle", "Latch", town.pro.Press { on: s.router.latch }, info_of("Latch", latch_info), l, say, .ToggleLatch)
                 let lock_info = if s.keys.scale_on && unlocked {
                     "On, and left alone by this instrument: its keys are drums, not notes, so every key plays its own. An instrument with notes plays only those of the key and scale above."
                 } else if s.keys.scale_on {
@@ -494,16 +366,7 @@ priv fn draw_play(s: State, desk: town.desk.Town, l: town.pro.Look, mut v: ui.Vi
                 } else {
                     "Snaps what the keys, MIDI and a Push play to the key and scale above: a key outside the scale plays its nearest note in it. The chords are in that key whether the lock is on or off."
                 }
-                tick_button(
-                    mut v,
-                    "scale-toggle",
-                    "Keep to the scale",
-                    s.keys.scale_on,
-                    l,
-                    "Scale lock",
-                    lock_info,
-                    .ToggleScaleLock,
-                )
+                town.pro.tick(mut v, "scale-toggle", "Keep to the scale", town.pro.Press { on: s.keys.scale_on }, info_of("Scale lock", lock_info), l, say, .ToggleScaleLock)
             }
 
             // Computer keyboard switch.

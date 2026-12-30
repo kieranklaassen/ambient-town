@@ -1,0 +1,130 @@
+namespace town.play
+
+@derive(Copy)
+struct MakerPress { note: f64, hz: f64, gain: f64 }
+
+enum KeyEvent {
+    On { id: u32, frequency: f64, gain: f64, part: str }
+    Off { id: u32, part: str }
+    Finger { id: u32, axis: FingerAxis, value: f64 }
+}
+
+struct KeysMaker {
+    player: Maker = Maker { id: "", key: MakerKey {}, params: Map.new(), parts: [] }
+    pressed: Map<u32, MakerPress> = Map.new()
+    tuning: KeyTuning = EQUAL_TUNING
+    scale: f64 = 1.0
+    last: f64 = 0.0
+    events: Vec<KeyEvent> = []
+}
+
+fn KeysMaker.waiting(k: KeysMaker) -> bool { !k.player.tasks.is_empty() }
+
+priv fn KeysMaker.wrote(mut k: KeysMaker, event: MadeEvent) {
+    let id = 100000u32 + event.id.to_u32()
+    if !event.on { k.events.push(.Off { id, part: event.part.clone() }); return }
+    let gain = if event.part == "" { event.gain / k.scale } else { event.gain }
+    let frequency = hz(tune_key(event.note.to_f64(), k.tuning))
+    k.events.push(.On { id, frequency, gain, part: event.part.clone() })
+}
+
+priv fn KeysMaker.drain(mut k: KeysMaker, slept: bool) {
+    let begun: Map<u64, MadeEvent> = Map.new()
+    for e in k.player.events.clone() {
+        if slept {
+            // A whole note missed during sleep should not sound on waking.
+            if e.on { let _ = begun.insert(e.id, e.clone()); continue }
+            if begun.shift_remove(e.id) is .Some(_) { continue }
+        }
+        k.wrote(e)
+    }
+    k.player.events.clear()
+    for e in begun.values() { k.wrote(e) }
+}
+
+fn KeysMaker.tick(mut k: KeysMaker, now: f64) {
+    let slept = now - k.last > 1.0 && k.waiting()
+    k.last = now
+    k.player.advance(now)
+    k.drain(slept)
+}
+
+priv fn KeysMaker.begin(mut k: KeysMaker, now: f64, id: u32, press: MakerPress) {
+    if k.player.id == "" { k.events.push(.On { id, frequency: press.hz, gain: press.gain, part: "" }); return }
+    k.tick(now)
+    k.player.press(id.to_u64(), press.note, press.gain * k.scale)
+    k.tick(now)
+}
+
+fn KeysMaker.note_on(mut k: KeysMaker, now: f64, id: u32, frequency: f64, gain: f64, key: Option<f64> = .None) {
+    if k.pressed.get_cloned(id) is .Some(_) { k.note_off(now, id) }
+    let note = key ?? (if id < TUNED_NOTE_BASE { id.to_f64() } else { 69.0 + 12.0 * std.f64.log2(frequency / 440.0) })
+    let press = MakerPress { note, hz: frequency, gain }
+    let _ = k.pressed.insert(id, press)
+    k.begin(now, id, press)
+}
+
+fn KeysMaker.note_off(mut k: KeysMaker, now: f64, id: u32) {
+    let held = k.pressed.shift_remove(id)
+    if k.player.id == "" { k.events.push(.Off { id, part: "" }); return }
+    if held is .None { return }
+    k.tick(now)
+    k.player.release(id.to_u64())
+    k.tick(now)
+}
+
+fn KeysMaker.finger(mut k: KeysMaker, id: u32, axis: FingerAxis, value: f64) {
+    if k.player.id == "" && k.pressed.get_cloned(id) is .Some(_) { k.events.push(.Finger { id, axis, value }) }
+}
+
+fn KeysMaker.forget(mut k: KeysMaker, now: f64) {
+    k.pressed.clear()
+    k.end_voices(now)
+}
+
+fn KeysMaker.end_voices(mut k: KeysMaker, now: f64) {
+    k.player.silence(now)
+    k.drain(false)
+}
+
+fn KeysMaker.dispose(mut k: KeysMaker, now: f64) {
+    k.forget(now)
+    k.player.id = ""
+}
+
+fn KeysMaker.set(mut k: KeysMaker, now: f64, catalog: Map<str, MakerSpec>, entry: MakerEntry, key: MakerKey, parts: Vec<str>, off: bool, replace: bool = false) {
+    let id = if off || (entry.bypass ?? false) { "" } else { entry.maker_id.clone() }
+    let spec = catalog.get_cloned(id.clone())
+    if spec is .None && k.player.id == "" { return }
+    let names = parts.clone()
+    names.sort()
+    let same = !replace && k.player.id == id && names == k.player.parts
+    let params: Map<str, f64> = Map.new()
+    if spec is .Some(d) {
+        let values = d.values(entry)
+        for name in values.keys() {
+            let .Some(p) = d.params.get_cloned(name.clone()) else { continue }
+            let value = p.settle(values.get_cloned(name.clone()) ?? p.plain)
+            let _ = params.insert(name.clone(), value)
+            if same && k.player.p(name) != value {
+                k.tick(now)
+                let _ = k.player.params.insert(name.clone(), value)
+                k.player.changed(name)
+                k.tick(now)
+            }
+        }
+        if same {
+            k.tick(now)
+            if key != k.player.key { k.player.key = key.clone(); k.player.changed("key") }
+            k.tick(now)
+            return
+        }
+    }
+    if k.player.id == "" {
+        for note in k.pressed.keys() { k.events.push(.Off { id: note, part: "" }) }
+    } else if !replace { k.end_voices(now) }
+    k.player = Maker.new(if spec is .Some(_) { id } else { "" }, key, params, names)
+    for note in k.pressed.keys() {
+        if k.pressed.get_cloned(note) is .Some(press) { k.begin(now, note, press) }
+    }
+}
