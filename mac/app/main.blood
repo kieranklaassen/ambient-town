@@ -39,6 +39,9 @@ pub struct State {
     asked: u64 = 1
     looking: bool = false
     listening: bool = false
+    // How many more looks wait for a device to open, and what the engine last said of the output.
+    opening: u32 = 0
+    fault: Option<str> = .None
     /// Who waits for the end of an errand, by its number.
     waiting: Map<u64, town.desk.Part>
     began: bool = false
@@ -131,6 +134,7 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
         .Stop => {
             s.engine.stop()
             s.town.playing = .Stopped
+            s.town.pass = 0
         }
         .Seek { sec } => { s.engine.seek(sec); s.town.at = sec }
         .Tape { speed } => s.engine.tape(speed)
@@ -175,7 +179,12 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
             look(mut s, mut cmds)
         }
         .Blend { slot, gain, over } => s.engine.input_set(slot, gain, over)
-        .Output { device, frames } => s.town.output = s.engine.output(device, frames)
+        .Output { device, frames } => {
+            s.town.output = s.engine.output(device, frames)
+            s.opening = 90
+            look(mut s, mut cmds)
+        }
+        .Round { pass } => { s.engine.go(pass); s.town.pass = pass }
         .MidiIn { port, bytes } => cmds.send(Msg.Play(.Midi { port: move port, bytes: move bytes }))
         .MidiGone { port } => cmds.send(Msg.Play(.MidiGone { port: move port }))
         .MidiOut { port, bytes } => cmds.send(Msg.Ports(.Midi { port: move port, bytes: move bytes }))
@@ -447,13 +456,22 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
                 s.town.bounce = .None
                 tell(mut cmds, by, town.desk.Answer { id, outcome: move outcome })
             }
-            if s.town.playing is .Stopped && !s.listening && quiet && s.town.bounce is .None { s.looking = false; return }
+            s.town.output = s.engine.output_state()
+            s.town.load = s.engine.load()
+            let fault = s.engine.output_error()
+            if fault != s.fault {
+                if fault is .Some(text) { s.town.info = .Some(("Sound output", text.clone())) }
+                s.fault = move fault
+            }
+            if s.opening > 0 { s.opening -= 1 }
+            if s.town.playing is .Stopped && !s.listening && quiet && s.town.bounce is .None && s.opening == 0 { s.looking = false; return }
             let blocks = s.engine.heard()
             for heard in move blocks { cmds.send(Msg.Takes(.Heard(move heard))) }
             s.town.at = s.engine.at()
+            if s.town.playing is .Playing { s.town.pass = s.engine.pass() }
             s.engine.levels(mut s.town.levels)
             // Each look draws the window. While only the ears of Keep are open, four a second will do.
-            let still = s.town.playing is .Stopped && quiet && s.town.bounce is .None
+            let still = s.town.playing is .Stopped && quiet && s.town.bounce is .None && s.opening == 0
             cmds.after(std.time.millis(if still { 250 } else { 33 }), .Look)
         }
     }
