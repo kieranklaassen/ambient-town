@@ -34,6 +34,8 @@ pub struct KnobMap {
     pub key: str
     pub kkf: str
     pub scale: Option<f64> = .None
+    pub decibels: bool = false
+    pub values: Vec<f64> = []
 }
 
 /// A live-mix parameter that the KKF version lacks, kept out of `About.knobs` and reported during build.
@@ -42,7 +44,7 @@ pub struct UnmappedKnob {
     pub reason: str
 }
 
-/// How one live-mix device maps onto KKF and its original implementation.
+/// How one live-mix device (or KKF-only wind) maps onto KKF and its original implementation.
 pub struct SoundEntry {
     pub id: str
     /// Relative path inside `kkfonie-plugins`, or empty if KKF does not have it yet.
@@ -51,7 +53,7 @@ pub struct SoundEntry {
     pub missing: str = ""
     /// `free`, or `personal` for non-commercial recordings (the `*` winds).
     pub terms: str = "free"
-    /// Overrides where a KKF knob name or scale factor differs from the default rule.
+    /// Overrides where a KKF knob name, scale, decibel conversion, or choice table differs from default.
     pub knob_maps: Vec<KnobMap> = []
     /// Live-mix parameters that KKF intentionally lacks (reported during build, kept out of `knobs`).
     pub unmapped: Vec<UnmappedKnob> = []
@@ -59,12 +61,24 @@ pub struct SoundEntry {
     pub cpp_sources: Vec<str> = []
     /// True when `cpp_sources` are relative to the ambient-town repository rather than live-mix.
     pub cpp_from_repo: bool = false
-    /// True when the original is a browser AudioNode graph with no C++ source.
+    /// True when the original is a browser AudioNode graph computed in Blood (`utility`).
     pub computed: bool = false
+    /// True when there is no native C++ original to compare against (JS/AudioNode devices without formula, or KKF-only winds).
+    pub no_orig: bool = false
+    /// True when this sound exists only in KKF (e.g. KKF winds) and takes its metadata directly from KKF.
+    pub kkf_only: bool = false
+    /// Display name override for KKF-only sounds.
+    pub display_name: str = ""
+    /// Category override for KKF-only sounds.
+    pub category: str = ""
+    /// Description override for KKF-only sounds.
+    pub description: str = ""
     /// True when the C++ original has `__wasm_simd128__` paths left out of native builds.
     pub vector: bool = false
-    /// True when both sides use randomness/chance so sample-for-sample waveforms cannot match.
-    pub chance: bool = false
+    /// True when octave-band levels should also be reported in `compare` (e.g. different PRNG streams or start phases).
+    pub bands: bool = false
+    /// Source-grounded explanation when waveforms cannot match sample-for-sample.
+    pub diff_note: str = ""
 }
 
 pub struct KkfKnob {
@@ -178,10 +192,14 @@ pub fn match_knobs(
 
         let target = camel_to_snake(p.key)
         let override_scale: Option<f64> = .None
+        let map_decibels = false
+        let map_values: Vec<f64> = []
         for m in maps {
             if m.key == p.key {
-                target = m.kkf.clone()
+                if !m.kkf.is_empty() { target = m.kkf.clone() }
                 override_scale = m.scale
+                map_decibels = m.decibels
+                map_values = m.values.clone()
                 break
             }
         }
@@ -200,12 +218,41 @@ pub fn match_knobs(
         }
         used[idx] = true
         let k = kkf_knobs[idx]
-        let scale = infer_scale(p, k, override_scale)
-        let scaled_min = p.least * scale
-        let scaled_max = p.most * scale
-        if !approx_eq(scaled_min, k.min) || !approx_eq(scaled_max, k.max) {
-            fail Problem {
-                message: "$id.${p.key} -> $target: range [${p.least}..${p.most}] * $scale = [$scaled_min..$scaled_max], KKF has [${k.min}..${k.max}]"
+        let scale = 1.0
+        let decibels = false
+        let values: Vec<f64> = []
+        if !map_values.is_empty() {
+            if map_values.len() != p.choices.len() {
+                fail Problem {
+                    message: "$id.${p.key} -> $target: values table has ${map_values.len()} entries but live-mix has ${p.choices.len()} choices"
+                }
+            }
+            for v in map_values {
+                if v < k.min - 1e-4 || v > k.max + 1e-4 {
+                    fail Problem {
+                        message: "$id.${p.key} -> $target: mapped value $v outside KKF range [${k.min}..${k.max}]"
+                    }
+                }
+            }
+            values = map_values
+        } else {
+            let inferred = infer_scale(p, k, override_scale)
+            let db_lo = std.f64.pow(10.0, p.least / 20.0)
+            let db_hi = std.f64.pow(10.0, p.most / 20.0)
+            let linear_ok = !map_decibels && approx_eq(p.least * inferred, k.min) && approx_eq(p.most * inferred, k.max)
+            let db_ok = (map_decibels || (override_scale is .None && (p.unit == "dB" || p.unit == "dBFS" || p.unit == "dBTP") && k.suffix == "dB"))
+                && approx_eq(db_lo, k.min) && approx_eq(db_hi, k.max)
+            if linear_ok {
+                scale = inferred
+            } else if db_ok {
+                decibels = true
+                scale = 1.0
+            } else {
+                let scaled_min = p.least * inferred
+                let scaled_max = p.most * inferred
+                fail Problem {
+                    message: "$id.${p.key} -> $target: range [${p.least}..${p.most}] * $inferred = [$scaled_min..$scaled_max] (or dB [$db_lo..$db_hi]), KKF has [${k.min}..${k.max}]"
+                }
             }
         }
         out.push(town.sound.Knob {
@@ -219,6 +266,8 @@ pub fn match_knobs(
             taper: p.taper.clone()
             choices: p.choices.clone()
             scale
+            decibels
+            values
         })
     }
 
@@ -671,7 +720,8 @@ pub fn sound_entries() -> Vec<SoundEntry> {
         SoundEntry {
             id: "drone"
             kkf_path: "pads/drone.kkf"
-            chance: true
+            bands: true
+            diff_note: "seeded PRNG streams differ (drift/start phases/air noise)"
         }
         SoundEntry {
             id: "ember"
@@ -680,12 +730,14 @@ pub fn sound_entries() -> Vec<SoundEntry> {
                 UnmappedKnob { key: "voiceMode", reason: "ember.kkf is polyphonic only (no Mono/Legato mode switch; use ember_solo for monophonic)" }
                 UnmappedKnob { key: "glide", reason: "ember.kkf has no portamento/glide knob" }
             ]
-            chance: true
+            bands: true
+            diff_note: "voice start phases differ (one_by_chance vs golden-ratio) and orig has 16-sample oversampling latency"
         }
         SoundEntry {
             id: "atmosphere"
             kkf_path: "textures/atmosphere.kkf"
-            chance: true
+            bands: true
+            diff_note: "seeded PRNG streams differ (noise and stochastic rain/crackle events)"
         }
         SoundEntry {
             id: "felt-piano"
@@ -704,7 +756,8 @@ pub fn sound_entries() -> Vec<SoundEntry> {
                 "cpp/devices/felt-piano/device_api.cpp",
             ]
             vector: true
-            chance: true
+            bands: true
+            diff_note: "seeded PRNG streams differ (hammer/velvet/grit noise)"
         }
         SoundEntry {
             id: "plate-reverb"

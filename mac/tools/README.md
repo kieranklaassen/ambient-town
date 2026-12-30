@@ -6,8 +6,8 @@ original in live-mix.
 
 It needs `kkf`, Clang and Blood 0.0.22 on the path, and three checkouts: the
 private `kkfonie-plugins` and `kkfonie-lang` side by side, and `kkfonie-studio`
-at the commit that `package.json` pins for live-mix. The Sine is on the branch
-`ambient-town-sine` of `kkfonie-plugins`. `kkf` must be built from the
+at the commit that `package.json` pins for live-mix. The Sine, a lighter Drone and a
+closer Tides are on the branch `ambient-town-sine` of `kkfonie-plugins`. `kkf` must be built from the
 `kkfonie-lang` that lies there.
 
 ```sh
@@ -25,10 +25,17 @@ library built beside it, and with another build of the same sound it can be too
 small. `sources.json` says which commits the folder came from.
 
 In `catalog.json` the ranges, defaults and presets are live-mix's own numbers.
-`kk_set` takes a number times the knob's `scale`. A preset can name a knob that
+`Knob.real` turns
+one into what `kk_set` takes. A preset can name a knob that
 KKF lacks: it is then not among `knobs`, and `build` prints it.
 
-`compare` writes `compare.tsv`. The originals in C++ are compiled for this
+So far the list holds the twelve sounds that `standalone/public/town.ambient`
+needs. The other devices of live-mix are still to be added to `spec.blood`.
+
+`compare` writes `compare.tsv`: a row for the defaults, for each preset, and for
+each knob alone at both ends. Silence is measured after ten seconds of it. For
+an instrument the `gated` columns give the time as the engine plays it, which
+skips a sound while none of its notes is heard. The originals in C++ are compiled for this
 machine, without the vector code that only their WebAssembly build has, so their
 times can be higher than what ships. Rows of such devices say so. Utility has no
 C++: it is compared with what Web Audio's formulas give, and its own time is not
