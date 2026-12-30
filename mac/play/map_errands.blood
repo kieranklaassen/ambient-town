@@ -72,7 +72,8 @@ fn map_errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: 
         if value < 0.0 || value > 1.0 { return .Refused { why: "Give value from 0 to 1." } }
         for t in targets {
             if t.id == id && t.continuous() {
-                apply_mapping(mut s,desk,t,value,false,false,mut out,mut cmds)
+                let voice = field_of(args,"voice").as_bool() ?? false
+                apply_mapping(mut s,desk,t,value,false,false,voice,mut out,mut cmds)
                 return .Done
             }
         }

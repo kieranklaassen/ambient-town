@@ -105,7 +105,7 @@ fn press_mapping(mut s: State, desk: town.desk.Town, code: str, down: bool, mut 
     let targets = destinations(s,desk)
     for b in s.maps.table.clone() {
         if b.code != code { continue }
-        for t in targets { if t.id == b.control { apply_mapping(mut s,desk,t,1.0,true,true,mut out,mut cmds) } }
+        for t in targets { if t.id == b.control { apply_mapping(mut s,desk,t,1.0,true,true,false,mut out,mut cmds) } }
     }
 }
 
@@ -141,7 +141,7 @@ fn mapped_midi(mut s: State, desk: town.desk.Town, port: str, bytes: [u8], mut o
     if high { let _ = s.maps.down.insert(id,port.clone()) }
     let targets = destinations(s,desk)
     for row in hits {
-        for t in targets { if t.id == row.control { apply_mapping(mut s,desk,t,value,pad,edge,mut out,mut cmds) } }
+        for t in targets { if t.id == row.control { apply_mapping(mut s,desk,t,value,pad,edge,false,mut out,mut cmds) } }
     }
     !(kind == "cc" && number == 64 && !high)
 }

@@ -55,7 +55,7 @@ fn destinations(s: State, desk: town.desk.Town) -> Vec<Destination> {
     rows
 }
 
-fn apply_mapping(mut s: State, desk: town.desk.Town, t: Destination, value: f64, button: bool, edge: bool, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+fn apply_mapping(mut s: State, desk: town.desk.Town, t: Destination, value: f64, button: bool, edge: bool, voice: bool, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
     let score = desk.piece.session.score
     let i = t.place
     if t.id.starts_with("action:") {
@@ -95,5 +95,6 @@ fn apply_mapping(mut s: State, desk: town.desk.Town, t: Destination, value: f64,
         else if t.param == "mute" { .Mute { owner: t.owner.clone(), mute: next > 0.0 } }
         else if t.param == "solo" { .Solo { owner: t.owner.clone(), solo: next > 0.0 } }
         else { .SetStrip { owner: t.owner.clone(), param: t.param.clone(), value: next } }
+    if voice { let _ = out.ask(.Amend([move op])); return }
     let _ = out.ask(.Edit(town.score.Edit { operations: [move op], label: t.name.clone(), joins: if toggle || button { "" } else { "map:${t.id}" } }))
 }
