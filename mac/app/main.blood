@@ -277,12 +277,12 @@ priv fn pass<Part>(mut cmds: ui.Cmds<Msg>, move from: ui.Cmds<Part>, own: |move 
     }
 }
 
-priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.ports.Bench, taking: town.takes.Bench, mixer: town.Mixer) needs { ui.desktop.Host, std.sys.Fs, std.sys.Env, std.sys.Clock, town.agent.System, town.net.Net, town.sound.Library, town.sound.Dsp, town.ports.CoreMidi, std.os.Libc, std.Unsafe } {
+priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.ports.Bench, taking: town.takes.Bench, mixer: town.Mixer, reading: town.library.Bench) needs { ui.desktop.Host, std.sys.Fs, std.sys.Env, std.sys.Clock, town.agent.System, town.net.Net, town.sound.Library, town.sound.Dsp, town.ports.CoreMidi, std.os.Libc, std.Unsafe } {
     let asks = town.desk.Asks.new(.App, s.asked)
     match move msg {
         .Field(m) => { asks.by = .Field; let c = ui.Cmds.new<town.field.Msg>(); town.field.on(mut s.field, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Field(move m) } }
         .Panels(m) => { asks.by = .Panels; let c = ui.Cmds.new<town.panels.Msg>(); town.panels.on(mut s.panels, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Panels(move m) } }
-        .Library(m) => { asks.by = .Library; let c = ui.Cmds.new<town.library.Msg>(); town.library.on(mut s.library, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Library(move m) } }
+        .Library(m) => { asks.by = .Library; let c = ui.Cmds.new<town.library.Msg>(); town.library.on(mut s.library, s.town, reading, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Library(move m) } }
         .Visuals(m) => { asks.by = .Visuals; let c = ui.Cmds.new<town.visuals.Msg>(); town.visuals.on(mut s.visuals, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Visuals(move m) } }
         .Agent(m) => { asks.by = .Agent; let c = ui.Cmds.new<town.agent.Msg>(); town.agent.on(mut s.agent, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Agent(move m) } }
         .Cloud(m) => { asks.by = .Cloud; let c = ui.Cmds.new<town.cloud.Msg>(); town.cloud.on(mut s.cloud, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Cloud(move m) } }
@@ -406,7 +406,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 history: town.piece.History.new()
                 field: town.field.State {}
                 panels: town.panels.State {}
-                library: town.library.State {}
+                library: town.library.State.new()
                 visuals: town.visuals.State {}
                 agent: town.agent.State {}
                 cloud: town.cloud.State {}
@@ -425,17 +425,19 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             let bench = town.ports.Bench.new()
             let taking = town.takes.Bench.new()
             let mixer = town.Mixer.new()
+            let reading = town.library.Bench.open(sounds)
             scope {
                 let worker = fork { town.ports.work(bench) }
                 let taker = fork { town.takes.work(taking) }
                 let mixing = fork { mix(mixer) }
+                let reader = fork { town.library.work(reading) }
                 while windows.next(mut s, { s, mut sh =>
                     sh.window(ui.app.MAIN, "Ambient Town", 1280.0, 720.0)
                     let agent = town.agent.inbox(s.agent)
                     if agent >= 0 { sh.fd(agent, Msg.Agent(.Wake)) }
                     if s.ports.wake is .Some(fd) { sh.fd(fd, Msg.Ports(.Read)) }
                     if !s.began { sh.at("begin", 0, .Begin) }
-                }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer) }) {
+                }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading) }) {
                     let lost = false
                     let placed: Option<ui.Rect> = .None
                     if windows.find_slot(ui.app.MAIN) is .Some(at) {
@@ -451,10 +453,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                     if placed is .Some(rect) {
                         if s.placed != placed {
                             s.placed = placed
-                            let _ = windows.send(mut s, ui.app.MAIN, Msg.Field(.Placed(rect)), { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer) })
+                            let _ = windows.send(mut s, ui.app.MAIN, Msg.Field(.Placed(rect)), { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading) })
                         }
                     }
-                    if lost { let _ = windows.send(mut s, ui.app.MAIN, .Keys, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer) }) }
+                    if lost { let _ = windows.send(mut s, ui.app.MAIN, .Keys, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, taking, mixer, reading) }) }
                 }
                 town.agent.stop(mut s.agent)
                 bench.jobs.close()
@@ -464,10 +466,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 mixer.cancel()
                 mixer.jobs.close()
                 std.tasks.Task.join_ok(move mixing)
+                reading.close()
+                reader.join_ok()
             }
             town.ports.Bench.release(move bench)
             taking.release()
             town.Mixer.release(move mixer)
+            reading.release()
             0
         } catch {
             std.sys.IoError { .. } => { std.sys.Stdio.eprintln("There is no piece at $piece"); 2 }
