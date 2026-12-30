@@ -1,0 +1,961 @@
+/// Live `Net` layer backed by macOS `NSURLSession` and a delegate that refuses every redirect.
+/// On anything other than macOS it compiles cleanly and answers `Failed(.Other)` without trapping.
+namespace town.net
+
+/// An Objective-C class pointer.
+@derive(Copy)
+@repr(transparent)
+pub struct ObjcClass { priv raw: u64 }
+
+/// An Objective-C selector pointer.
+@derive(Copy)
+@repr(transparent)
+pub struct ObjcSel { priv raw: u64 }
+
+/// An Objective-C protocol pointer.
+@derive(Copy)
+@repr(transparent)
+pub struct ObjcProtocol { priv raw: u64 }
+
+/// A non-null Objective-C object pointer. Nullable values cross FFI as `Option<ObjcId>`.
+@derive(Copy)
+@repr(transparent)
+pub struct ObjcId { priv raw: u64 }
+
+/// macOS runtime and Foundation bindings for `Live`. Every op is `@target(os: "macos")` and only reached on macOS.
+pub shareable extern service Mac {
+    @target(os: "macos") fn get_class(name: std.ffi.CStr) -> Option<ObjcClass> = "objc_getClass"
+    @target(os: "macos") fn allocate_class_pair(superclass: ObjcClass, name: std.ffi.CStr, extra: u64) -> Option<ObjcClass> = "objc_allocateClassPair"
+    @target(os: "macos") fn register_class_pair(cls: ObjcClass) = "objc_registerClassPair"
+    @target(os: "macos") fn dispose_class_pair(cls: ObjcClass) = "objc_disposeClassPair"
+    @target(os: "macos") fn get_protocol(name: std.ffi.CStr) -> Option<ObjcProtocol> = "objc_getProtocol"
+    @target(os: "macos") fn add_method(cls: ObjcClass, sel: ObjcSel, imp: u64, types: std.ffi.CStr) -> u8 = "class_addMethod"
+    @target(os: "macos") fn add_protocol(cls: ObjcClass, proto: ObjcProtocol) -> u8 = "class_addProtocol"
+    @target(os: "macos") fn set_assoc(obj: ObjcId, key: ObjcClass, val: Option<ObjcId>, policy: u64) = "objc_setAssociatedObject"
+    @target(os: "macos") fn get_assoc(obj: ObjcId, key: ObjcClass) -> Option<ObjcId> = "objc_getAssociatedObject"
+    @target(os: "macos") fn sel(name: std.ffi.CStr) -> ObjcSel = "sel_registerName"
+    @target(os: "macos") fn retain(obj: ObjcId) -> Option<ObjcId> = "objc_retain"
+    @target(os: "macos") fn release(obj: ObjcId) = "objc_release"
+    @target(os: "macos") fn pool_push() -> u64 = "objc_autoreleasePoolPush"
+    @target(os: "macos") fn pool_pop(pool: u64) = "objc_autoreleasePoolPop"
+
+    @target(os: "macos") @c_symbol("town_net_redirect")
+    fn cb_redirect() -> std.ffi.CFn<fn(Option<ObjcId>, ObjcSel, Option<ObjcId>, Option<ObjcId>, Option<ObjcId>, Option<ObjcId>, u64) -> ()>
+    @target(os: "macos") @c_symbol("town_net_data")
+    fn cb_data() -> std.ffi.CFn<fn(Option<ObjcId>, ObjcSel, Option<ObjcId>, Option<ObjcId>, Option<ObjcId>) -> ()>
+    @target(os: "macos") @c_symbol("town_net_sent")
+    fn cb_sent() -> std.ffi.CFn<fn(Option<ObjcId>, ObjcSel, Option<ObjcId>, Option<ObjcId>, i64, i64, i64) -> ()>
+    @target(os: "macos") @c_symbol("town_net_complete")
+    fn cb_complete() -> std.ffi.CFn<fn(Option<ObjcId>, ObjcSel, Option<ObjcId>, Option<ObjcId>, Option<ObjcId>) -> ()>
+    @target(os: "macos") @c_symbol("town_net_invalid")
+    fn cb_invalid() -> std.ffi.CFn<fn(Option<ObjcId>, ObjcSel, Option<ObjcId>, Option<ObjcId>) -> ()>
+
+    @target(os: "macos") @objc_class("NSObject") fn nsobject_cls() -> ObjcClass
+    @target(os: "macos") @objc_class("NSString") fn nsstring_cls() -> ObjcClass
+    @target(os: "macos") @objc_class("NSNumber") fn nsnumber_cls() -> ObjcClass
+    @target(os: "macos") @objc_class("NSLock") fn nslock_cls() -> ObjcClass
+    @target(os: "macos") @objc_class("NSMutableDictionary") fn nsmdict_cls() -> ObjcClass
+    @target(os: "macos") @objc_class("NSData") fn nsdata_cls() -> ObjcClass
+    @target(os: "macos") @objc_class("NSMutableData") fn nsmdata_cls() -> ObjcClass
+    @target(os: "macos") @objc_class("NSURL") fn nsurl_cls() -> ObjcClass
+    @target(os: "macos") @objc_class("NSMutableURLRequest") fn mreq_cls() -> ObjcClass
+    @target(os: "macos") @objc_class("NSURLSession") fn session_cls() -> ObjcClass
+    @target(os: "macos") @objc_class("NSURLSessionConfiguration") fn cfg_cls() -> ObjcClass
+    @target(os: "macos") @objc_class("NSOperationQueue") fn queue_cls() -> ObjcClass
+    @target(os: "macos") @objc_class("NSHTTPURLResponse") fn http_resp_cls() -> ObjcClass
+
+    @target(os: "macos") @objc("alloc") fn alloc(cls: ObjcClass) -> Option<ObjcId>
+    @target(os: "macos") @objc("init") fn init(obj: ObjcId) -> Option<ObjcId>
+    @target(os: "macos") @objc("lock") fn nslock_lock(lock: ObjcId)
+    @target(os: "macos") @objc("unlock") fn nslock_unlock(lock: ObjcId)
+    @target(os: "macos") @objc("numberWithUnsignedLongLong:") fn nsnum_u64(cls: ObjcClass, v: u64) -> Option<ObjcId>
+    @target(os: "macos") @objc("unsignedLongLongValue") fn nsnum_val(n: ObjcId) -> u64
+    @target(os: "macos") @objc("setObject:forKey:") fn mdict_set(dict: ObjcId, obj: ObjcId, key: ObjcId)
+    @target(os: "macos") @objc("removeObjectForKey:") fn mdict_remove(dict: ObjcId, key: ObjcId)
+    @target(os: "macos") @objc("removeAllObjects") fn mdict_clear(dict: ObjcId)
+    @target(os: "macos") @objc("initWithBytes:length:encoding:") fn nsstring_init_bytes(obj: ObjcId, @ptr bytes: [u8], len: u64, encoding: u64) -> Option<ObjcId>
+    @target(os: "macos") @objc("dataUsingEncoding:") fn nsstring_data(obj: ObjcId, encoding: u64) -> Option<ObjcId>
+    @target(os: "macos") @objc("isEqualToString:") fn nsstring_eq(a: ObjcId, b: ObjcId) -> u8
+    @target(os: "macos") @objc("dataWithBytes:length:") fn nsdata_with_bytes(cls: ObjcClass, @ptr bytes: [u8], len: u64) -> Option<ObjcId>
+    @target(os: "macos") @objc("appendData:") fn mdata_append(obj: ObjcId, data: ObjcId)
+    @target(os: "macos") @objc("length") fn nsdata_length(obj: ObjcId) -> u64
+    @target(os: "macos") @objc("getBytes:length:") fn nsdata_get_bytes(obj: ObjcId, @ptr mut dst: [u8], len: u64)
+    @target(os: "macos") @objc("URLWithString:") fn nsurl_with_string(cls: ObjcClass, s: ObjcId) -> Option<ObjcId>
+    @target(os: "macos") @objc("requestWithURL:cachePolicy:timeoutInterval:") fn mreq_with_url(cls: ObjcClass, url: ObjcId, policy: u64, timeout: f64) -> Option<ObjcId>
+    @target(os: "macos") @objc("setHTTPMethod:") fn mreq_set_method(req: ObjcId, method: ObjcId)
+    @target(os: "macos") @objc("setHTTPShouldHandleCookies:") fn mreq_set_cookies(req: ObjcId, yes: u8)
+    @target(os: "macos") @objc("setValue:forHTTPHeaderField:") fn mreq_set_header(req: ObjcId, value: ObjcId, field: ObjcId)
+    @target(os: "macos") @objc("addValue:forHTTPHeaderField:") fn mreq_add_header(req: ObjcId, value: ObjcId, field: ObjcId)
+    @target(os: "macos") @objc("setHTTPBody:") fn mreq_set_body(req: ObjcId, data: ObjcId)
+    @target(os: "macos") @objc("ephemeralSessionConfiguration") fn ephemeral_config(cls: ObjcClass) -> Option<ObjcId>
+    @target(os: "macos") @objc("setHTTPCookieAcceptPolicy:") fn cfg_set_cookie_policy(cfg: ObjcId, policy: u64)
+    @target(os: "macos") @objc("setHTTPShouldSetCookies:") fn cfg_set_should_set_cookies(cfg: ObjcId, yes: u8)
+    @target(os: "macos") @objc("setHTTPCookieStorage:") fn cfg_set_cookie_storage(cfg: ObjcId, storage: Option<ObjcId>)
+    @target(os: "macos") @objc("setURLCache:") fn cfg_set_url_cache(cfg: ObjcId, cache: Option<ObjcId>)
+    @target(os: "macos") @objc("setRequestCachePolicy:") fn cfg_set_cache_policy(cfg: ObjcId, policy: u64)
+    @target(os: "macos") @objc("setURLCredentialStorage:") fn cfg_set_cred_storage(cfg: ObjcId, storage: Option<ObjcId>)
+    @target(os: "macos") @objc("setTimeoutIntervalForRequest:") fn cfg_set_timeout_req(cfg: ObjcId, sec: f64)
+    @target(os: "macos") @objc("setTimeoutIntervalForResource:") fn cfg_set_timeout_res(cfg: ObjcId, sec: f64)
+    @target(os: "macos") @objc("setMaxConcurrentOperationCount:") fn queue_set_max(q: ObjcId, n: i64)
+    @target(os: "macos") @objc("sessionWithConfiguration:delegate:delegateQueue:") fn session_with_config(cls: ObjcClass, cfg: ObjcId, delegate: ObjcId, queue: ObjcId) -> Option<ObjcId>
+    @target(os: "macos") @objc("invalidateAndCancel") fn session_invalidate(session: ObjcId)
+    @target(os: "macos") @objc("dataTaskWithRequest:") fn session_data_task(session: ObjcId, req: ObjcId) -> Option<ObjcId>
+    @target(os: "macos") @objc("taskIdentifier") fn task_id(task: ObjcId) -> u64
+    @target(os: "macos") @objc("resume") fn task_resume(task: ObjcId)
+    @target(os: "macos") @objc("cancel") fn task_cancel(task: ObjcId)
+    @target(os: "macos") @objc("response") fn task_response(task: ObjcId) -> Option<ObjcId>
+    @target(os: "macos") @objc("isKindOfClass:") fn is_kind_of(obj: ObjcId, cls: ObjcClass) -> u8
+    @target(os: "macos") @objc("statusCode") fn http_status(resp: ObjcId) -> i64
+    @target(os: "macos") @objc("allHeaderFields") fn http_headers(resp: ObjcId) -> Option<ObjcId>
+    @target(os: "macos") @objc("allKeys") fn dict_all_keys(dict: ObjcId) -> Option<ObjcId>
+    @target(os: "macos") @objc("count") fn array_count(arr: ObjcId) -> u64
+    @target(os: "macos") @objc("objectAtIndex:") fn array_at(arr: ObjcId, i: u64) -> Option<ObjcId>
+    @target(os: "macos") @objc("objectForKey:") fn dict_object(dict: ObjcId, key: ObjcId) -> Option<ObjcId>
+    @target(os: "macos") @objc("code") fn error_code(err: ObjcId) -> i64
+    @target(os: "macos") @objc("domain") fn error_domain(err: ObjcId) -> Option<ObjcId>
+}
+
+/// Indirect block invocation used only inside `town_net_redirect` to call `completionHandler(nil)`.
+priv extern service MacBlock {
+    @target(os: "macos") @indirect fn invoke_redirect(fp: u64, block: u64, req: u64)
+}
+
+// Foundation and Obj-C runtime constants (Darwin 64-bit).
+priv const NS_UTF8_ENCODING: u64 = 4u64
+priv const NS_COOKIE_ACCEPT_NEVER: u64 = 1u64
+priv const NS_CACHE_RELOAD_IGNORING_LOCAL: u64 = 1u64
+priv const OBJC_ASSOCIATION_RETAIN: u64 = 0x0301u64
+
+// Keys in the hub `NSMutableDictionary` associated with `TownNetDelegate`.
+priv const HUB_KEY_LOCK: u64 = 1u64
+priv const HUB_KEY_BY_ID: u64 = 2u64
+priv const HUB_KEY_BY_TASK: u64 = 3u64
+
+// Keys in each per-request slot `NSMutableDictionary`.
+priv const SLOT_KEY_TASK: u64 = 1u64
+priv const SLOT_KEY_TASK_ID: u64 = 2u64
+priv const SLOT_KEY_STATE: u64 = 3u64
+priv const SLOT_KEY_REASON: u64 = 4u64
+priv const SLOT_KEY_STATUS: u64 = 5u64
+priv const SLOT_KEY_SENT: u64 = 6u64
+priv const SLOT_KEY_RECV: u64 = 7u64
+priv const SLOT_KEY_DEADLINE: u64 = 8u64
+priv const SLOT_KEY_DATA: u64 = 9u64
+priv const SLOT_KEY_RESP: u64 = 10u64
+priv const SLOT_KEY_COMPLETE: u64 = 11u64
+priv const SLOT_KEY_FORGOTTEN: u64 = 12u64
+
+priv const STATE_PENDING: u64 = 0u64
+priv const STATE_ANSWERED: u64 = 1u64
+priv const STATE_FAILED: u64 = 2u64
+
+priv fn release_raw_obj(raw: u64) needs { Mac } {
+    if std.os.target() is .MacOs {
+        if raw != 0u64 { Mac.release(ObjcId { raw }) }
+    }
+}
+
+priv fn retain_raw_obj(raw: u64) -> u64 needs { Mac } {
+    if std.os.target() is .MacOs {
+        if raw == 0u64 { return 0u64 }
+        match Mac.retain(ObjcId { raw }) {
+            .Some(kept) => kept.raw
+            .None => 0u64
+        }
+    } else {
+        0u64
+    }
+}
+
+priv fn dict_get_u64(dict: ObjcId, key: u64) -> u64 needs { Mac } {
+    if std.os.target() is .MacOs {
+        let .Some(k) = Mac.nsnum_u64(Mac.nsnumber_cls(), key) else { return 0u64 }
+        let .Some(v) = Mac.dict_object(dict, k) else { return 0u64 }
+        Mac.nsnum_val(v)
+    } else {
+        0u64
+    }
+}
+
+priv fn dict_set_u64(dict: ObjcId, key: u64, val: u64) needs { Mac } {
+    if std.os.target() is .MacOs {
+        let .Some(k) = Mac.nsnum_u64(Mac.nsnumber_cls(), key) else { return }
+        let .Some(v) = Mac.nsnum_u64(Mac.nsnumber_cls(), val) else { return }
+        Mac.mdict_set(dict, v, k)
+    }
+}
+
+priv fn dict_get_obj(dict: ObjcId, key: u64) -> Option<ObjcId> needs { Mac } {
+    if std.os.target() is .MacOs {
+        let .Some(k) = Mac.nsnum_u64(Mac.nsnumber_cls(), key) else { return .None }
+        Mac.dict_object(dict, k)
+    } else {
+        .None
+    }
+}
+
+priv fn dict_set_obj(dict: ObjcId, key: u64, obj: ObjcId) needs { Mac } {
+    if std.os.target() is .MacOs {
+        let .Some(k) = Mac.nsnum_u64(Mac.nsnumber_cls(), key) else { return }
+        Mac.mdict_set(dict, obj, k)
+    }
+}
+
+priv fn dict_remove_u64(dict: ObjcId, key: u64) needs { Mac } {
+    if std.os.target() is .MacOs {
+        let .Some(k) = Mac.nsnum_u64(Mac.nsnumber_cls(), key) else { return }
+        Mac.mdict_remove(dict, k)
+    }
+}
+
+priv fn new_mdict() -> Option<ObjcId> needs { Mac } {
+    if std.os.target() is .MacOs {
+        let .Some(raw) = Mac.alloc(Mac.nsmdict_cls()) else { return .None }
+        Mac.init(raw)
+    } else {
+        .None
+    }
+}
+
+/// Makes a `+1` owned `NSString` from a Blood `str` (UTF-8). Caller must `Mac.release`.
+priv fn make_nsstring(s: str) -> Option<ObjcId> needs { Mac } {
+    if std.os.target() is .MacOs {
+        let .Some(raw) = Mac.alloc(Mac.nsstring_cls()) else { return .None }
+        if s.len() == 0u64 {
+            return Mac.init(raw)
+        }
+        let bytes = std.bytes.of_str(s)
+        Mac.nsstring_init_bytes(raw, bytes.view_of(), bytes.len(), NS_UTF8_ENCODING)
+    } else {
+        .None
+    }
+}
+
+/// Copies an `NSData` object's bytes into a `Vec<u8>`.
+priv fn read_nsdata(data: ObjcId) -> Vec<u8> needs { Mac } {
+    if std.os.target() is .MacOs {
+        let len = Mac.nsdata_length(data)
+        if len == 0u64 { return [] }
+        let out = std.Vec.zeroed_u8(len)
+        Mac.nsdata_get_bytes(data, mut out.view_of_mut(), len)
+        out
+    } else {
+        []
+    }
+}
+
+/// Copies an `NSString` object into a Blood `str`.
+priv fn read_nsstring(s: ObjcId) -> str needs { Mac } {
+    if std.os.target() is .MacOs {
+        let .Some(data) = Mac.nsstring_data(s, NS_UTF8_ENCODING) else { return "" }
+        let buf = read_nsdata(data)
+        std.bytes.Bytes.from_vec(move buf).into_str_lossy()
+    } else {
+        ""
+    }
+}
+
+/// Reads all header pairs from an `NSHTTPURLResponse`.
+priv fn read_http_headers(resp: ObjcId) -> Vec<Header> needs { Mac } {
+    if std.os.target() is .MacOs {
+        let out: Vec<Header> = []
+        let .Some(dict) = Mac.http_headers(resp) else { return out }
+        let .Some(keys) = Mac.dict_all_keys(dict) else { return out }
+        let str_cls = Mac.nsstring_cls()
+        let n = Mac.array_count(keys)
+        for i in 0..n {
+            let .Some(k) = Mac.array_at(keys, i) else { continue }
+            let .Some(v) = Mac.dict_object(dict, k) else { continue }
+            if Mac.is_kind_of(k, str_cls) == 0u8 || Mac.is_kind_of(v, str_cls) == 0u8 { continue }
+            out.push(Header { name: read_nsstring(k), value: read_nsstring(v) })
+        }
+        out
+    } else {
+        []
+    }
+}
+
+priv fn delegate_hub(this: Option<ObjcId>) -> Option<(ObjcId, ObjcId, ObjcId)> needs { Mac } {
+    if std.os.target() is .MacOs {
+        let .Some(self_obj) = this else { return .None }
+        let .Some(hub) = Mac.get_assoc(self_obj, Mac.nsobject_cls()) else { return .None }
+        let .Some(lock) = dict_get_obj(hub, HUB_KEY_LOCK) else { return .None }
+        let .Some(by_id) = dict_get_obj(hub, HUB_KEY_BY_ID) else { return .None }
+        let .Some(by_task) = dict_get_obj(hub, HUB_KEY_BY_TASK) else { return .None }
+        .Some((lock, by_id, by_task))
+    } else {
+        .None
+    }
+}
+
+// ---- NSURLSessionDataDelegate `@c_fn` callbacks (run on NSURLSession's serial delegate queue) ----
+
+/// `URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:` — refuses every redirect.
+@target(os: "macos")
+@c_fn("town_net_redirect")
+pub fn town_net_redirect(
+    this: Option<ObjcId>,
+    _cmd: ObjcSel,
+    _session: Option<ObjcId>,
+    task: Option<ObjcId>,
+    _response: Option<ObjcId>,
+    _request: Option<ObjcId>,
+    completion: u64,
+) {
+    provide { std.Unsafe } { provide { Mac, MacBlock } {
+        let pool = Mac.pool_push()
+        defer Mac.pool_pop(pool)
+        if delegate_hub(this) is .Some((lock, _, by_task)) {
+            if task is .Some(t) {
+                let tid = Mac.task_id(t)
+                Mac.nslock_lock(lock)
+                if dict_get_obj(by_task, tid) is .Some(slot) {
+                    if dict_get_u64(slot, SLOT_KEY_STATE) == STATE_PENDING {
+                        dict_set_u64(slot, SLOT_KEY_STATE, STATE_FAILED)
+                        dict_set_u64(slot, SLOT_KEY_REASON, reason_to_code(.RedirectRefused))
+                    }
+                }
+                Mac.nslock_unlock(lock)
+            }
+        }
+        if completion != 0u64 {
+            let inv = std.ffi.Ptr.from_raw<u64>(completion + 16u64).read()
+            if inv != 0u64 {
+                MacBlock.invoke_redirect(inv, completion, 0u64)
+            }
+        }
+        if task is .Some(t) { Mac.task_cancel(t) }
+    } }
+}
+
+/// `URLSession:dataTask:didReceiveData:` — appends incoming body bytes and updates received count.
+@target(os: "macos")
+@c_fn("town_net_data")
+pub fn town_net_data(
+    this: Option<ObjcId>,
+    _cmd: ObjcSel,
+    _session: Option<ObjcId>,
+    task: Option<ObjcId>,
+    data: Option<ObjcId>,
+) {
+    provide { Mac } {
+        let pool = Mac.pool_push()
+        defer Mac.pool_pop(pool)
+        let .Some(t) = task else { return }
+        let .Some(d) = data else { return }
+        let .Some((lock, _, by_task)) = delegate_hub(this) else { return }
+        let chunk_len = Mac.nsdata_length(d)
+        let tid = Mac.task_id(t)
+
+        Mac.nslock_lock(lock)
+        let keep = false
+        let existing_buf: u64 = 0u64
+        if dict_get_obj(by_task, tid) is .Some(slot) {
+            if dict_get_u64(slot, SLOT_KEY_STATE) == STATE_PENDING && dict_get_u64(slot, SLOT_KEY_FORGOTTEN) == 0u64 {
+                keep = true
+                if dict_get_obj(slot, SLOT_KEY_DATA) is .Some(buf) {
+                    existing_buf = retain_raw_obj(buf.raw)
+                }
+            }
+        }
+        Mac.nslock_unlock(lock)
+        if !keep { return }
+
+        if existing_buf != 0u64 {
+            if chunk_len > 0u64 { Mac.mdata_append(ObjcId { raw: existing_buf }, d) }
+            Mac.nslock_lock(lock)
+            if dict_get_obj(by_task, tid) is .Some(slot) {
+                dict_set_u64(slot, SLOT_KEY_RECV, dict_get_u64(slot, SLOT_KEY_RECV) + chunk_len)
+            }
+            Mac.nslock_unlock(lock)
+            release_raw_obj(existing_buf)
+            return
+        }
+
+        let .Some(alloc_d) = Mac.alloc(Mac.nsmdata_cls()) else { return }
+        let .Some(new_buf) = Mac.init(alloc_d) else { return }
+        if chunk_len > 0u64 { Mac.mdata_append(new_buf, d) }
+        Mac.nslock_lock(lock)
+        if dict_get_obj(by_task, tid) is .Some(slot) {
+            if dict_get_u64(slot, SLOT_KEY_STATE) == STATE_PENDING && dict_get_u64(slot, SLOT_KEY_FORGOTTEN) == 0u64 {
+                dict_set_obj(slot, SLOT_KEY_DATA, new_buf)
+                dict_set_u64(slot, SLOT_KEY_RECV, dict_get_u64(slot, SLOT_KEY_RECV) + chunk_len)
+            }
+        }
+        Mac.nslock_unlock(lock)
+        Mac.release(new_buf)
+    }
+}
+
+/// `URLSession:task:didSendBodyData:totalBytesSent:totalBytesExpectedToSend:` — updates sent count.
+@target(os: "macos")
+@c_fn("town_net_sent")
+pub fn town_net_sent(
+    this: Option<ObjcId>,
+    _cmd: ObjcSel,
+    _session: Option<ObjcId>,
+    task: Option<ObjcId>,
+    _bytes_sent: i64,
+    total_sent: i64,
+    _total_expected: i64,
+) {
+    provide { Mac } {
+        let pool = Mac.pool_push()
+        defer Mac.pool_pop(pool)
+        let .Some(t) = task else { return }
+        if total_sent <= 0i64 { return }
+        let .Some((lock, _, by_task)) = delegate_hub(this) else { return }
+        let tid = Mac.task_id(t)
+        Mac.nslock_lock(lock)
+        if dict_get_obj(by_task, tid) is .Some(slot) {
+            if dict_get_u64(slot, SLOT_KEY_STATE) == STATE_PENDING {
+                dict_set_u64(slot, SLOT_KEY_SENT, total_sent.to_u64())
+            }
+        }
+        Mac.nslock_unlock(lock)
+    }
+}
+
+/// `URLSession:task:didCompleteWithError:` — finishes a request with its response or failure reason.
+@target(os: "macos")
+@c_fn("town_net_complete")
+pub fn town_net_complete(
+    this: Option<ObjcId>,
+    _cmd: ObjcSel,
+    _session: Option<ObjcId>,
+    task: Option<ObjcId>,
+    error: Option<ObjcId>,
+) {
+    provide { Mac } {
+        let pool = Mac.pool_push()
+        defer Mac.pool_pop(pool)
+        let .Some(t) = task else { return }
+        let .Some((lock, _, by_task)) = delegate_hub(this) else { return }
+        let tid = Mac.task_id(t)
+
+        let has_err = false
+        let reason_code = reason_to_code(.Other)
+        let status_code: u64 = 0u64
+        let resp_opt: Option<ObjcId> = .None
+
+        match error {
+            .Some(err) => {
+                has_err = true
+                let code = Mac.error_code(err)
+                let is_url_domain = match Mac.error_domain(err) {
+                    .Some(dom) => match make_nsstring("NSURLErrorDomain") {
+                        .Some(want) => {
+                            let eq = Mac.nsstring_eq(dom, want) != 0u8
+                            Mac.release(want)
+                            eq
+                        }
+                        .None => false
+                    }
+                    .None => false
+                }
+                reason_code = reason_to_code(reason_from_url_error(is_url_domain, code))
+            }
+            .None => {
+                match Mac.task_response(t) {
+                    .Some(resp) => {
+                        if Mac.is_kind_of(resp, Mac.http_resp_cls()) != 0u8 {
+                            let st = Mac.http_status(resp)
+                            if st >= 0i64 && st <= 65535i64 {
+                                status_code = st.to_u64()
+                                resp_opt = .Some(resp)
+                            } else {
+                                has_err = true
+                            }
+                        } else {
+                            has_err = true
+                        }
+                    }
+                    .None => { has_err = true }
+                }
+            }
+        }
+
+        Mac.nslock_lock(lock)
+        if dict_get_obj(by_task, tid) is .Some(slot) {
+            dict_set_u64(slot, SLOT_KEY_COMPLETE, 1u64)
+            if dict_get_u64(slot, SLOT_KEY_STATE) == STATE_PENDING {
+                if has_err {
+                    dict_set_u64(slot, SLOT_KEY_STATE, STATE_FAILED)
+                    dict_set_u64(slot, SLOT_KEY_REASON, reason_code)
+                } else if resp_opt is .Some(resp) {
+                    dict_set_u64(slot, SLOT_KEY_STATUS, status_code)
+                    dict_set_obj(slot, SLOT_KEY_RESP, resp)
+                    dict_set_u64(slot, SLOT_KEY_STATE, STATE_ANSWERED)
+                } else {
+                    dict_set_u64(slot, SLOT_KEY_STATE, STATE_FAILED)
+                    dict_set_u64(slot, SLOT_KEY_REASON, reason_to_code(.Other))
+                }
+            }
+            dict_remove_u64(by_task, tid)
+        }
+        Mac.nslock_unlock(lock)
+    }
+}
+
+/// `URLSession:didBecomeInvalidWithError:` — clears all remaining task and slot references.
+@target(os: "macos")
+@c_fn("town_net_invalid")
+pub fn town_net_invalid(
+    this: Option<ObjcId>,
+    _cmd: ObjcSel,
+    _session: Option<ObjcId>,
+    _error: Option<ObjcId>,
+) {
+    provide { Mac } {
+        let pool = Mac.pool_push()
+        defer Mac.pool_pop(pool)
+        let .Some((lock, by_id, by_task)) = delegate_hub(this) else { return }
+        Mac.nslock_lock(lock)
+        Mac.mdict_clear(by_task)
+        Mac.mdict_clear(by_id)
+        Mac.nslock_unlock(lock)
+    }
+}
+
+/// Registers (or looks up) the `TownNetDelegate` Objective-C class once per process.
+priv fn delegate_class() -> Option<ObjcClass> needs { Mac } {
+    if std.os.target() is .MacOs {
+        if Mac.get_class(c"TownNetDelegate") is .Some(existing) {
+            return .Some(existing)
+        }
+        let super_cls = Mac.nsobject_cls()
+        let .Some(cls) = Mac.allocate_class_pair(super_cls, c"TownNetDelegate", 0u64) else {
+            return Mac.get_class(c"TownNetDelegate")
+        }
+        let ok = Mac.add_method(cls, Mac.sel(c"URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:"), Mac.cb_redirect().raw(), c"v@:@@@@@?") != 0u8
+            && Mac.add_method(cls, Mac.sel(c"URLSession:dataTask:didReceiveData:"), Mac.cb_data().raw(), c"v@:@@@") != 0u8
+            && Mac.add_method(cls, Mac.sel(c"URLSession:task:didSendBodyData:totalBytesSent:totalBytesExpectedToSend:"), Mac.cb_sent().raw(), c"v@:@@qqq") != 0u8
+            && Mac.add_method(cls, Mac.sel(c"URLSession:task:didCompleteWithError:"), Mac.cb_complete().raw(), c"v@:@@@") != 0u8
+            && Mac.add_method(cls, Mac.sel(c"URLSession:didBecomeInvalidWithError:"), Mac.cb_invalid().raw(), c"v@:@@") != 0u8
+        if !ok {
+            Mac.dispose_class_pair(cls)
+            return .None
+        }
+        if Mac.get_protocol(c"NSURLSessionDataDelegate") is .Some(proto) {
+            let _ = Mac.add_protocol(cls, proto)
+        }
+        Mac.register_class_pair(cls)
+        .Some(cls)
+    } else {
+        .None
+    }
+}
+
+// ---- Shareable layer state ----
+
+priv struct LiveState {
+    session: u64 = 0u64
+    lock: u64 = 0u64
+    by_id: u64 = 0u64
+    by_task: u64 = 0u64
+    next_id: u64 = 1u64
+    closing: bool = false
+}
+
+priv fn live_open() -> std.sync.Shared<std.sync.Mutex<LiveState>> needs { Mac } {
+    if !(std.os.target() is .MacOs) {
+        return std.sync.Shared.new_mutex<LiveState>(LiveState {})
+    }
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+
+    let .Some(dcls) = delegate_class() else { return std.sync.Shared.new_mutex<LiveState>(LiveState {}) }
+    let .Some(dalloc) = Mac.alloc(dcls) else { return std.sync.Shared.new_mutex<LiveState>(LiveState {}) }
+    let .Some(delegate) = Mac.init(dalloc) else { return std.sync.Shared.new_mutex<LiveState>(LiveState {}) }
+    defer Mac.release(delegate)
+
+    let .Some(qalloc) = Mac.alloc(Mac.queue_cls()) else { return std.sync.Shared.new_mutex<LiveState>(LiveState {}) }
+    let .Some(queue) = Mac.init(qalloc) else { return std.sync.Shared.new_mutex<LiveState>(LiveState {}) }
+    defer Mac.release(queue)
+    Mac.queue_set_max(queue, 1i64)
+
+    let .Some(lalloc) = Mac.alloc(Mac.nslock_cls()) else { return std.sync.Shared.new_mutex<LiveState>(LiveState {}) }
+    let .Some(lock) = Mac.init(lalloc) else { return std.sync.Shared.new_mutex<LiveState>(LiveState {}) }
+    let .Some(by_id) = new_mdict() else {
+        Mac.release(lock)
+        return std.sync.Shared.new_mutex<LiveState>(LiveState {})
+    }
+    let .Some(by_task) = new_mdict() else {
+        Mac.release(by_id)
+        Mac.release(lock)
+        return std.sync.Shared.new_mutex<LiveState>(LiveState {})
+    }
+    let .Some(hub) = new_mdict() else {
+        Mac.release(by_task)
+        Mac.release(by_id)
+        Mac.release(lock)
+        return std.sync.Shared.new_mutex<LiveState>(LiveState {})
+    }
+    dict_set_obj(hub, HUB_KEY_LOCK, lock)
+    dict_set_obj(hub, HUB_KEY_BY_ID, by_id)
+    dict_set_obj(hub, HUB_KEY_BY_TASK, by_task)
+    Mac.set_assoc(delegate, Mac.nsobject_cls(), .Some(hub), OBJC_ASSOCIATION_RETAIN)
+    Mac.release(hub)
+
+    let .Some(cfg) = Mac.ephemeral_config(Mac.cfg_cls()) else {
+        Mac.release(by_task)
+        Mac.release(by_id)
+        Mac.release(lock)
+        return std.sync.Shared.new_mutex<LiveState>(LiveState {})
+    }
+    Mac.cfg_set_cookie_policy(cfg, NS_COOKIE_ACCEPT_NEVER)
+    Mac.cfg_set_should_set_cookies(cfg, 0u8)
+    Mac.cfg_set_cookie_storage(cfg, .None)
+    Mac.cfg_set_url_cache(cfg, .None)
+    Mac.cfg_set_cache_policy(cfg, NS_CACHE_RELOAD_IGNORING_LOCAL)
+    Mac.cfg_set_cred_storage(cfg, .None)
+    Mac.cfg_set_timeout_req(cfg, MAX_TIMEOUT_SECS.to_f64())
+    Mac.cfg_set_timeout_res(cfg, MAX_TIMEOUT_SECS.to_f64())
+
+    let .Some(session) = Mac.session_with_config(Mac.session_cls(), cfg, delegate, queue) else {
+        Mac.release(by_task)
+        Mac.release(by_id)
+        Mac.release(lock)
+        return std.sync.Shared.new_mutex<LiveState>(LiveState {})
+    }
+    let kept_session = retain_raw_obj(session.raw)
+    std.sync.Shared.new_mutex<LiveState>(LiveState {
+        session: kept_session
+        lock: lock.raw
+        by_id: by_id.raw
+        by_task: by_task.raw
+    })
+}
+
+priv fn live_close(move h: std.sync.Shared<std.sync.Mutex<LiveState>>) needs { Mac } {
+    let (session, lock, by_id, by_task) = std.sync.Shared.with_mutex<LiveState, (u64, u64, u64, u64)>(h, |mut st: LiveState| -> (u64, u64, u64, u64) {
+        st.closing = true
+        let out = (st.session, st.lock, st.by_id, st.by_task)
+        st.session = 0u64
+        st.lock = 0u64
+        st.by_id = 0u64
+        st.by_task = 0u64
+        out
+    })
+    std.sync.Shared.release_mutex<LiveState>(move h)
+    if !(std.os.target() is .MacOs) { return }
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    if session != 0u64 {
+        Mac.session_invalidate(ObjcId { raw: session })
+        release_raw_obj(session)
+    }
+    if lock != 0u64 && by_id != 0u64 {
+        Mac.nslock_lock(ObjcId { raw: lock })
+        Mac.mdict_clear(ObjcId { raw: by_id })
+        if by_task != 0u64 { Mac.mdict_clear(ObjcId { raw: by_task }) }
+        Mac.nslock_unlock(ObjcId { raw: lock })
+    }
+    release_raw_obj(by_task)
+    release_raw_obj(by_id)
+    release_raw_obj(lock)
+}
+
+priv fn live_snapshot(h: std.sync.Shared<std.sync.Mutex<LiveState>>, allocate_id: bool) -> (u64, u64, u64, u64, u64, bool) needs { Mac } {
+    std.sync.Shared.with_mutex<LiveState, (u64, u64, u64, u64, u64, bool)>(h, |mut st: LiveState| -> (u64, u64, u64, u64, u64, bool) {
+        let id = if allocate_id {
+            let n = st.next_id
+            st.next_id += 1u64
+            n
+        } else {
+            0u64
+        }
+        let s = if st.closing { 0u64 } else { retain_raw_obj(st.session) }
+        let l = retain_raw_obj(st.lock)
+        let bi = retain_raw_obj(st.by_id)
+        let bt = retain_raw_obj(st.by_task)
+        (id, s, l, bi, bt, st.closing)
+    })
+}
+
+priv fn live_fail_slot(id: u64, lock: ObjcId, by_id: ObjcId, reason: Reason) needs { Mac } {
+    if std.os.target() is .MacOs {
+        let .Some(slot) = new_mdict() else { return }
+        dict_set_u64(slot, SLOT_KEY_STATE, STATE_FAILED)
+        dict_set_u64(slot, SLOT_KEY_REASON, reason_to_code(reason))
+        dict_set_u64(slot, SLOT_KEY_COMPLETE, 1u64)
+        Mac.nslock_lock(lock)
+        dict_set_obj(by_id, id, slot)
+        Mac.nslock_unlock(lock)
+        Mac.release(slot)
+    }
+}
+
+priv fn live_send(h: std.sync.Shared<std.sync.Mutex<LiveState>>, move req: Request) -> u64 needs { Mac, std.sys.Clock } {
+    let (id, session, lock, by_id, by_task, closing) = live_snapshot(h, true)
+    if !(std.os.target() is .MacOs) || session == 0u64 || lock == 0u64 || by_id == 0u64 || by_task == 0u64 || closing {
+        release_raw_obj(session)
+        release_raw_obj(lock)
+        release_raw_obj(by_id)
+        release_raw_obj(by_task)
+        return id
+    }
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    defer release_raw_obj(session)
+    defer release_raw_obj(lock)
+    defer release_raw_obj(by_id)
+    defer release_raw_obj(by_task)
+
+    let lock_o = ObjcId { raw: lock }
+    let by_id_o = ObjcId { raw: by_id }
+    let by_task_o = ObjcId { raw: by_task }
+
+    if !request_allowed(req) {
+        live_fail_slot(id, lock_o, by_id_o, .Other)
+        return id
+    }
+    let limit_ns = clamp_timeout_ns(req.timeout)
+    if limit_ns == 0u64 {
+        live_fail_slot(id, lock_o, by_id_o, .TimedOut)
+        return id
+    }
+
+    let .Some(url_str) = make_nsstring(req.url) else {
+        live_fail_slot(id, lock_o, by_id_o, .Other)
+        return id
+    }
+    let url_opt = Mac.nsurl_with_string(Mac.nsurl_cls(), url_str)
+    Mac.release(url_str)
+    let .Some(url) = url_opt else {
+        live_fail_slot(id, lock_o, by_id_o, .Other)
+        return id
+    }
+
+    let timeout_sec = limit_ns.to_f64() / 1_000_000_000.0
+    let req_timeout_sec = if timeout_sec < 0.001 { 0.001 } else { timeout_sec }
+    let .Some(mreq) = Mac.mreq_with_url(Mac.mreq_cls(), url, NS_CACHE_RELOAD_IGNORING_LOCAL, req_timeout_sec) else {
+        live_fail_slot(id, lock_o, by_id_o, .Other)
+        return id
+    }
+    let .Some(m_str) = make_nsstring(req.method) else {
+        live_fail_slot(id, lock_o, by_id_o, .Other)
+        return id
+    }
+    Mac.mreq_set_method(mreq, m_str)
+    Mac.release(m_str)
+    Mac.mreq_set_cookies(mreq, 0u8)
+
+    let seen: Vec<str> = []
+    for hdr in req.headers {
+        let .Some(k_str) = make_nsstring(hdr.name) else { continue }
+        let .Some(v_str) = make_nsstring(hdr.value) else {
+            Mac.release(k_str)
+            continue
+        }
+        let repeat = false
+        for s in seen {
+            if ascii_eq_ignore_case(s, hdr.name) { repeat = true; break }
+        }
+        if repeat {
+            Mac.mreq_add_header(mreq, v_str, k_str)
+        } else {
+            seen.push(hdr.name.clone())
+            Mac.mreq_set_header(mreq, v_str, k_str)
+        }
+        Mac.release(v_str)
+        Mac.release(k_str)
+    }
+
+    if req.body.len() > 0u64 {
+        let .Some(body_data) = Mac.nsdata_with_bytes(Mac.nsdata_cls(), req.body.view_of(), req.body.len()) else {
+            live_fail_slot(id, lock_o, by_id_o, .Other)
+            return id
+        }
+        Mac.mreq_set_body(mreq, body_data)
+    }
+
+    let .Some(task) = Mac.session_data_task(ObjcId { raw: session }, mreq) else {
+        live_fail_slot(id, lock_o, by_id_o, .Other)
+        return id
+    }
+    let tid = Mac.task_id(task)
+    let .Some(slot) = new_mdict() else {
+        live_fail_slot(id, lock_o, by_id_o, .Other)
+        return id
+    }
+    let deadline_ns = deadline_from(std.sys.Clock.now(), limit_ns)
+    dict_set_obj(slot, SLOT_KEY_TASK, task)
+    dict_set_u64(slot, SLOT_KEY_TASK_ID, tid)
+    dict_set_u64(slot, SLOT_KEY_STATE, STATE_PENDING)
+    dict_set_u64(slot, SLOT_KEY_DEADLINE, deadline_ns)
+    dict_set_u64(slot, SLOT_KEY_COMPLETE, 0u64)
+    dict_set_u64(slot, SLOT_KEY_FORGOTTEN, 0u64)
+
+    Mac.nslock_lock(lock_o)
+    dict_set_obj(by_id_o, id, slot)
+    dict_set_obj(by_task_o, tid, slot)
+    Mac.nslock_unlock(lock_o)
+    Mac.release(slot)
+
+    Mac.task_resume(task)
+    id
+}
+
+priv fn live_look(h: std.sync.Shared<std.sync.Mutex<LiveState>>, id: u64) -> State needs { Mac, std.sys.Clock } {
+    let (_, session, lock, by_id, by_task, _) = live_snapshot(h, false)
+    if !(std.os.target() is .MacOs) || lock == 0u64 || by_id == 0u64 {
+        release_raw_obj(session)
+        release_raw_obj(lock)
+        release_raw_obj(by_id)
+        release_raw_obj(by_task)
+        return .Failed(.Other)
+    }
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    defer release_raw_obj(session)
+    defer release_raw_obj(lock)
+    defer release_raw_obj(by_id)
+    defer release_raw_obj(by_task)
+
+    let now = std.sys.Clock.now()
+    let lock_o = ObjcId { raw: lock }
+    let by_id_o = ObjcId { raw: by_id }
+
+    let state_tag = STATE_FAILED
+    let reason_code = reason_to_code(.Other)
+    let status: u16 = 0u16
+    let sent: u64 = 0u64
+    let recv: u64 = 0u64
+    let resp_raw: u64 = 0u64
+    let data_raw: u64 = 0u64
+    let cancel_task: u64 = 0u64
+
+    Mac.nslock_lock(lock_o)
+    if dict_get_obj(by_id_o, id) is .Some(slot) {
+        state_tag = dict_get_u64(slot, SLOT_KEY_STATE)
+        if state_tag == STATE_PENDING {
+            if now >= dict_get_u64(slot, SLOT_KEY_DEADLINE) {
+                dict_set_u64(slot, SLOT_KEY_STATE, STATE_FAILED)
+                dict_set_u64(slot, SLOT_KEY_REASON, reason_to_code(.TimedOut))
+                state_tag = STATE_FAILED
+                reason_code = reason_to_code(.TimedOut)
+                if dict_get_obj(slot, SLOT_KEY_TASK) is .Some(t) { cancel_task = retain_raw_obj(t.raw) }
+            } else {
+                sent = dict_get_u64(slot, SLOT_KEY_SENT)
+                recv = dict_get_u64(slot, SLOT_KEY_RECV)
+            }
+        } else if state_tag == STATE_ANSWERED {
+            status = dict_get_u64(slot, SLOT_KEY_STATUS).to_u16()
+            if dict_get_obj(slot, SLOT_KEY_RESP) is .Some(r) { resp_raw = retain_raw_obj(r.raw) }
+            if dict_get_obj(slot, SLOT_KEY_DATA) is .Some(d) { data_raw = retain_raw_obj(d.raw) }
+        } else {
+            reason_code = dict_get_u64(slot, SLOT_KEY_REASON)
+        }
+    }
+    Mac.nslock_unlock(lock_o)
+
+    if cancel_task != 0u64 {
+        Mac.task_cancel(ObjcId { raw: cancel_task })
+        release_raw_obj(cancel_task)
+    }
+
+    if state_tag == STATE_PENDING {
+        return .Pending { sent, received: recv }
+    }
+    if state_tag == STATE_ANSWERED {
+        let headers = if resp_raw != 0u64 { read_http_headers(ObjcId { raw: resp_raw }) } else { [] }
+        let body = if data_raw != 0u64 { read_nsdata(ObjcId { raw: data_raw }) } else { [] }
+        release_raw_obj(resp_raw)
+        release_raw_obj(data_raw)
+        return .Answered(Answer { status, headers, body })
+    }
+    .Failed(reason_from_code(reason_code))
+}
+
+priv fn live_cancel(h: std.sync.Shared<std.sync.Mutex<LiveState>>, id: u64) needs { Mac } {
+    let (_, session, lock, by_id, by_task, _) = live_snapshot(h, false)
+    if !(std.os.target() is .MacOs) || lock == 0u64 || by_id == 0u64 {
+        release_raw_obj(session)
+        release_raw_obj(lock)
+        release_raw_obj(by_id)
+        release_raw_obj(by_task)
+        return
+    }
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    defer release_raw_obj(session)
+    defer release_raw_obj(lock)
+    defer release_raw_obj(by_id)
+    defer release_raw_obj(by_task)
+
+    let lock_o = ObjcId { raw: lock }
+    let by_id_o = ObjcId { raw: by_id }
+    let cancel_task: u64 = 0u64
+
+    Mac.nslock_lock(lock_o)
+    if dict_get_obj(by_id_o, id) is .Some(slot) {
+        if dict_get_u64(slot, SLOT_KEY_STATE) == STATE_PENDING {
+            dict_set_u64(slot, SLOT_KEY_STATE, STATE_FAILED)
+            dict_set_u64(slot, SLOT_KEY_REASON, reason_to_code(.Cancelled))
+            if dict_get_obj(slot, SLOT_KEY_TASK) is .Some(t) { cancel_task = retain_raw_obj(t.raw) }
+        }
+    }
+    Mac.nslock_unlock(lock_o)
+
+    if cancel_task != 0u64 {
+        Mac.task_cancel(ObjcId { raw: cancel_task })
+        release_raw_obj(cancel_task)
+    }
+}
+
+priv fn live_forget(h: std.sync.Shared<std.sync.Mutex<LiveState>>, id: u64) needs { Mac } {
+    let (_, session, lock, by_id, by_task, _) = live_snapshot(h, false)
+    if !(std.os.target() is .MacOs) || lock == 0u64 || by_id == 0u64 {
+        release_raw_obj(session)
+        release_raw_obj(lock)
+        release_raw_obj(by_id)
+        release_raw_obj(by_task)
+        return
+    }
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    defer release_raw_obj(session)
+    defer release_raw_obj(lock)
+    defer release_raw_obj(by_id)
+    defer release_raw_obj(by_task)
+
+    let lock_o = ObjcId { raw: lock }
+    let by_id_o = ObjcId { raw: by_id }
+    let by_task_o = ObjcId { raw: by_task }
+    let cancel_task: u64 = 0u64
+
+    Mac.nslock_lock(lock_o)
+    if dict_get_obj(by_id_o, id) is .Some(slot) {
+        let complete = dict_get_u64(slot, SLOT_KEY_COMPLETE) != 0u64
+        let tid = dict_get_u64(slot, SLOT_KEY_TASK_ID)
+        dict_set_u64(slot, SLOT_KEY_FORGOTTEN, 1u64)
+        if !complete {
+            if dict_get_u64(slot, SLOT_KEY_STATE) == STATE_PENDING {
+                dict_set_u64(slot, SLOT_KEY_STATE, STATE_FAILED)
+                dict_set_u64(slot, SLOT_KEY_REASON, reason_to_code(.Cancelled))
+                if dict_get_obj(slot, SLOT_KEY_TASK) is .Some(t) { cancel_task = retain_raw_obj(t.raw) }
+            }
+        } else if by_task != 0u64 && tid != 0u64 {
+            dict_remove_u64(by_task_o, tid)
+        }
+        dict_remove_u64(by_id_o, id)
+    }
+    Mac.nslock_unlock(lock_o)
+
+    if cancel_task != 0u64 {
+        Mac.task_cancel(ObjcId { raw: cancel_task })
+        release_raw_obj(cancel_task)
+    }
+}
+
+/// Live `Net` layer over macOS `NSURLSession`. Cancels every in-flight request when its scope exits.
+pub layer Live: Net needs { Mac, std.sys.Clock } {
+    let handle: std.sync.Shared<std.sync.Mutex<LiveState>> = live_open()
+    defer live_close(move handle)
+
+    fn send(move req: Request) -> u64 { live_send(handle, move req) }
+    fn look(id: u64) -> State { live_look(handle, id) }
+    fn cancel(id: u64) { live_cancel(handle, id) }
+    fn forget(id: u64) { live_forget(handle, id) }
+}
