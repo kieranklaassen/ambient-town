@@ -28,6 +28,8 @@ pub struct State {
     pub ghosts: Vec<Ghost> = []
     pub keeping: Option<u64> = .None
     pub layer_fade_db: f64 = 0.0
+    input: InputChoice = InputChoice {}
+    changing: Option<(u64, u64)> = .None
     number: Option<u64> = .None
     listening: Vec<town.desk.From> = []
     arming: Option<u64> = .None
@@ -48,12 +50,12 @@ pub struct State {
 /// Draws the tab `Mic` and the sheets `Record` and `Wave`. It draws nothing until this part is built.
 pub fn draw(_s: town.takes.State, _desk: town.desk.Town, mut _v: ui.View<town.takes.Msg>) {}
 
-fn channels(source: str, input: bool) -> Vec<town.desk.From> {
+fn channels(source: str, input: bool, tap: town.desk.From) -> Vec<town.desk.From> {
     let taps: Vec<town.desk.From> = []
     if source == "played" || source == "keys" { taps.push(.Keys) }
     if source == "strokes" { taps.push(.Painted) }
     if source == "mix" { taps.push(.Master) }
-    if input && (source == "input" || source == "played") { taps.push(.Input) }
+    if input && (source == "input" || source == "played") { taps.push(tap.clone()) }
     taps
 }
 
@@ -84,10 +86,14 @@ priv fn arm(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) {
     }
 }
 
-priv fn errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) -> Action {
+priv fn errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) -> Action needs { std.sys.Env, std.sys.Fs } {
     let id = e.id
     let from = member(e.with, "from").as_str() ?? ""
     match e.tool {
+        "get_live_input" => describe_input(s, desk, id, mut out)
+        "set_input_source" => return choose_input(mut s, desk, e, mut out)
+        "merge_strokes" => merge(s, desk, e, mut out)
+        "save_take" | "delete_take" => take_file(desk, e, mut out)
         "set_recording" => {
             let .Some(start) = member(e.with, "recording").as_bool() else {
                 refuse(mut out, id, "Say whether to start or stop recording."); return .Sync
@@ -107,15 +113,15 @@ priv fn errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out:
                 s.arming = .Some(id)
                 s.off_polls = 0
                 if desk.inputs[0] is .Off {
-                    s.opening = .Some(out.ask(.Input { slot: 0, device: .Some(""), channels: .Stereo { first: 0 } }))
+                    s.opening = .Some(out.ask(open_input(s.input)))
                 }
             }
         }
         "set_keep_source" => {
-            if from != "" && from != "played" && from != "keys" && from != "input" && from != "strokes" && from != "mix" {
+            if e.with.get_view("from").is_some() && !valid_source(from) {
                 refuse(mut out, id, "Choose played, keys, input, strokes or mix."); return .Sync
             }
-            if from != "" { s.source = from.clone() }
+            if from != "" && from != s.source { s.source = from.clone(); remember(s) }
             s.reports.push(id)
             return .Report(id)
         }
@@ -147,14 +153,14 @@ priv fn bounds(score: town.score.Score, bpm: f64) -> Brace {
     Brace { start: std.f64.max(0.0, std.f64.min(start, end - 0.25)), end }
 }
 
-pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>, bench: Bench) {
+pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>, bench: Bench) needs { std.sys.Env, std.sys.Fs } {
     let changed = s.number != .Some(desk.piece.number)
     if changed {
         let why = "Another piece was opened before this could finish."
         if s.arming is .Some(id) { refuse(mut out, id, why) }
         if s.keeping is .Some(id) { refuse(mut out, id, why) }
         for id in s.reports { refuse(mut out, id, why) }
-        s = State { number: .Some(desk.piece.number), source: s.source.clone(), listening: s.listening.clone(), sent: s.sent, polling: s.polling, layer_fade_db: s.layer_fade_db, shown: s.shown.clone() }
+        s = State { number: .Some(desk.piece.number), source: s.source.clone(), listening: s.listening.clone(), sent: s.sent, polling: s.polling, layer_fade_db: s.layer_fade_db, shown: s.shown.clone(), input: s.input.clone(), changing: s.changing }
     }
     let before = s.recording
     if s.recording && desk.playing is .Stopped { s.recording = false }
@@ -171,7 +177,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     }
     let action: Action = .Sync
     match move msg {
-        .Begin => {}
+        .Begin => restore(mut s)
         .Poll => {
             s.polling = false
             // Input can answer before Look reports the device. Only count
@@ -179,7 +185,11 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             if s.arming.is_some() && s.opening.is_none() && desk.inputs[0] is .Off { s.off_polls += 1 }
         }
         .Answer(a) => {
-            if s.opening == .Some(a.id) || s.playing == .Some(a.id) {
+            if s.changing is .Some((request, id)) && request == a.id {
+                s.changing = .None
+                if a.outcome is .Refused { why } { refuse(mut out, id, why) }
+                else { describe_input(s, desk, id, mut out) }
+            } else if s.opening == .Some(a.id) || s.playing == .Some(a.id) {
                 let stopped = s.playing == .Some(a.id) && desk.playing is .Stopped
                 s.opening = .None
                 s.playing = .None
@@ -198,8 +208,9 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     arm(mut s, desk, mut out)
     if before && !s.recording { s.finishing = true }
     let input = desk.inputs[0] is .On { .. }
-    let taps = channels(s.source, input)
-    if s.recording && !taps.contains(.Input) { taps.push(.Input) }
+    let tap: town.desk.From = if s.input.record_wet { .Input } else { .DryInput }
+    let taps = channels(s.source, input, tap)
+    if s.recording && !taps.contains(tap) { taps.push(tap.clone()) }
     let listen = taps != s.listening
     if listen {
         s.listening = taps.clone()
@@ -209,7 +220,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         let bpm = if desk.piece.session.score.tempo.is_empty() { 120.0 } else { desk.piece.session.score.tempo[0].bpm }
         let job = Job {
             number: desk.piece.number, bpm, brace: bounds(desk.piece.session.score, bpm), playhead: desk.at
-            source: s.source.clone(), recording: if s.recording { .Some(s.press) } else { .None }, input, action
+            source: s.source.clone(), recording: if s.recording { .Some(s.press) } else { .None }, input, tap, action
         }
         if bench.jobs.try_send(move job) is .Ok(_) { s.sent += 1 }
     }
