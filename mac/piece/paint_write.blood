@@ -1,0 +1,157 @@
+namespace town.piece
+
+priv fn member(key: str, move x: std.json.Value) -> std.json.Value {
+    let m: Map<str, std.json.Value> = Map.new()
+    m.insert(key.clone(), move x)
+    value(move m)
+}
+
+/// JSON object order and the spelling of a number don't make a change.
+priv fn alike(a: std.json.Value, b: std.json.Value) -> bool {
+    if a is .Number { .. } { return a.as_f64() == b.as_f64() }
+    if a is .Object { keys, values } {
+        if !b.is_object() || b.len() != keys.len() { return false }
+        for i in 0..keys.len() {
+            let .Some(x) = b.get_view(keys.get(i)) else { return false }
+            if !alike(values.get(i), x) { return false }
+        }
+        return true
+    }
+    if a is .List { items } {
+        let .List { items: other } = b else { return false }
+        if items.len() != other.len() { return false }
+        for i in 0..items.len() { if !alike(items.get(i), other.get(i)) { return false } }
+        return true
+    }
+    a == b
+}
+
+priv fn paint_data(s: Stroke, z: f64, bpm: f64, old: Option<std.json.Value>) -> std.json.Value fails { Refused } {
+    let m = if old is .Some(x) { object(x)? } else { Map.new() }
+    let p = object(entry(old, "paint")) catch { _ => Map.new() }
+    if !p.is_empty() {
+        let known: Vec<str> = ["bpm", "gain", "fadeIn", "fadeOut", "auto", "fixed", "off", "phase", "pending", "mute", "chords", "stay", "chance", "way", "gone"]
+        for key in known { let _ = p.shift_remove(key) }
+    }
+    p.insert("row", json(s.row)?)
+    p.insert("rows", json(s.rows)?)
+    p.insert("z", json(z)?)
+    if keeps_time(s.source) { p.insert("bpm", json(bpm)?) }
+    if s.gain_db != 0.0 { p.insert("gain", json(s.gain_db)?) }
+    if s.fade_in_sec > 0.0 { p.insert("fadeIn", json(s.fade_in_sec)?) }
+    if s.fade_out_sec > 0.0 { p.insert("fadeOut", json(s.fade_out_sec)?) }
+    if !s.automation.is_empty() {
+        let pairs: Vec<Vec<f64>> = []
+        for point in s.automation { pairs.push([point.t, point.value]) }
+        p.insert("auto", json(pairs)?)
+    }
+    if s.fixed_length { p.insert("fixed", .Bool { value: true }) }
+    let phase = s.phase_sec ?? 0.0
+    if s.reversed || phase > 0.0 { p.insert("off", json(s.offset_sec)?) }
+    if phase > 0.0 { p.insert("phase", json(phase)?) }
+    if s.source_duration_sec.is_none() { p.insert("pending", .Bool { value: true }) }
+    if s.muted { p.insert("mute", .Bool { value: true }) }
+    if s.chords is .Some(c) { p.insert("chords", json(c)?) }
+    if s.stay is .Some(pass) {
+        p.insert("stay", json(pass)?)
+        if s.chance < 1.0 { p.insert("chance", json(std.f64.max(0.0, s.chance))?) }
+    }
+    if s.way is .Some(w) { p.insert("way", json(w)?) }
+    m.insert("paint", value(move p))
+    value(move m)
+}
+
+priv fn place(mut c: town.score.Clip, s: Stroke, amount: f64) {
+    if amount <= 0.0 {
+        if c.gain_db.abs() > 12.0 { c.pan = .Some(0.0) }
+        return
+    }
+    let down = std.f64.max(0.0, s.row.to_f64() + s.rows.to_f64() / 2.0 - 1.0)
+    let d = std.f64.min(1.0, down / 22.0) * amount
+    let level = -12.0 * d
+    c.gain_db += nearest(level / 0.01) / 100.0
+    let pan = 0.7 * d.sqrt() * std.f64.sin(6.283185307179586 * down / 8.0)
+    c.pan = .Some(nearest(pan / 0.001) / 1000.0)
+    if d <= 0.0 { return }
+    c.lowpass_hz = .Some(nearest(24000.0 * std.f64.pow(0.1, d)))
+    let space = -6.0 + 30.0 * d.log10() - level
+    if space > -60.0 { c.space_db = .Some(nearest(space / 0.01) / 100.0) }
+}
+
+priv fn sounding(s: Stroke, audio: AudioIds, f: Fades, depth: f64) -> town.score.Clip fails { Refused } {
+    let c = town.score.Clip { id: s.id.clone(), source_id: audio.ids[0].clone(), start_sec: s.start_sec,
+        duration_sec: s.duration_sec, offset_sec: s.offset_sec, fade_curve: "linear", fade_in_sec: f.fade_in_sec,
+        fade_out_sec: f.fade_out_sec, gain_db: 6.0 * (std.num.clamp(s.rows, 1, 4).to_f64() / 2.0).log2() + s.gain_db }
+    place(mut c, s, depth)
+    if s.reversed { c.reversed = .Some(true) }
+    if s.muted { c.muted = .Some(true) }
+    if s.chance < 1.0 && s.stay.is_none() { c.chance = .Some(std.f64.max(0.0, s.chance)) }
+    if audio.ids.len() > 1 {
+        let turns: Map<str, std.json.Value> = Map.new()
+        turns.insert("sourceIds", json(audio.ids)?)
+        if audio.every > 1 { turns.insert("every", json(audio.every)?) }
+        c.turns = .Some(value(move turns))
+    }
+    if s.pass_length_sec() is .Some(pass) {
+        if s.reversed {
+            let audible = if s.looping() { pass } else { std.f64.min(s.duration_sec, pass) }
+            c.offset_sec = std.f64.max(0.0, (s.source_duration_sec ?? 0.0) - s.offset_sec - audible)
+        }
+        if s.looping() && !ends_in_time(s.source) {
+            c.looped = .Some(true)
+            c.loop_start_sec = .Some(c.offset_sec)
+            c.loop_end_sec = .Some(c.offset_sec + pass)
+            c.offset_sec += s.phase_sec ?? 0.0
+        }
+    }
+    c
+}
+
+/// Check ordinary strokes in place. A drag needn't write and parse thousands of paint objects.
+priv fn simple_paint(old: Option<std.json.Value>, s: Stroke, z: f64, bpm: f64, timed: bool) -> bool {
+    if !s.automation.is_empty() || s.chords.is_some() || s.way.is_some() || s.stay.is_some() { return false }
+    let .Some(m) = old else { return false }
+    let .Some(p) = m.get_view("paint") else { return false }
+    if figure(p, "row", -1.0) != s.row.to_f64() || figure(p, "rows", -1.0) != s.rows.to_f64() || figure(p, "z", z - 1.0) != z { return false }
+    let count = 3u64
+    if timed { if figure(p, "bpm", 0.0) != bpm { return false }; count += 1 }
+    if s.gain_db != 0.0 { if figure(p, "gain", 0.0) != s.gain_db { return false }; count += 1 }
+    if s.fade_in_sec > 0.0 { if figure(p, "fadeIn", 0.0) != s.fade_in_sec { return false }; count += 1 }
+    if s.fade_out_sec > 0.0 { if figure(p, "fadeOut", 0.0) != s.fade_out_sec { return false }; count += 1 }
+    if s.fixed_length { if !marked(p, "fixed") { return false }; count += 1 }
+    if s.source_duration_sec.is_none() { if !marked(p, "pending") { return false }; count += 1 }
+    if s.muted { if !marked(p, "mute") { return false }; count += 1 }
+    let phase = s.phase_sec ?? 0.0
+    if s.reversed || phase > 0.0 { if figure(p, "off", -1.0) != s.offset_sec { return false }; count += 1 }
+    if phase > 0.0 { if figure(p, "phase", 0.0) != phase { return false }; count += 1 }
+    p.len() == count
+}
+
+priv fn differences(a: town.score.Clip, b: town.score.Clip, timed: bool) -> Option<std.json.Value> fails { Refused } {
+    let p: Map<str, std.json.Value> = Map.new()
+    let changed = b.meta.is_some() && !alike(a.meta ?? .Null, b.meta ?? .Null)
+    let all = timed && (changed || a.offset_sec != b.offset_sec || a.duration_sec != b.duration_sec || a.fade_in_sec != b.fade_in_sec || a.fade_out_sec != b.fade_out_sec)
+    if a.start_sec != b.start_sec { p.insert("startSec", json(b.start_sec)?) }
+    if all || a.offset_sec != b.offset_sec { p.insert("offsetSec", json(b.offset_sec)?) }
+    if all || a.duration_sec != b.duration_sec { p.insert("durationSec", json(b.duration_sec)?) }
+    if all || a.fade_in_sec != b.fade_in_sec { p.insert("fadeInSec", json(b.fade_in_sec)?) }
+    if all || a.fade_out_sec != b.fade_out_sec { p.insert("fadeOutSec", json(b.fade_out_sec)?) }
+    if a.gain_db != b.gain_db { p.insert("gainDb", json(b.gain_db)?) }
+    if a.source_id != b.source_id { p.insert("sourceId", json(b.source_id)?) }
+    if !alike(a.turns ?? .Null, b.turns ?? .Null) { p.insert("turns", b.turns.clone() ?? .Null) }
+    if a.pan != b.pan { p.insert("pan", json(b.pan)?) }
+    if a.lowpass_hz != b.lowpass_hz { p.insert("lowpassHz", json(b.lowpass_hz)?) }
+    if a.space_db != b.space_db { p.insert("spaceDb", json(b.space_db)?) }
+    if a.fade_curve != b.fade_curve { p.insert("fadeCurve", json(b.fade_curve)?) }
+    if (a.looped ?? false) != (b.looped ?? false) { p.insert("loop", json(b.looped ?? false)?) }
+    if (a.muted ?? false) != (b.muted ?? false) { p.insert("muted", json(b.muted ?? false)?) }
+    if (a.reversed ?? false) != (b.reversed ?? false) { p.insert("reversed", json(b.reversed ?? false)?) }
+    if (a.chance ?? 1.0) != (b.chance ?? 1.0) { p.insert("chance", json(b.chance ?? 1.0)?) }
+    if b.looped ?? false {
+        if a.loop_start_sec != b.loop_start_sec { p.insert("loopStartSec", json(b.loop_start_sec)?) }
+        if a.loop_end_sec != b.loop_end_sec { p.insert("loopEndSec", json(b.loop_end_sec)?) }
+    }
+    if all || changed { p.insert("meta", b.meta.clone() ?? (a.meta.clone() ?? .Null)) }
+    if p.is_empty() { return .None }
+    .Some(value(move p))
+}

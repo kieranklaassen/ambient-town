@@ -1,0 +1,128 @@
+namespace town.piece
+
+/// A half goes up even below zero. Adding a half first can round twice.
+priv fn nearest(n: f64) -> f64 {
+    let low = n.floor()
+    if n - low < 0.5 { low } else { low + 1.0 }
+}
+
+priv fn end_sec(s: Stroke) -> f64 { s.start_sec + s.duration_sec }
+
+priv fn brush_gain(db: f64) -> f64 {
+    if !db.is_finite() { return 0.0 }
+    nearest(std.num.clamp(db, -36.0, 6.0) * 10.0) / 10.0
+}
+
+priv fn clamp_fades(move s: Stroke) -> Stroke {
+    s.fade_in_sec = std.num.clamp(s.fade_in_sec, 0.0, s.duration_sec)
+    s.fade_out_sec = std.num.clamp(s.fade_out_sec, 0.0, s.duration_sec - s.fade_in_sec)
+    move s
+}
+
+priv fn entered(s: Stroke, into: f64) -> Stroke {
+    let x = s.clone()
+    if into <= 0.0 { return x }
+    x.phase_sec = .None
+    let .Some(pass) = s.pass_length_sec() else { return x }
+    let phase = s.phase_sec ?? 0.0
+    let at = (phase + into).rem_euclid(pass)
+    if phase > 0.0 && s.looping() { x.phase_sec = .Some(at) }
+    else if !s.looping() || pass - at >= 0.05 { x.offset_sec += at }
+    x
+}
+
+/// When the sound no longer comes round, its phase becomes an ordinary offset.
+priv fn settled(move s: Stroke) -> Stroke {
+    let .Some(phase) = s.phase_sec else { return move s }
+    if phase <= 1e-6 { s.phase_sec = .None; return move s }
+    let .Some(pass) = s.pass_length_sec() else { return move s }
+    let at = phase.rem_euclid(pass)
+    let slack = std.f64.max(1e-6, pass * 1.001e-6)
+    if at <= slack || pass - at <= slack { s.phase_sec = .None; return move s }
+    s.phase_sec = .Some(at)
+    if ends_in_time(s.source) || !s.looping() { s.phase_sec = .None; s.offset_sec += at }
+    move s
+}
+
+priv fn held(move given: Stroke) -> Stroke {
+    let s = settled(move given)
+    if ends_in_time(s.source) && s.pass_length_sec() is .Some(pass) && s.duration_sec > pass + 1e-6 {
+        let points = portion(s, 0.0, pass / s.duration_sec, false)
+        s.automation = move points
+        s.duration_sec = pass
+        return clamp_fades(move s)
+    }
+    move s
+}
+
+priv fn loaded(move x: Stroke, duration: f64, room: f64) -> Stroke {
+    x.source_duration_sec = .Some(duration)
+    let reverse = x.reversed
+    x.reversed = false
+    if !x.fixed_length {
+        x.phase_sec = .None
+        x.offset_sec = 0.0
+        x.duration_sec = std.f64.max(0.05, std.f64.min(duration, room - x.start_sec))
+    }
+    let s = held(move x)
+    if reverse { return clamp_fades(s.reverse()) }
+    clamp_fades(move s)
+}
+
+priv fn amplitude(v: f64) -> f64 {
+    if v <= 0.0 { 0.0 } else { std.f64.pow(10.0, (std.f64.min(1.0, v) - 1.0) * 40.0 / 20.0) }
+}
+
+/// Split uses the level heard between the points; erase uses the line as drawn.
+priv fn level_at(s: Stroke, t: f64, heard: bool) -> f64 {
+    if s.automation.is_empty() { return 1.0 }
+    if t <= s.automation[0].t { return s.automation[0].value }
+    for i in 1..s.automation.len() {
+        let b = s.automation[i]
+        if t > b.t { continue }
+        let a = s.automation[i-1]
+        if a.t == b.t { return b.value }
+        if !heard { return a.value + (b.value - a.value) * (t - a.t) / (b.t - a.t) }
+        if t == b.t || a.value == b.value { return b.value }
+        let start = amplitude(a.value)
+        let gain = start + (amplitude(b.value) - start) * (t - a.t) / (b.t - a.t)
+        if gain < 0.01 { return if gain < 0.005 { 0.0 } else { 1e-6 } }
+        return std.f64.min(1.0, 1.0 + 20.0 * gain.log10() / 40.0)
+    }
+    s.automation[s.automation.len()-1].value
+}
+
+priv fn portion(s: Stroke, a: f64, b: f64, heard: bool) -> Vec<Point> {
+    if s.automation.is_empty() || b <= a { return [] }
+    let out: Vec<Point> = [Point { t: 0.0, value: level_at(s, a, heard) }]
+    for p in s.automation {
+        if p.t > a && p.t < b { out.push(Point { t: (p.t - a) / (b - a), value: p.value }) }
+    }
+    out.push(Point { t: 1.0, value: level_at(s, b, heard) })
+    out
+}
+
+priv fn part(s: Stroke, a: f64, b: f64, id: str, cut: bool) -> Stroke {
+    let into = a - s.start_sec
+    let x = if cut { s.clone() } else { entered(s, into) }
+    x.id = id.clone()
+    x.start_sec = a
+    x.duration_sec = b - a
+    if cut {
+        for _ in 0..4 {
+            if end_sec(x) <= b { break }
+            x.duration_sec -= end_sec(x) - b
+        }
+        if into > 0.0 {
+            let along = (s.phase_sec ?? 0.0) + into
+            if s.looping() { x.phase_sec = .Some(along) }
+            else { x.phase_sec = .None; x.offset_sec += along }
+        }
+        if !s.looping() { x.duration_sec = std.f64.min(x.duration_sec, x.pass_length_sec() ?? x.duration_sec) }
+    }
+    if a != s.start_sec { x.fade_in_sec = 0.0 }
+    if b != end_sec(s) { x.fade_out_sec = 0.0 }
+    x.fixed_length = true
+    x.automation = portion(s, into / s.duration_sec, (b - s.start_sec) / s.duration_sec, cut)
+    settled(clamp_fades(move x))
+}
