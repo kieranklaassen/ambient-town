@@ -4,7 +4,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 Agent owns the stroke list and arrangement tools, tempo, length, loop on/off, depth, age and seed. Library picks the brush and forwards `set_brush` to Field for size and tool. Field handles selection, spans, view, paint tool, time, markers, loop brace and erasing.
 
-On the Mac satellite, 42 field tests passed and town.main built in release mode. In the merged app a click on the brace sought 8 s and a click outside it sought 4 s. A flag set after a ruler click stayed at 4.036 s. The Mac checks used saved files and Agent replies, not listening. Edits took one undo step unless noted.
+On the Mac satellite, 44 field tests passed and town.main built in release mode. In the merged app a click on the brace sought 8 s and a click outside it sought 4 s. A flag set after a ruler click stayed at 4.036 s. The Mac checks used saved files and Agent replies, not listening. Edits took one undo step unless noted.
 
 Checked through Agent on a Mac: `list_strokes`, `set_time`, `erase_span`, `set_paint_tool`, `set_marker`, `go_to_marker`, `remove_marker`, `set_loop_brace`, `set_brush`, `select_span`, `edit_span`, `answer_loop_offer`, `list_sketches`, `fill_sketch` and reading `set_timeline_view`. Not checked on a Mac: Automate's fade grips and label placement after a crossfade.
 
@@ -33,6 +33,7 @@ Checked through Agent on a Mac: `list_strokes`, `set_time`, `erase_span`, `set_p
 | Set the time signature | set_time | part | Tool only. On a Mac 3/4 gave 22 bars, 33 s and 10 strokes. |
 | Set the grid of the field: how far apart its lines are, triplets, and whether what is placed lands on it | set_time | part | Command-1, 3 and 4 changed grid, triplets and landing on a Mac. Grid stays in field State and is not saved. |
 | Set Depth, Age and Seed | set_depth, set_age, set_seed | part | Depth at 48%, Age 4, Seed typed as 25 and die giving 4063 checked on a Mac. No number scrubbing. Applying Age on playback is up to the player. Seed stepping: Not checked on a Mac. |
+| Pick the vibe of the piece and how much of it there is | set_vibe | part | On a Mac, Cassette dragged to 21% and reset to 70%. Clean ignored the slider. Undo brought Cassette back. Through Agent, Tape kept its name at 38% and reported heard: false without Patina. Room and medium playback depend on Engine and were not checked here. |
 
 ## Painting
 
