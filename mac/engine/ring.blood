@@ -11,8 +11,39 @@ priv fn pair(samples: u64, width: u64, mode: u64) -> (f32, f32) needs { std.Unsa
     (l, r)
 }
 
+// Compare adjacent starts in the source clock. A slow clock may gain a
+// fraction of a frame per block; do not accumulate that as missing time.
+priv fn gap_before(p: u64, stamp: f64, rate: f64) -> u64 needs { std.Unsafe } {
+    let last = std.f64.from_bits(word(p, LAST_TIME))
+    if stamp <= last || !stamp.is_finite() || stamp >= 9007199254740992.0 {
+        put(p, LAST_TIME, 0)
+        return 0
+    }
+    put(p, LAST_TIME, std.f64.to_bits(stamp))
+    if last == 0.0 { return 0 }
+    let period = word(p, PERIOD).to_f64()
+    let gap = (stamp - last) * rate / RATE - period
+    if gap <= std.f64.max(0.5, period * 0.001) { return 0 }
+    let frames = gap.round().to_u64()
+    let total = word(p, MISSING)
+    tell(p, MISSING, total + std.num.min(frames, 0xffffffffffffffffu64 - total))
+    frames
+}
+
+// Only the last cell of each published block needs a count. Reading it
+// through WRITTEN keeps the padding and the corresponding fill inseparable.
+priv fn padding(p: u64) -> std.ffi.MutPtr<u16> needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<u16>(p + 512 + RING * 16)
+}
+
 // One producer per port. Neither cursor goes backwards, even on a swap.
 fn supply_at(p: u64, samples: u64, n: u64, width: u64, stamp: f64) needs { std.Unsafe } {
+    if n == 0 { return }
+    let rate = std.f64.from_bits(word(p, HERTZ))
+    let gap = gap_before(p, stamp, rate)
+    let starved = heard(p, STARVED)
+    let waiting = starved != word(p, LAST_STARVED)
+    put(p, LAST_STARVED, starved)
     tell(p, PERIOD, n)
     let end = word(p, WRITTEN)
     let room = heard(p, USED) + RING - end
@@ -22,10 +53,26 @@ fn supply_at(p: u64, samples: u64, n: u64, width: u64, stamp: f64) needs { std.U
     }
     let mode = heard(p, CHANNELS)
     let previous = if end == word(p, START) { mode } else { word(p, PREVIOUS) }
-    let length = std.num.max(1, std.f64.round(0.005 * std.f64.from_bits(word(p, HERTZ))).to_u64())
+    let length = std.num.max(1, std.f64.round(0.005 * rate).to_u64())
     let crossing = if previous == mode { 0u64 } else { word(p, CROSSING) }
     let ring = p + 512
-    let interval = RATE / std.f64.from_bits(word(p, HERTZ))
+    let interval = RATE / rate
+    // When both callbacks pause there is no spare playback time. Keep up
+    // to 100 ms per open (at most a quarter ring), never displace real audio
+    // and never repeat silence already supplied by a starving reader.
+    if gap != 0 && !waiting {
+        let limit = std.num.min(RING / 4, (rate * 0.1).to_u64())
+        let padded = word(p, PADDED)
+        let count = std.num.min(gap, std.num.min(room - n, limit - padded))
+        for i in 0..count {
+            let j = (end + i) % RING
+            put(ring, j, 0)
+            put(ring + RING * 8, j, std.f64.to_bits(stamp - (count - i).to_f64() * interval))
+        }
+        end += count
+        put(p, PADDED, padded + count)
+    }
+    let valid = word(p, LAST_TIME) != 0
     for i in 0..n {
         let at = samples + i * width * 4
         let (l, r) = pair(at, width, mode)
@@ -38,16 +85,18 @@ fn supply_at(p: u64, samples: u64, n: u64, width: u64, stamp: f64) needs { std.U
         }
         let j = (end + i) % RING * 2
         write(ring, j, l); write(ring, j + 1, r)
-        put(ring + RING * 8, j / 2, std.f64.to_bits(if stamp == 0.0 { 0.0 } else { stamp + interval * i.to_f64() }))
+        put(ring + RING * 8, j / 2, std.f64.to_bits(if valid { stamp + interval * i.to_f64() } else { 0.0 }))
     }
     put(p, PREVIOUS, previous); put(p, CROSSING, crossing)
+    padding(p).write_at((end + n - 1) % RING, word(p, PADDED).to_u16())
     tell(p, WRITTEN, end + n)
 }
 
 @derive(Copy)
 struct Reader {
     order: u64, lost: u64, running: bool, started: bool
-    target: u64, lag: f64, stamped: bool
+    padded: u64, extra: u64
+    target: u64, lag: f64, stamped: bool, previous_frames: u64
     phase: f64, offset: f64, drift: f64, speed: f64
     left: f32, right: f32, fade: u64, rise: u64
     gain: f32, over: f32, remaining: u64, blend: u64
@@ -73,15 +122,24 @@ struct Playback { burst: u64, within: u64 = 0, time: f64 = 0.0, delay: f64 = 0.0
 // have to count buffers do we add the offsets ourselves.
 priv fn measure_lag(mut r: Reader, p: u64, play: Playback, pos: u64, end: u64, ratio: f64, n: u64) needs { std.Unsafe } {
     let taken = std.f64.from_bits(word(p + 512 + RING * 8, pos % RING))
-    let valid = taken > 0.0 && play.time > 0.0
+    // After a long sleep the oldest cells can predate the resumed host
+    // clock by minutes. Count buffers until those cells have passed.
+    let elapsed = play.time - taken + play.within.to_f64()
+    let valid = taken > 0.0 && play.time > 0.0 && elapsed >= 0.0 && elapsed <= RING.to_f64() / ratio + play.burst.to_f64()
     let delay = word(p, HARDWARE).to_f64() / ratio + play.delay + play.within.to_f64()
     let lag = if valid {
         delay + (play.time - taken) - r.phase / ratio - play.safety
     } else {
         delay + play.burst.to_f64() + ((end - pos + heard(p, PERIOD) + word(p, IN_SAFETY)).to_f64() - r.phase) / ratio
     }
-    if r.lag == 0.0 || valid != r.stamped { r.lag = lag }
-    else { r.lag += (lag - r.lag) * n.to_f64() / 480.0 }
+    if r.lag == 0.0 { r.lag = lag }
+    else {
+        // A tap subtracts this estimate from its position. After a shared
+        // pause, let it catch up without placing a block before its predecessor.
+        let change = if valid != r.stamped { lag - r.lag } else { (lag - r.lag) * n.to_f64() / 480.0 }
+        r.lag += std.f64.min(change, r.previous_frames.to_f64() - 1.0)
+    }
+    r.previous_frames = n
     r.stamped = valid
     tell(p, LAG, std.f64.round(std.f64.max(0.0, r.lag)).to_u64())
 }
@@ -106,7 +164,18 @@ fn receive(p: u64, mix: u64, n: u64, play: Playback) -> bool needs { std.Unsafe 
     // A changed period is not clock drift. Leave room for adjacent sizes
     // when the output unit converts 44.1 kHz to the engine rate.
     let fill = (end - pos).to_f64() - r.phase + play.within.to_f64() * ratio
-    let error = fill - target.to_f64()
+    if fresh { r.padded = 0; r.extra = 0 }
+    if on && end > pos && end > word(p, START) {
+        let padded = padding(p).read_at((end - 1) % RING).to_u64()
+        if padded > r.padded && r.running {
+            // Output may have kept running through part of the gap. Retain
+            // only the excess fill, not a pitch change to catch up with it.
+            let excess = std.f64.max(0.0, fill - target.to_f64()).round().to_u64()
+            r.extra = std.num.min(excess, r.extra + padded - r.padded)
+        }
+        r.padded = padded
+    }
+    let error = fill - (target + r.extra).to_f64()
     let margin = std.f64.max(period.to_f64(), play.burst.to_f64() * ratio) + BLOCK.to_f64()
     let resize = r.running && (target > r.target + 32 || r.target > target + 32 || std.f64.abs(error) > margin)
     if fresh || !on || r.lost != lost || resize {
@@ -123,11 +192,12 @@ fn receive(p: u64, mix: u64, n: u64, play: Playback) -> bool needs { std.Unsafe 
     }
     if on && heard(p, WANTED) != order { return true }
     if blend != r.blend { r.blend = blend; r.remaining = JOIN }
-    if on && !r.running && r.fade == 0 && end - pos >= target {
-        let skip = end - pos - target
+    let initial = if r.started { 0u64 } else { r.padded }
+    if on && !r.running && r.fade == 0 && end - pos >= target + initial {
+        let skip = end - pos - target - initial
         if skip > 0 { tell(p, STARVED, word(p, STARVED) + skip) }
         pos += skip
-        r.running = true; r.started = true; r.rise = JOIN; r.phase = 0.0; r.lag = 0.0; r.target = target
+        r.running = true; r.started = true; r.rise = JOIN; r.phase = 0.0; r.lag = 0.0; r.target = target; r.extra = initial
         error = 0.0
     }
     if r.running {

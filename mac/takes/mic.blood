@@ -60,7 +60,9 @@ pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
                 .Off => "Off", .Opening => "Opening…", .Refused { why } => why.clone()
                 .On { level, .. } => if level > 0.0 { let db = ""; std.text.push_f64(mut db, 20.0 * level.to_f64().log10(), 1); "$db dB" } else { "−∞ dB" }
             }
-            v.text("status", status, v.style(l.words(if desk.inputs[0] is .Refused { .. } { l.danger } else { l.text }, l.number_size)))
+            let loss = desk.inputs[0] is .On { missing, dropped, .. } && (missing > 0 || dropped > 0)
+            if loss { status = "$status · Input gap" }
+            v.text("status", status, v.style(l.words(if loss || desk.inputs[0] is .Refused { .. } { l.danger } else { l.text }, l.number_size)))
             for track in desk.piece.session.score.tracks {
                 if track is .Live { id: "input", strip, .. } {
                     choice(mut v, l, "monitor", "Hear myself", !strip.mute, "Listen to the live input through the mix. Turn this off when monitoring through your interface to avoid hearing the input twice.", .Monitor(strip.mute))

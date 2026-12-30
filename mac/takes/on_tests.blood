@@ -38,7 +38,7 @@ priv fn order(id: u64, tool: str, args: str) -> Msg {
 
 priv fn done(id: u64) -> Msg { .Answer(town.desk.Answer { id, outcome: .Done }) }
 priv fn denied(id: u64) -> Msg { .Answer(town.desk.Answer { id, outcome: .Refused { why: "Not allowed." } }) }
-priv fn live() -> town.desk.Input { .On { rate: 1000.0, latency_sec: 0.0, level: 0.5, dropped: 0 } }
+priv fn live() -> town.desk.Input { .On { rate: 1000.0, latency_sec: 0.0, level: 0.5, dropped: 0, missing: 0 } }
 
 test "Freeze waits for the device, latches after release and keeps only its own tail" {
     provide { std.sys.Host } {
@@ -242,7 +242,7 @@ test "Record waits for the last 77 frames even when stopped 60 frames into a new
         for (stopped, fresh) in [(false, false), (true, false), (true, true)] {
             let b = Bench.new(); defer b.release()
             let r = rig()?
-            r.desk.inputs[0] = .On { rate: 1000.0, latency_sec: 0.077, level: 0.5, dropped: 0 }
+            r.desk.inputs[0] = .On { rate: 1000.0, latency_sec: 0.077, level: 0.5, dropped: 0, missing: 0 }
             r.desk.playing = .Playing
             r.desk.piece.session.score.transport.brace.length_sec = .Some(1.0)
             r.send(b, .Begin)

@@ -221,9 +221,10 @@ pub struct Takes {
 @derive(Eq)
 pub struct InputChoice { pub device: str = "default", pub name: str = "Default input", pub channels: str = "stereo" }
 
-/// A live input. `level` is its peak from 0 to 1, and `dropped` counts the frames that came too late. macOS may refuse the microphone, and `why` says so in words for the person.
+/// `missing` counts frames absent from the device clock at the input rate since opening.
+/// `dropped` counts losses in the buffer and reader. Neither asks Takes to pad a block.
 @derive(Eq)
-pub enum Input { Off, Opening, On { rate: f64, latency_sec: f64, level: f32, dropped: u64 }, Refused { why: str } }
+pub enum Input { Off, Opening, On { rate: f64, latency_sec: f64, level: f32, dropped: u64, missing: u64 }, Refused { why: str } }
 
 /// The way out to the speakers, as the device gave it.
 @derive(Copy, Eq)

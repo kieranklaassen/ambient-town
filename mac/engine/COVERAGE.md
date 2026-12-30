@@ -46,6 +46,28 @@ and both safety offsets instead. A large change of fill fades and refills.
 Linux tests run three minutes of sound at 44.1 and 48 kHz, each clock both
 200 ppm fast and 200 ppm slow. A bounce never reads either input.
 
+`input_state(slot).missing` counts source frames missing between timestamped
+callbacks since that input opened. Devices shows both counts and Mic flags a gap.
+`get_live_input` reports `latency.missingFrames` and `latency.dropped` for the
+first input and the same fields under `second` when that input is on.
+`input_state(slot).dropped` still counts capture errors and ring losses.
+The two counts can describe the same interruption. Do not sum them or
+insert more silence in a take. An invalid clock cannot establish a gap.
+
+When both callbacks pause, the engine puts silence before the next sound.
+That increases buffered latency. Padding is limited to 100 ms per open,
+at most a quarter of the ring, and never takes space needed by the arriving
+buffer. A starving reader already supplies silence. The counter reports
+the full detected gap even when the engine cannot preserve all its time.
+
+On macOS 27, offline replay of a BlackHole capture at 48 kHz first differed
+from the original at frame 78,248. After the fix those 984 missing frames
+were silent and every other sample matched. Two more captures lost 832 and
+804 frames. The following 128 zeros in each came from the device and stayed
+in place. All three replays and an uninterrupted control matched the expected
+192,000 samples each, with zero reader drops. No new microphone recording
+was made for this check.
+
 `hear` plays through the master even while stopped, outside `Painted` and
 the bounce. It comes up over 5 ms. `hush` and replacement let the old sound
 leave over 30 ms. Callback tests passed on Linux and macOS 27. The app sends

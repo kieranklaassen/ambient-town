@@ -140,8 +140,8 @@ test "any never duplicates the default, including when the two swap" {
         assert value.get("second")?.get("state")?.as_str() == .Some("opening")
         assert value.get("second")?.get("waitingFor")?.as_str() == .Some("The second input is opening.")
         assert value.get("takes")?.get("movedEarlierMs")?.is_null() && value.get("takes")?.get("movedEarlierBy")?.is_null()
-        desk.inputs[0] = .On { rate: 48000.0, latency_sec: 0.005, level: 0.0, dropped: 0 }
-        desk.inputs[1] = .On { rate: 48000.0, latency_sec: 0.01, level: 0.0, dropped: 0 }
+        desk.inputs[0] = .On { rate: 48000.0, latency_sec: 0.005, level: 0.0, dropped: 0, missing: 984 }
+        desk.inputs[1] = .On { rate: 16000.0, latency_sec: 0.01, level: 0.0, dropped: 7, missing: 32 }
         desk.takes.moved_earlier_ms = .Some(12.5)
         let devices = audio_pair()
         let c = AudioDevice { device_id: "c", name: "USB", channels: 2 }
@@ -154,6 +154,11 @@ test "any never duplicates the default, including when the two swap" {
         assert playing.get("takes")?.get("movedEarlierMs")?.as_f64() == .Some(12.5)
         assert playing.get("takes")?.get("movedEarlierBy")?.as_str() == .Some("estimated")
         assert playing.get("latency")?.get("inputMs")?.as_f64() == .Some(5.0)
+        assert playing.get("latency")?.get("missingFrames")?.as_f64() == .Some(984.0)
+        assert playing.get("latency")?.get("dropped")?.as_f64() == .Some(0.0)
+        assert playing.get("second")?.get("latency")?.get("missingFrames")?.as_f64() == .Some(32.0)
+        assert playing.get("second")?.get("latency")?.get("dropped")?.as_f64() == .Some(7.0)
+        assert playing.get("second")?.get("latency")?.get("sampleRate")?.as_f64() == .Some(16000.0)
         call(mut s, desk, "set_input_source", r#"{"deviceId":"USB"}"#, mut out)?
         let .Reply { outcome: .Told(switched), .. } = out.all[out.all.len() - 1].ask else { assert false; return }
         assert switched.get("device")?.as_str() == .Some("USB") && switched.get("latency")?.is_null()
@@ -164,7 +169,7 @@ test "any never duplicates the default, including when the two swap" {
         let .Reply { outcome: .Told(silent), .. } = out.all[0].ask else { assert false; return }
         assert silent.get("enabled")?.as_bool() == .Some(true) && silent.get("latency")?.get("inputMs")?.as_f64() == .Some(5.0)
         call(mut s, desk, "set_input_source", r#"{"deviceId":"default"}"#, mut out)?
-        desk.inputs[0] = .On { rate: 48000.0, latency_sec: 0.005, level: 0.4, dropped: 0 }
+        desk.inputs[0] = .On { rate: 48000.0, latency_sec: 0.005, level: 0.4, dropped: 0, missing: 0 }
         out.all.clear()
         s.audio.refresh([devices[0].clone(), c.clone()], [], .Granted, desk, mut out)
         assert out.all[0].ask is .Input { slot: 1, device: .None, .. }

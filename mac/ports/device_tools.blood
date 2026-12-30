@@ -155,6 +155,15 @@ pub fn State.source_answer(mut s: State, desk: town.desk.Town, answer: town.desk
 
 priv fn ms(seconds: f64) -> f64 { (seconds * 10000.0).round() / 10.0 }
 
+priv fn input_latency(mut w: std.json.Writer, actual: town.desk.Input) {
+    if actual is .On { rate, latency_sec, dropped, missing, .. } {
+        w.key("latency"); w.begin_object()
+        w.field_f64("inputMs", ms(latency_sec)); w.field_f64("sampleRate", rate)
+        w.field_u64("missingFrames", missing); w.field_u64("dropped", dropped)
+        w.field_null("measuredRoundTripMs"); w.end_object()
+    } else { w.field_null("latency") }
+}
+
 fn Audio.describe_input(a: Audio, desk: town.desk.Town) -> std.json.Value {
     let c = a.choices
     let first = a.primary(c.first)
@@ -188,9 +197,11 @@ fn Audio.describe_input(a: Audio, desk: town.desk.Town) -> std.json.Value {
     w.field_f64("level", (c.level * 1000.0).round() / 1000.0)
     w.field_bool("voiceOver", c.voice_over)
     if c.second_on {
-        match a.current(desk, 1) {
+        let second = a.current(desk, 1)
+        match second {
             .On { .. } => {
                 w.field_str("state", "playing")
+                input_latency(mut w, second)
                 if a.second is .Some(uid) && listed(a.inputs, uid) is .Some(other) { w.field_str("device", other.name) }
             }
             .Opening => { w.field_str("state", "opening"); w.field_str("waitingFor", "The second input is opening.") }
@@ -235,11 +246,7 @@ fn Audio.describe_input(a: Audio, desk: town.desk.Town) -> std.json.Value {
         w.field_null("movedEarlierBy")
     }
     w.end_object()
-    if actual is .On { rate, latency_sec, dropped, .. } {
-        w.key("latency"); w.begin_object()
-        w.field_f64("inputMs", ms(latency_sec)); w.field_f64("sampleRate", rate)
-        w.field_u64("dropped", dropped); w.field_null("measuredRoundTripMs"); w.end_object()
-    } else { w.field_null("latency") }
+    input_latency(mut w, actual)
     w.end_object()
     std.json.Value.parse(std.json.Writer.finish(move w)) ?? .Null
 }

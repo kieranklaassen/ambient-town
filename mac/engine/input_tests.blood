@@ -1,5 +1,10 @@
 namespace town.engine
 
+fn Engine.input_missing(e: Engine, slot: u32) -> u64 needs { std.Unsafe } {
+    if e.input_state(slot) is .On { missing, .. } { return missing }
+    0
+}
+
 priv fn supply(p: u64, samples: u64, n: u64, width: u64) needs { std.Unsafe } {
     supply_at(p, samples, n, width, 0.0)
 }
@@ -118,13 +123,21 @@ test "a held input open cannot win over a swap, a refusal or a disconnect" {
             while e.input_state(0) is .Opening {}
             assert e.input_state(0) is .On { rate, .. } && rate == 44100.0
             assert e.input_state(1) is .On
+            let data = town.sound.Library.zeroed(BLOCK, 4)
+            supply_at(mic, data, BLOCK, 1, 1000.0)
+            supply_at(mic, data, BLOCK, 1, 1000.0 + 256.0 * RATE / 44100.0)
+            assert e.input_missing(0) == 128
             let order = word(mic, WANTED)
             e.input(0, .Some("ab"), .One { index: 1 })
             assert word(mic, WANTED) == order && word(mic, CHANNELS) == selection(.One { index: 1 })
+            assert e.input_missing(0) == 128
             e.input(1, .None, mode); e.input(0, .Some(""), mode); e.input(1, .Some("ab"), mode)
             while e.input_state(1) is .Opening {}
             assert e.input_state(0) is .On { rate, .. } && rate == RATE
             assert e.input_state(1) is .On { rate, .. } && rate == 44100.0
+            supply_at(mic, data, BLOCK, 1, 80000.0)
+            assert e.input_missing(0) == 0
+            town.sound.Library.free(data)
             tell(other, DEVICE, 99)
             while e.input_state(1) is .On {}
             assert e.input_state(1) is .Refused { why } && !why.is_empty()
@@ -231,6 +244,49 @@ test "voice over bypasses monitor and master level, enters only the last limiter
             for i in 1..BLOCK { assert std.f32.abs(read(p, i) - read(p, i - 1)) < 0.0021 }
             town.sound.Library.free(p); e.finish()
         }
+    } }
+}
+
+test "callback gaps use source frames and exclude drift, bad times and failed or overflowing buffers" {
+    provide { std.Unsafe } { provide { town.sound.Library } {
+        let e = Engine.offline("", town.sound.Catalog { sounds: [] })
+        let p = port(e.clock, 1); ready(p, 44100.0)
+        let data = town.sound.Library.zeroed(2048, 4)
+        let step = RATE / 44100.0
+        let stamp: f64 = 100000.0
+        for drift in [0.0003f64, -0.0003] {
+            for _ in 0..4 {
+                supply_at(p, data, 2048, 1, stamp)
+                stamp += 2048.0 * step * (1.0 + drift)
+            }
+        }
+        assert e.input_missing(1) == 0
+        for t in [0.0f64, 200000.0, -1.0, 300000.0, 100.0, 400000.0, std.f64.from_bits(0x7ff8000000000000), 500000.0] {
+            supply_at(p, data, BLOCK, 1, t)
+        }
+        assert e.input_missing(1) == 0
+        supply_at(p, data, BLOCK, 1, 500000.0 + (128.0 + 441.0) * step)
+        assert e.input_missing(1) == 441 && e.input_missing(0) == 0 && e.input_missing(2) == 0
+        supply_at(p, data, BLOCK, 0, 500000.0 + (256.0 + 441.0) * step)
+        supply_at(p, data, BLOCK, 1, 500000.0 + (384.0 + 441.0) * step)
+        supply_at(p, data, RING, 1, 500000.0 + (512.0 + 441.0) * step)
+        supply_at(p, data, BLOCK, 1, 500000.0 + (512.0 + 441.0 + RING.to_f64()) * step)
+        assert e.input_missing(1) == 441 && word(p, LOST) == RING + BLOCK
+        town.sound.Library.free(data); e.finish()
+    } }
+}
+
+test "a callback gap after starvation does not replay silence the reader already gave out" {
+    provide { std.Unsafe } { provide { town.sound.Library } {
+        let e = Engine.offline("", town.sound.Catalog { sounds: [] })
+        let p = port(e.clock, 0); ready(p, RATE)
+        let data = town.sound.Library.zeroed(BLOCK, 4)
+        for i in 0..4u64 { supply_at(p, data, BLOCK, 1, 1000.0 + (i * BLOCK).to_f64()) }
+        for _ in 0..12 { let _ = microphones(e.clock, BLOCK, 0, 0, .None) }
+        assert word(p, STARVED) > 0
+        supply_at(p, data, BLOCK, 1, 1000.0 + 512.0 + 1536.0)
+        assert e.input_missing(0) == 1536 && word(p, WRITTEN) == 512 + BLOCK
+        town.sound.Library.free(data); e.finish()
     } }
 }
 

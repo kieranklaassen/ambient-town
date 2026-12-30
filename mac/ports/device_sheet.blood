@@ -67,7 +67,12 @@ priv fn channel_row(mut v: ui.View<Msg>, l: town.pro.Look, title: str, tool: str
 }
 
 priv fn input_status(mut v: ui.View<Msg>, l: town.pro.Look, key: str, answer: std.json.Value, actual: town.desk.Input) {
-    if actual is .On { level, .. } { note(mut v, l, "$key-level", "Input peak ${format_db(level_db(level.to_f64()))}") }
+    if actual is .On { level, missing, dropped, .. } {
+        note(mut v, l, "$key-level", "Input peak ${format_db(level_db(level.to_f64()))}")
+        if missing > 0 || dropped > 0 {
+            note(mut v, l, "$key-loss", "Frames since opening: $missing missing at input, $dropped dropped in buffer", true)
+        }
+    }
     for field in ["waitingFor", "error"] {
         if answer.get_view(field) is .Some(value) && value.as_str() is .Some(words) { note(mut v, l, "$key-$field", words, field == "error") }
     }
