@@ -102,12 +102,21 @@ pub fn meter<Msg>(
 ) {
     let width: f32 = match spec.kind { .Tab => 4.0, .Output => 6.0, _ => 24.0 }
     let height = if spec.kind is .Tab { 16.0 } else { std.f32.max(24.0, spec.height) }
-    let was_hovered = v.is_hovered(v.scope_id().child(key))
-    let style = v.style(ui.Style { border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(l.accent_fill) })
-    v.canvas_styled(key, ui.Size { w: width, h: height }, style) { mut c, _ =>
-        paint_meter(mut c, m, spec, width, height, l)
-    }
+    let id = v.scope_id().child(key).child("frame").child("action")
+    let was_hovered = v.is_hovered(id)
+    // A canvas paints over its border. Centre the action's ring outside the original footprint.
+    let style = v.style(ui.Style {
+        border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(l.accent_fill)
+        radius: l.radius, pad: ui.Insets.all(2.0)
+    })
     let db = if std.f32.is_finite(m.peak) { fmt_fixed(m.peak.to_f64(), 1u32, false) } else { "−∞" }
+    let box = v.open_col(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: height }, align: .Center })
+    let frame = v.open_row("frame", ui.Box { w: .Fixed { pt: width + 4.0 }, h: .Fill, align: .Center })
+    v.stack("action", ui.Box { w: .Fill, h: .Fixed { pt: height + 4.0 }, style }) { mut v =>
+        v.canvas("bars", ui.Size { w: width, h: height }) { mut c, _ =>
+            paint_meter(mut c, m, spec, width, height, l)
+        }
+    }
     v.describe(0u8, "${info.title}: ${db} dBFS")
     v.on_click(move reset)
     v.on_input { move e =>
@@ -117,4 +126,6 @@ pub fn meter<Msg>(
             _ => .Pass
         }
     }
+    v.end(move frame)
+    v.end(move box)
 }

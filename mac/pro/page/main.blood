@@ -15,6 +15,7 @@ priv enum Msg {
     Clear
     ClearHot
     ClearLive
+    Menu(town.pro.MenuEvent)
     Tick
     Begin
 }
@@ -34,6 +35,7 @@ priv fn pan_range() -> town.pro.Range {
 priv struct State {
     scheme: town.desk.Scheme = .Graphite
     focus_cell: str = ""
+    open_menu: bool = false
     began: bool = false
     switch_on: bool = false
     view_on: bool = false
@@ -46,6 +48,8 @@ priv struct State {
     meter: town.pro.Meter = town.pro.Meter {}
     hot: town.pro.Meter = town.pro.Meter {}
     live: town.pro.Meter = town.pro.Meter {}
+    menu: town.pro.Menu = town.pro.Menu {}
+    studio: bool = true
     ms: u64 = 0u64
     last: str = "—"
     info: Option<town.pro.Info> = .None
@@ -76,6 +80,40 @@ priv fn cell(mut v: ui.View<Msg>, id: str, l: town.pro.Look, body: |mut ui.View<
 
 priv fn draw(s: State, mut v: ui.View<Msg>) {
     let l = town.pro.Look.of(s.scheme)
+    v.stack("window", ui.Box { h: .Fill }) { mut v =>
+        controls(s, mut v, l)
+        town.pro.menu(mut v, "actions", s.menu, "Actions", l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
+            rows.item("duplicate", "Duplicate", info_of("Duplicate", "Make a copy of the stroke."), "⌘D")
+            rows.item("mute", "Mute", info_of("Mute", "Silence this stroke."), "M")
+            rows.item("merge", "Merge", info_of("Merge", "Join the selected strokes."), "", true)
+            rows.group()
+            rows.item("rename", "Rename", info_of("Rename", "Give the stroke a new name."))
+            rows.group(true)
+            rows.note("How effects are drawn", info_of("Look", "Choose how the effects appear."))
+            rows.choice("studio", "Studio", s.studio, info_of("Studio", "Show effects as instruments seen from above."))
+            rows.choice("flat", "Flat", !s.studio, info_of("Flat", "Show effects as flat controls."))
+        }
+    }
+}
+
+priv fn context_target(mut v: ui.View<Msg>, l: town.pro.Look) {
+    let over = v.is_hovered(v.scope_id().child("target"))
+    let info = info_of("Actions", "Control-click for the menu at the pointer.")
+    v.text("target", "Control-click here", v.style(l.words(l.text, l.text_size)))
+    v.describe(0u8, info.title)
+    v.on_input { move e =>
+        match e.kind {
+            .Down { button: .Left, .. } => if e.mods.ctrl {
+                .Send(Msg.Menu(.Open { key: "actions", x: e.rect.x + e.x, y: e.rect.y + e.y }))
+            } else { .Pass }
+            .Move => if !over { .Send(Msg.Say(info.clone())) } else { .Pass }
+            .Focus => .Send(Msg.Say(info.clone()))
+            _ => .Pass
+        }
+    }
+}
+
+priv fn controls(s: State, mut v: ui.View<Msg>, l: town.pro.Look) {
     let page_st = v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(16.0) })
     v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: page_st }) { mut v =>
         // Row 1: matches the top row of web-shots/<scheme>.png
@@ -209,6 +247,11 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
             cell(mut v, "tab", l) { mut v =>
                 town.pro.meter(mut v, "c", s.live, town.pro.MeterSpec { kind: .Tab }, info_of("Tab", "The peak on the tab."), l, { move i => Msg.Say(move i) }, .ClearLive)
             }
+            cell(mut v, "menu", l) { mut v =>
+                town.pro.menu_button(mut v, "actions", "Actions", s.menu, info_of("Actions", "Open the menu below this button."), l,
+                    { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) })
+            }
+            cell(mut v, "context", l) { mut v => context_target(mut v, l) }
         }
         // Row 4: type scale check (Jost Light / Regular / Medium)
         v.row("row4", ui.Box { h: .Hug, gap: 20.0, align: .Center }) { mut v =>
@@ -292,6 +335,19 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Clear => { s.meter.clear(); s.last = "meter: cleared" }
         .ClearHot => { s.hot.clear(); s.last = "meter-hot: cleared" }
         .ClearLive => { s.live.clear(); s.last = "live: cleared" }
+        .Menu(event) => {
+            s.menu.take(event)
+            match move event {
+                .Walk { info, .. } => s.info = .Some(move info)
+                .Pick { id, choice } => {
+                    if choice { s.studio = id == "studio" }
+                    s.last = move id
+                }
+                .Undo => s.last = "Undo"
+                .Redo => s.last = "Redo"
+                _ => {}
+            }
+        }
         .Tick => {
             s.ms += 16u64
             let peak = s.level - 12.0 + 12.0 * std.f32.sin(s.ms.to_f32() * 0.003)
@@ -301,12 +357,17 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Begin => {
             s.began = true
             cmds.after(std.time.millis(16), .Tick)
+            // Let the headless host's initial Tab and Space finish before opening the menu.
+            if s.open_menu { cmds.after(std.time.millis(60), .Menu(.Open { key: "actions", x: 730.0, y: 185.0 })) }
+            let root = ui.key("window").child("root")
             if s.focus_cell == "fader" {
-                cmds.focus(ui.key("root").child("row3").child("fader").child("fader").child("main").child("body"))
+                cmds.focus(root.child("row3").child("fader").child("fader").child("main").child("body"))
             } else if s.focus_cell == "knob" || s.focus_cell == "knob-pan" {
-                cmds.focus(ui.key("root").child("row3").child(s.focus_cell).child(s.focus_cell).child("dial"))
+                cmds.focus(root.child("row3").child(s.focus_cell).child(s.focus_cell).child("dial"))
+            } else if s.focus_cell == "meter" {
+                cmds.focus(root.child("row3").child("meter").child("c").child("frame").child("action"))
             } else if s.focus_cell != "" {
-                cmds.focus(ui.key("root").child("row1").child(s.focus_cell).child("c").child("action"))
+                cmds.focus(root.child("row1").child(s.focus_cell).child("c").child("action"))
             }
         }
     }
@@ -316,7 +377,8 @@ pub fn main() -> u8 needs { std.sys.Env } {
     let scheme_name = std.sys.Env.var("PRO_SCHEME") ?? "graphite"
     let fonts_dir = std.sys.Env.var("PRO_FONTS") ?? "fonts"
     let focus_cell = std.sys.Env.var("PRO_FOCUS") ?? ""
-    let s = State { scheme: parse_scheme(scheme_name), focus_cell }
+    let open_menu = (std.sys.Env.var("PRO_OPEN") ?? "") == "menu"
+    let s = State { scheme: parse_scheme(scheme_name), focus_cell, open_menu }
     s.meter.read(-9.0, -14.0, 0u64)
     s.hot.read(0.0, -8.0, 0u64)
     s.hot.read(-2.0, -8.0, 1501u64)
@@ -330,6 +392,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
         windows.font(town.pro.JOST_MEDIUM, "$fonts_dir/Jost-Medium.ttf")
         while windows.next(mut s, { s, mut sh =>
             sh.window(ui.app.MAIN, "Pro UI", 1120.0, 520.0)
+            sh.on_change { info => Msg.Menu(.Window(info)) }
             if !s.began { sh.at("begin", 100, .Begin) }
         }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {}
         0
