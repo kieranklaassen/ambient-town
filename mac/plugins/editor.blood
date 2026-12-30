@@ -1,0 +1,55 @@
+namespace town.plugins
+
+priv fn location(d: town.score.Device) -> (str, str) {
+    if d.device_id.starts_with("native:") { return (d.id.clone(), "") }
+    ("", "\"${d.device_id}\" has no window of its own: its knobs are on its panel in the bottom bar. Only hosted plug-ins (desktop app) have one.")
+}
+
+priv fn effect(rows: Vec<town.score.Device>, i: u64) -> (str, str) {
+    if rows.is_empty() { return ("", "That channel has no effects.") }
+    if i >= rows.len() { return ("", "There is no effect $i: the chain has ${rows.len()} (0 to ${rows.len() - 1}).") }
+    location(rows[i])
+}
+
+priv fn target(desk: town.desk.Town, args: std.json.Value) -> (str, str) {
+    if (args.get("device") ?? .Null).as_str() is .Some(id) { return (id.clone(), "$id has no window of its own.") }
+    let channel = (args.get("channel") ?? .Null).as_str() ?? ""
+    let index = (args.get("index") ?? .Null).as_u64()
+    let score = desk.piece.session.score
+    if index is .None && (channel != "instrument" || args.get_view("index") is .Some(_)) { return ("", "Give index: which effect of the chain (see get_channel).") }
+    if channel == "master" && index is .Some(i) { return effect(score.master.inserts, i) }
+    let sound = (args.get("soundId") ?? .Null).as_u64()
+    if channel == "sound" && sound is .None { return ("", "The \"sound\" channel needs a soundId: which sound's strokes?") }
+    for t in score.tracks {
+        if t is .Instrument { device, .. } && channel == "instrument" && index is .None { return location(device) }
+        let .Some(i) = index else { continue }
+        match t {
+            .Instrument { strip, .. } => if channel == "instrument" { return effect(strip.inserts, i) }
+            .Live { strip, .. } => if channel == "input" { return effect(strip.inserts, i) }
+            .Audio { strip, id, .. } => if channel == "sound" && sound is .Some(n) && id == "brush-$n" { return effect(strip.inserts, i) }
+        }
+    }
+    ("", "That channel is not in this piece.")
+}
+
+fn editor(mut s: State, desk: town.desk.Town, b: Bench, e: town.desk.Errand, mut out: town.desk.Asks) {
+    let (id, why) = target(desk, e.with)
+    let show = (e.with.get("open") ?? .Null).as_bool() ?? true
+    for l in mut s.live {
+        if l.device != id { continue }
+        if !l.failed.is_empty() { why = l.failed.clone(); break }
+        if !ask(b, l.token, if show { .Show } else { .Hide }) { why = "${l.name} is busy."; break }
+        l.windows.push((e.id, show))
+        return
+    }
+    let _ = out.ask(.Reply { to: e.id, outcome: .Refused { why } })
+}
+
+fn window_answer(mut l: Live, mut out: town.desk.Asks, shown: bool, why: str) {
+    let .Some((to, opening)) = l.windows.try_remove(0) else { return }
+    if opening && !shown { let _ = out.ask(.Reply { to, outcome: .Refused { why: why.clone() } }); return }
+    let o = std.json.object()
+    o.push("deviceId", .Str { value: l.class.clone() })
+    o.push("window", .Str { value: if shown { "open" } else { "closed" } })
+    let _ = out.ask(.Reply { to, outcome: .Told(std.json.ObjectBuilder.finish(move o)) })
+}

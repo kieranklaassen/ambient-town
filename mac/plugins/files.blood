@@ -1,0 +1,130 @@
+namespace town.plugins
+
+// The request number travels with each save or capture. A late answer from a
+// cancelled render or timed-out save cannot complete the next one.
+struct File {
+    request: town.desk.Request, number: u64, render: bool, started: bool = false
+    tokens: Map<str, str> = Map.new(), left: u64 = 0, why: str = "", cancelled: bool = false
+}
+
+struct Copy { token: str, device: str, name: str, link: u64 = 0 }
+
+/// Whether the request needs a turn with the helpers first.
+pub fn needs_helpers(desk: town.desk.Town) -> bool { !devices(desk.piece.session.score).is_empty() }
+
+/// Holds one file request until its states or copies arrive.
+pub fn prepare(mut s: State, desk: town.desk.Town, move request: town.desk.Request, mut cmds: ui.Cmds<Msg>) -> bool {
+    if s.file is .Some(_) { return false }
+    let render = request.ask is .Render { .. } || request.ask is .Bounce { .. }
+    cmds.send(.Changed)
+    cmds.after(std.time.millis(if render { 30000 } else { 2000 }), .Timeout(request.id))
+    s.file = .Some(File { request: move request, number: desk.piece.number, render })
+    true
+}
+
+/// Cancels a render that has not reached the mixer yet.
+pub fn cancel_file(mut s: State) {
+    if s.file.take() is .Some(f) {
+        if f.render { f.cancelled = true; f.why = "The render was cancelled." }
+        s.file = .Some(move f)
+    }
+}
+
+fn timeout(mut s: State, id: u64) {
+    if s.file.take() is .Some(f) {
+        if f.request.id == id {
+            let name = "A plug-in"
+            for l in s.live { if l.saves.contains(id) || l.captures.contains(id) { name = l.name.clone(); break } }
+            if f.render { for c in s.copies { if c.link == 0 { name = c.name.clone(); break } } }
+            f.why = "$name did not answer in time."
+            f.started = true
+            f.left = 0
+        }
+        s.file = .Some(move f)
+    }
+}
+
+fn advance(mut s: State, desk: town.desk.Town, b: Bench) {
+    let .Some(f) = s.file.take() else { return }
+    if f.number != desk.piece.number || (f.started && f.tokens.len() != s.live.len()) {
+        f.cancelled = true; f.why = "The piece changed while the plug-ins were answering."
+    } else if !f.cancelled {
+        for l in mut s.live {
+            if f.started {
+                if (f.tokens.get(l.device) ?? "absent") != l.token { f.why = "${l.name} changed while preparing the file."; f.left = 0; break }
+                continue
+            }
+            // Missing devices have no token, but each still has its own place in the piece.
+            f.tokens.insert(l.device.clone(), l.token.clone())
+            if l.token.is_empty() || !ask(b, l.token, if f.render { .Capture } else { .Save }) {
+                f.why = "${l.name} is unavailable."
+                continue
+            }
+            if f.render { l.captures.push(f.request.id) } else { l.saves.push(f.request.id) }
+            f.left += 1
+        }
+        f.started = true
+    }
+    s.file = .Some(move f)
+}
+
+fn saved(mut s: State, id: u64, l: Live, empty: bool) -> bool {
+    let accepted = false
+    if s.file.take() is .Some(f) {
+        if f.request.id == id && !f.render && (f.tokens.get(l.device) ?? "") == l.token && f.left > 0 {
+            accepted = true
+            f.left -= 1
+            if empty { f.why = "${l.name} returned no state." }
+        }
+        s.file = .Some(move f)
+    }
+    accepted
+}
+
+fn captured(mut s: State, b: Bench, l: Live, id: u64, move state: str, move params: Vec<Knob>) {
+    let .Some(item) = l.item else { return }
+    let .Some(f) = s.file.take() else { return }
+    if f.request.id == id && f.render && (f.tokens.get(l.device) ?? "") == l.token {
+        let token = "copy:$id:${l.token}"
+        s.copies.push(Copy { token: token.clone(), device: l.device.clone(), name: l.name.clone() })
+        if !open(b, token, item.selector, item.cid, 512, true) || !ask(b, token, .Apply { state: move state, params: move params }) { f.why = "Could not copy ${l.name}." }
+    }
+    s.file = .Some(move f)
+}
+
+fn copy_reply(mut s: State, move event: Event) {
+    let .Some(f) = s.file.take() else { return }
+    if f.render {
+        for c in mut s.copies {
+            if c.token != event.device { continue }
+            if event.reply is .Done && c.link == 0 && f.left > 0 { c.link = event.link; f.left -= 1 }
+            if event.reply is .Error { .. } { f.why = "Could not copy ${c.name}. The plug-in stopped." }
+        }
+    }
+    s.file = .Some(move f)
+}
+
+/// Releases only the offline helpers, after the mixer stops using their links.
+pub fn close_copies(mut s: State, b: Bench) {
+    let copies = std.mem.replace(mut s.copies, [])
+    for c in copies { retire(mut s, b, c.token) }
+}
+
+/// Returns a held request once. The caller runs it after this turn's Keep asks.
+pub fn ready(mut s: State, desk: town.desk.Town, b: Bench, mut out: town.desk.Asks) -> Option<(town.desk.Request, Map<str, u64>, str)> {
+    let .Some(f) = s.file.take() else { return .None }
+    if desk.piece.number != f.number { f.cancelled = true; f.why = "The piece was replaced." }
+    if !f.cancelled && (!f.started || f.left > 0) && (f.why.is_empty() || !f.render) {
+        s.file = .Some(move f)
+        return .None
+    }
+    let links: Map<str, u64> = Map.new()
+    if f.render {
+        if f.why.is_empty() { for c in s.copies { links.insert(c.device.clone(), c.link) } }
+        else { close_copies(mut s, b) }
+    } else if !f.cancelled && !f.why.is_empty() {
+        let _ = out.ask(.Say { title: "Save", text: "${f.why} Saving with the last known plug-in settings." })
+        f.why = ""
+    }
+    .Some((move f.request, move links, move f.why))
+}

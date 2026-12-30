@@ -1,0 +1,142 @@
+namespace town.plugins
+
+priv fn example() -> Found {
+    Found { identifier: "Verb", name: "Room", vendor: "Maker", format: "VST3", version: "1", instrument: false, file: "verb", selector: "verb", cid: "a" }
+}
+
+priv fn instance(id: str, name: str) -> town.score.Device {
+    town.score.Device { id: id.clone(), device_id: "native:$name", params: Map.new(), state: .Some("before") }
+}
+
+priv fn piece(move session: town.score.Session) -> town.desk.Town {
+    session.score.master.inserts = [instance("slot", "Verb")]
+    town.desk.Town { piece: town.score.Document { session, assets: Map.new() }, catalog: town.sound.Catalog { sounds: [] }, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
+}
+
+priv fn notify(b: Bench, token: str, move reply: Reply) -> bool {
+    b.results.try_send(Event { device: token.clone(), name: "Room", link: 99, pid: 1, reply: move reply }).is_ok()
+}
+
+priv fn choice() -> Knob {
+    Knob { id: "42", index: 7, name: "Size", label: "", initial: 0.5, value: 0.0, text: "Small", steps: 3, choices: ["Small", "Medium", "Large"], automatable: true, bypass: false }
+}
+
+test "the editor answers with the class id and edits the instance in piece units" {
+    let session = provide { std.sys.Host } { town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)? }
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let desk = piece(move session)
+        let b = Bench.new("", "")
+        defer release(move b)
+        let s = State { found: [example()] }
+        let out = town.desk.Asks.new(.Plugins, 100)
+        let cmds = ui.Cmds.new<Msg>()
+        let args = std.json.Value.parse(r#"{"channel":"master","index":0}"#)?
+        on(mut s, desk, .Do(town.desk.Errand { id: 3, tool: "open_device_window", with: args }), mut out, mut cmds, b)
+        let .Ok(job) = b.jobs.try_recv() else { assert false; return }
+        assert b.jobs.try_recv() is .Ok(j) && j.action is .Ask(.Restore { state: "before" })
+        assert b.jobs.try_recv() is .Ok(j) && j.action is .Ask(.Knobs)
+        assert b.jobs.try_recv() is .Ok(j) && j.action is .Ask(.Show)
+        let bypass = choice()
+        bypass.bypass = true
+        assert notify(b, job.device, .Knobs { params: [bypass, choice()] })
+        assert notify(b, job.device, .Shown { title: "Room", generic: false, width: 120, height: 60, number: 1 })
+        assert notify(b, job.device, .Changed { index: 7, value: 1.0 })
+        assert notify(b, job.device, .Hidden { user: true, state: "after" })
+        out.all.clear()
+        on(mut s, desk, .Poll, mut out, mut cmds, b)
+        assert out.all[0].ask is .Plug { device: "slot", link: .Some(99) }
+        assert out.all[1].ask is .Reply { to: 3, outcome: .Told(o) } && o.get("deviceId")?.as_str() == .Some("native:Verb")
+        assert out.all[2].ask is .Edit(e) && e.operations[0] is .SetParam { device: "slot", param: "p42", value } && value == 2.0
+        assert out.all[3].ask is .Keep { device: "slot", state: "after" }
+        let .PlugIns { found } = out.all[4].ask else { assert false; return }
+        assert found[0].knobs.len() == 1 && found[0].knobs[0].index == 7 && found[0].knobs[0].start == 1.0 && found[0].knobs[0].real(2.0) == 1.0
+        desk.piece.number += 1
+        assert notify(b, job.device, .Hidden { user: true, state: "stale" })
+        out.all.clear()
+        on(mut s, desk, .Poll, mut out, mut cmds, b)
+        for r in out.all { assert !(r.ask is .Keep { .. }) }
+    }
+}
+
+test "two missing plug-ins keep their places while a third answers a save" {
+    let session = provide { std.sys.Host } { town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)? }
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let desk = piece(move session)
+        desk.piece.session.score.tracks = [.Instrument { id: "keys", name: "Keys", destination: .Master {}, strip: town.score.Strip { inserts: [instance("fx", "Echo")], sends: [] }, device: instance("keys-device", "Synth") }]
+        let b = Bench.new("", "")
+        defer release(move b)
+        let s = State { found: [example()] }
+        let out = town.desk.Asks.new(.Plugins, 100)
+        let cmds = ui.Cmds.new<Msg>()
+        assert prepare(mut s, desk, town.desk.Request { id: 5, by: .Panels, ask: .Save }, mut cmds)
+        on(mut s, desk, .Changed, mut out, mut cmds, b)
+        let .Ok(job) = b.jobs.try_recv() else { assert false; return }
+        let .PlugIns { found } = out.all[2].ask else { assert false; return }
+        assert found[1].id == "native:Synth" && found[1].notes && found[1].kind == "instrument" && !found[1].missing.is_empty()
+        assert found[2].kind == "effect" && !found[2].notes
+        on(mut s, desk, .Poll, mut out, mut cmds, b)
+        assert ready(mut s, desk, b, mut out) is .None
+        assert notify(b, job.device, .Saved { state: "new" })
+        out.all.clear()
+        on(mut s, desk, .Poll, mut out, mut cmds, b)
+        assert ready(mut s, desk, b, mut out) is .Some((r, _, why)) && r.id == 5 && why.is_empty()
+        assert out.all[0].ask is .Keep { device: "slot", state: "new" } && out.all[1].ask is .Say { .. }
+    }
+}
+
+test "a late save cannot answer another save and a crashed helper does not print stderr" {
+    let session = provide { std.sys.Host } { town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)? }
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let desk = piece(move session)
+        let b = Bench.new("", "")
+        defer release(move b)
+        let s = State { found: [example()] }
+        let out = town.desk.Asks.new(.Plugins, 100)
+        let cmds = ui.Cmds.new<Msg>()
+        assert prepare(mut s, desk, town.desk.Request { id: 5, by: .Panels, ask: .Save }, mut cmds)
+        on(mut s, desk, .Changed, mut out, mut cmds, b)
+        let .Ok(job) = b.jobs.try_recv() else { assert false; return }
+        on(mut s, desk, .Timeout(5), mut out, mut cmds, b)
+        assert ready(mut s, desk, b, mut out) is .Some((r, _, why)) && r.id == 5 && why.is_empty()
+        assert prepare(mut s, desk, town.desk.Request { id: 6, by: .Panels, ask: .SaveAs { path: .None } }, mut cmds)
+        on(mut s, desk, .Changed, mut out, mut cmds, b)
+        assert notify(b, job.device, .Saved { state: "late" })
+        out.all.clear()
+        on(mut s, desk, .Poll, mut out, mut cmds, b)
+        assert ready(mut s, desk, b, mut out) is .None && out.all.is_empty()
+        assert notify(b, job.device, .Error { why: "helper exited\nraw banner" })
+        on(mut s, desk, .Poll, mut out, mut cmds, b)
+        assert out.all[0].ask is .Say { text: "Room: The plug-in stopped. Its effect is bypassed.", .. }
+        assert ready(mut s, desk, b, mut out) is .Some((r, _, why)) && r.id == 6 && why.is_empty()
+    }
+}
+
+test "a render uses the offline link only after Apply and closes just that copy" {
+    let session = provide { std.sys.Host } { town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)? }
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let desk = piece(move session)
+        let b = Bench.new("", "")
+        defer release(move b)
+        let s = State { found: [example()] }
+        let out = town.desk.Asks.new(.Plugins, 100)
+        let cmds = ui.Cmds.new<Msg>()
+        assert prepare(mut s, desk, town.desk.Request { id: 8, by: .Panels, ask: .Render { clips: [], from: 0.0, to: 1.0 } }, mut cmds)
+        on(mut s, desk, .Changed, mut out, mut cmds, b)
+        let .Ok(job) = b.jobs.try_recv() else { assert false; return }
+        let _ = b.jobs.try_recv()
+        let _ = b.jobs.try_recv()
+        assert b.jobs.try_recv() is .Ok(j) && j.action is .Ask(.Capture)
+        assert notify(b, job.device, .Captured { state: "bytes", params: [choice()] })
+        on(mut s, desk, .Poll, mut out, mut cmds, b)
+        let .Ok(offline) = b.jobs.try_recv() else { assert false; return }
+        assert offline.device != job.device && offline.action is .Open { offline: true, .. }
+        assert b.jobs.try_recv() is .Ok(j) && j.action is .Ask(.Apply { state: "bytes", params }) && params[0].index == 7
+        assert ready(mut s, desk, b, mut out) is .None
+        assert notify(b, offline.device, .Done)
+        on(mut s, desk, .Poll, mut out, mut cmds, b)
+        assert ready(mut s, desk, b, mut out) is .Some((r, links, why)) && r.id == 8 && why.is_empty() && links.get("slot")? == 99
+        close_copies(mut s, b)
+        assert b.jobs.try_recv() is .Ok(j) && j.action is .Close && j.device == offline.device
+        assert b.jobs.len() == 0
+    }
+}
