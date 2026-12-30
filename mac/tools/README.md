@@ -43,7 +43,12 @@ build or one naming `zone-sampler` writes `zone_sampler.dylib` alongside the
 catalog. The player supplies the stereo recording for slot 0 and sets times in
 seconds. Full builds and builds naming `town-tick` also write `town_tick.dylib`.
 The metronome uses `catalog.tick`, outside the menu, with pitch and velocity
-from each note. A sound with no compatible KKF version has a
+from each note. When the private checkout includes `room-drive` and
+`room-drift`, a full build adds `catalog.room_drive` and `catalog.room_drift`
+outside the menu too. A partial build can request either id explicitly.
+Drive delays the room send by 128 samples. Leave the direct path alone.
+
+A sound with no compatible KKF version has a
 `missing` reason instead of a library. Even a partial build checks the device
 and Faust manifests for new ids. The tests also name the browser devices.
 The extra KKF winds use their own ranges. `kkf-flute` and `kkf-clarinet`

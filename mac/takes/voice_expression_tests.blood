@@ -1,0 +1,69 @@
+namespace town.takes
+
+// Like made-voice.ts: a 131 Hz pulse train through four mouth resonances.
+priv fn vowel_fixture(first: u64, n: u64, hz: [f64; 4]) -> town.desk.Heard {
+    let rate = 48000.0f64
+    let widths: [f64; 4] = [70.0, 90.0, 130.0, 180.0]
+    let a: [f64; 4] = [0.0; 4]; let b: [f64; 4] = [0.0; 4]
+    let one: [f64; 4] = [0.0; 4]; let two: [f64; 4] = [0.0; 4]
+    for i in 0..4 {
+        let r = std.f64.exp(-std.f64.PI * widths[i] / rate)
+        a[i] = 2.0 * r * std.f64.cos(2.0 * std.f64.PI * hz[i] / rate)
+        b[i] = -r*r
+    }
+    let left: Vec<f32> = []
+    let phase = 0.0f64; let buzz = 0.0f64; let slope = 0.0f64; let peak = 0.0f64
+    for _ in 0..n {
+        phase += 131.0 / rate
+        let pulse = if phase >= 1.0 { phase -= 1.0; 1.0f64 } else { 0.0 }
+        buzz += 0.12 * (pulse - buzz); slope += 0.12 * (buzz - slope)
+        let sample = slope
+        for i in 0..4 {
+            sample = (1.0-a[i]-b[i]) * sample + a[i]*one[i] + b[i]*two[i]
+            two[i] = one[i]; one[i] = sample
+        }
+        peak = std.f64.max(peak, std.f64.abs(sample)); left.push(sample.to_f32())
+    }
+    for s in mut left { s *= (0.3 / peak).to_f32() }
+    town.desk.Heard { first, from: .DryInput, turn: 1, at: .None, frames: town.sound.Frames { rate, left, right: [] } }
+}
+
+test "Voice expression reads O and A, holds the knob through silence, and forgets it on reset" {
+    let x = Expression {}
+    let oh = x.hear(vowel_fixture(0, 24000, [480.0,880.0,2500.0,3400.0]), "oh", "ah", false) ?? Reading {}
+    assert oh.has_vowel && oh.vowel < 0.2
+    assert oh.formants is .Some(o) && std.f64.abs(o.f1-480.0) < 100.0 && std.f64.abs(o.f2-880.0) < 120.0
+    let ah = x.hear(vowel_fixture(24000, 24000, [760.0,1200.0,2600.0,3500.0]), "oh", "ah", false) ?? Reading {}
+    assert ah.vowel > 0.8 && ah.vowel <= 1.0
+    assert ah.formants is .Some(a) && std.f64.abs(a.f1-760.0) < 100.0 && std.f64.abs(a.f2-1200.0) < 120.0
+    let breath = x.hear(sung(48000, 48000, 48000.0, 0.0, 0.0), "oh", "ah", true) ?? Reading {}
+    assert breath.formants.is_none() && breath.vowel > 0.8 && breath.loudness == 0.0 && breath.learning == "from"
+    x = Expression {}
+    let fresh = x.hear(sung(96000, 4096, 48000.0, 880.0, 0.25), "oh", "ah", false) ?? Reading {}
+    assert !fresh.has_vowel && fresh.formants.is_none() && fresh.loudness == 1.0
+}
+
+test "Voice expression learns two different held vowels and uses their saved formants after restart" {
+    let x = Expression {}
+    let ee = vowel_fixture(0, 48000, [290.0,2300.0,3000.0,3600.0])
+    let first = x.hear(ee, "oh", "ah", true) ?? Reading {}
+    assert first.learning == "to" && first.vowel_from.is_some() && first.vowel_to.is_none()
+    let done = x.hear(vowel_fixture(48000, 28800, [320.0,820.0,2400.0,3400.0]), "oh", "ah", true) ?? Reading {}
+    assert done.learning == "done"
+    let .Some(a) = done.vowel_from else { assert false; return }
+    let .Some(b) = done.vowel_to else { assert false; return }
+    assert a.f2 > 2000.0 && b.f2 < 1000.0
+    let restored = Expression {}
+    let again = restored.hear(ee, std.json.encode(a), std.json.encode(b), false) ?? Reading {}
+    assert again.has_vowel && again.vowel < 0.1 && again.learning == "off"
+}
+
+test "Voice expression normalizes quiet singing against recent loud singing and drops a partial window at a gap" {
+    let x = Expression {}
+    let loud = x.hear(sung(0, 48000, 48000.0, 880.0, 0.4), "oh", "ah", true) ?? Reading {}
+    assert loud.loudness == 1.0 && loud.learning == "from"
+    assert x.hear(sung(48001, 2047, 48000.0, 880.0, 0.04), "oh", "ah", false).is_none()
+    let quiet = x.hear(sung(50048, 12000, 48000.0, 880.0, 0.04), "oh", "ah", false) ?? Reading {}
+    // 20 dB below the recent top in a 30 dB range.
+    assert quiet.loudness > 0.3 && quiet.loudness < 0.4 && quiet.learning == "off"
+}

@@ -1,0 +1,53 @@
+namespace town.takes
+
+priv fn assign(source: str, key: str, arg: std.json.Value, control: str = "") -> Msg {
+    let args: Map<str, std.json.Value> = Map.new()
+    args.insert("source", value(source)); args.insert(key.clone(), arg.clone())
+    if control != "" { args.insert("control", value(control)) }
+    .Press { part: .Takes, tool: "map_voice", with: value(args) }
+}
+
+fn draw_moves(sing: Sing, mut v: ui.View<Msg>, l: town.pro.Look) {
+    let m = sing.moves
+    let label = v.style(l.words(l.muted, l.label_size))
+    let row = ui.Box { h: .Hug, align: .Center, gap: 3.0 }
+    if m.pick != "" {
+        choice(mut v, l, "close", "‹ Cancel", false, "Leave the knobs as they are.", assign(m.pick, "pick", value(false)))
+        v.scroll("targets", ui.Box { max_h: 92.0 }) { mut v =>
+            for item in m.targets {
+                let key = text(item, "control")
+                choice(mut v, l, key, text(item, "name"), false, "Let ${m.pick} move $key from its current position to the top.", assign(m.pick, "control", value(key)))
+            }
+        }
+        return
+    }
+    v.scroll("moves", ui.Box { max_h: 122.0, gap: 3.0 }) { mut v =>
+        for (source, name, position) in [("vowel", "Vowel", m.reading.vowel), ("loudness", "Loud", m.reading.loudness)] {
+            v.row(source, row) { mut v =>
+                v.text_box("source", "$name ${(position*100.0).round().to_u64()}%", .Fixed(82.0), .Hug, label)
+                choice(mut v, l, "pick", "Pick a knob", false, "Choose a fader or knob for the voice to move.", assign(source, "pick", value(true)))
+                if source == "vowel" { choice(mut v, l, "filter", "Add a filter", false, "Add a low pass to the keys that opens with your vowel.", assign(source, "filter", value(true))) }
+            }
+            for r in m.rows {
+                if r.source != source { continue }
+                v.row(r.control, row) { mut v =>
+                    v.text_box("name", r.name, .Fill, .Hug, label)
+                    for (key, n) in [("from", r.from), ("to", r.to)] {
+                        let next = if n >= 1.0 { 0.0 } else { ((n*10.0).floor()+1.0)/10.0 }
+                        choice(mut v, l, key, "${(n*100.0).round().to_u64()}%", false, "Set the $key end of the range. Press for the next tenth.", assign(source, key, value(next), r.control))
+                    }
+                    choice(mut v, l, "off", "×", false, "Stop moving this knob. It stays where it is.", press("unmap_voice", "control", value(r.control)))
+                }
+            }
+        }
+        v.row("vowels", row) { mut v =>
+            v.text("label", "Vowels", label)
+            for (key, current) in [("vowelFrom", sing.settings.vowel_from.clone()), ("vowelTo", sing.settings.vowel_to.clone())] {
+                let next = match current { "oo" => "oh", "oh" => "ah", "ah" => "eh", "eh" => "ee", _ => "oo" }
+                choice(mut v, l, key, if current.starts_with("{") { "Own" } else { current.clone() }, false, "Press to choose the next vowel: $next.", press("set_sing", key, value(next)))
+            }
+            let learn = if !sing.settings.learn { "Learn" } else if m.reading.learning == "to" { "Hold second" } else { "Hold first" }
+            choice(mut v, l, "learn", learn, sing.settings.learn, "With Sing listening, hold a vowel, then another. Press again to cancel.", press("set_sing", "learn", value(!sing.settings.learn)))
+        }
+    }
+}
