@@ -156,7 +156,7 @@ priv fn test_wav(channels: u16, bits: u16, data: [u8]) -> Vec<u8> {
     b.into_vec()
 }
 
-priv fn open_recordings(desk: town.desk.Town, mut s: State, mut out: town.desk.Asks) needs { std.sys.Fs, std.sys.Env, town.sound.Library, town.sound.Dsp, std.Unsafe, std.tasks.Tasks } {
+priv fn open_recordings(desk: town.desk.Town, mut s: State, mut out: town.desk.Asks) needs { std.sys.Fs, std.sys.Env, town.sound.Library, town.sound.Dsp, std.Unsafe, std.tasks.Tasks, std.os.Libc } {
     let bench = Bench.new("missing-catalog", "missing-bank")
     let cmds = ui.Cmds.new<Msg>()
     on(mut s, desk, bench, .Begin, mut out, mut cmds)
@@ -198,7 +198,7 @@ test "Made renders nested saved recipes at their own peak and drops stale piece 
             on(mut s, desk, bench, .Do(town.desk.Errand { id: 10, tool: "audition_sound", with: args }), mut out, mut cmds)
             on(mut s, desk, bench, .Cue("2000000000"), mut out, mut cmds)
             bench.jobs.close()
-            provide { std.tasks.PoolTasks } { work(bench) }
+            provide { std.tasks.PoolTasks, std.os.Libc } { work(bench) }
             on(mut s, desk, bench, .Check, mut out, mut cmds)
             assert out.all.len() == 6 && out.all[1].ask is .Give { source: "mine", frames } && frames.left[0] == -0.01f32
             assert out.all[2].ask is .Shape { source: "mine", .. } && out.all[3].ask is .Hear { frames, .. } && frames.left[0] == -0.01f32
@@ -292,6 +292,106 @@ test "Made refuses missing and cyclic inputs, sample instruments and regeneratio
     }
 }
 
+test "Local uses only answers to Pick, relinks by folder and name and keeps file paths private" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp, std.os.Libc, std.tasks.PoolTasks } {
+        let desk = make_test_town(1, 120.0, "{}", move [
+            town.score.Source { id: "-1", meta: .Some(std.json.Value.parse(r#"{"local":true,"name":"tone.opus","folder":"Other"}"#)?) },
+            town.score.Source { id: "-17", meta: .Some(std.json.Value.parse(r#"{"local":true,"name":"tone.opus","folder":"sounds"}"#)?) },
+            town.score.Source { id: "-2", meta: .Some(std.json.Value.parse(r#"{"local":true,"name":"../tone.opus","folder":"sounds"}"#)?) }
+        ])
+        let bench = Bench.new("missing", "missing")
+        defer { Bench.release(move bench) }
+        let s = State.new()
+        let cmds = ui.Cmds.new<Msg>()
+        let out = town.desk.Asks.new(.Library, 1)
+        on(mut s, desk, bench, .Begin, mut out, mut cmds)
+        on(mut s, desk, bench, .PickSource(.Local), mut out, mut cmds)
+        on(mut s, desk, bench, .Answer(town.desk.Answer { id: 777, outcome: .Picked(["../desktop/test/sounds"]) }), mut out, mut cmds)
+        assert s.failed.len() == 3 && drain_jobs(bench).is_empty()
+        on(mut s, desk, bench, .PickLocal, mut out, mut cmds)
+        assert out.all.len() == 1 && out.all[0].ask is .Pick { folders: true, extensions } && extensions.is_empty()
+        on(mut s, desk, bench, .Answer(town.desk.Answer { id: out.all[0].id, outcome: .Picked(["../desktop/test/sounds", "../test/fixtures/files/tone.wav", "../README.md"]) }), mut out, mut cmds)
+        out.all.clear()
+        scope {
+            let worker = fork { work(bench) }
+            let result = try bench.listings.recv()
+            if move result is .Ok(listing) { let _ = bench.listings.send(move listing) }
+            on(mut s, desk, bench, .ReadLocal, mut out, mut cmds)
+            bench.jobs.close()
+            worker.join_ok()
+        }
+        let read = bench.results.try_recv()?
+        assert read.source == "-17" && read.url.starts_with("local:") && bench.results.try_recv().is_err()
+        assert s.local.active_total >= 7 && s.local.notice.is_empty()
+        let .Some(index) = s.local.index else { assert false; return }
+        assert index.sounds.find_index({ e => e.name == "tone.ogg" }).is_some()
+        assert index.sounds.find_index({ e => e.name == "tone.opus" }).is_some()
+        assert index.sounds.find_index({ e => e.name == "README.md" }).is_none()
+        on(mut s, desk, bench, .Query("tone.opus"), mut out, mut cmds)
+        assert s.local.flat.len() == 1
+        let .Sample { entry_ix } = s.local.flat[0] else { assert false; return }
+        let jobs = Bench.new("", "")
+        defer { Bench.release(move jobs) }
+        on(mut s, desk, jobs, .PickRow(entry_ix), mut out, mut cmds)
+        let .Brush(.Some(src)) = out.all[0].ask.clone() else { assert false; return }
+        assert src == desk.piece.session.score.sources[1]
+        let preview = jobs.jobs.try_recv()?
+        assert preview.local.is_some() && preview.url == read.url && preview.preview.is_some()
+        on(mut s, desk, jobs, .LoadPicked, mut out, mut cmds)
+        let .Have { part: .Field, tool: "lay_across", with } = out.all[2].ask else { assert false; return }
+        assert std.json.decode<town.score.Source>(with.get("source")?.encode())? == src
+        out.all.clear()
+        let args = std.json.Value.parse(r#"{"soundId":-17}"#)?
+        on(mut s, desk, jobs, .Do(town.desk.Errand { id: 10, tool: "set_brush", with: args.clone() }), mut out, mut cmds)
+        assert out.all[0].ask is .Brush(.Some(picked)) && picked == src && out.all[1].ask is .Have { part: .Field, tool: "set_brush", .. }
+        on(mut s, desk, jobs, .Do(town.desk.Errand { id: 11, tool: "get_sound", with: args.clone() }), mut out, mut cmds)
+        let .Reply { to: 11, outcome: .Told(row) } = out.all[2].ask else { assert false; return }
+        assert arg(row, "source") == "local" && arg(row, "name") == "tone.opus" && row.get("soundId")?.as_i64() == .Some(-17)
+        assert !row.encode().contains("desktop")
+        let filter = std.json.Value.parse(r#"{"source":"local","query":"wav"}"#)?
+        on(mut s, desk, jobs, .Do(town.desk.Errand { id: 12, tool: "list_sounds", with: filter }), mut out, mut cmds)
+        let .Reply { to: 12, outcome: .Told(page) } = out.all[3].ask else { assert false; return }
+        assert page.get("sounds")? is .List { items } && items.len() == 1 && items[0].get("soundId")?.as_i64() == .Some(-3)
+        assert !page.encode().contains("fixtures")
+        on(mut s, desk, jobs, .Do(town.desk.Errand { id: 13, tool: "audition_sound", with: args }), mut out, mut cmds)
+        let audition = jobs.jobs.try_recv()?
+        assert audition.local == preview.local
+        out.all.clear()
+        for token in [preview.preview, audition.preview, .None] {
+            let _ = jobs.results.send(Rendered { source: "-17", url: read.url.clone(), piece: 1, shift: 0, bpm: .None,
+                local: audition.local, preview: token, has_bpm: false, moves_with_key: false, outcome: .Ok(dummy_ready()) })
+        }
+        on(mut s, desk, jobs, .Check, mut out, mut cmds)
+        assert out.all.len() == 3 && out.all[0].ask is .Hear { .. } && out.all[1].ask is .Give { source: "-17", .. } && out.all[2].ask is .Shape { source: "-17", .. }
+        assert !s.failed.contains_str("-17") && s.failed.len() == 2
+        desk.piece.number += 1
+        desk.piece.session.score.sources.clear()
+        on(mut s, desk, jobs, .Changed, mut out, mut cmds)
+        assert s.failed.is_empty() && s.local.index is .Some(index) && index.sounds[0].sample_id == "-1"
+    } }
+}
+
+test "Local rejects symlinks in a folder and a directory swapped for a link after picking" {
+    provide { std.Unsafe } { provide { std.sys.Host, std.os.Libc, town.sound.Library } {
+        let tmp = std.r#test.TempDir.with_prefix("town-local-")?
+        defer { std.r#test.TempDir.close_quiet(move tmp) }
+        let root = tmp.join("Music")?
+        let drums = tmp.join("Music/Drums")?
+        std.sys.Fs.create_dir(root)?
+        std.sys.Fs.create_dir(drums)?
+        std.sys.Fs.write(tmp.join("Music/Drums/Kick.wav")?, test_wav(1, 16, [0,0,0,64]))?
+        std.sys.Fs.symlink("Drums/Kick.wav", tmp.join("Music/Link.wav")?)?
+        std.sys.Fs.symlink("Drums", tmp.join("Music/Loop")?)?
+        let files = LocalFiles {}
+        let list = scan_local(mut files, [root.clone()])
+        assert list.rows.len() == 1 && list.rows[0].name == "Drums/Kick.wav"
+        std.sys.Fs.rename(drums, tmp.join("Moved")?)?
+        std.sys.Fs.symlink("../Moved", drums)?
+        let result = try read_local(files, list.rows[0].number)
+        assert result is .Err(.Unreadable { what }) && what.contains("again") && !what.contains(root)
+    } }
+}
+
 test "Takes searches session recordings, paints, drags and lays one not yet in the score" {
     provide { std.sys.Host } {
         let desk = make_test_town(1, 120.0, "{}", move [])
@@ -353,7 +453,7 @@ test "audition_sound decodes a take on the worker without the bank, picking or g
             on(mut s, desk, bench, .Do(town.desk.Errand { id: 15, tool: "audition_sound", with: args }), mut out, mut cmds)
             assert out.all.is_empty() && s.takes.picked.is_none()
             bench.jobs.close()
-            provide { std.tasks.PoolTasks } { work(bench) }
+            provide { std.tasks.PoolTasks, std.os.Libc } { work(bench) }
             on(mut s, desk, bench, .Check, mut out, mut cmds)
             assert out.all.len() == 1 && out.all[0].ask is .Hear { frames, .. } && frames.rate == 44100.0 && frames.left[0] == -1.0f32 && frames.right == frames.left
             on(mut s, desk, bench, .Answer(town.desk.Answer { id: out.all[0].id, outcome: .Done }), mut out, mut cmds)
@@ -376,7 +476,7 @@ test "a factory failure does not prevent a saved take giving its frames and shap
             let _ = desk.piece.assets.insert("audio/voice.wav", test_wav(2, 32, [0,0,128,191, 0,0,128,63, 0,0,0,63, 0,0,128,190]))
             let s = State.new()
             let out = town.desk.Asks.new(.Library, 1)
-            provide { std.tasks.PoolTasks } { open_recordings(desk, mut s, mut out) }
+            provide { std.tasks.PoolTasks, std.os.Libc } { open_recordings(desk, mut s, mut out) }
             assert out.all.len() == 2
             let .Give { source, frames } = out.all[0].ask else { assert false; return }
             assert source == "voice" && frames.rate == 44100.0
@@ -410,7 +510,7 @@ test "mono float plays at full level on both sides and signed PCM uses the whole
             let _ = desk.piece.assets.insert("c", test_wav(2, 24, [0,0,128, 255,255,127, 0,0,64, 0,0,192]))
             let s = State.new()
             let out = town.desk.Asks.new(.Library, 1)
-            provide { std.tasks.PoolTasks } { open_recordings(desk, mut s, mut out) }
+            provide { std.tasks.PoolTasks, std.os.Libc } { open_recordings(desk, mut s, mut out) }
             assert out.all.len() == 6
             let .Give { frames: a, .. } = out.all[0].ask else { assert false; return }
             let .Give { frames: b, .. } = out.all[2].ask else { assert false; return }
@@ -437,7 +537,7 @@ test "a truncated WAV, missing asset, missing entry and unknown URL each explain
             let _ = desk.piece.assets.insert("a", move cut)
             let s = State.new()
             let out = town.desk.Asks.new(.Library, 1)
-            provide { std.tasks.PoolTasks } { open_recordings(desk, mut s, mut out) }
+            provide { std.tasks.PoolTasks, std.os.Libc } { open_recordings(desk, mut s, mut out) }
             assert out.all.is_empty()
             assert (s.failed.get("cut") ?? "").contains("WAV")
             assert (s.failed.get("asset") ?? "").contains("lost.wav")
@@ -673,7 +773,7 @@ test "Patch tabs rank today's searches and load onto a piece" {
             on(mut s, desk, bench, .Begin, mut out, mut cmds)
             bench.jobs.close()
             let start = std.sys.Clock.now()
-            provide { std.tasks.PoolTasks } {
+            provide { std.tasks.PoolTasks, std.os.Libc } {
                 scope {
                     let worker = fork { work(bench) }
                     let sound = try bench.index.recv()
@@ -812,7 +912,7 @@ test "Samples lists the bank in groups and ranks the same matches as the live br
             on(mut s, desk, bench, .Begin, mut out, mut cmds)
             bench.jobs.close()
             let start = std.sys.Clock.now()
-            provide { std.tasks.PoolTasks } { work(bench) }
+            provide { std.tasks.PoolTasks, std.os.Libc } { work(bench) }
             on(mut s, desk, bench, .ReadIndex, mut out, mut cmds)
             let indexed = std.sys.Clock.now()
             assert s.browser.active_total == 2825
@@ -846,12 +946,14 @@ test "Samples lists the bank in groups and ranks the same matches as the live br
                 let _ = taller.step_with(s, mut shell, ui.OutlineText {}, show_browser)
                 assert s.browser.flat[19] is .Sample { entry_ix } && taller.rect_of(rows.child("row-$entry_ix")) is .Some(r) && r.y == area.y + 456.0
             }
-            for source in [SourceTab.Library, SourceTab.Local] {
-                on(mut s, desk, bench, .PickSource(source), mut out, mut cmds)
-                scene.invalidate()
-                let _ = scene.step_with(s, mut shell, ui.OutlineText {}, show_browser)
-                assert scene.rect_of(body.child("source-soon").child("msg")).is_some() && scene.rect_of(rows).is_none()
-            }
+            on(mut s, desk, bench, .PickSource(.Library), mut out, mut cmds)
+            scene.invalidate()
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, show_browser)
+            assert scene.rect_of(body.child("source-soon").child("msg")).is_some() && scene.rect_of(rows).is_none()
+            on(mut s, desk, bench, .PickSource(.Local), mut out, mut cmds)
+            scene.invalidate()
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, show_browser)
+            assert scene.rect_of(body.child("head").child("add-local")).is_some() && scene.rect_of(body.child("nothing").child("empty")).is_some()
             on(mut s, desk, bench, .PickSource(.Takes), mut out, mut cmds)
             scene.invalidate()
             let _ = scene.step_with(s, mut shell, ui.OutlineText {}, show_browser)
@@ -1296,7 +1398,7 @@ priv fn has_check_cmd(mut cmds: ui.Cmds<town.library.Msg>) -> bool {
 test "worker handles failing jobs then good job on PoolTasks and exits when closed" {
     provide { std.Unsafe } {
         provide { std.sys.Host } {
-            provide { std.tasks.PoolTasks, town.sound.Library, town.sound.Dsp } {
+            provide { std.tasks.PoolTasks, town.sound.Library, town.sound.Dsp, std.os.Libc } {
                 let tmp = std.r#test.TempDir.with_prefix("town-lib-work-")?
                 defer {
                     let _ = try {
@@ -1371,7 +1473,7 @@ test "worker handles failing jobs then good job on PoolTasks and exits when clos
 test "Bench.close drops queued jobs so work returns with no results" {
     provide { std.Unsafe } {
         provide { std.sys.Host } {
-            provide { std.tasks.PoolTasks, town.sound.Library, town.sound.Dsp } {
+            provide { std.tasks.PoolTasks, town.sound.Library, town.sound.Dsp, std.os.Libc } {
                 let bench = town.library.Bench.new("no-sounds", "no-bank.zip")
                 let _ = bench.jobs.send(town.library.Job { source: "s1", url: "factory:a", piece: 1, shift: 0, bpm: .Some(120.0) })
                 let _ = bench.jobs.send(town.library.Job { source: "s2", url: "factory:b", piece: 1, shift: 0, bpm: .Some(120.0) })
@@ -1585,7 +1687,7 @@ test "worker renders all four sounds of town.ambient with shapes when TOWN_SOUND
                 std.sys.Stdio.eprintln("skip: set TOWN_SOUNDS to run worker on town.ambient")
                 return
             }
-            provide { std.tasks.PoolTasks, town.sound.Library, town.sound.Dsp } {
+            provide { std.tasks.PoolTasks, town.sound.Library, town.sound.Dsp, std.os.Libc } {
                 let bench = town.library.Bench.open(sounds_dir)
                 let ids: Vec<str> = ["low-drone-d", "warm-pad-dm9", "hill-wind", "felt-piano-phrase-am"]
                 scope {

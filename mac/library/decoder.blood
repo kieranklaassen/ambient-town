@@ -1,0 +1,173 @@
+namespace town.library
+
+// AudioStreamBasicDescription and a single interleaved AudioBufferList on Darwin.
+@repr(C) @derive(Copy)
+struct FileFormat {
+    rate: f64 = 0.0, format: u32 = 0, flags: u32 = 0, packet: u32 = 0, frames: u32 = 0
+    stride: u32 = 0, channels: u32 = 0, bits: u32 = 0, reserved: u32 = 0
+}
+
+@repr(C) @derive(Copy)
+struct FileBuffer { count: u32 = 1, pad: u32 = 0, channels: u32, bytes: u32, data: u64 }
+
+priv shareable extern service AudioFile {
+    @c_symbol("town_local_read") fn reader() -> std.ffi.CFn<fn(u64, i64, u32, u64, u64) -> i32>
+    @c_symbol("town_local_size") fn size() -> std.ffi.CFn<fn(u64) -> i64>
+    fn read_at(fd: i32, data: u64, bytes: u64, offset: i64) -> i64 = "pread"
+    @target(os: "macos") fn open(context: u64, read: u64, write: u64, size: u64, resize: u64, hint: u32, mut file: u64) -> i32 = "AudioFileOpenWithCallbacks"
+    @target(os: "macos") fn close(file: u64) -> i32 = "AudioFileClose"
+    @target(os: "macos") fn wrap(file: u64, writing: u8, mut ext: u64) -> i32 = "ExtAudioFileWrapAudioFileID"
+    @target(os: "macos") fn dispose(ext: u64) -> i32 = "ExtAudioFileDispose"
+    @target(os: "macos") fn property(ext: u64, prop: u32, mut bytes: u32, @ptr mut data: [u8]) -> i32 = "ExtAudioFileGetProperty"
+    @target(os: "macos") fn client(ext: u64, prop: u32, bytes: u32, format: FileFormat) -> i32 = "ExtAudioFileSetProperty"
+    @target(os: "macos") fn read(ext: u64, mut frames: u32, mut buffers: FileBuffer) -> i32 = "ExtAudioFileRead"
+}
+
+// Never let the codec reopen a pathname. Both callbacks use the same checked
+// descriptor, which stays open until after the decoder and file have closed.
+@c_fn("town_local_size")
+pub fn local_size(context: u64) -> i64 {
+    provide { std.Unsafe } { std.ffi.Ptr.from_raw<i64>(context + 8).read() }
+}
+
+@c_fn("town_local_read")
+pub fn local_read(context: u64, offset: i64, count: u32, data: u64, actual: u64) -> i32 {
+    provide { std.Unsafe, AudioFile } {
+        if actual == 0 { return -50 }
+        std.ffi.MutPtr.from_raw<u32>(actual).write(0)
+        if offset < 0 { return -50 }
+        let length = std.ffi.Ptr.from_raw<i64>(context + 8).read()
+        if offset >= length { return 0 }
+        let fd = std.ffi.Ptr.from_raw<i64>(context).read().to_i32()
+        let n = AudioFile.read_at(fd, data, std.num.min(count.to_u64(), (length - offset).to_u64()), offset)
+        if n < 0 { return -36 }
+        std.ffi.MutPtr.from_raw<u32>(actual).write(n.to_u32())
+        0
+    }
+}
+
+fn check_length(rate: f64, frames: u64) fails { RenderError } {
+    if !std.f64.is_finite(rate) || rate < 1.0 || rate > 768000.0 || frames == 0 {
+        fail .Unreadable { what: "the length or sample rate of this audio file" }
+    }
+    if frames.to_f64() > rate * 600.0 || frames > 33554432 {
+        fail .LocalAudio { why: "Limit: 10 min or 256 MiB decoded." }
+    }
+}
+
+fn decode_local(fd: std.os.Fd) -> town.sound.Frames needs { std.os.Libc, town.sound.Library, std.Unsafe } fails { RenderError } {
+    let size = std.os.regular_file_size(fd)
+    if size == 0 { fail .Unreadable { what: "this file: choose a nonempty audio file" } }
+    provide { AudioFile } { decode_mac(fd.borrow().raw_fd(), size)? }
+}
+
+priv fn decode_mac(fd: i32, size: u64) -> town.sound.Frames needs { AudioFile, town.sound.Library, std.Unsafe } fails { RenderError } {
+    if !(std.os.target() is .MacOs) { fail .NotYet { why: "local audio decoding needs macOS" } }
+    let bad = RenderError.LocalAudio { why: "Can't decode. Try WAV or AIFF." }
+    let context = town.sound.Library.zeroed(2, 8)
+    if context == 0 { fail .Unreadable { what: "audio: not enough memory" } }
+    defer town.sound.Library.free(context)
+    let p = std.ffi.MutPtr.from_raw<i64>(context)
+    p.write(fd.to_i64())
+    p.write_at(1, size.to_i64())
+    let file: u64 = 0
+    if AudioFile.open(context, AudioFile.reader().raw(), 0, AudioFile.size().raw(), 0, 0, mut file) != 0 { fail bad }
+    defer { let _ = AudioFile.close(file) }
+    let ext: u64 = 0
+    if AudioFile.wrap(file, 0, mut ext) != 0 { fail bad }
+    defer { let _ = AudioFile.dispose(ext) }
+    // 'ffmt' is the native ASBD, '#frm' is a signed count of source frames.
+    let property = std.Vec.zeroed_u8(40)
+    let bytes: u32 = 40
+    if AudioFile.property(ext, 0x66666d74, mut bytes, mut property) != 0 || bytes != 40 { fail bad }
+    let rate = std.f64.from_bits(std.bytes.load_u64_le(property, 0))
+    let format = std.bytes.load_u32_le(property, 8)
+    let channels = std.bytes.load_u32_le(property, 28)
+    if channels != 1 && channels != 2 { fail .Unreadable { what: "this file: choose mono or stereo audio" } }
+    bytes = 8
+    if AudioFile.property(ext, 0x2366726d, mut bytes, mut property) != 0 || bytes != 8 { fail bad }
+    let length = std.bytes.load_i64_le(property, 0)
+    if length <= 0 { fail bad }
+    check_length(rate, length.to_u64())?
+    let client = FileFormat { rate, format: 0x6c70636d, flags: 9, packet: channels * 4, frames: 1, stride: channels * 4, channels, bits: 32 }
+    if AudioFile.client(ext, 0x63666d74, 40, client) != 0 { fail bad }
+    let data = town.sound.Library.zeroed(8192, 4)
+    if data == 0 { fail .Unreadable { what: "audio: not enough memory" } }
+    defer town.sound.Library.free(data)
+    let left: Vec<f32> = []
+    let right: Vec<f32> = []
+    loop {
+        let n: u32 = 4096
+        let buf = FileBuffer { channels, bytes: n * client.stride, data }
+        if AudioFile.read(ext, mut n, mut buf) != 0 || n > 4096 || buf.bytes < n * client.stride { fail bad }
+        if n == 0 { break }
+        check_length(rate, left.len() + n.to_u64())?
+        for i in 0..n.to_u64() {
+            let base = data + i * client.stride.to_u64()
+            let l = std.ffi.Ptr.from_raw<f32>(base).read()
+            let r = if channels == 1 { l } else { std.ffi.Ptr.from_raw<f32>(base + 4).read() }
+            if !std.f32.is_finite(l) || !std.f32.is_finite(r) { fail bad }
+            left.push(l)
+            right.push(r)
+        }
+    }
+    if left.is_empty() || (format == 0x6c70636d && left.len() != length.to_u64()) { fail bad }
+    town.sound.Frames { rate, left: move left, right: move right }
+}
+
+test "Local callbacks read the chosen descriptor at the requested offset and stop at its length" {
+    provide { std.Unsafe } { provide { std.os.Libc, town.sound.Library } {
+        let fd = std.os.open("../test/fixtures/files/tone.wav", std.os.o_nofollow(), 0)?
+        defer { std.os.close_quiet(move fd) }
+        let context = town.sound.Library.zeroed(3, 8)
+        assert context != 0
+        defer town.sound.Library.free(context)
+        let p = std.ffi.MutPtr.from_raw<i64>(context)
+        p.write(fd.borrow().raw_fd().to_i64())
+        p.write_at(1, 12)
+        assert local_size(context) == 12
+        let actual = std.ffi.Ptr.from_raw<u32>(context + 20)
+        assert local_read(context, 8, 6, context + 16, context + 20) == 0
+        assert actual.read() == 4 && std.ffi.Ptr.from_raw<u32>(context + 16).read() == 0x45564157
+        assert local_read(context, 12, 4, context + 16, context + 20) == 0 && actual.read() == 0
+    } }
+}
+
+test "Local limits both the seconds and stereo bytes at the file rate" {
+    check_length(44100.0, 26460000)?
+    check_length(96000.0, 33554432)?
+    assert (try check_length(44100.0, 26460001)).is_err()
+    assert (try check_length(96000.0, 33554433)).is_err()
+    assert (try check_length(0.0, 1)).is_err()
+}
+
+test "Local AudioToolbox fixture" {
+    provide { std.Unsafe } { provide { std.sys.Host, std.os.Libc, town.sound.Library } {
+        let .Some(path) = std.sys.Env.var("TOWN_TEST_AUDIO") else { return }
+        let fd = std.os.open(path, std.os.o_nofollow() | std.os.O_NONBLOCK, 0)?
+        defer { std.os.close_quiet(move fd) }
+        let expect = std.sys.Env.var("TOWN_TEST_EXPECT") ?? "stereo"
+        let audio = decode_local(fd) catch { err => {
+            std.sys.Stdio.eprintln(err.message())
+            assert expect == "reject"
+            return
+        } }
+        std.sys.Stdio.eprintln("${audio.left.len()} frames at ${audio.rate} Hz")
+        assert expect != "reject" && audio.left.len() == audio.right.len()
+        let seconds = audio.left.len().to_f64() / audio.rate
+        assert seconds > 1.9 && seconds < 2.1
+        if expect == "mono" { assert audio.left == audio.right && audio.left.find_index({ a => a != 0.0 }).is_some() }
+        else {
+            // Count the middle second, clear of lossy codecs' delay and padding.
+            let l = 0u64
+            let r = 0u64
+            let start = (audio.rate * 0.5).to_u64()
+            for i in start..(start + audio.rate.to_u64()) {
+                if audio.left[i-1] <= 0.0 && audio.left[i] > 0.0 { l += 1 }
+                if audio.right[i-1] <= 0.0 && audio.right[i] > 0.0 { r += 1 }
+            }
+            std.sys.Stdio.eprintln("Rising crossings: $l left and $r right")
+            assert l >= 329 && l <= 331 && r >= 549 && r <= 551
+        }
+    } }
+}

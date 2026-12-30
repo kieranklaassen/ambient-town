@@ -5,6 +5,7 @@ struct Preview {
     play_on_click: bool = true, db: f64 = 0.0
     generation: u64 = 0, row: Option<(Mode, u64)> = .None
     take: Option<str> = .None
+    local: Option<u64> = .None
     made: Option<(str, str, MadePlan)> = .None
     frames: Option<town.sound.Frames> = .None, from: f64 = 0.0
     asking: Option<u64> = .None, playing: bool = false, notice: str = ""
@@ -20,6 +21,7 @@ fn stop(mut p: Preview, mut out: town.desk.Asks, explicit: bool = false) {
 
 fn playing_row(p: Preview, b: BrowserState, ix: u64, desk: town.desk.Town) -> bool {
     if p.row.is_none() || (p.playing && desk.heard_at.is_none()) { return false }
+    if p.local is .Some(key) { return b.source is .Local && b.index is .Some(idx) && ix < idx.sounds.len() && idx.sounds[ix].number == key }
     if p.take is .Some(url) { return b.source is .Takes && b.index is .Some(idx) && ix < idx.sounds.len() && idx.sounds[ix].url == url }
     if p.made is .Some((url, _, _)) { return b.source is .Made && b.index is .Some(idx) && ix < idx.sounds.len() && idx.sounds[ix].url == url }
     b.source is .Factory && p.row == .Some((b.mode, ix))
@@ -52,7 +54,10 @@ fn audition(mut p: Preview, b: BrowserState, desk: town.desk.Town, bench: Bench,
             } else { job.recipe = .Some(dry_piano()) }
         }
     }
-    if job.url.starts_with("made:") {
+    if b.source is .Local && e.kind == "local" {
+        job.local = .Some(e.number)
+        p.local = job.local
+    } else if job.url.starts_with("made:") {
         let plan = made_plan(desk.piece, job.url, job.source)
         if plan.why is .Some(why) { p.notice = why.clone(); return false }
         if plan.take is .Some(url) { job.take = .Some(try take_asset(desk.piece, url)) }
@@ -98,8 +103,8 @@ fn finish_preview(mut p: Preview, desk: town.desk.Town, move result: Rendered, m
     match move result.outcome {
         .Err(err) => {
             let why = match err {
-                .Unreadable { .. } => if p.take.is_some() { "The recording cannot be read." } else { "The Mac could not play this sound." }
-                .NotYet { .. } | .InvalidVariation { .. } => err.message()
+                .Unreadable { .. } => if p.local.is_some() { err.message() } else if p.take.is_some() { "The recording cannot be read." } else { "The Mac could not play this sound." }
+                .LocalAudio { .. } | .NotYet { .. } | .InvalidVariation { .. } => err.message()
                 .LoadFailed { .. } | .MissingDevice { .. } => "The instrument or one of its effects could not be opened."
                 .RecordingFailed { .. } => err.message()
                 .MissingPreset { preset, .. } => "The preset $preset is missing."
@@ -142,7 +147,7 @@ fn audition_errand(mut p: Preview, b: BrowserState, desk: town.desk.Town, bench:
     let id = "".clone()
     let from = 0.0
     if b.mode is .Samples {
-        if req.with.get_view("soundId") is .Some(v) && v.as_u64() is .Some(n) { id = "$n" }
+        if req.with.get_view("soundId") is .Some(v) && v.as_i64() is .Some(n) { id = "$n" }
         if req.with.get_view("fromSec") is .Some(v) { from = v.as_f64() ?? -1.0 }
     } else if req.with.get_view("patchId") is .Some(v) { id = v.as_str() ?? "" }
     let sample: Option<(str, str)> = .None
