@@ -63,6 +63,7 @@ fn perform(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: t
     let args = job.with
     let answer = std.json.object()
     match job.tool {
+        "go_to_marker" => return go_marker(mut s, desk, args, mut out)
         "set_paint_tool" => {
             if args.get_view("pencil") is .Some(_) { return .Refused { why: "Pen controls are not built yet." } }
             let .Some(tool) = args.get_view("tool") else { return .Refused { why: "Give a tool." } }
