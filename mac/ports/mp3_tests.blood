@@ -35,6 +35,10 @@ test "44.1 kHz pads 44 of every 49 frames and repeats the same bytes" {
         assert (data[25] >> 2) & 7 == 5
         assert data[1044 + 10] & 7 == 6
         assert (data[1044 + 25] >> 2) & 7 == 7
+        // The short block carries the impulse but its flat spectrum doesn't
+        // need the widest scale factors (scalefac_compress 15).
+        assert std.bytes.load_u16_be(data, 1044 + 6) & 0xfff > 0
+        assert (data[1044 + 10] >> 3) & 15 < 15
     }
 }
 

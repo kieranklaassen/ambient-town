@@ -1,5 +1,8 @@
 namespace town.ports
 
+// MPEG-1 scalefac_compress widths, packed as 4*slen1+slen2 (CC0 minimp3.h g_scfc_decode).
+const SCALE_WIDTHS: [u64; 16] = [0,1,2,3,12,5,6,7,9,10,11,13,14,15,18,19]
+
 struct Band {
     start: u64, end: u64, bark: f64, energy: f64, masker: f64, peak: f64
     target: f64 = 0.0, mask: f64 = 0.0, offset: u64 = 0, scale: u64 = 0
@@ -13,6 +16,7 @@ struct Spectrum {
     q: Vec<u64>
     weight: f64 = 0.0
     gain: u64 = 0
+    compress: u64 = 0
     plan: Layout = Layout {}
 }
 
@@ -70,8 +74,13 @@ fn spectrum(raw: [f64], kind: u64, rate: f64, index: u64) -> Spectrum {
         s.bands[i].target = target
         if power > mask * 0.1 { highest = std.f64.max(highest, target) }
     }
+    // The upper bands have only seven steps. Following the full target
+    // difference pins them all at seven, leaving no way to shape the noise.
+    // Let global gain cover the first seven octaves of step size, then
+    // spend one scale factor per octave before refining against actual error.
     for band in mut s.bands {
-        band.offset = std.num.min(15u64, std.f64.max(0.0, (highest - band.target) * 0.5).round().to_u64())
+        let octaves = (highest - band.target) / 4.0
+        band.offset = std.num.min(15u64, std.f64.max(0.0, octaves - 7.0).round().to_u64())
     }
     // Don't starve a few isolated harmonics of the bits to describe their peaks.
     s.weight = 16.0 + std.f64.sqrt(s.weight)
@@ -99,8 +108,18 @@ priv fn Spectrum.quantize(mut s: Spectrum, gain: u64) -> Layout {
     let first = if s.kind == 0 { s.bands[7].end } else { 36u64 }
     let second = if s.kind == 0 { s.bands[15].end } else { 576u64 }
     let plan = layout_mp3(s.q, first, second)
-    // MPEG-1 scalefac_compress 15: four bits, then three (minimp3 g_scfc_decode).
-    plan.bits += 4 * split + 3 * (coded - split)
+    let low: u64 = 0
+    let high: u64 = 0
+    for i in 0..split { low = std.num.max(low, s.bands[i].scale) }
+    for i in split..coded { high = std.num.max(high, s.bands[i].scale) }
+    let cost: u64 = 65536
+    for i in 0..16u64 {
+        let a = SCALE_WIDTHS[i] / 4
+        let b = SCALE_WIDTHS[i] % 4
+        let bits = a * split + b * (coded - split)
+        if low < 1u64 << a && high < 1u64 << b && bits < cost { s.compress = i; cost = bits }
+    }
+    plan.bits += cost
     plan
 }
 
