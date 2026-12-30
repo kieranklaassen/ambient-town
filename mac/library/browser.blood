@@ -30,6 +30,9 @@ priv fn tab(mut v: ui.View<Msg>, l: town.pro.Look, title: str, word: f32, extra:
     }
 }
 
+/// Draws the menu that is open, over all of the window. The app calls it last.
+pub fn menus(_s: town.library.State, _desk: town.desk.Town, mut _v: ui.View<town.library.Msg>) {}
+
 pub fn draw(s: town.library.State, desk: town.desk.Town, mut v: ui.View<town.library.Msg>) {
     let l = town.pro.Look.of(desk.scheme)
     let width = ui.Sizing.Fixed { pt: WIDTH }

@@ -1,0 +1,183 @@
+namespace town.engine
+
+const QUEUE: u64 = 21
+const RESULT: u64 = 22
+const PROBLEM: u64 = 23
+const QUIT: u64 = 24
+
+/// The window appends a node and never touches its predecessor again.
+/// The worker owns the head, even while macOS is asking for permission.
+pub fn Engine.output(mut e: Engine, device: Option<str>, frames: Option<u32>) -> town.desk.Output needs { std.Unsafe, town.sound.Library } {
+    if e.speakers {
+        let name = device ?? ""
+        let bytes: [u8] = name
+        let node = town.sound.Library.zeroed(24 + bytes.len, 1)
+        put(node, 1, std.num.min(2048, (frames ?? 0).to_u64()))
+        put(node, 2, bytes.len)
+        for i in 0..bytes.len { std.ffi.MutPtr.from_raw<u8>(node + 24 + i).write(bytes[i]) }
+        tell(e.last_order, 0, node)
+        e.last_order = node
+    }
+    e.output_state()
+}
+
+pub fn Engine.output_state(e: Engine) -> town.desk.Output needs { std.Unsafe } {
+    let pair = heard(e.clock, RESULT)
+    town.desk.Output { frames: (pair >> 32).to_u32(), latency_sec: (pair & 0xffffffff).to_f64() / 1000000000.0 }
+}
+
+pub fn Engine.output_error(e: Engine) -> Option<str> needs { std.Unsafe } {
+    match heard(e.clock, PROBLEM) {
+        1 => .Some("The chosen output is unavailable. Sound is using the previous or default output.")
+        2 => .Some("The Mac could not open an audio output. Check the device in Sound settings.")
+        3 => .Some("The output could not use that buffer size. Sound continues with the device's size.")
+        4 => .Some("The Mac could not start the audio device thread. Restart the app.")
+        _ => .None
+    }
+}
+
+/// Fraction of a callback period, smoothed across recent callbacks.
+pub fn Engine.load(e: Engine) -> Option<f64> needs { std.Unsafe } {
+    let bits = heard(e.clock, LOAD)
+    if bits == 0 { .None } else { .Some(std.f64.from_bits(bits)) }
+}
+
+@derive(Copy)
+struct Speaker { unit: u64 = 0, id: u32 = 0, follows: bool = true, wanted: u32 = 0 }
+
+service Driver {
+    fn resolve(node: u64) -> u32
+    fn alive(id: u32) -> bool
+    fn prepare(clock: u64, id: u32, frames: u32) -> u64
+    fn stop(unit: u64) -> bool
+    fn start(unit: u64) -> bool
+    fn close(unit: u64)
+    fn measure(id: u32) -> town.desk.Output
+}
+
+/// Never have two callbacks advancing the same clock. Keep the old unit
+/// ready until the replacement has actually started.
+priv fn replace(mut s: Speaker, clock: u64, id: u32, follows: bool) -> bool needs { Driver } {
+    if id == 0 { return false }
+    let unit = Driver.prepare(clock, id, s.wanted)
+    if unit == 0 { return false }
+    if s.unit != 0 && !Driver.stop(s.unit) { Driver.close(unit); return false }
+    if !Driver.start(unit) {
+        Driver.close(unit)
+        if s.unit != 0 && !Driver.start(s.unit) { Driver.close(s.unit); s.unit = 0 }
+        return false
+    }
+    if s.unit != 0 { Driver.close(s.unit) }
+    s = Speaker { unit, id, follows, wanted: s.wanted }
+    true
+}
+
+fn check_output(mut s: Speaker, clock: u64, mut head: u64) needs { Driver, town.sound.Library, std.Unsafe } {
+    let changed = false
+    loop {
+        let next = heard(head, 0)
+        if next == 0 { break }
+        if head != clock + QUEUE * 8 { town.sound.Library.free(head) }
+        head = next; changed = true
+    }
+    let lost = s.unit != 0 && !Driver.alive(s.id)
+    let problem: u64 = if word(clock, PROBLEM) == 1 { 1 } else { 0 }
+    if lost {
+        problem = if s.follows { 0 } else { 1 }
+        let _ = Driver.stop(s.unit)
+        Driver.close(s.unit); s.unit = 0
+    }
+    if changed {
+        s.wanted = word(head, 1).to_u32()
+        let follows = word(head, 2) == 0
+        problem = if replace(mut s, clock, Driver.resolve(if follows { 0 } else { head }), follows) { 0 } else { 1 }
+    } else if s.follows && s.unit != 0 {
+        let id = Driver.resolve(0)
+        if id != 0 && id != s.id && replace(mut s, clock, id, true) { problem = 0 }
+    }
+    if s.unit == 0 {
+        if !replace(mut s, clock, Driver.resolve(0), true) { problem = 2 }
+    }
+    let out = if s.unit == 0 { town.desk.Output {} } else { Driver.measure(s.id) }
+    if s.unit != 0 && s.wanted != 0 && out.frames != s.wanted { problem = 3 }
+    tell(clock, RESULT, (out.frames.to_u64() << 32) | std.f64.min(4294967295.0, out.latency_sec * 1000000000.0).to_u64())
+    tell(clock, PROBLEM, problem)
+}
+
+@repr(C) @derive(Copy)
+struct Address { selector: u32, scope: u32 = 0x676c6f62, element: u32 = 0 }
+
+extern service HAL {
+    fn get(id: u32, mut address: Address, count: u32, mut qualifier: u64, mut size: u32, mut value: u64) -> i32 = "AudioObjectGetPropertyData"
+    fn set(id: u32, mut address: Address, count: u32, qualifier: u64, size: u32, mut value: u32) -> i32 = "AudioObjectSetPropertyData"
+    fn device(unit: u64, property: u32, scope: u32, bus: u32, mut id: u32, size: u32) -> i32 = "AudioUnitSetProperty"
+    fn string(allocator: u64, bytes: u64, count: u64, encoding: u32, external: u8) -> u64 = "CFStringCreateWithBytes"
+    fn release(ref: u64) = "CFRelease"
+    fn nap(us: u32) -> i32 = "usleep"
+}
+
+priv fn property(id: u32, selector: u32, output: bool, bytes: u32, uid: u64) -> u64 needs { HAL } {
+    let address = Address { selector }
+    if output { address.scope = 0x6f757470 }
+    let result: u64 = 0
+    let size = bytes
+    let name = uid
+    if HAL.get(id, mut address, if uid == 0 { 0 } else { 8 }, mut name, mut size, mut result) != 0 { return 0 }
+    result
+}
+
+layer MacOutput: Driver needs { HAL, Core, CoreCallback, Symbols, std.Unsafe } {
+    fn resolve(node: u64) -> u32 {
+        if node == 0 { return property(1, 0x644f7574, false, 4, 0).to_u32() }
+        let uid = HAL.string(0, node + 24, word(node, 2), 0x08000100, 0)
+        if uid == 0 { return 0 }
+        defer HAL.release(uid)
+        property(1, 0x75696464, false, 4, uid).to_u32()
+    }
+    fn alive(id: u32) -> bool { property(id, 0x6c69766e, false, 4, 0) != 0 }
+    fn prepare(clock: u64, id: u32, frames: u32) -> u64 {
+        let component = Core.find(0, Description { kind: 0x61756F75, subtype: 0x6168616c, maker: 0x6170706C })
+        let unit: u64 = 0
+        if component == 0 || Core.make(component, mut unit) != 0 { return 0 }
+        let target = id
+        if HAL.device(unit, 2000, 0, 0, mut target, 4) != 0 { let _ = Core.dispose(unit); return 0 }
+        if frames > 0 {
+            let address = Address { selector: 0x6673697a }
+            let wanted = frames
+            let _ = HAL.set(id, mut address, 0, 0, 4, mut wanted)
+        }
+        let format = Format { rate: RATE, id: 0x6C70636D, flags: 41, packet: 4, frames: 1, frame: 4, channels: 2, bits: 32 }
+        if Core.format(unit, 8, 1, 0, format, 40) != 0 || CoreCallback.callback(unit, 23, 1, 0, Callback { proc: Symbols.render().raw(), context: clock }, 16) != 0 || Core.initialize(unit) != 0 {
+            let _ = Core.dispose(unit); return 0
+        }
+        unit
+    }
+    fn stop(unit: u64) -> bool { Core.stop(unit) == 0 }
+    fn start(unit: u64) -> bool { Core.start(unit) == 0 }
+    fn close(unit: u64) { let _ = Core.uninit(unit); let _ = Core.dispose(unit) }
+    fn measure(id: u32) -> town.desk.Output {
+        let frames = property(id, 0x6673697a, false, 4, 0)
+        let rate = std.f64.from_bits(property(id, 0x6e737274, false, 8, 0))
+        // Takes adds the buffer separately when placing the microphone.
+        let delay = property(id, 0x6c746e63, true, 4, 0) + property(id, 0x73616674, true, 4, 0)
+        town.desk.Output { frames: frames.to_u32(), latency_sec: delay.to_f64() / (if rate > 0.0 { rate } else { RATE }) }
+    }
+}
+
+@c_fn("town_devices")
+pub fn devices(clock: u64) -> u64 {
+    provide { std.Unsafe } { provide { Core, CoreCallback, Symbols, HAL, town.sound.Library, MacOutput } {
+        let head = clock + QUEUE * 8
+        let s = Speaker {}
+        while heard(clock, QUIT) == 0 {
+            check_output(mut s, clock, mut head)
+            for _ in 0..25 {
+                if heard(head, 0) != 0 || heard(clock, QUIT) != 0 { break }
+                let _ = HAL.nap(10000)
+            }
+        }
+        if s.unit != 0 { let _ = Driver.stop(s.unit); Driver.close(s.unit) }
+        if head != clock + QUEUE * 8 { town.sound.Library.free(head) }
+    } }
+    0
+}

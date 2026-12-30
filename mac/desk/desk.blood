@@ -55,6 +55,8 @@ pub struct Town {
     pub keys: town.desk.Keys = town.desk.Keys {}
     /// Whether something other than the window itself has the focus, such as a text field. While it is true a part binds no key that a text field uses: letters, arrows, and Command with C, X, V and Z. `v.key` would take it from the field.
     pub typing: bool = false
+    /// Rises when the window changes size or is no longer the one in front. A menu keeps the number it opened at, and is shut once this is another.
+    pub turns: u64 = 0
     /// How much of the time it has the audio thread uses, where 1 is all of it. None until the engine measures it.
     pub load: Option<f64> = .None
 }
@@ -208,6 +210,8 @@ pub enum Ask {
     Keys(town.desk.Keys)
     /// What `takes` wants to hear from now on, in place of what it heard before. It comes as `Heard`, also while the piece stands still.
     Listen { from: Vec<town.desk.From> }
+    /// The names of the available inputs, even when the Mac found none.
+    InputDevices(Vec<str>)
     /// Opens the input `slot`, 0 or 1, on a device by CoreAudio's name for it, or closes it when none is named.
     Input { slot: u32, device: Option<str>, channels: town.desk.Channels }
     /// How loud an input is, from 0 to 2, and whether the piece makes room for it.
