@@ -1,0 +1,203 @@
+namespace town.pro.figure_tests
+
+priv enum Msg { Number(town.pro.NumberEvent), Say(town.pro.Info), Other }
+priv struct State {
+    number: town.pro.Number = town.pro.Number.new()
+    kind: str = "slider"
+    value: f32 = 40.0
+    done: u64 = 0
+    cancel: u64 = 0
+    title: str = ""
+}
+
+priv fn bounds(kind: str) -> town.pro.Range {
+    match kind {
+        "pan" => town.pro.Range { least: -1.0, most: 1.0, step: 0.02 }
+        "freq" => town.pro.Range { least: 20.0, most: 20000.0, start: 1000.0, taper: .Log }
+        "level" => town.pro.Range { least: -36.0, most: 6.0, by_step: true }
+        _ => town.pro.Range { least: 0.0, most: 100.0, start: 100.0 }
+    }
+}
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    let info = town.pro.Info { title: "Test", text: "Turn the control." }
+    let range = bounds(s.kind)
+    v.col("root", ui.Box {}) { mut v =>
+        match s.kind {
+            "pan" | "freq" => town.pro.editable_knob(mut v, "x", town.pro.Knob { value: s.value, range, unit: if s.kind == "pan" { "pan" } else { "Hz" } },
+                s.number, info, l, { move i => Msg.Say(move i) }, { move e => Msg.Number(move e) })
+            "level" => town.pro.figure(mut v, "x", town.pro.Figure { value: s.value, range, unit: "dB", drag_step: 0.5 },
+                s.number, info, l, { move i => Msg.Say(move i) }, { move e => Msg.Number(move e) })
+            _ => town.pro.slider(mut v, "x", town.pro.Slider { label: "Depth", value: s.value, range, width: if s.kind == "inside" { 106.0 } else { 280.0 },
+                inside: s.kind == "inside", off: s.kind == "off" },
+                s.number, info, l, { move i => Msg.Say(move i) }, { move e => Msg.Number(move e) })
+        }
+        town.pro.button(mut v, "other", "Other", town.pro.Press {}, info, l, { move i => Msg.Say(move i) }, .Other)
+    }
+}
+
+priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Say(i) => s.title = move i.title
+        .Other => {}
+        .Number(t) => match s.number.take("x", move t, bounds(s.kind), s.value, mut cmds, { move i => Msg.Say(move i) }, { move e => Msg.Number(move e) }) {
+            .Nothing => {}
+            .Moving { value } => s.value = value
+            .Done { value } => { s.value = value; s.done += 1 }
+            .Cancel => { s.value = s.number.origin(); s.cancel += 1 }
+        }
+    }
+    cmds
+}
+
+priv fn step(mut w: ui.Scene<Msg>, mut s: State, mut sh: ui.FakeShell, e: ui.Input) {
+    w.input_with(mut s, e, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+}
+
+test "the editor reads units, a signed level, pan and a silent floor" {
+    assert town.pro.read_number("1,25 kHz", bounds("freq"), "Hz") == .Some(1250.0f32)
+    assert town.pro.read_number("−6.5 dB", bounds("level"), "dB") == .Some(-6.5f32)
+    assert town.pro.read_number("−∞", bounds("level"), "dB", "−∞") == .Some(-36.0f32)
+    assert town.pro.read_number("L25", bounds("pan"), "pan") == .Some(-0.5f32)
+    assert town.pro.read_number("R50", bounds("pan"), "pan") == .Some(1.0f32)
+    assert town.pro.read_number("C", bounds("pan"), "pan") == .Some(0.0f32)
+    assert town.pro.read_number("-", bounds("level"), "dB").is_none()
+}
+
+test "a pointer opens the figure to type and commits once, while Escape discards a keyboard edit" {
+    let s = State { kind: "level", value: -6.5 }
+    let w = ui.Scene.open<Msg>(80, 300.0, 160.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let id = ui.key("root").child("x")
+    step(mut w, mut s, mut sh, .Down { x: 20.0, y: 10.0 })
+    step(mut w, mut s, mut sh, .Up { x: 20.0, y: 10.0 })
+    assert w.focused() == id.child("input") && w.focus_visible()
+    step(mut w, mut s, mut sh, .Key { key: .Char { ch: '3' } })
+    step(mut w, mut s, mut sh, .Key { key: .Enter })
+    assert s.value == 3.0 && s.done == 1 && s.cancel == 0
+    step(mut w, mut s, mut sh, .Key { key: .Tab })
+    assert w.focused() == id.child("value")
+    step(mut w, mut s, mut sh, .Key { key: .Enter })
+    step(mut w, mut s, mut sh, .Key { key: .Char { ch: '2' } })
+    step(mut w, mut s, mut sh, .Key { key: .Escape })
+    assert w.focused() == id.child("value") && s.value == 3.0 && s.done == 1
+    step(mut w, mut s, mut sh, .Key { key: .Char { ch: '-' } })
+    step(mut w, mut s, mut sh, .Key { key: .Char { ch: '2' } })
+    step(mut w, mut s, mut sh, .Key { key: .Tab })
+    assert s.value == -2.0 && s.done == 2
+}
+
+test "a figure takes the vertical travel after slop, not the span of an arrow step" {
+    let s = State { kind: "level", value: -6.5 }
+    let w = ui.Scene.open<Msg>(80, 300.0, 160.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    step(mut w, mut s, mut sh, .Down { x: 20.0, y: 20.0 })
+    step(mut w, mut s, mut sh, .Move { x: 20.0, y: 17.0 })
+    assert s.value == -6.5
+    // Five points is two half-dB steps (200 points for 84 steps).
+    step(mut w, mut s, mut sh, .Move { x: 20.0, y: 12.0 })
+    step(mut w, mut s, mut sh, .Up { x: 20.0, y: 12.0 })
+    assert s.value == -5.5 && s.done == 1
+    step(mut w, mut s, mut sh, .Key { key: .Up })
+    step(mut w, mut s, mut sh, .Tick { now_ns: 100000000 })
+    step(mut w, mut s, mut sh, .Key { key: .Up })
+    step(mut w, mut s, mut sh, .Tick { now_ns: 500000000 })
+    assert s.value == -3.5 && s.done == 1
+    step(mut w, mut s, mut sh, .Tick { now_ns: 600000000 })
+    assert s.done == 2 && s.cancel == 0
+}
+
+test "the inside value takes horizontal travel, but a click there opens the editor" {
+    let s = State { kind: "inside" }
+    let w = ui.Scene.open<Msg>(80, 300.0, 160.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    step(mut w, mut s, mut sh, .Down { x: 84.0, y: 8.0 })
+    step(mut w, mut s, mut sh, .Move { x: 98.0, y: 8.0 })
+    step(mut w, mut s, mut sh, .Up { x: 98.0, y: 8.0 })
+    assert s.value == 50.0 && s.done == 1
+    step(mut w, mut s, mut sh, .Tick { now_ns: 1000000000 })
+    step(mut w, mut s, mut sh, .Down { x: 70.0, y: 8.0 })
+    step(mut w, mut s, mut sh, .Up { x: 70.0, y: 8.0 })
+    assert s.done == 1
+    assert w.focused() == ui.key("root").child("x").child("words").child("input")
+}
+
+test "wheel needs focus, accumulates notches, shares a key run and ends once on blur" {
+    let s = State { kind: "pan", value: 0.0 }
+    let w = ui.Scene.open<Msg>(80, 300.0, 160.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    step(mut w, mut s, mut sh, .Wheel { x: 32.0, y: 20.0, dy: -30.0, precise: true })
+    assert s.value == 0.0 && s.done == 0
+    step(mut w, mut s, mut sh, .Key { key: .Tab })
+    assert s.title == "Test"
+    step(mut w, mut s, mut sh, .Wheel { x: 32.0, y: 20.0, dy: -15.0, precise: true })
+    assert s.value == 0.0
+    step(mut w, mut s, mut sh, .Wheel { x: 32.0, y: 20.0, dy: -15.0, precise: true })
+    assert s.value == 0.02 && s.done == 0
+    step(mut w, mut s, mut sh, .Key { key: .Up, mods: ui.Mods { shift: true } })
+    assert s.value == 0.022 && s.done == 0
+    step(mut w, mut s, mut sh, .Key { key: .Tab })
+    assert s.done == 1 && s.cancel == 0
+    // Pull the number itself 10 points, 6 after slop, 2 per step.
+    step(mut w, mut s, mut sh, .Down { x: 32.0, y: 58.0 })
+    step(mut w, mut s, mut sh, .Move { x: 42.0, y: 58.0 })
+    step(mut w, mut s, mut sh, .Up { x: 42.0, y: 58.0 })
+    assert s.value == 0.08 && s.done == 2
+    step(mut w, mut s, mut sh, .Tick { now_ns: 1000000000 })
+    assert s.done == 2
+}
+
+test "the window taking focus at mouse-up does not split a slider double-click into two saves" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(80, 300.0, 160.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    step(mut w, mut s, mut sh, .Down { x: 246.0, y: 12.0 })
+    step(mut w, mut s, mut sh, .Up { x: 246.0, y: 12.0 })
+    step(mut w, mut s, mut sh, .Key { key: .Tab })
+    assert s.value == 70.0 && s.done == 0
+    step(mut w, mut s, mut sh, .Down { x: 246.0, y: 12.0 })
+    step(mut w, mut s, mut sh, .Up { x: 246.0, y: 12.0 })
+    step(mut w, mut s, mut sh, .Tick { now_ns: 500000000 })
+    assert s.value == 100.0 && s.done == 1 && s.cancel == 0
+}
+
+test "slider follows a jump and a drag, Escape restores, reset and disabled rows take no extra change" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(80, 300.0, 160.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    // 172 before the rail, 4 to the thumb centre, 100 points of travel.
+    step(mut w, mut s, mut sh, .Down { x: 246.0, y: 12.0 })
+    assert s.value == 70.0 && s.done == 0
+    step(mut w, mut s, mut sh, .Move { x: 260.0, y: 12.0 })
+    assert s.value == 80.0
+    step(mut w, mut s, mut sh, .Up { x: 260.0, y: 12.0 })
+    assert s.done == 1 && s.cancel == 0
+    step(mut w, mut s, mut sh, .Down { x: 196.0, y: 12.0 })
+    step(mut w, mut s, mut sh, .Key { key: .Escape })
+    step(mut w, mut s, mut sh, .Up { x: 196.0, y: 12.0 })
+    assert s.value == 80.0 && s.done == 1 && s.cancel == 1
+    step(mut w, mut s, mut sh, .Down { x: 84.0, y: 12.0 })
+    step(mut w, mut s, mut sh, .Up { x: 84.0, y: 12.0 })
+    assert s.value == 100.0 && s.done == 2
+    s.kind = "off"
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    step(mut w, mut s, mut sh, .Down { x: 196.0, y: 12.0 })
+    step(mut w, mut s, mut sh, .Up { x: 196.0, y: 12.0 })
+    step(mut w, mut s, mut sh, .Key { key: .Tab })
+    assert s.value == 100.0 && s.done == 2 && w.focused() == ui.key("root").child("other").child("action")
+}

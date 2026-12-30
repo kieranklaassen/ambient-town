@@ -91,6 +91,19 @@ pub fn knob<Msg>(
     say: |move town.pro.Info| -> Msg,
     send: |town.pro.Turned| -> Msg,
 ) {
+    emit_knob(mut v, key, spec, grip, info, l, say, { move e => send(turn_only(e)) }, false, town.pro.Number {})
+}
+
+pub fn editable_knob<Msg>(mut v: ui.View<Msg>, key: str, spec: town.pro.Knob, n: town.pro.Number, info: town.pro.Info,
+    l: town.pro.Look, say: |move town.pro.Info| -> Msg, send: |move town.pro.NumberEvent| -> Msg) {
+    emit_knob(mut v, key, spec, n.grip, info, l, say, send, true, n)
+}
+
+priv fn emit_knob<Msg>(mut v: ui.View<Msg>, key: str, spec: town.pro.Knob, grip: town.pro.Grip, info: town.pro.Info,
+    l: town.pro.Look, say: |move town.pro.Info| -> Msg, dispatch: |move town.pro.NumberEvent| -> Msg,
+    editable: bool, n: town.pro.Number) {
+    let f = town.pro.Figure { value: spec.value, range: spec.range, unit: spec.unit.clone(), signed: spec.signed, floor: spec.floor.clone(), off: spec.off, width: 56.0 }
+    let edit = if spec.hide_value { ui.Id.none() } else { v.scope_id().child(key).child("input") }
     let size = if spec.size > 28.0 { spec.size } else { 28.0 }
     let col_w = size + 24.0
     let ring_box = size + 8.0
@@ -101,8 +114,8 @@ pub fn knob<Msg>(
     let a11y_val = if unit_text == "" { num_text.clone() } else { "${num_text} ${unit_text}" }
 
     if held {
-        v.key(.Escape, ui.Mods {}, send(.Cancel))
-        v.key(.Escape, ui.Mods { shift: true }, send(.Cancel))
+        v.key(.Escape, ui.Mods {}, dispatch(.Turn(.Cancel)))
+        v.key(.Escape, ui.Mods { shift: true }, dispatch(.Turn(.Cancel)))
     }
 
     let dial_id = v.scope_id().child(key).child("dial")
@@ -142,47 +155,32 @@ pub fn knob<Msg>(
                 match e.kind {
                     .Down { button: .Left, clicks } => {
                         if clicks >= 2u32 {
-                            .Send(send(.Reset))
+                            .Send(dispatch(.Turn(.Reset)))
                         } else {
-                            .Send(send(.Grab {
+                            .Send(dispatch(.Turn(.Grab {
                                 x, y, travel: if outer { .Ring { size } } else { .Middle }
                                 shift: e.mods.shift, free: e.mods.cmd || e.mods.ctrl
-                            }))
+                            })))
                         }
                     }
                     .Move => {
                         if held {
-                            .Send(send(.Drag { x, y, shift: grip.shift, free: grip.free }))
+                            .Send(dispatch(.Turn(.Drag { x, y, shift: grip.shift, free: grip.free })))
                         } else if !was_hovered {
                             .Send(say(info.clone()))
                         } else if outer != ring {
-                            .Send(send(.Hover { ring: outer }))
+                            .Send(dispatch(.Turn(.Hover { ring: outer })))
                         } else {
                             .Pass
                         }
                     }
-                    .Mods => if held { .Send(send(.Mods { shift: e.mods.shift, free: e.mods.cmd || e.mods.ctrl })) } else { .Pass }
-                    .Up { button: .Left } => if held { .Send(send(.Release)) } else { .Pass }
-                    .Cancel => if held { .Send(send(.Cancel)) } else { .Pass }
-                    .Focus => .Send(say(info.clone()))
-                    .Key { key: k, repeat: _ } => {
-                        if held && k is .Escape {
-                            .Send(send(.Cancel))
-                        } else if !held {
-                            match key_to_turned(k, e.mods) {
-                                .Some(t) => .Send(send(t))
-                                .None => .Pass
-                            }
-                        } else {
-                            .Pass
-                        }
-                    }
-                    _ => .Pass
+                    _ => body_input(e, held, editable, dial_id, edit, f, n, info, say, dispatch)
                 }
             }
         }
         if !spec.hide_value {
-            draw_readout(mut v, num_text, unit_text, spec.off, l)
+            if editable { number_box(mut v, f, n, false, .Center, 20.0, info, l, say, dispatch) }
+            else { draw_readout(mut v, num_text, unit_text, spec.off, l) }
         }
     }
 }
