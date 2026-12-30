@@ -84,7 +84,7 @@ fn film_running(p: u64) -> bool needs { std.Unsafe } {
 }
 
 /// Unlike insert bypass, the other path here is the undelayed wire.
-fn finish_plate(row: Strip, clock: u64, dry: u64, n: u64, tempo: Tempo, at: u64) needs { town.sound.Dsp, std.Unsafe } {
+fn finish_plate(row: Strip, clock: u64, dry: u64, n: u64, tempo: Tempo, at: u64, tap: u64, lag: u64) needs { town.sound.Dsp, std.Unsafe } {
     if row.film != 0 {
         let ptr = std.ffi.MutPtr.from_raw<Insert>(row.film)
         let node = ptr.read()
@@ -106,5 +106,6 @@ fn finish_plate(row: Strip, clock: u64, dry: u64, n: u64, tempo: Tempo, at: u64)
             ptr.write(node)
         }
     }
+    capture(tap, AFTER, row.vibe_name, row.audio, n, lag, 0)
     colour(clock, row.audio, dry, n)
 }

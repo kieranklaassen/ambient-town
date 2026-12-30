@@ -10,6 +10,9 @@ const KEYS: u64 = 3
 const PAINTED: u64 = 4
 const STRIP: u64 = 5
 const MASTER: u64 = 6
+const BEFORE: u64 = 7
+const AFTER: u64 = 8
+const SECOND: u64 = 9
 
 // One writer publishes all the tracks of a slice together. The read and
 // write positions count stored frames; first includes discarded frames.
@@ -71,6 +74,8 @@ pub fn Engine.listen(mut e: Engine, from: [town.desk.From]) needs { std.Unsafe, 
     for f in from {
         if e.listening.contains(f) { continue }
         if f is .Strip { owner } { extra += name_size(owner) }
+        if f is .Before { owner } { extra += name_size(owner) }
+        if f is .After { device } { extra += name_size(device) }
         if f is .Keys { extra += PRESSES * std.mem.size_of<town.desk.Pressed>() }
         e.listening.push(f.clone())
     }
@@ -84,6 +89,15 @@ pub fn Engine.listen(mut e: Engine, from: [town.desk.From]) needs { std.Unsafe, 
         let t = stream(p, i)
         let kind = match e.listening[i] {
             .Keys => KEYS, .Input => MIC, .DryInput => DRY, .Painted => PAINTED, .Master => MASTER
+            .DrySecond => SECOND
+            .Before { owner } => {
+                put(t, 1, cursor); name_bytes(cursor, owner); cursor += name_size(owner)
+                BEFORE
+            }
+            .After { device } => {
+                put(t, 1, cursor); name_bytes(cursor, device); cursor += name_size(device)
+                AFTER
+            }
             .Strip { owner } => {
                 put(t, 1, cursor); name_bytes(cursor, owner); cursor += name_size(owner)
                 STRIP
@@ -126,9 +140,11 @@ fn capture(p: u64, kind: u64, owner: u64, audio: u64, n: u64, delay: u64, latenc
     for j in 0..word(p, COUNT) {
         let t = stream(p, j)
         let want = word(t, 0)
-        if want == STRIP { if !same(word(t, 1), owner) { continue } }
-        else if want != kind { continue }
-        put(t + 16, pos % ROOM, if want == MIC || want == DRY { delay + latency } else { delay })
+        if want == STRIP {
+            if kind > MASTER || !same(word(t, 1), owner) { continue }
+        } else if want != kind { continue }
+        else if (want == BEFORE || want == AFTER) && !same(word(t, 1), owner) { continue }
+        put(t + 16, pos % ROOM, if want == MIC || want == DRY || want == SECOND { delay + latency } else { delay })
         let samples = t + 16 + ROOM * 8
         for i in 0..n {
             let k = ((pos + i) % ROOM) * 2
