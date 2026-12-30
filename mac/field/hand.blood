@@ -76,6 +76,7 @@ fn pick(hand: town.desk.Hand, track: str, id: str, add: bool, toggle: bool) -> t
 }
 
 fn cancel(mut s: State, mut out: town.desk.Asks) {
+    if s.pull.is_some() { let _ = out.ask(.Cancel); s.pull = .None }
     if s.drag is .Some(_) { let _ = out.ask(.Cancel); s.drag = .None }
 }
 
@@ -87,7 +88,7 @@ fn press(mut s: State, desk: town.desk.Town, p: Pane, x: f32, y: f32, e: ui.Inpu
         let .Some(sound) = desk.brush else {
             s.held = false
             let _ = out.ask(.Take(.Nothing))
-            let _ = out.ask(.Seek { sec })
+            let _ = out.ask(.Seek { sec: seek_at(score, sec) })
             return .None
         }
         let stroke = town.piece.Stroke.new("region-${e.time_ns}-${out.next}", sound, sec, .None, p.row_at(y), s.rows)
@@ -122,7 +123,7 @@ fn press(mut s: State, desk: town.desk.Town, p: Pane, x: f32, y: f32, e: ui.Inpu
     }
     s.held = false
     let _ = out.ask(.Take(.Nothing))
-    let _ = out.ask(.Seek { sec: std.num.clamp(sec, 0.0, length) })
+    let _ = out.ask(.Seek { sec: seek_at(score, std.num.clamp(sec, 0.0, length)) })
     .None
 }
 
@@ -186,9 +187,10 @@ fn grip_at(r: ui.Rect, x: f32) -> Grip {
 }
 
 fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.desk.Asks) {
-    if e.kind is .Mods && s.drag is .None { return }
+    if e.kind is .Mods && s.drag is .None && s.pull.is_none() { return }
     if e.kind is .Leave { s.cursor = .Default; s.ghost = .None; return }
     if e.kind is .Cancel { cancel(mut s, mut out); return }
+    if s.pull.is_some() { pull(mut s, desk, e, mut out); return }
     let top = town.pro.Look.own().bar
     let x = e.x - 40.0
     let y = e.y - top - 40.0
@@ -211,6 +213,7 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
         if e.y < top || s.more {
             let (title, dx) = tool_at(e.rect.w, s, desk, e.x, e.y)
             match title {
+                "Double" => { s.more = false; timeline(mut s, desk, .Double, mut out) }
                 "Select" => { s.painting = false; s.more = false; s.piece_row = false }
                 "Paint" => { s.painting = true; s.more = false; s.piece_row = false }
                 "Piece" => { s.piece_row = !s.piece_row; s.more = false }
@@ -230,11 +233,9 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
             }
             return
         }
-        if x >= 0.0 && y >= -20.0 && y < 0.0 {
-            if marker_at(p, score, x) is .Some(m) { s.held = false; let _ = out.ask(.Seek { sec: m.sec }) }
-        }
-        if x >= 0.0 && y >= -40.0 && y < -20.0 { s.held = false; let _ = out.ask(.Seek { sec: p.sec(x).to_f64() }) }
+        if y >= -40.0 && y < 0.0 { ruler_press(mut s, desk, p, x, y, e, mut out); return }
         if x >= 0.0 && y >= 0.0 && y < p.y(24.0) {
+            s.mark = ""
             if ghost_at(p, desk, x, y, s.painting) is .Some((i, _)) { keep(desk.takes.ghosts[i], mut out); return }
             s.piece_row = false
             s.drag = press(mut s, desk, p, x, y, e, mut out)

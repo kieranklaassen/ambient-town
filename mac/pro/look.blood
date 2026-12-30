@@ -52,6 +52,8 @@ pub struct Look {
     priv off_base: ui.Color
     priv press_part: f32
     priv accent_soft_alpha: f32
+    priv light: bool = false
+    priv trough: ui.Color = ui.Color.clear()
 }
 
 /// The same look for controls on another ground (such as `l.raised` in a menu or panel, or `l.ground`).
@@ -66,8 +68,9 @@ pub fn Look.over(l: town.pro.Look, ground: ui.Color) -> town.pro.Look {
     let quiet_over = ui.Color.over_srgb(ground, l.text, 0.10)
     let view_over = ui.Color.over_srgb(ground, l.on_soft, 0.10)
     let off = if ground == l.raised { l.off_raised } else { l.off_base }
+    let trough = if l.light { ui.Color.over_srgb(ground, l.text, 0.09) } else { l.sunken }
     town.pro.Look {
-        off, accent_soft, press, press_over, press_chosen, press_row_over, press_row_chosen, quiet_over, view_over,
+        off, trough, accent_soft, press, press_over, press_chosen, press_row_over, press_row_chosen, quiet_over, view_over,
         ..l
     }
 }
@@ -193,7 +196,8 @@ pub fn Look.of(scheme: town.desk.Scheme) -> town.pro.Look {
             off_base: rgb(111, 123, 137), press_part: 0.08, accent_soft_alpha: 0.15
         }
     }
-    base.over(base.panel)
+    let light = scheme is .Paper || scheme is .Sand || scheme is .Groovebox || scheme is .Chalk || scheme is .Mist
+    town.pro.Look { light, ..base }.over(base.panel)
 }
 
 /// The default scheme, Graphite.

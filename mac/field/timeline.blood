@@ -1,0 +1,169 @@
+namespace town.field
+
+pub enum Command { Flag, Add(f64), Remove, Nudge(i64), Name(str), Loop, Whole, Double, Bars(u64) }
+
+enum Hold { Flag(str), End(town.piece.LengthBase) }
+struct Pull {
+    hold: Hold, x: f32, last: f32, second: f32, start: f64, free: bool, moving: bool = false
+}
+
+fn bar_sec(score: town.score.Score) -> f64 { beat(score) * meter(score).bar }
+
+fn marker_sec(score: town.score.Score, sec: f64) -> f64 {
+    std.f64.round(std.num.clamp(sec, 0.0, (score.transport.brace.length_sec ?? 32.0) - 0.02) * 1000.0) / 1000.0
+}
+
+fn snapped(score: town.score.Score, sec: f64, free: bool) -> f64 {
+    if free { sec } else { snap_grid(meter(score), beat(score), beat(score)).nearest(sec) }
+}
+
+fn marker_name(text: str) -> str {
+    let result = ""
+    let i = 0u64
+    let count = 0u64
+    let space = false
+    while i < text.len() && count < 24 {
+        let c = std.text.decode_char(text, i)
+        i += c.len
+        if c.c <= 32 { space = result != ""; continue }
+        if space { if count >= 23 { break }; result.push(" "); count += 1; space = false }
+        result.push_char(c.c); count += 1
+    }
+    result
+}
+
+fn mark(mut s: State, desk: town.desk.Town, id: str, where: Option<f64>, name: Option<str>, remove: bool, serial: u64) -> town.score.Edit fails { town.piece.Refused } {
+    let score = desk.piece.session.score
+    let list = markers(score)
+    let at = marker_sec(score, where ?? snapped(score, desk.at, desk.playing is .Stopped))
+    let found = list.find_index({ m => if id == "" { (m.sec - at).abs() <= 0.02 } else { m.id == id } })
+    let label = "Set marker"
+    if found is .Some(i) {
+        if remove {
+            let _ = list.remove(i) catch { _ => fail .DoesNotFit { why: "The marker is gone." } }
+            s.mark = ""; label = "Remove marker"
+        } else {
+            s.mark = list[i].id.clone()
+            if name is .Some(text) { list[i].name = marker_name(text); label = "Name marker" }
+            if id != "" && where.is_some() { list[i].sec = at; label = "Move marker" }
+        }
+    } else {
+        if id != "" || remove { fail .DoesNotFit { why: "Select a marker first." } }
+        if list.len() >= 64 { fail .DoesNotFit { why: "There are already 64 markers. Remove one first." } }
+        let key = "marker-$serial"
+        while list.find_index({ m => m.id == key }).is_some() { key = "$key-1" }
+        s.mark = key.clone()
+        list.push(town.piece.Marker { id: key, sec: at, name: marker_name(name ?? "") })
+    }
+    town.piece.markers(score, list, label)?
+}
+
+// Derive lane lengths from the edited score, not the previous loop. Keep them in the same undo step.
+fn settled_loop(score: town.score.Score, move edit: town.score.Edit) -> town.score.Edit fails { town.piece.Refused } {
+    if !edit.operations.is_empty() {
+        let next = score.clone()
+        let history = town.piece.History.new()
+        history.does(mut next, edit.clone())?
+        edit.operations.append_move(town.piece.settle(next)?)
+    }
+    edit
+}
+
+fn timeline_edit(mut s: State, desk: town.desk.Town, command: Command, serial: u64) -> town.score.Edit fails { town.piece.Refused } {
+    let score = desk.piece.session.score
+    let brace = score.transport.brace
+    let end = brace.length_sec ?? 32.0
+    match command {
+        .Flag => mark(mut s, desk, "", .None, .None, on_marker(desk), serial)?
+        .Add(at) => mark(mut s, desk, "", .Some(at), .None, false, serial)?
+        .Remove => mark(mut s, desk, s.mark.clone(), .None, .None, true, serial)?
+        .Name(name) => mark(mut s, desk, s.mark.clone(), .None, .Some(name.clone()), false, serial)?
+        .Nudge(by) => {
+            let list = markers(score)
+            let .Some(i) = list.find_index({ m => m.id == s.mark }) else { fail .DoesNotFit { why: "Select a marker first." } }
+            let at = snapped(score, list[i].sec + beat(score) * by.to_f64(), false)
+            mark(mut s, desk, s.mark.clone(), .Some(at), .None, false, serial)?
+        }
+        .Loop => {
+            let group = chosen(desk)
+            if !group.is_empty() {
+                let a = end
+                let b = 0.0f64
+                for c in group { a = std.f64.min(a, c.start_sec); b = std.f64.max(b, c.start_sec + c.duration_sec) }
+                let change = town.piece.loop_around(score, a, b)?
+                if !change.operations.is_empty() { return settled_loop(score, move change)? }
+            }
+            settled_loop(score, town.piece.loop_on(score, !brace.enabled)?)?
+        }
+        .Whole => settled_loop(score, town.piece.loop_whole(score)?)?
+        .Double => {
+            let all = town.piece.strokes(score)
+            let ids: Vec<str> = []
+            for i in 0..all.len() { ids.push(fresh_id(all, serial, i)) }
+            let edit = town.piece.duplicate_loop(score, ids)?
+            if edit.operations.is_empty() { fail .DoesNotFit { why: "Doubling the piece would exceed its maximum length." } }
+            edit
+        }
+        .Bars(n) => town.piece.bars(score, .None, n)?
+    }
+}
+
+fn timeline(mut s: State, desk: town.desk.Town, command: Command, mut out: town.desk.Asks) {
+    if s.drag.is_some() || s.pull.is_some() { return }
+    let edit = timeline_edit(mut s, desk, command, out.next) catch { e => { say_refusal(mut out, e); return } }
+    if command is .Flag || command is .Add(_) { let _ = out.ask(.Take(.Nothing)) }
+    if !edit.operations.is_empty() { s.pending = .Some(out.ask(.Edit(edit))) }
+}
+
+fn ruler_press(mut s: State, desk: town.desk.Town, p: Pane, x: f32, y: f32, e: ui.InputEvent, mut out: town.desk.Asks) {
+    let score = desk.piece.session.score
+    let end = score.transport.brace.length_sec ?? 32.0
+    let double = e.kind is .Down { clicks: 2, .. }
+    if y >= -20.0 {
+        if x < 0.0 { timeline(mut s, desk, .Flag, mut out); return }
+        if marker_at(p, score, x) is .Some(m) {
+            s.mark = m.id.clone(); let _ = out.ask(.Take(.Nothing))
+            if double { let _ = out.ask(.Seek { sec: seek_at(score, m.sec) }); let _ = out.ask(.Play); return }
+            s.pull = .Some(Pull { hold: .Flag(m.id.clone()), x, last: x, second: p.second, start: m.sec, free: e.mods.opt })
+        } else if double { timeline(mut s, desk, .Add(snapped(score, p.sec(x).to_f64(), e.mods.opt)), mut out) }
+        return
+    }
+    if x < 0.0 { return }
+    if x >= p.x(end.to_f32()) - 10.0 {
+        s.pull = .Some(Pull { hold: .End(town.piece.length_base(score)), x, last: x, second: p.second, start: end, free: false })
+        return
+    }
+    if double && y < -32.0 && brace_part(score) is .Some((a, b)) && x >= p.x(a) && x <= p.x(b) {
+        timeline(mut s, desk, .Whole, mut out); return
+    }
+    s.held = false; let _ = out.ask(.Seek { sec: seek_at(score, p.sec(x).to_f64()) })
+}
+
+fn pull_edit(mut s: State, desk: town.desk.Town, d: Pull) -> town.score.Edit fails { town.piece.Refused } {
+    let score = desk.piece.session.score
+    let at = d.start + ((d.last - d.x) / d.second).to_f64()
+    match d.hold {
+        .Flag(id) => mark(mut s, desk, id, .Some(snapped(score, at, d.free)), .None, false, 0)?
+        .End(base) => town.piece.bars(score, .Some(base.clone()), std.f64.round(at / bar_sec(score)).to_u64())?
+    }
+}
+
+fn pull(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.desk.Asks) {
+    let .Some(d) = s.pull.take() else { return }
+    if e.kind is .Mods { d.free = e.mods.opt } else { d.last = e.x - 40.0 }
+    let done = e.kind is .Up { .. }
+    if !d.moving && (d.last - d.x).abs() < 3.0 {
+        if !done { s.pull = .Some(move d) }
+        else if d.hold is .Flag(_) { s.held = false; let _ = out.ask(.Seek { sec: seek_at(desk.piece.session.score, d.start) }) }
+        return
+    }
+    let edit = pull_edit(mut s, desk, d) catch { e => {
+        if d.moving { let _ = out.ask(.Cancel) }
+        say_refusal(mut out, e); return
+    } }
+    if done { s.pending = .Some(out.ask(.Edit(edit))) }
+    else {
+        if !edit.operations.is_empty() { s.pending = .Some(out.ask(.Moving(edit))) }
+        d.moving = true; s.pull = .Some(move d)
+    }
+}
