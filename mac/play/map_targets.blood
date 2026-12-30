@@ -32,6 +32,7 @@ fn destinations(s: State, desk: town.desk.Town) -> Vec<Destination> {
         rows.push(Destination { id: "action:ui:$key", name: label.clone() })
     }
     rows.push(Destination { id: "action:perform.reset", name: "Reset performance" })
+    rows.push(Destination { id: "action:freeze.hold", name: "Hold Freeze" })
     for key in ["energy","space","tone"] {
         rows.push(Destination { id: "macro:perform.$key", name: "Perform · $key", param: key.clone(), current: s.deck.rig.dials.get_cloned(key.clone()) ?? rest_of(key) })
     }
