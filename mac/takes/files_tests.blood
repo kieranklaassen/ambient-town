@@ -39,7 +39,35 @@ test "An SFZ opens only picked samples, inherits four scopes and moves inclusive
         r.drain(b)
         assert text(read_book(dir)?.instruments[1], "name") == "Chime 2"
         r.instrument_order(b, "export_instrument", r#"{"instrument":"Chime","format":"sfz"}"#)
-        assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("Chime sfz.zip")
+        assert r.out.all[0].ask is .SaveFile { name: "Chime sfz.zip", bytes } && bytes.len() > 100
+        r.send(b, done(r.out.all[0].id))
+        assert r.out.all[1].ask is .Reply { outcome: .Told(v), .. } && text(v, "saved") == "Chime sfz.zip"
+        r.instrument_order(b, "import_instrument", "{}")
+        assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && member(v, "said").at_view(0) is .Some(line) && (line.as_str() ?? "").contains("was written")
+    }
+}
+
+test "Load less keeps the original samples for a retry when the library cannot be read" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("HOME", "/home")
+        let b = Bench.new(); defer b.release()
+        let r = rig()?
+        r.send(b, .Begin); r.drain(b)
+        let dir = "/home/Library/Application Support/Ambient Town"
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write("$dir/instruments.json", [0])?
+        let read = Opened { name: "Bell", parsed: sfz("<region> sample=hit key=60")? }
+        read.audio.insert("hit", heard(.Keys, 0, .None, 1, 32, 0.5).frames.clone())
+        read.sizes.insert("hit", Size { channels: 2, frames: 8000001 })
+        r.deck.files.waiting = .Some(move read)
+        r.instrument_order(b, "import_instrument", r#"{"loadLess":true}"#)
+        assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("untouched")
+        r.instrument_order(b, "import_instrument", "{}")
+        assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && member(v, "waitsForLoadLess").as_bool() == .Some(true)
+        std.sys.Fs.remove("$dir/instruments.json")?
+        r.instrument_order(b, "import_instrument", r#"{"loadLess":true}"#)
+        assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && text(member(v, "opened"), "name") == "Bell"
+        assert r.deck.files.waiting.is_none()
     }
 }
 
