@@ -40,6 +40,52 @@ pub struct MeterSpec {
 
 priv fn meter_place(db: f32) -> f32 { ui.clamp01((db + 60.0) / 60.0) }
 
+priv fn flat_ink(db: f32, l: town.pro.Look) -> ui.Color {
+    if db > -6.0 { l.meter_hot } else { l.meter }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn paint_flat(mut c: ui.canvas.Ctx, m: town.pro.Meter, width: f32, l: town.pro.Look) {
+    c.line(ui.canvas.Pt.new(0.0, 3.0), ui.canvas.Pt.new(width, 3.0), ui.canvas.StrokeStyle { width: 6.0, ink: l.press_over })
+    // The web's transparent one-point border leaves four points for the fill.
+    let inner = width - 2.0
+    let fill = inner * meter_place(m.peak)
+    if fill > 0.0 {
+        c.line(ui.canvas.Pt.new(1.0, 3.0), ui.canvas.Pt.new(1.0 + fill, 3.0), ui.canvas.StrokeStyle { width: 4.0, ink: flat_ink(m.peak, l) })
+    }
+    if std.f32.is_finite(m.held) {
+        let x = 1.0 + inner * meter_place(m.held)
+        c.line(ui.canvas.Pt.new(x, 3.0), ui.canvas.Pt.new(x + 1.0, 3.0), ui.canvas.StrokeStyle { width: 4.0, ink: flat_ink(m.held, l) })
+    }
+}
+
+/// The top bar's solid peak and held mark. Width is the bar alone, without the speaker.
+pub fn horizontal_meter<Msg>(mut v: ui.View<Msg>, key: str, m: town.pro.Meter, info: town.pro.Info,
+    l: town.pro.Look, say: |move town.pro.Info| -> Msg, width: f32 = 36.0, speaker: bool = true) {
+    let over = v.is_hovered(v.scope_id().child(key))
+    let style = v.style(ui.Style { border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(l.accent), radius: l.radius })
+    let w = std.f32.max(3.0, width)
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(l.row), align: .Center, gap: 5.0, style }) { mut v =>
+        if speaker {
+            v.canvas("speaker", ui.Size { w: 10.0, h: 10.0 }) { mut c, _ =>
+                let pen = ui.canvas.StrokeStyle { ink: l.muted, width: 1.0 }
+                c.line(ui.canvas.Pt.new(0.0, 3.5), ui.canvas.Pt.new(2.5, 3.5), pen)
+                c.line(ui.canvas.Pt.new(2.2, 3.6), ui.canvas.Pt.new(5.8, 0.6), pen)
+                c.line(ui.canvas.Pt.new(5.5, 0.0), ui.canvas.Pt.new(5.5, 10.0), pen)
+                c.line(ui.canvas.Pt.new(5.8, 9.4), ui.canvas.Pt.new(2.2, 6.4), pen)
+                c.line(ui.canvas.Pt.new(2.5, 6.5), ui.canvas.Pt.new(0.0, 6.5), pen)
+                c.line(ui.canvas.Pt.new(0.5, 6.5), ui.canvas.Pt.new(0.5, 3.5), pen)
+                c.line(ui.canvas.Pt.new(7.5, 3.5), ui.canvas.Pt.new(7.5, 6.5), pen)
+                c.line(ui.canvas.Pt.new(9.5, 2.0), ui.canvas.Pt.new(9.5, 8.0), pen)
+            }
+        }
+        v.canvas("peak", ui.Size { w, h: 6.0 }) { mut c, _ => paint_flat(mut c, m, w, l) }
+    }
+    let db = if std.f32.is_finite(m.peak) { fmt_fixed(m.peak.to_f64(), 1u32, false) } else { "−∞" }
+    v.describe(0u8, "${info.title}: ${db} dBFS")
+    press_info(mut v, over, info, say)
+}
+
 @budget(max_heap_allocs: 0)
 priv fn meter_bar(mut c: ui.canvas.Ctx, x: f32, w: f32, foot: f32, h: f32, db: f32, hue: ui.Color, rms: bool, tab: bool, l: town.pro.Look) {
     let cx = x + w * 0.5

@@ -481,6 +481,13 @@ priv fn numbers(mut v: ui.View<Msg>, s: State, l: town.pro.Look, shown: town.pro
                 let key = number_key(i)
                 cell(mut v, key, l) { mut v => level_example(mut v, s, i, key, l) }
             }
+            for (key, db) in [("meter-80", -80.0f32), ("meter-9", -9.0f32), ("meter-2", -2.0f32), ("meter+1", 1.0f32)] {
+                cell(mut v, key, l) { mut v =>
+                    town.pro.horizontal_meter(mut v, "output", town.pro.Meter { peak: db, held: db },
+                        info_of("Output level", "The peak level of the master output: everything you hear, after the master fader. It stays empty until the audio has started."),
+                        l, { move i => Msg.Say(move i) })
+                }
+            }
         }
 }
 
