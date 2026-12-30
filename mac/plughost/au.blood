@@ -10,9 +10,22 @@ extern service Audio {
     fn info(unit: u64, id: u32, scope: u32, bus: u32, size: u64, writable: u64) -> i32 = "AudioUnitGetPropertyInfo"
     fn midi(unit: u64, status: u32, a: u32, b: u32, offset: u32) -> i32 = "MusicDeviceMIDIEvent"
     fn init(unit: u64) -> i32 = "AudioUnitInitialize"
+    @c_symbol("town_plug_latency") fn latency() -> std.ffi.CFn<fn(u64, u64, u32, u32, u32)>
+    fn listen(unit: u64, property: u32, callback: u64, data: u64) -> i32 = "AudioUnitAddPropertyListener"
     fn parameter(unit: u64, id: u32, scope: u32, bus: u32, value: f32, offset: u32) -> i32 = "AudioUnitSetParameter"
     fn render(unit: u64, flags: u64, time: u64, bus: u32, n: u32, io: u64) -> i32 = "AudioUnitRender"
     @c_symbol("town_plug_input") fn input() -> std.ffi.CFn<fn(u64, u64, u64, u32, u32, u64) -> i32>
+}
+
+/// The unit can call from any thread. Leave the property read to the run loop.
+@c_fn("town_plug_latency")
+pub fn latency(p: u64, _unit: u64, id: u32, _scope: u32, _element: u32) {
+    if p != 0 && id == 12 {
+        provide { std.Unsafe } {
+            std.sync.fence(std.sync.Ordering.Release)
+            put(p + RETIME, 1)
+        }
+    }
 }
 
 /// Supplies the input planes requested by the effect, even when it owns the buffers.
@@ -94,6 +107,11 @@ fn audio_unit(p: u64, link: u64, codes: str) -> i32 needs { Audio, CF, std.Unsaf
         code = Audio.set(unit, 23, 1, 0, desc, 16)
         if code != 0 { return code }
     }
+    if word(p + OFFLINE) != 0 {
+        // kAudioUnitProperty_OfflineRender is optional.
+        int(desc, 1)
+        let _ = Audio.set(unit, 37, 0, 0, desc, 4)
+    }
     code = Audio.init(unit)
     if code != 0 { return code }
     let list = p + SCRATCH
@@ -116,10 +134,18 @@ fn audio_unit(p: u64, link: u64, codes: str) -> i32 needs { Audio, CF, std.Unsaf
             release_info(format)
         }
     }
-    int(desc, 8)
-    code = Audio.get(unit, 12, 0, 0, desc + 8, desc)
-    if code == 0 { town.sound.link_latency(link, (std.ffi.MutPtr.from_raw<f64>(desc + 8).read() * 48000.0 + 0.5).to_u32()) }
+    let _ = Audio.listen(unit, 12, Audio.latency().raw(), p)
+    unit_latency(p, link)
     0
+}
+
+fn unit_latency(p: u64, link: u64) needs { Audio, std.Unsafe } {
+    let tmp = p + CONTROL
+    int(tmp, 8)
+    if Audio.get(word(p + 2048), 12, 0, 0, tmp + 8, tmp) == 0 {
+        let frames = std.ffi.MutPtr.from_raw<f64>(tmp + 8).read() * 48000.0 + 0.5
+        if frames >= 0.0 && frames < 4294967296.0 { town.sound.link_latency(link, frames.to_u32()) }
+    }
 }
 
 fn render(p: u64, start: u64, n: u64) -> i32 needs { Audio, std.Unsafe } {

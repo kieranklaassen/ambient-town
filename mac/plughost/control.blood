@@ -116,6 +116,26 @@ priv fn answer(p: u64, au: bool, request: town.plugins.Request) -> town.plugins.
     match request {
         .Knobs => .Knobs { params: if au { au_knobs(p) } else { vst_knobs(p) } }
         .Set { index, value: x } => if set_knob(p, au, index, x, false) { .Done } else { .Error { why: "set parameter $index failed" } }
+        .Capture => {
+            let result = if au { au_save(p) } else { vst_save(p) }
+            if result is .Some(state) { return .Captured { state: state.clone(), params: if au { au_knobs(p) } else { vst_knobs(p) } } }
+            .Error { why: "cannot capture state" }
+        }
+        .Apply { state, params } => {
+            if word(p + OFFLINE) == 0 { return .Error { why: "expected offline copy" } }
+            let restored = answer(p, au, .Restore { state: state.clone() })
+            if !(restored is .Done) { return move restored }
+            // An AU can restore different values from those it saved. Put the
+            // actual live settings back before the first sample of the bounce.
+            let actual = if au { au_knobs(p) } else { vst_knobs(p) }
+            if actual.len() != params.len() { return .Error { why: "different knob count" } }
+            for i in 0..params.len() {
+                let k = params[i]
+                if actual[i].id != k.id { return .Error { why: "different knob $i" } }
+                if actual[i].value != k.value && !set_knob(p, au, k.index, k.value, false) { return .Error { why: "cannot copy knob $i" } }
+            }
+            .Done
+        }
         .Save => {
             let result = if au { au_save(p) } else { vst_save(p) }
             if result is .Some(state) { return .Saved { state: state.clone() } }

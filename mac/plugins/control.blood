@@ -28,7 +28,10 @@ pub fn lookup(knobs: Vec<Knob>, key: str) -> Option<(u32, u32)> {
 
 /// A single command. Replies arrive in request order, interleaved with unsolicited changes.
 @std.Json(tag: "op") @derive(std.Json)
-pub enum Request { Knobs, Set { index: u32, value: f64 }, Save, Restore { state: str } }
+pub enum Request {
+    Knobs, Set { index: u32, value: f64 }, Save, Restore { state: str }
+    Capture, Apply { state: str, params: Vec<Knob> }
+}
 
 /// The helper's reply or a change made by the plug-in.
 @std.Json(tag: "kind") @derive(std.Json)
@@ -36,33 +39,42 @@ pub enum Reply {
     Ready { identifier: str }
     Knobs { params: Vec<Knob> }
     Saved { state: str }
+    Captured { state: str, params: Vec<Knob> }
     Changed { index: u32, value: f64 }
+    Latency { frames: u64 }
     Done
     Error { why: str }
     Closed
 }
 
 /// A reply with the identity and engine link supplied by the parent, never by the plug-in.
-pub struct Event { pub name: str, pub link: u64, pub pid: u32, pub reply: Reply }
+pub struct Event { pub device: str, pub name: str, pub link: u64, pub pid: u32, pub reply: Reply }
 
-/// One instance and one worker. Closing the job queue interrupts an outstanding request.
+enum Action { Open { plugin: str, cid: str, delay: u64, offline: bool }, Ask(Request), Close }
+struct Job { device: str, action: Action }
+
+/// One pair of queues for the part, shared by all live and bounce instances.
 pub struct Bench {
-    jobs: std.sync.Channel<Request>
+    jobs: std.sync.Channel<Job>
     results: std.sync.Channel<Event>
     helper: str
     folder: str
-    plugin: str
-    cid: str
-    delay: u64
 }
 
-/// Makes an empty pair of queues. Fork work on this bench to start the helper.
-pub fn open(helper: str, folder: str, plugin: str, cid: str, device_frames: u64) -> Bench {
-    Bench { jobs: std.sync.Channel.new<Request>(64), results: std.sync.Channel.new<Event>(256), helper: helper.clone(), folder: folder.clone(), plugin: plugin.clone(), cid: cid.clone(), delay: std.num.max(512, device_frames) }
+/// Makes an empty bench. Fork work once, before opening any devices.
+pub fn Bench.new(helper: str, folder: str) -> Bench {
+    Bench { jobs: std.sync.Channel.new<Job>(256), results: std.sync.Channel.new<Event>(0), helper: helper.clone(), folder: folder.clone() }
+}
+
+/// Starts a helper for this piece device. Use a distinct id for its offline copy.
+pub fn open(b: Bench, device: str, plugin: str, cid: str, device_frames: u64, offline: bool) -> bool {
+    b.jobs.try_send(Job { device: device.clone(), action: .Open { plugin: plugin.clone(), cid: cid.clone(), delay: std.num.max(512, device_frames), offline } }).is_ok()
 }
 
 /// Enqueues a command or returns false if closed or full. Never waits for a plug-in.
-pub fn ask(b: Bench, move request: Request) -> bool { b.jobs.try_send(move request).is_ok() }
+pub fn ask(b: Bench, device: str, move request: Request) -> bool {
+    b.jobs.try_send(Job { device: device.clone(), action: .Ask(move request) }).is_ok()
+}
 
 /// Takes all pending answers and notifications without waiting.
 pub fn events(b: Bench) -> Vec<Event> {
@@ -71,8 +83,11 @@ pub fn events(b: Bench) -> Vec<Event> {
     out
 }
 
-/// Tells the worker to kill the helper. The engine keeps the mapping.
-pub fn close(b: Bench) { b.jobs.close() }
+/// Interrupts even an outstanding call. The engine keeps the mapping.
+pub fn close(b: Bench, device: str) -> bool { b.jobs.try_send(Job { device: device.clone(), action: .Close }).is_ok() }
+
+/// Stops every helper and lets the worker return.
+pub fn stop(b: Bench) { b.jobs.close() }
 
 /// The worker creates the mapping before the helper starts. The engine may keep it forever.
 pub shareable extern service Files {
@@ -83,101 +98,138 @@ pub shareable extern service Files {
     fn map(addr: u64, size: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> u64 = "mmap"
     fn remove(path: std.ffi.CStr) -> i32 = "unlink"
     fn pid() -> i32 = "getpid"
+    fn pause(us: u32) -> i32 = "usleep"
 }
 
-priv fn post(b: Bench, link: u64, pid: u32, move reply: Reply) -> bool {
-    b.results.try_send(Event { name: b.plugin.clone(), link, pid, reply: move reply }).is_ok()
+priv fn post(b: Bench, device: str, name: str, link: u64, pid: u32, move reply: Reply) {
+    let _ = b.results.try_send(Event { device: device.clone(), name: name.clone(), link, pid, reply: move reply })
 }
 
-priv fn exchange(b: Bench, link: u64, mut child: std.sys.IoChild, mut err: std.bytes.Bytes) -> str needs { std.sys.Clock } {
-    let deadline = std.sys.Clock.now() + 10000000000
-    let line = std.bytes.Bytes.new()
-    let incoming = std.bytes.Bytes.new()
-    let outgoing = ""
-    let sent = 0u64
-    while !b.jobs.is_closed() {
-        if deadline != 0 && std.sys.Clock.now() >= deadline { return "helper timed out" }
-        if deadline == 0 && b.jobs.try_recv() is .Ok(job) {
-            outgoing = std.json.encode(job)
-            outgoing.push("\n")
-            sent = 0
-            deadline = std.sys.Clock.now() + 5000000000
-        }
-        if sent < outgoing.len {
-            let bytes: [u8] = outgoing
-            let n = child.write_some(bytes[sent..bytes.len]) catch {
-                std.sys.IoError { kind: .WouldBlock, .. } => 0u64
-                _ => { return "helper pipe closed" }
-            }
-            sent += n
-        }
-        incoming.clear()
-        let _ = child.read_stdout_within(mut incoming, 2000000) catch {
-            std.sys.IoError { kind: .TimedOut, .. } => 0u64
-            _ => { return "helper pipe failed" }
-        }
-        let _ = child.read_stderr_within(mut err, 0) catch { _ => 0u64 }
-        if err.len() > 512 {
-            let tail = std.bytes.Bytes.new()
-            tail.push_bytes(err.view_of()[err.len() - 512..err.len()])
-            err = move tail
-        }
-        for byte in incoming.view_of() {
-            if byte != 10 {
-                if line.len() >= 33554432 { return "helper reply too large" }
-                line.push_byte(byte)
-                continue
-            }
-            let reply = std.json.decode_bytes<Reply>(line.view_of()) catch { _ => { return "invalid helper reply" } }
-            line.clear()
-            if !(reply is .Changed { .. }) { deadline = 0 }
-            if b.results.len() >= 255 || !post(b, link, child.pid(), move reply) { return "helper event queue full" }
-        }
-        let exit = child.try_wait() catch { _ => { return "cannot check helper" } }
-        if exit is .Some(status) { return "helper exited: $status" }
+struct Session {
+    device: str, plugin: str, path: str, link: u64, child: std.sys.IoChild
+    deadline: u64, pending: Vec<Request> = Vec.new(), outgoing: str = "", sent: u64 = 0
+    line: std.bytes.Bytes = std.bytes.Bytes.new(), err: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+// One nonblocking write and read per turn. A partial line, a full pipe or
+// an unresponsive plug-in never keeps another device from getting a turn.
+priv fn exchange(b: Bench, mut s: Session, mut incoming: std.bytes.Bytes, mut busy: bool) -> str needs { std.sys.Clock } {
+    if s.deadline != 0 && std.sys.Clock.now() >= s.deadline { return "helper timed out" }
+    if s.deadline == 0 && s.pending.try_remove(0) is .Some(job) {
+        s.outgoing = std.json.encode(job)
+        s.outgoing.push("\n")
+        s.sent = 0
+        s.deadline = std.sys.Clock.now() + 5000000000
     }
+    if s.sent < s.outgoing.len {
+        let bytes: [u8] = s.outgoing
+        let n = s.child.write_some(bytes[s.sent..bytes.len]) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => 0u64
+            _ => { return "helper pipe closed" }
+        }
+        s.sent += n
+        if n > 0 { busy = true }
+        if s.sent == s.outgoing.len { s.outgoing = "" }
+    }
+    incoming.clear()
+    let _ = s.child.read_stdout_within(mut incoming, 0) catch {
+        std.sys.IoError { kind: .TimedOut, .. } => 0u64
+        _ => { return "helper pipe failed" }
+    }
+    if incoming.len() > 0 { busy = true }
+    let _ = s.child.read_stderr_within(mut s.err, 0) catch { _ => 0u64 }
+    if s.err.len() > 512 {
+        let tail = std.bytes.Bytes.new()
+        tail.push_bytes(s.err.view_of()[s.err.len() - 512..s.err.len()])
+        s.err = move tail
+    }
+    for byte in incoming.view_of() {
+        if byte != 10 {
+            if s.line.len() >= 33554432 { return "helper reply too large" }
+            s.line.push_byte(byte)
+            continue
+        }
+        let reply = std.json.decode_bytes<Reply>(s.line.view_of()) catch { _ => { return "invalid helper reply" } }
+        s.line.clear()
+        if !(reply is .Changed { .. }) && !(reply is .Latency { .. }) { s.deadline = 0 }
+        post(b, s.device, s.plugin, s.link, s.child.pid(), move reply)
+    }
+    let exit = s.child.try_wait() catch { _ => { return "cannot check helper" } }
+    if exit is .Some(status) { return "helper exited: $status" }
     ""
 }
 
-priv fn run(b: Bench, path: std.ffi.CStr, name: str) -> str needs { Files, std.Unsafe, std.sys.Process, std.sys.Clock } {
+priv fn start(b: Bench, mut all: Vec<Session>, device: str, plugin: str, cid: str, delay: u64, offline: bool) -> str needs { Files, std.Unsafe, std.mem.Arena, std.sys.Process, std.sys.Clock } {
+    let name = "${b.folder}/plug-${Files.pid()}-${std.sys.Clock.now()}"
+    let path = std.ffi.CStr.from_str(name) catch { _ => { return "invalid link path" } }
     let file = Files.open(path, c"w+bx")
     if file == 0 { return "cannot create link" }
-    defer { let _ = Files.remove(path) }
     let fd = Files.descriptor(file)
     let size = town.sound.LINK_BYTES + 8
     let link = if Files.resize(fd, size) == 0 { Files.map(0, size, 3, 1, fd, 0) } else { 0u64 }
     let _ = Files.close(file)
-    if link == 0xFFFFFFFFFFFFFFFF || !town.sound.link_init(link, b.delay) { return "cannot map link or invalid delay" }
+    if link == 0xFFFFFFFFFFFFFFFF || !town.sound.link_init(link, delay) { let _ = Files.remove(path); return "cannot map link or invalid delay" }
+    if offline { town.sound.link_offline(link) }
     let cmd = std.sys.command(b.helper)
     std.sys.arg(mut cmd, "helper")
     std.sys.arg(mut cmd, name)
-    std.sys.arg(mut cmd, b.plugin)
-    std.sys.arg(mut cmd, b.cid)
-    std.sys.arg(mut cmd, "control")
-    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { _ => { return "cannot start helper" } }
-    let err = std.bytes.Bytes.new()
-    let why = exchange(b, link, mut child, mut err)
-    std.sys.IoChild.abort(move child)
-    if why.len == 0 { return "" }
-    let last = std.bytes.Bytes.into_str_lossy(move err)
-    "$why ${last.trim()}"
+    std.sys.arg(mut cmd, plugin)
+    std.sys.arg(mut cmd, cid)
+    std.sys.arg(mut cmd, if offline { "offline" } else { "control" })
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { _ => { let _ = Files.remove(path); return "cannot start helper" } }
+    all.push_linear(Session { device: device.clone(), plugin: plugin.clone(), path: name.clone(), link, child: move child, deadline: std.sys.Clock.now() + 10000000000 })
+    ""
 }
 
-/// Services one helper off the window thread. This is the only caller of the process APIs.
+priv fn finish(b: Bench, move s: Session, why: str) needs { Files, std.mem.Arena, std.sys.Process } {
+    let Session { child, device, plugin, path, err, .. } = move s
+    std.sys.IoChild.abort(move child)
+    let _ = try { Files.remove(std.ffi.CStr.from_str(path)?) } catch { _ => -1i32 }
+    let last = std.bytes.Bytes.into_str_lossy(move err)
+    post(b, device, plugin, 0, 0, if why.len == 0 { .Closed } else { .Error { why: "$why ${last.trim()}" } })
+}
+
+/// Services every open helper off the window thread until stop closes the queue.
 pub fn work(b: Bench) needs { Files, std.Unsafe, std.mem.Arena, std.sys.Process, std.sys.Clock } {
-    let name = "${b.folder}/plug-${Files.pid()}-${std.sys.Clock.now()}"
-    let why = try {
-        let path = std.ffi.CStr.from_str(name)?
-        run(b, path, name)
-    } catch { std.Malformed { .. } => "invalid link path" }
-    b.jobs.close()
-    let _ = post(b, 0, 0, if why.len == 0 { .Closed } else { .Error { why } })
+    let all = Vec.new_linear<Session>()
+    let incoming = std.bytes.Bytes.new()
+    while !b.jobs.is_closed() {
+        let busy = false
+        let next: Option<Job> = if all.is_empty_linear() {
+            .Some(b.jobs.recv() catch { _ => { break } })
+        } else if b.jobs.try_recv() is .Ok(job) { .Some(move job) } else { .None }
+        if move next is .Some(job) {
+            busy = true
+            let Job { device, action } = move job
+            let i = 0u64
+            while i < all.len_linear() && all[i].device != device { i += 1 }
+            if action is .Open { plugin, cid, delay, offline } {
+                let why = if i < all.len_linear() { "device already open" } else { start(b, mut all, device, plugin, cid, delay, offline) }
+                if why.len > 0 { post(b, device, plugin, 0, 0, .Error { why }) }
+            } else if i == all.len_linear() {
+                post(b, device, device, 0, 0, .Error { why: "device not open" })
+            } else if action is .Close {
+                finish(b, all.swap_remove(i) catch { _ => { continue } }, "")
+            } else if move action is .Ask(req) {
+                if all[i].pending.len() < 64 { all[i].pending.push(move req) }
+                else { post(b, device, all[i].plugin, 0, 0, .Error { why: "device queue full" }) }
+            }
+        }
+        let i = all.len_linear()
+        while i > 0 && !b.jobs.is_closed() {
+            i -= 1
+            let why = exchange(b, mut all[i], mut incoming, mut busy)
+            if why.len > 0 { finish(b, all.swap_remove(i) catch { _ => { continue } }, why) }
+        }
+        if !busy { let _ = Files.pause(1000) }
+    }
+    Vec.drain_with<Session>(move all) { move s => finish(b, move s, "") }
     b.results.close()
 }
 
 /// Releases the two channels after the worker has returned, not the link.
 pub fn release(move b: Bench) {
-    let Bench { jobs, results, helper: _, folder: _, plugin: _, cid: _, delay: _ } = move b
-    std.sync.Channel.release<Request>(move jobs)
+    let Bench { jobs, results, .. } = move b
+    std.sync.Channel.release<Job>(move jobs)
     std.sync.Channel.release<Event>(move results)
 }

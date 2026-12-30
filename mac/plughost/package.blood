@@ -9,7 +9,7 @@ Package {
         symbols: [
             "@indirect", "town_plug_*", "AudioComponent*", "AudioUnit*", "MusicDeviceMIDIEvent", "CF*",
             "NSApplication", "sharedApplication", "objc_autoreleasePool*",
-            "pthread_create", "pthread_self", "pthread_mach_thread_np", "thread_policy_set",
+            "pthread_create", "pthread_join", "pthread_self", "pthread_mach_thread_np", "thread_policy_set",
             "mach_timebase_info", "mach_absolute_time", "mach_wait_until",
             "fopen", "fileno", "fclose", "ftruncate", "lseek", "mmap", "unlink",
             "kill", "getpid", "getppid", "usleep", "fwrite", "free", "dup", "dup2", "read", "write", "poll", "setenv", "unsetenv"

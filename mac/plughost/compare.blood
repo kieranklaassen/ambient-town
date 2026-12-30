@@ -7,7 +7,8 @@ namespace town.plughost
     initial: str
     changed: str
     set: Vec<Setting>
-    @std.Json(rename: "paramsAfter") after: Vec<town.plugins.Knob>
+    @std.Json(rename: "restoredInitial") before: Vec<town.plugins.Knob>
+    @std.Json(rename: "restoredChanged") after: Vec<town.plugins.Knob>
 }
 @derive(std.Json) struct Fixture { dexed: Example, reverb: Example, dls: Example }
 
@@ -18,23 +19,23 @@ extern service Trouble {
 
 // Only this command-line driver waits. Each turn polls the same queues as
 // the window and measures time spent inside the library, not between turns.
-priv fn next(b: town.plugins.Bench, mut longest: u64) -> town.plugins.Event needs { Files, std.sys.Clock } {
+fn next(b: town.plugins.Bench, mut longest: u64) -> town.plugins.Event needs { Files, std.sys.Clock } {
     let until = std.sys.Clock.now() + 15000000000
     while std.sys.Clock.now() < until {
         let start = std.sys.Clock.now()
         let events = town.plugins.events(b)
         longest = std.num.max(longest, std.sys.Clock.now() - start)
         for e in move events {
-            if !(e.reply is .Changed { .. }) { return move e }
+            if !(e.reply is .Changed { .. }) && !(e.reply is .Latency { .. }) { return move e }
         }
         let _ = Files.pause(1000)
     }
-    town.plugins.Event { name: "driver", link: 0, pid: 0, reply: .Error { why: "worker did not answer" } }
+    town.plugins.Event { device: "", name: "driver", link: 0, pid: 0, reply: .Error { why: "worker did not answer" } }
 }
 
 priv fn request(b: town.plugins.Bench, move job: town.plugins.Request, mut longest: u64) -> town.plugins.Reply needs { Files, std.sys.Clock, std.sys.Stdio } {
     let start = std.sys.Clock.now()
-    let accepted = town.plugins.ask(b, move job)
+    let accepted = town.plugins.ask(b, "live", move job)
     longest = std.num.max(longest, std.sys.Clock.now() - start)
     if !accepted { return .Error { why: "worker closed" } }
     let e = next(b, mut longest)
@@ -82,7 +83,7 @@ priv fn verify(b: town.plugins.Bench, name: str, fixture: Example, mut longest: 
             let reset = request(b, .Restore { state: fixture.initial.clone() }, mut longest)
             if !(reset is .Done) { return false }
             let before = request(b, .Knobs, mut longest)
-            if before is .Knobs { params: base } { ok = rows("$name reset", base, fixture.slot.params, true) && ok } else { return false }
+            if before is .Knobs { params: base } { ok = rows("$name reset", base, fixture.before, true) && ok } else { return false }
             let data = if source == "today" { fixture.changed.clone() } else { state.clone() }
             let restore = request(b, .Restore { state: move data }, mut longest)
             if !(restore is .Done) { return false }
@@ -95,7 +96,7 @@ priv fn verify(b: town.plugins.Bench, name: str, fixture: Example, mut longest: 
 
 priv fn failure(b: town.plugins.Bench, plugin: str, mode: str, mut longest: u64) -> bool needs { Files, std.sys.Clock, std.sys.Stdio } {
     let start = std.sys.Clock.now()
-    let sent = mode == "kill" || town.plugins.ask(b, .Knobs)
+    let sent = mode == "kill" || town.plugins.ask(b, "live", .Knobs)
     longest = std.num.max(longest, std.sys.Clock.now() - start)
     let e = next(b, mut longest)
     if mode == "kill" {
@@ -111,11 +112,11 @@ priv fn failure(b: town.plugins.Bench, plugin: str, mode: str, mut longest: u64)
     ok
 }
 
-fn compare(path: str, home: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, town.plugins.Files, Files, Trouble, std.Unsafe } {
+fn compare(path: str, home: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, town.plugins.Files, Files, Trouble, std.Unsafe, town.sound.Library, town.sound.Wake, town.sound.Sleep, Thread } {
     let bytes = std.sys.Fs.read(path) catch { _ => { std.sys.Stdio.eprintln("Cannot read $path"); return 1 } }
     let fixture = std.json.decode_bytes<Fixture>(bytes) catch { _ => { std.sys.Stdio.eprintln("Invalid fixture $path"); return 1 } }
     let passed = true
-    for name in ["reverb", "dexed", "dls", "abort", "hang", "spin", "kill"] {
+    for name in ["reverb", "dexed", "dls", "abort", "hang", "spin", "kill", "parallel"] {
         let plugin = match name {
             "reverb" => "aufx:rvb2:appl"
             "dexed" => "$home/vst3/Dexed.vst3"
@@ -123,10 +124,15 @@ fn compare(path: str, home: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sy
             _ => "$home/today-host/test/trouble/LiveMixTestTrouble_artefacts/Release/VST3/LiveMix Test Trouble.vst3"
         }
         let key = c"LIVE_MIX_TEST_TROUBLE"
-        let mode = match name { "abort" => c"abort", "hang" => c"hang", "spin" => c"spin", _ => c"" }
+        let mode = match name { "abort" => c"abort", "hang" | "parallel" => c"hang", "spin" => c"spin", _ => c"" }
         if Trouble.set(key, mode, 1) != 0 { return 1 }
         let start = std.sys.Clock.now()
-        let b = town.plugins.open("./build/plughost", "build", plugin, "", 512)
+        let b = town.plugins.Bench.new("./build/plughost", "build")
+        let _ = town.plugins.open(b, "live", plugin, "", 512, false)
+        if name == "parallel" {
+            let gain = "$home/today-host/test/plugins/LiveMixTestGain_artefacts/Release/VST3/LiveMix Test Gain.vst3"
+            let _ = town.plugins.open(b, "gain", gain, "", 512, false)
+        }
         let longest = std.sys.Clock.now() - start
         let ok = scope {
             let worker = fork { provide { std.mem.Arena } { town.plugins.work(b) } }
@@ -134,13 +140,27 @@ fn compare(path: str, home: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sy
                 "dexed" => verify(b, name, fixture.dexed, mut longest)
                 "reverb" => verify(b, name, fixture.reverb, mut longest)
                 "dls" => verify(b, name, fixture.dls, mut longest)
+                "parallel" => {
+                    let ready = next(b, mut longest)
+                    let late = town.sound.link_late(ready.link)
+                    let sent = town.plugins.ask(b, "gain", .Save)
+                    let saved = next(b, mut longest)
+                    let ok = sent && ready.device == "gain" && late == 576 && saved.device == "gain" && saved.reply is .Saved { .. }
+                    std.sys.Stdio.eprintln("gain beside hung helper latency=$late expected=576 passed=$ok")
+                    ok
+                }
                 _ => failure(b, plugin, name, mut longest)
             }
+            if name == "reverb" || name == "dexed" {
+                success = bounce_proof(b, name, plugin, mut longest) && success
+            }
             let closing = std.sys.Clock.now()
-            town.plugins.close(b)
+            town.plugins.stop(b)
             longest = std.num.max(longest, std.sys.Clock.now() - closing)
             let joined = std.tasks.Task.join(move worker)
-            success && joined.is_ok()
+            let elapsed = std.sys.Clock.now() - closing
+            std.sys.Stdio.eprintln("$name shutdown_ns=$elapsed passed=${elapsed < 1000000000}")
+            success && joined.is_ok() && elapsed < 1000000000
         }
         town.plugins.release(move b)
         let _ = Trouble.clear(key)

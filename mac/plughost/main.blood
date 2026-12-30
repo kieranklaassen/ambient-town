@@ -1,6 +1,7 @@
 namespace town.plughost
 
-priv fn serve(path: std.ffi.CStr, plugin: str, bundle: std.ffi.CStr, cid: str, control: bool) -> u8 needs { std.Unsafe, Files, town.sound.Library, Thread, Mac, Audio, Tables, Vst, Changes, std.sys.Stdio, Pipe, Streams, CF } {
+priv fn serve(path: std.ffi.CStr, plugin: str, bundle: std.ffi.CStr, cid: str, channel: str) -> u8 needs { std.Unsafe, Files, town.sound.Library, Thread, Mac, Audio, Tables, Vst, Changes, std.sys.Stdio, Pipe, Streams, CF } {
+    let control = channel == "control" || channel == "offline"
     let parent = Files.parent()
     if parent <= 1 { return 1 }
     // Keep a private descriptor for replies before any bundle can print.
@@ -12,6 +13,7 @@ priv fn serve(path: std.ffi.CStr, plugin: str, bundle: std.ffi.CStr, cid: str, c
     let link = mapping(path, false)
     let p = town.sound.Library.zeroed(1, STORAGE)
     if link == 0 || p == 0 { return 1 }
+    if channel == "offline" { put(p + OFFLINE, 1) }
     let pool = Mac.pool()
     let bytes: [u8] = plugin
     let au = bytes.len == 14 && bytes[4] == 58 && bytes[9] == 58
@@ -49,6 +51,13 @@ priv fn serve(path: std.ffi.CStr, plugin: str, bundle: std.ffi.CStr, cid: str, c
             return 1
         }
         let turn = Mac.pool()
+        if word(p + RETIME) != 0 {
+            put(p + RETIME, 0)
+            std.sync.fence(std.sync.Ordering.SeqCst)
+            let old = town.sound.link_late(link)
+            if au { unit_latency(p, link) } else { processor_latency(p, link) }
+            if control && reported && latency_change(link, old) is .Some(change) && !send(fd, move change) { return 1 }
+        }
         if control && reported && !edits(fd, p, au) { return 1 }
         if control && reported && !service_pipe(fd, p, au, mut line) { return 1 }
         let result = Mac.pump(mode, 0.016, 0)
@@ -63,7 +72,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.P
     let arg = std.sys.Env.arg(0) ?? "512"
     provide { std.Unsafe } { provide { Files, town.sound.Library, Thread, town.sound.Wake, Mac, Audio, Tables, Vst, Changes, Pipe, Streams, CF } {
         if arg == "compare" {
-            provide { std.tasks.PoolTasks, town.plugins.Files, Trouble } {
+            provide { std.tasks.PoolTasks, town.plugins.Files, Trouble, town.sound.Sleep } {
                 return compare(std.sys.Env.arg(1) ?? "", std.sys.Env.var("HOME") ?? "")
             }
         }
@@ -73,7 +82,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.P
             provide { std.mem.Arena } {
                 let path = std.ffi.CStr.from_str(file) catch { std.Malformed { .. } => { return 1 } }
                 let bundle = std.ffi.CStr.from_str(plugin) catch { std.Malformed { .. } => { return 1 } }
-                return serve(path, plugin, bundle, std.sys.Env.arg(3) ?? "", (std.sys.Env.arg(4) ?? "") == "control")
+                return serve(path, plugin, bundle, std.sys.Env.arg(3) ?? "", std.sys.Env.arg(4) ?? "")
             }
         }
         let delay = std.num.parse_u64(arg) catch { std.Malformed { .. } | std.Overflow { .. } => 0u64 }
