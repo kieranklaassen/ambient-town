@@ -113,7 +113,7 @@ sound libraries and about 2 % with its effects, against 13 % for both before
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Play notes | note_on, note_off, play_notes | part | Live notes by track and finger. Three compiled instruments pass the callback test on Linux and macOS 27, and one was played live on macOS 27. Not scheduled performances. |
+| Play notes | note_on, note_off, play_notes | part | Live notes by track and finger. Three compiled instruments pass the callback test on Linux and macOS 27, and one was played live on macOS 27. Play schedules phrases on its own clock. No sample timing check for those phrases. |
 | Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | Pitch and pressure by note id. A knob named `slide` gets the finger's travel through `kk_note_set`. Only the queued value was checked on Linux, not a compiled instrument with that knob. |
 
 After the first `show` supplies a catalog, `zone` takes a made instrument's
@@ -145,8 +145,26 @@ midpoint. These performance changes stay out of the export.
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
 | Set how much a stroke's height on the field changes its sound | set_depth | part | Piece writes level, filter and room send. The engine follows those edits. No end-to-end check of the depth control. |
-| Pick the vibe of the piece and how much of it there is | set_vibe | no |  |
+| Pick the vibe of the piece and how much of it there is | set_vibe | part | The nine choices affect playback and export. Clean and zero give the stock bytes. A missing Patina appears in `silent` and leaves the changed room audible. No listening check from the window. |
 | Set how fast strokes left alone sink through the room and fade | set_age | part | The app counts passes and gives the engine the changed strokes. Piece tests cover touched strokes and loop selection. No comparison by ear over successive passes. |
+
+Blood builds a shared impulse and keeps separate tails for each track. It
+saturates the send before convolution and drifts the wet return after it.
+The old room keeps its input until the setting holds for 150 ms, then rings
+out. On the master, six choices use compiled KKF Patina after the plate.
+The mix crosses to or from the direct path in 40 ms. Fog and Glass change
+only the room.
+
+On macOS 27 at 48 kHz, 30 seconds of the same level lane and EQ sweep at
+70% amount gave these differences from the browser. The Mac export removes
+the 271 frames of delay Patina reports. A second export of Tape and Fog
+gave identical bytes for each.
+
+| Vibe | Mac level minus browser | Residual after alignment | Mac start |
+|---|---:|---:|---:|
+| Tape | +0.0066 dB | −47.05 dB | 271 frames earlier |
+| Fog | +0.0029 dB | −58.40 dB | same |
+| Glass | +0.0019 dB | −62.08 dB | same |
 
 ## Plug-in links
 

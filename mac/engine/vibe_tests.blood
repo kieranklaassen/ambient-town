@@ -1,0 +1,123 @@
+namespace town.engine
+
+test "vibe amount moves frequency by ratio, drift by depth, and the six media in catalog order" {
+    let (fog, bare) = profile(town.score.Vibe { id: "fog", amount: 0.5 })
+    assert bare is .None && fog.decay == 8.0 && fog.lead == 0.03 && fog.attack == 0.195
+    assert fog.bright == 4949.7475 && fog.dark == 636.3961 && fog.cents == 2.5 && fog.hz == 0.2
+    let index: u64 = 0
+    for name in ["tape", "cassette", "dust", "radio", "crunch", "grit"] {
+        let (_, medium) = profile(town.score.Vibe { id: name.clone() })
+        assert medium is .Some(m) && m.kind == index.to_f64()
+        index += 1
+    }
+    let (radio, air) = profile(town.score.Vibe { id: "radio" })
+    assert radio.grain == 0.105 && radio.drive == 8.4
+    assert air is .Some(m) && m.drive == 0.35 && m.wobble == 0.35 && m.wear == 0.525 && m.noise == 0.315 && m.output == 2.1
+}
+
+test "vibe clean and zero keep the stock bits, missing Patina leaves the changed room and no delay" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
+        let e = tone(); let s = piece(0, false, true)
+        let stock = e.bounce(s, [], 0.0, 0.07, town.desk.Pass {}, Map.new())
+        for meta in [r#"{"vibe":{"id":"clean","amount":1}}"#, r#"{"vibe":{"id":"tape","amount":0}}"#] {
+            s.meta = .Some(std.json.Value.parse(meta)?)
+            let out = e.bounce(s, [], 0.0, 0.07, town.desk.Pass {}, Map.new())
+            assert out.left == stock.left && out.right == stock.right && e.silent(s).is_empty()
+        }
+        s.meta = .Some(std.json.Value.parse(r#"{"vibe":{"id":"tape"}}"#)?)
+        let missing = e.silent(s)
+        assert missing.len() == 1 && missing[0] == "patina"
+        e.show(s, town.sound.Catalog { sounds: [] }); assert e.graph.delay == 0
+        let tape = e.bounce(s, [], 0.0, 0.07, town.desk.Pass {}, Map.new())
+        assert tape.left[640] == stock.left[640] && tape.left[2500] != stock.left[2500]
+        s.meta = .Some(std.json.Value.parse(r#"{"vibe":{"id":"fog","amount":1}}"#)?)
+        assert e.silent(s).is_empty()
+        let fog = e.bounce(s, [], 0.0, 0.07, town.desk.Pass {}, Map.new())
+        // Even before drift, Fog has a 1920-frame predelay, not the stock 960.
+        assert std.f32.abs(fog.left[1740] - 0.5) < 1e-6 && fog.left[3000] != fog.right[3000]
+        e.finish()
+    } }
+}
+
+test "vibe driven sends have two 64-frame filters, and drift reads between samples on both sides" {
+    provide { std.Unsafe } { provide { town.sound.Library } {
+        let (s, _) = profile(town.score.Vibe { id: "tape" })
+        let addr = town.sound.Library.zeroed(1, room_size(s))
+        prepare_room(addr, s, 0)
+        let a = std.ffi.MutPtr.from_raw<Air>(ended(addr) + 8).read()
+        let p = town.sound.Library.zeroed(BLOCK, 16)
+        write(p, 0, 0.125)
+        saturate(a, p, BLOCK)
+        let peak: f32 = 0.0
+        for i in 0..BLOCK { peak = std.f32.max(peak, std.f32.abs(read(p, i))); write(p, i, 0.0) }
+        a.time = BLOCK; saturate(a, p, BLOCK)
+        assert read(p, 0) > 0.1 && read(p, 0) > peak && read(p, BLOCK) == 0.0
+        // At phase zero, the delay is the one millisecond floor plus both depths.
+        a.time = 0; a.first = 2.25; a.second = 0.5
+        write(a.line, 1024 - 51, 1.0); write(a.line + 4096, 1024 - 50, 1.0)
+        wander(a, p, p + BLOCK * 8, 1)
+        assert read(p, 2 * BLOCK) == 0.75 && read(p, 3 * BLOCK) == 0.25
+        town.sound.Library.free(p); town.sound.Library.free(addr)
+    } }
+}
+
+test "vibe room waits for the last change, keeps the old tail and retires a skipped room" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone(); let s = piece(0, false, true); let catalog = town.sound.Catalog { sounds: [] }
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        e.show(s, catalog); e.play(0.0); live(e.clock, p, p + BLOCK * 4, BLOCK)
+        let active = e.graph.states.get_cloned("room:one") ?? 0
+        let old = word(active, 0)
+        s.meta = .Some(std.json.Value.parse(r#"{"vibe":{"id":"dust"}}"#)?)
+        e.show(s, catalog)
+        let skipped = e.graph.rooms[0].addr
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        s.meta = .Some(std.json.Value.parse(r#"{"vibe":{"id":"glass"}}"#)?)
+        e.show(s, catalog)
+        let current = e.graph.rooms[0].addr
+        for _ in 0..56 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        assert word(active, 0) == old && word(ended(skipped), 0) == 1
+        e.show(s, catalog)
+        assert e.graph.rooms.len() == 2 && e.graph.rooms[0].addr == current
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        assert word(active, 0) == current && word(ended(old), 0) == 0
+        assert std.ffi.MutPtr.from_raw<Air>(ended(current) + 8).read().time == 57 * BLOCK - 7200
+        // The new room cannot have returned anything yet.
+        assert read(p, 110) != read(p, BLOCK + 110)
+        town.sound.Library.free(p); e.finish()
+    } }
+}
+
+test "vibe Patina compensates the compiled latency in exports, shares live timing and crosses back in 40 ms" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp, town.sound.Wake, town.sound.Sleep } {
+        let folder = std.sys.Env.var("TOWN_VIBE") ?? ""
+        if folder == "" { return }
+        let catalog = std.json.decode_bytes<town.sound.Catalog>(std.sys.Fs.read("$folder/catalog.json")?)?
+        let e = Engine.offline(folder, catalog); e.give("tone", held(480, 0.5))
+        let s = piece(0, false, false)
+        s.meta = .Some(std.json.Value.parse(r#"{"vibe":{"id":"tape","amount":0.7}}"#)?)
+        e.show(s, catalog); e.play(0.0)
+        assert e.graph.delay == 271 && e.silent(s).is_empty()
+        let out = e.bounce(s, [], 0.0, 0.02, town.desk.Pass {}, Map.new())
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        for j in 0..5u64 {
+            live(e.clock, p, p + BLOCK * 4, BLOCK)
+            for i in 0..BLOCK {
+                let k = j * BLOCK + i
+                if k >= 271 { assert std.f32.abs(read(p, i) - out.left[k - 271]) < 1e-6 }
+            }
+        }
+        assert out.left[300] != 0.5
+        s.meta = .None; e.show(s, catalog)
+        assert e.graph.delay == 0
+        let graph = std.ffi.MutPtr.from_raw<Graph>(e.graph.root).read()
+        let film = std.ffi.MutPtr.from_raw<Strip>(graph.strips).read_at(graph.count - 1).film
+        for _ in 0..14 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        assert film_running(film)
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        assert !film_running(film)
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        assert read(p, 100) == 0.5
+        town.sound.Library.free(p); e.finish()
+    } }
+}
