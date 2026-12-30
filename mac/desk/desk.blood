@@ -31,6 +31,7 @@ pub struct Town {
     /// The sound the field paints with.
     pub brush: Option<town.score.Source> = .None
     pub carried: Option<town.desk.Carried> = .None
+    pub carried_effect: Option<town.desk.CarriedEffect> = .None
     pub scheme: town.desk.Scheme = .Graphite
     /// What the info view says of the control under the pointer.
     pub info: Option<(str, str)> = .None
@@ -213,6 +214,11 @@ pub struct Shape { pub low: Vec<f32>, pub high: Vec<f32>, pub onsets: Vec<f64>, 
 @derive(Eq)
 pub struct Carried { pub source: town.score.Source, pub x: f32, pub y: f32, pub dropped: bool }
 
+/// An effect dragged to a chain, in window points. The browser resolves its preset;
+/// the receiving chain gives the device its instance id when it lands.
+@derive(Eq)
+pub struct CarriedEffect { pub device: town.score.Device, pub x: f32, pub y: f32, pub dropped: bool }
+
 /// What the column at the left shows under the tabs that `library` draws there.
 @derive(Copy, Eq)
 pub enum Side { Library, Visuals }
@@ -272,6 +278,7 @@ pub enum Ask {
     /// `library` works these out, for every source of the piece.
     Shape { source: str, shape: town.desk.Shape }
     Brush(Option<town.score.Source>), Carry(Option<town.desk.Carried>)
+    CarryEffect(Option<town.desk.CarriedEffect>)
     /// `agent` says which strokes are suggested now.
     Proposals(Vec<town.desk.Proposal>)
     /// `takes` says what the others may see of it.
