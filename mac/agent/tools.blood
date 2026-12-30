@@ -67,14 +67,10 @@ fn prepare(mut c: Call, desk: town.desk.Town, serial: u64, mut offers: Offers) -
         "ask_app_permission" => fail Refusal { why: "The Mac app cannot check or request microphone and folder permissions here yet." }
         "set_app_update" => fail Refusal { why: "This copy of the Mac app has no updater. Nothing was changed." }
         "get_performance" => fail Refusal { why: "The Mac app does not report the audio load or memory use yet." }
-        "render_audio_preview" => fail Refusal { why: "The Mac app cannot render an excerpt for a preview yet." }
+        "render_audio_preview" => return .Some(preview(mut c, desk)?)
         "set_tape_speed" => {
             if !(desk.takes.recording is .Off) { fail Refusal { why: "The tape stays at its own speed while a take is being recorded and until that take has played through once. Stop the recording, or ask again when the loop has come round." } }
             fail Refusal { why: "The Mac audio engine cannot change tape speed yet." }
-        }
-        "set_start" => {
-            if flag(c.args, "plain") && (flag(c.args, "another") || c.args.get_view("space") is .Some || c.args.get_view("size") is .Some) { fail Refusal { why: "Give plain, or another with space and size: not both." } }
-            fail Refusal { why: "The Mac app cannot read or draw a piece's starting space, key and seed yet." }
         }
         "set_vibe" => {
             if c.args.get_view("id") is .None && c.args.get_view("amount") is .None { fail Refusal { why: "Give id, amount or both." } }
@@ -104,12 +100,6 @@ fn prepare(mut c: Call, desk: town.desk.Town, serial: u64, mut offers: Offers) -
             let from = text(c.args, "from")
             if text(c.args, "state") == "paused" || (from != "" && from != "here") { fail Refusal { why: MISSING } }
             return .Some(.Play)
-        }
-        "set_loop" => {
-            if score.transport.brace.enabled == flag(c.args, "enabled") { return .None }
-            let sec: std.FieldPatch<f64> = if score.transport.brace.length_sec is .Some(value) { .Set { value } } else { .Clear }
-            ops.push(.SetLoop { enabled: .Some(flag(c.args, "enabled")), length_sec: sec })
-            "Loop"
         }
         "set_sound_mix" | "set_channel_mix" | "set_control" => mix_edit(c, score, mut ops)?
         _ => {
@@ -145,7 +135,7 @@ fn result(c: Call, desk: town.desk.Town) -> str {
     let body = match c.name {
         "get_state" => {
             let rows = sounds(score, .Null, false)
-            "{\"transport\":${transport(desk, "")},\"timeline\":{\"strokes\":${count(score)},\"proposals\":${c.waiting},\"canUndo\":${desk.undo.is_some()},\"canRedo\":${desk.redo.is_some()},\"fieldRows\":24,\"sounds\":${array(rows)}},\"session\":{\"name\":${quote(score.name)},\"unsavedChanges\":${desk.unsaved}}}"
+            "{\"transport\":${transport(desk, "")},\"timeline\":{\"revision\":\"${revision(score)}\",\"strokes\":${count(score)},\"proposals\":${c.waiting},\"canUndo\":${desk.undo.is_some()},\"canRedo\":${desk.redo.is_some()},\"fieldRows\":24,\"sounds\":${array(rows)}},\"session\":{\"name\":${quote(score.name)},\"unsavedChanges\":${desk.unsaved}}}"
         }
         "list_sounds" | "get_sound" => {
             if flag(c.args, "analyze") { return outcome(MISSING, true) }

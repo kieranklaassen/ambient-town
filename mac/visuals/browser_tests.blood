@@ -1,5 +1,49 @@
 namespace town.visuals
 
+priv struct TabTest { state: State = State {}, desk: town.desk.Town, messages: Vec<Msg> = [] }
+
+priv fn draw_tab(t: TabTest, mut v: ui.View<Msg>) { side(t.state,t.desk,mut v) }
+
+priv fn tab_message(mut t: TabTest, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    t.messages.push(move msg)
+    cmds
+}
+
+test "Moved by lines up with the source buttons and hovering explains the knob without editing" {
+    provide { std.sys.Host } {
+        let desk = town.desk.Town { piece: town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?, catalog: town.sound.Catalog { sounds: [] }, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
+        desk.piece.session.score.meta = .Some(std.json.Value.parse(r#"{"visuals":{"list":[{"kind":"dusk"}]}}"#)?)
+        let t = TabTest { desk: move desk }
+        t.state.browser.book = std.json.decode<Book>(STYLES)?
+        t.state.browser.tab = "In piece"
+        let w = ui.Scene.open<Msg>(512,280.0,850.0)
+        w.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(t,mut sh,ui.OutlineText {},draw_tab)
+        let root = ui.key("visuals").child("In piece")
+        let .Some(heading) = w.rect_of(root.child("headings").child("by")) else { assert false; return }
+        let .Some(button) = w.rect_of(root.child("level").child("by").child("menu-level")) else { assert false; return }
+        assert heading.x == button.x && heading.w == button.w
+        let dial = root.child("level").child("knob").child("level").child("dial")
+        let tab = ui.key("visuals").child("tabs").child("Styles")
+        let out = town.desk.Asks.new(.Visuals,1)
+        let cmds = ui.Cmds.new<Msg>()
+        let titles = ["Level","Look name","Styles"]
+        for id in [dial,root.child("save").child("name"),tab] {
+            let .Some(r) = w.rect_of(id) else { assert false; return }
+            let i = out.all.len()
+            w.input_with(mut t,.Move { x: r.x+r.w/2.0, y: r.y+r.h/2.0 },draw_tab,tab_message)
+            assert t.messages.len() == i+1
+            on(mut t.state,t.desk,t.messages[i].clone(),mut out,mut cmds)
+            assert out.all.len() == i+1
+            let .Say { title, text } = out.all[i].ask else { assert false; return }
+            assert title == titles[i] && text != ""
+            if i == 0 { assert text == t.state.browser.book.knobs[0].what }
+            let _ = w.step_with(t,mut sh,ui.OutlineText {},draw_tab)
+        }
+    }
+}
+
 test "a look and its stars travel together and a damaged file is never replaced" {
     provide { std.sys.Host } {
         let (_,nonce) = std.sys.Fs.temp_seed("looks")
@@ -63,7 +107,7 @@ test "a chance look can be saved, used by value, and deleted without changing th
         let dir = "${std.sys.temp_dir()}/town-looks-$nonce"
         let b = Browser { book: std.json.decode<Book>(STYLES)?, shelf: read_shelf(dir) }
         let x = chance(mut b,"",0)
-        assert draws(x.kind) && paints(b.book,x.kind)
+        assert draws(b.book,x.kind) && paints(b.book,x.kind)
         let saved = run(mut b,desk,.Null,"save_visual_look",std.json.Value.parse(r#"{"look":"made-1","name":" Cold   light ","star":true}"#)?)
         assert saved.why == "" && saved.edit.is_null() && town.paint.text(saved.tell,"name") == "Cold light"
         let id = town.paint.text(saved.tell,"look")

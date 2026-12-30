@@ -1,5 +1,15 @@
 namespace town.visuals
 
+fn shader_folder() -> str { "visuals/shaders" }
+
+priv const VERTEX: str = r#"
+#include <metal_stdlib>
+using namespace metal;
+vertex float4 shader_vs(uint i [[vertex_id]]) {
+    return float4(i == 1 ? 3.0f : -1.0f, i == 2 ? 3.0f : -1.0f, 0.0f, 1.0f);
+}
+"#
+
 // One whole-pixel read of the finished picture. Coordinates here start at the top left.
 priv const MIRROR: str = "
 // Film grain after folding. The page uses random tiles; here the pixel and
@@ -65,10 +75,13 @@ pub extern service Metal {
     @objc("setPixelFormat:") fn format(o: Object, fmt: u64)
     @objc("setBlendingEnabled:") fn blend(o: Object, yes: u8)
     @objc("setDestinationRGBBlendFactor:") fn add(o: Object, factor: u64)
+    @objc("setSourceRGBBlendFactor:") fn source_factor(o: Object, factor: u64)
+    @objc("setBlendColorRed:green:blue:alpha:") fn level(o: Object, r: f32, g: f32, b: f32, a: f32)
     @objc("newRenderPipelineStateWithDescriptor:error:") fn pipeline(device: Object, desc: Object, mut error: Option<Object>) -> Option<Object>
     @objc_class("MTLTextureDescriptor") fn texture_desc() -> Object
     @objc("texture2DDescriptorWithPixelFormat:width:height:mipmapped:") fn texture(cls: Object, fmt: u64, w: u64, h: u64, mip: u8) -> Object
     @objc("setUsage:") fn usage(desc: Object, bits: u64)
+    @objc("setStorageMode:") fn storage(desc: Object, mode: u64)
     @objc("newTextureWithDescriptor:") fn target(device: Object, desc: Object) -> Option<Object>
     @objc("newTextureViewWithPixelFormat:") fn alias(texture: Object, fmt: u64) -> Option<Object>
     @objc_class("NSHashTable") fn table() -> Object
@@ -89,7 +102,12 @@ pub extern service Metal {
     @objc("setRenderPipelineState:") fn use_pipeline(encoder: Object, pipeline: Object)
     @objc("setFragmentBytes:length:atIndex:") fn bytes(encoder: Object, @ptr bytes: [u8], n: u64, index: u64)
     @objc("newBufferWithBytes:length:options:") fn copy(device: Object, @ptr bytes: [u8], n: u64, options: u64) -> Option<Object>
-    @objc("setFragmentBuffer:offset:atIndex:") fn bind(encoder: Object, data: Object, offset: u64, index: u64)
+    @objc("newTextureWithDescriptor:offset:bytesPerRow:") fn cells(data: Object, desc: Object, offset: u64, stride: u64) -> Option<Object>
+    @objc_class("MTLSamplerDescriptor") fn sampler_desc() -> Object
+    @objc("setMinFilter:") fn min_filter(desc: Object, mode: u64)
+    @objc("setMagFilter:") fn mag_filter(desc: Object, mode: u64)
+    @objc("newSamplerStateWithDescriptor:") fn sampler(device: Object, desc: Object) -> Option<Object>
+    @objc("setFragmentSamplerState:atIndex:") fn sample(encoder: Object, sampler: Object, index: u64)
     @objc("setFragmentTexture:atIndex:") fn read(encoder: Object, texture: Object, index: u64)
     @objc("drawPrimitives:vertexStart:vertexCount:") fn draw(encoder: Object, primitive: u64, start: u64, count: u64)
     @objc("endEncoding") fn end(encoder: Object)
@@ -103,13 +121,13 @@ fn Object.message(o: Object) -> str needs { Metal } {
     Metal.utf8(o).to_str() catch { _ => "Metal returned an unreadable message" }
 }
 
-priv fn string(s: str) -> Object needs { Metal } { Metal.init(Metal.alloc(Metal.string()), s, s.len(), 4) }
+fn string(s: str) -> Object needs { Metal } { Metal.init(Metal.alloc(Metal.string()), s, s.len(), 4) }
 
 @derive(Copy)
-struct Rig { device: Object = NIL, queue: Object = NIL, dusk: Object = NIL, mirror: Object = NIL, reason: Object = NIL }
+struct Rig { device: Object = NIL, queue: Object = NIL, sampler: Object = NIL, mirror: Object = NIL }
 
 fn Rig.close(r: Rig) needs { Metal } {
-    r.dusk.release(); r.mirror.release(); r.queue.release(); r.device.release(); r.reason.release()
+    r.sampler.release(); r.mirror.release(); r.queue.release(); r.device.release()
 }
 
 priv fn pipeline(device: Object, lib: Object, name: str, blend: bool, mut error: Option<Object>) -> Object needs { Metal } {
@@ -127,39 +145,41 @@ priv fn pipeline(device: Object, lib: Object, name: str, blend: bool, mut error:
     Metal.fragment(desc, fragment)
     let colour = Metal.at(Metal.colours(desc), 0)
     Metal.format(colour, RGBA8)
-    if blend { Metal.blend(colour, 1); Metal.add(colour, 1) }
+    // The page adds the picture at its level, not at the music's uLevel.
+    if blend { Metal.blend(colour, 1); Metal.source_factor(colour, 11); Metal.add(colour, 1) }
     Metal.pipeline(device, desc, mut error) ?? NIL
 }
 
-fn compile() -> Rig needs { Metal } {
-    let pool = Metal.pool()
-    defer Metal.drain(pool)
-    let source = try {
-        let sh = shader.load_source("dusk", town.paint.DUSK)?
-        town.paint.with_map(sh.msl()?)?
-    } catch { shader.Error { msg, line } => return Rig { reason: string("Dusk line $line: $msg") } }
-    source.push(MIRROR)
-    let code = string(source)
+fn compile(device: Object, source: str, paint: bool, mut reason: Object) -> Object needs { Metal } {
+    let code = string("$VERTEX$source")
     defer Metal.drop(code)
     let options = Metal.make(Metal.options())
     defer Metal.drop(options)
-    Metal.math(options, 0) // MTLMathModeSafe
+    Metal.math(options, 2) // MTLMathModeFast
     Metal.functions(options, 1) // MTLMathFloatingPointFunctionsPrecise
-    let .Some(device) = Metal.device() else { return Rig { reason: string("No Metal device") } }
-    let r = Rig { device }
     let error: Option<Object> = .None
-    if Metal.library(r.device, code, options, mut error) is .Some(lib) {
+    if Metal.library(device, code, options, mut error) is .Some(lib) {
         defer Metal.drop(lib)
-        r.dusk = pipeline(r.device, lib, "shader_fs", true, mut error)
-        if !r.dusk.empty() { r.mirror = pipeline(r.device, lib, "mirror", false, mut error) }
-        if !r.mirror.empty() { r.queue = Metal.queue(r.device) ?? NIL }
+        let p = pipeline(device,lib,if paint { "picture" } else { "mirror" },paint,mut error)
+        if !p.empty() { return p }
     }
-    if r.queue.empty() {
-        r.reason = match error {
-            .Some(e) => Metal.keep(Metal.description(e))
-            .None => string("Could not make the Dusk pipelines or command queue")
-        }
+    reason = match error {
+        .Some(e) => Metal.keep(Metal.description(e))
+        .None => string("Could not make the Metal pipeline")
     }
+    NIL
+}
+
+fn start_rig(mut reason: Object) -> Rig needs { Metal } {
+    let .Some(device) = Metal.device() else { reason = string("No Metal device"); return Rig {} }
+    let r = Rig { device }
+    let desc = Metal.make(Metal.sampler_desc()) // clamp to edge on both axes
+    defer Metal.drop(desc)
+    Metal.min_filter(desc,1); Metal.mag_filter(desc,1)
+    r.sampler = Metal.sampler(device,desc) ?? NIL
+    r.mirror = compile(device,MIRROR,false,mut reason)
+    if !r.mirror.empty() && !r.sampler.empty() { r.queue = Metal.queue(device) ?? NIL }
+    if r.queue.empty() && reason.empty() { reason = string("No Metal sampler or queue") }
     r
 }
 
@@ -183,18 +203,31 @@ priv fn begin(buffer: Object, target: Object, pipeline_state: Object) -> Object 
     encoder
 }
 
-fn submit(r: Rig, f: town.paint.Frame, w: u64, h: u64, target: Object, scratch: Object) -> Object needs { Metal } {
-    let .Some(buffer) = Metal.buffer(r.queue) else { return NIL }
-    // The command buffer retains its own immutable copy through completion.
-    let frame = f.uniforms(w,h)
-    let .Some(data) = Metal.copy(r.device,frame,frame.len(),0) else { return NIL }
+// Each texture owns its backing buffer through the command buffer's last read.
+priv fn map_texture(device: Object, map: [u8]) -> Object needs { Metal } {
+    if map.len() != 8192 { return NIL }
+    let .Some(data) = Metal.copy(device,map,map.len(),0) else { return NIL }
     defer data.release()
-    let paint = begin(buffer, if f.finish() { scratch } else { target }, r.dusk)
+    let desc = Metal.texture(Metal.texture_desc(),RGBA8,64,32,0)
+    Metal.storage(desc,0) // shared, like the buffer
+    Metal.usage(desc,1)
+    Metal.cells(data,desc,0,256) ?? NIL
+}
+
+fn submit(r: Rig, f: town.paint.Frame, pipelines: [Object], target: Object, scratch: Object) -> Object needs { Metal } {
+    let .Some(buffer) = Metal.buffer(r.queue) else { return NIL }
+    let paint = begin(buffer, if f.finish() { scratch } else { target }, pipelines[0])
     if paint.empty() { return NIL }
-    Metal.bind(paint,data,0,0)
-    for layer in f.layers {
-        let params = town.paint.packed(layer)
-        Metal.bytes(paint, params, params.len(), 1)
+    Metal.sample(paint,r.sampler,0)
+    for i in 0..f.layers.len() {
+        let layer: view town.paint.Layer = f.layers[i]
+        let map = map_texture(r.device,layer.map)
+        if map.empty() { Metal.end(paint); return NIL }
+        defer map.release()
+        if i > 0 { Metal.use_pipeline(paint,pipelines[i]) }
+        Metal.level(paint,layer.level,layer.level,layer.level,1.0)
+        Metal.bytes(paint,layer.uniforms,layer.uniforms.len(),0)
+        Metal.read(paint,map,0)
         Metal.draw(paint, 3, 0, 3)
     }
     Metal.end(paint)

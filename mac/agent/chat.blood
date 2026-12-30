@@ -161,7 +161,7 @@ fn Chat.run(mut c: Chat, mut out: town.desk.Asks, desk: town.desk.Town) {
 fn Chat.answer(mut c: Chat, answer: town.desk.Answer, desk: town.desk.Town, mut out: town.desk.Asks) {
     let .Some(call) = c.waiting.clone() else { return }
     if call.ask != answer.id { return }
-    c.offers.finish(answer, desk)
+    c.offers.finish(answer, desk, mut out)
     if answer.outcome is .Done && call.again(desk, mut out) { c.waiting = .Some(move call); return }
     call.waiting = c.offers.waiting.len()
     let reply = match answer.outcome {

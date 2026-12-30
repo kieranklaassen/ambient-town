@@ -19,7 +19,7 @@ layer Blocked: Driver needs { std.Unsafe } {
     fn stop(_unit: u64) -> bool { true }
     fn start(unit: u64) -> bool { unit != 3 }
     fn close(_unit: u64) {}
-    fn measure(id: u32) -> town.desk.Output { town.desk.Output { frames: id * 128, latency_sec: 0.01 } }
+    fn measure(_clock: u64, id: u32) -> town.desk.Output { town.desk.Output { frames: id * 128, latency_sec: 0.01 } }
 }
 
 test "a blocked device leaves the window free and the last request wins, even across a refusal or removal" {

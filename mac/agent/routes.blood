@@ -3,21 +3,21 @@ namespace town.agent
 
 fn errands() -> Vec<(town.desk.Part, str)> {
     [
-        (.Field, "answer_loop_offer deal_hand drop_sketches edit_span erase_span fill_sketch get_hand go_to_marker list_sketches merge_strokes remove_marker scatter_hand select_span select_stroke set_hand set_loop_brace set_marker set_paint_tool set_time set_timeline_view sketch_sound"),
+        (.Field, "answer_loop_offer deal_hand drop_sketches edit_span erase_span fill_sketch get_hand go_to_marker list_sketches remove_marker scatter_hand select_span select_stroke set_hand set_loop_brace set_marker set_paint_tool set_start set_time set_timeline_view sketch_sound"),
         (.Panels, "add_effect get_channel listen merge_channels move_effect remove_effect remove_knob_lfo replace_effect reset_peaks set_desk set_dial set_instrument_params set_knob_lfo set_layout set_pass set_plate_look set_realign set_strip_tools show_channel split_channel start_audio update_effect"),
         (.Library, "add_chain audition_effect_preset audition_instrument_preset audition_patch audition_sound clear_local_sounds create_sound delete_effect_preset delete_library_sound delete_patch delete_sound generate_sound get_device get_patch get_picks list_devices list_local_folders list_packs list_patches load_chain load_preset measure_patch remove_local_folder save_chain save_effect_preset save_preset save_sound_to_library set_brush set_instrument set_starred set_watched_folder stop_audition update_sound"),
         (.Visuals, "add_visual delete_visual_look get_visual_sync get_visuals lay_pedal lift_pedal list_visual_looks list_visual_presets list_visual_styles randomize_visual remove_visual save_visual_look set_visual_look show_visuals update_visual"),
         (.Cloud, "copy_shared_session delete_kept_export delete_saved_session get_kept_exports get_published get_soundcloud get_stations invite_person list_saved_sessions open_session save_kept_export save_session set_account_name set_keep_exports set_published set_soundcloud set_station settle_newer_save share_session sync_session unpublish_piece upload_to_soundcloud"),
         (.Ports, "export_audio get_audio_output get_live_input measure_latency set_audio_output set_input_source set_link set_live_input set_second_input"),
         (.Plugins, "get_plugins open_device_window scan_plugins set_plugin_buffer stop_plugin_scan"),
-        (.Takes, "answer_piece audition_instrument clean_sound delete_instrument delete_take edit_instrument_sounds export_instrument freeze_moment import_instrument keep_answer keep_cleaned keep_frozen keep_grains keep_moment keep_played keep_sung keep_tape list_instruments load_instrument map_voice open_grains open_window play_grains pull_instrument rename_instrument sample_instrument save_take scrub_grains set_clean set_keep_source set_record_mode set_recording set_sing shadow_playing show_prompt take_catch tape_reel unmap_voice walk_catch"),
+        (.Takes, "answer_piece audition_instrument clean_sound delete_instrument delete_take edit_instrument_sounds export_instrument freeze_moment import_instrument keep_answer keep_cleaned keep_frozen keep_grains keep_moment keep_played keep_sung keep_tape list_instruments load_instrument map_voice merge_strokes open_grains open_window play_grains pull_instrument rename_instrument sample_instrument save_take scrub_grains set_clean set_keep_source set_record_mode set_recording set_sing shadow_playing show_prompt take_catch tape_reel unmap_voice walk_catch"),
         (.Play, "add_cue audition_tuning bend_note capture_scene edit_scene generate_chords get_chords get_map get_midi_map get_perform get_push go_to_scene list_note_makers list_stroke_passes list_stroke_ways list_tunings map_control map_midi_control note_off note_on play_cue play_notes play_stroke_pass remove_cue remove_scene reset_performance set_chords set_glass set_map_mode set_note_maker set_perform_options set_play_tools set_push set_sound_in set_stroke_chords set_stroke_stay set_stroke_way set_tuning swap_chord unmap_control unmap_midi_control vary_strokes")
     ]
 }
 
-const ARRANGEMENT: str = "add_strokes update_strokes duplicate_strokes split_strokes remove_strokes clear_strokes set_tempo set_length set_depth set_age set_seed propose_strokes list_proposals resolve_proposals"
+const ARRANGEMENT: str = "add_strokes update_strokes duplicate_strokes split_strokes remove_strokes clear_strokes set_tempo set_length set_depth set_age set_seed set_loop propose_strokes list_proposals resolve_proposals"
 const SETTINGS: str = "set_agent_key set_agent_model"
-const UNBUILT: str = "ask_app_permission get_performance render_audio_preview save_now set_app_update set_start set_tape_speed set_vibe"
+const UNBUILT: str = "ask_app_permission get_performance save_now set_app_update set_tape_speed set_vibe"
 
 fn scheme(name: str) -> town.desk.Scheme fails { Refusal } {
     match name {

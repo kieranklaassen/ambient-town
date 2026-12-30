@@ -31,16 +31,22 @@ pub struct Town {
     /// The sound the field paints with.
     pub brush: Option<town.score.Source> = .None
     pub carried: Option<town.desk.Carried> = .None
+    pub carried_effect: Option<town.desk.CarriedEffect> = .None
     pub scheme: town.desk.Scheme = .Graphite
     /// What the info view says of the control under the pointer.
     pub info: Option<(str, str)> = .None
     pub sheet: town.desk.Sheet = .None
     pub tab: town.desk.Tab = .Mix
     pub side: town.desk.Side = .Library
+    /// Whether the browser stands at the left of the field, and the agent's conversation at the right.
+    pub browser: bool = true
+    pub talk: bool = false
+    pub focus: bool = false
     /// The first input and the second.
     pub inputs: [town.desk.Input; 2] = [.Off, .Off]
     /// The names of the devices an input can open. None until the Mac has been asked.
     pub input_devices: Option<Vec<str>> = .None
+    pub input_choice: town.desk.InputChoice = town.desk.InputChoice {}
     pub output: town.desk.Output = town.desk.Output {}
     pub takes: town.desk.Takes = town.desk.Takes {}
     pub perform: town.desk.Perform
@@ -108,7 +114,13 @@ pub enum Scheme { Graphite, Water, Dusk, Night, Paper, Sand, Groovebox, Chalk, M
 pub struct Voice { pub id: str, pub device: town.score.Device }
 
 /// What a performance lays over the piece. Nothing of it is saved with the piece.
-pub struct Perform { pub scene: Option<str> = .None, pub levels: Map<str, f64>, pub energy: f64 = 1.0, pub space: f64 = 0.5, pub tone: f64 = 0.5, pub voices: Vec<town.desk.Voice> = [] }
+pub struct Perform {
+    pub scene: Option<str> = .None, pub levels: Map<str, f64>
+    pub energy: f64 = 1.0, pub space: f64 = 0.5, pub tone: f64 = 0.5
+    pub voices: Vec<town.desk.Voice> = []
+    /// Each cue, even a repeat, and the playhead seconds when it fired.
+    pub cue_serial: u64 = 0, pub cue_at: f64 = 0.0
+}
 
 /// A note that sounds. `id` is the hand's or the finger's, so that two notes on one key stay apart, and `hz` is what the tuning made of the key.
 @derive(Copy)
@@ -169,7 +181,14 @@ pub struct Ghost { pub from: town.desk.Kept, pub at: f64, pub sec: f64, pub row:
 
 /// What `takes` shows the other parts.
 @derive(Eq)
-pub struct Takes { pub recording: town.desk.Taking = .Off, pub keep_from: town.desk.Kept = .Played, pub ghosts: Vec<town.desk.Ghost> = [] }
+pub struct Takes {
+    pub recording: town.desk.Taking = .Off, pub keep_from: town.desk.Kept = .Played, pub ghosts: Vec<town.desk.Ghost> = []
+    pub with_effects: bool = true, pub layer_fade_db: f64 = 0.0, pub moved_earlier_ms: Option<f64> = .None
+}
+
+/// The first input chosen in Ports, even while the microphone is off.
+@derive(Eq)
+pub struct InputChoice { pub device: str = "default", pub name: str = "Default input", pub channels: str = "stereo" }
 
 /// A live input. `level` is its peak from 0 to 1, and `dropped` counts the frames that came too late. macOS may refuse the microphone, and `why` says so in words for the person.
 @derive(Eq)
@@ -194,6 +213,11 @@ pub struct Shape { pub low: Vec<f32>, pub high: Vec<f32>, pub onsets: Vec<f64>, 
 /// A sound a hand drags out of the browser, in points of the window. It stays for one turn after it is `dropped`.
 @derive(Eq)
 pub struct Carried { pub source: town.score.Source, pub x: f32, pub y: f32, pub dropped: bool }
+
+/// An effect dragged to a chain, in window points. The browser resolves its preset;
+/// the receiving chain gives the device its instance id when it lands.
+@derive(Eq)
+pub struct CarriedEffect { pub device: town.score.Device, pub x: f32, pub y: f32, pub dropped: bool }
 
 /// What the column at the left shows under the tabs that `library` draws there.
 @derive(Copy, Eq)
@@ -224,12 +248,15 @@ pub enum Ask {
     Bend { track: str, id: u32, hz: f32, press: f32, slide: f32 = 0.0 }
     NoteOff { track: str, id: u32 }
     Lay(town.desk.Perform)
+    Cue { source: str }
     /// `play` says what the keys do now.
     Keys(town.desk.Keys)
     /// What `takes` wants to hear from now on, in place of what it heard before. It comes as `Heard`, also while the piece stands still.
     Listen { from: Vec<town.desk.From> }
     /// The names of the available inputs, even when the Mac found none.
     InputDevices(Vec<str>)
+    /// Ports tells the Mic tab which input and channels are chosen.
+    InputChoice(town.desk.InputChoice)
     /// Opens the input `slot`, 0 or 1, on a device by CoreAudio's name for it, or closes it when none is named.
     Input { slot: u32, device: Option<str>, channels: town.desk.Channels }
     /// How loud an input is, from 0 to 2, and whether the piece makes room for it.
@@ -251,6 +278,7 @@ pub enum Ask {
     /// `library` works these out, for every source of the piece.
     Shape { source: str, shape: town.desk.Shape }
     Brush(Option<town.score.Source>), Carry(Option<town.desk.Carried>)
+    CarryEffect(Option<town.desk.CarriedEffect>)
     /// `agent` says which strokes are suggested now.
     Proposals(Vec<town.desk.Proposal>)
     /// `takes` says what the others may see of it.
@@ -273,7 +301,7 @@ pub enum Ask {
     New, Open { path: Option<str> }, Save, SaveAs { path: Option<str> }
     /// Puts a piece that came from the account or a station in place of this one.
     Replace(town.score.Document)
-    Show(town.desk.Sheet), Turn(town.desk.Tab), Side(town.desk.Side)
+    Show(town.desk.Sheet), Turn(town.desk.Tab), Side(town.desk.Side), Browser(bool), Talk(bool), Focus(bool)
     Dress(town.desk.Scheme)
     Say { title: str, text: str }
 }

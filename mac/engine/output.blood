@@ -52,7 +52,7 @@ service Driver {
     fn stop(unit: u64) -> bool
     fn start(unit: u64) -> bool
     fn close(unit: u64)
-    fn measure(id: u32) -> town.desk.Output
+    fn measure(clock: u64, id: u32) -> town.desk.Output
 }
 
 /// Never have two callbacks advancing the same clock. Keep the old unit
@@ -98,7 +98,7 @@ fn check_output(mut s: Speaker, clock: u64, mut head: u64) needs { Driver, town.
     if s.unit == 0 {
         if !replace(mut s, clock, Driver.resolve(0), true) { problem = 2 }
     }
-    let out = if s.unit == 0 { town.desk.Output {} } else { Driver.measure(s.id) }
+    let out = if s.unit == 0 { town.desk.Output {} } else { Driver.measure(clock, s.id) }
     if problem == 0 && s.unit != 0 && s.wanted != 0 && out.frames != s.wanted { problem = 3 }
     tell(clock, RESULT, (out.frames.to_u64() << 32) | std.f64.min(4294967295.0, out.latency_sec * 1000000000.0).to_u64())
     tell(clock, PROBLEM, problem)
@@ -108,6 +108,7 @@ fn check_output(mut s: Speaker, clock: u64, mut head: u64) needs { Driver, town.
 struct Address { selector: u32, scope: u32 = 0x676c6f62, element: u32 = 0 }
 
 extern service HAL {
+    fn frequency() -> f64 = "AudioGetHostClockFrequency"
     fn get(id: u32, mut address: Address, count: u32, mut qualifier: u64, mut size: u32, mut value: u64) -> i32 = "AudioObjectGetPropertyData"
     fn set(id: u32, mut address: Address, count: u32, qualifier: u64, size: u32, mut value: u32) -> i32 = "AudioObjectSetPropertyData"
     fn device(unit: u64, property: u32, scope: u32, bus: u32, mut id: u32, size: u32) -> i32 = "AudioUnitSetProperty"
@@ -126,7 +127,7 @@ fn property(id: u32, selector: u32, output: bool, bytes: u32, uid: u64) -> u64 n
     result
 }
 
-layer MacOutput: Driver needs { HAL, Core, CoreCallback, Symbols, std.Unsafe } {
+layer MacOutput: Driver needs { HAL, HalInput, Core, CoreCallback, Symbols, std.Unsafe, town.sound.Library } {
     fn resolve(node: u64) -> u32 {
         if node == 0 { return property(1, 0x644f7574, false, 4, 0).to_u32() }
         let uid = HAL.string(0, node + 24, word(node, 2), 0x08000100, 0)
@@ -155,18 +156,20 @@ layer MacOutput: Driver needs { HAL, Core, CoreCallback, Symbols, std.Unsafe } {
     fn stop(unit: u64) -> bool { Core.stop(unit) == 0 }
     fn start(unit: u64) -> bool { Core.start(unit) == 0 }
     fn close(unit: u64) { let _ = Core.uninit(unit); let _ = Core.dispose(unit) }
-    fn measure(id: u32) -> town.desk.Output {
+    fn measure(clock: u64, id: u32) -> town.desk.Output {
         let frames = property(id, 0x6673697a, false, 4, 0)
         let rate = std.f64.from_bits(property(id, 0x6e737274, false, 8, 0))
-        // Takes adds the buffer separately when placing the microphone.
-        let delay = property(id, 0x6c746e63, true, 4, 0) + property(id, 0x73616674, true, 4, 0)
-        town.desk.Output { frames: frames.to_u32(), latency_sec: delay.to_f64() / (if rate > 0.0 { rate } else { RATE }) }
+        let safety = property(id, 0x73616674, true, 4, 0)
+        let hz = if rate > 0.0 { rate } else { RATE }
+        tell(clock, OUT_SAFETY, std.f64.to_bits(safety.to_f64() / hz))
+        town.desk.Output { frames: frames.to_u32(), latency_sec: (device_delay(id, true) + safety).to_f64() / hz }
     }
 }
 
 @c_fn("town_devices")
 pub fn devices(clock: u64) -> u64 {
-    provide { std.Unsafe } { provide { Core, CoreCallback, Symbols, HAL, town.sound.Library, MacOutput } {
+    provide { std.Unsafe } { provide { Core, CoreCallback, Symbols, HAL, HalInput, town.sound.Library, MacOutput } {
+        put(clock, TICK, std.f64.to_bits(RATE / HAL.frequency()))
         let head = clock + QUEUE * 8
         let s = Speaker {}
         while heard(clock, QUIT) == 0 {

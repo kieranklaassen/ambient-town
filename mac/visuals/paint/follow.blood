@@ -9,6 +9,7 @@ pub struct Signals {
     energy: f64 = 0.6, space: f64 = 0.5, tone: f64 = 0.5
     bands: Vec<f32> = Vec.filled(16, 0.0f32)
     map: Vec<u8> = []
+    map_kinds: Vec<u8> = []
     kind_colours: Vec<f32> = [0.25,0.62,0.68, 0.5,0.36,0.72, 0.74,0.56,0.3, 0.42,0.68,0.34, 0.78,0.36,0.32]
 }
 
@@ -91,18 +92,16 @@ priv fn toward(now: f64, want: f64, went: f64) -> f64 {
     now + (to - now) * (1.0 - std.f64.exp(-went / tau))
 }
 
-// Like follow.ts with heard: null. Only Dot screen needs the room painted.
-fn follow(mut s: Signals, mut hit_at: f64, score: town.score.Score, at: f64, dials: town.desk.Perform, went: f64, flares: [Flare], dots: bool) -> Map<str, f64> {
-    let cells = Vec.filled(if dots { 8192 } else { 0 }, 0.0f32)
+// Like follow.ts with heard: null.
+fn follow(mut s: Signals, mut hit_at: f64, score: town.score.Score, at: f64, dials: town.desk.Perform, went: f64, flares: [Flare]) -> Map<str, f64> {
+    let cells = Cells {}
     let dt = std.f64.min(went, 0.1)
     let length = score.transport.brace.length_sec ?? 32.0
     s.time += dt
     s.place = if length > 0.0 { unit(at / length) } else { 0.0 }
-    // Until Perform defaults to 1, 0.5, 0.5, three zeros also mean untouched.
-    let resting = dials.energy == 0.0 && dials.space == 0.0 && dials.tone == 0.0
-    s.energy = if resting { 1.0 } else { unit(dials.energy) }
-    s.space = if resting { 0.5 } else { unit(dials.space) }
-    s.tone = if resting { 0.5 } else { unit(dials.tone) }
+    s.energy = unit(dials.energy)
+    s.space = unit(dials.space)
+    s.tone = unit(dials.tone)
     s.kind_colours = Signals {}.kind_colours
     let levels: Map<str, f64> = Map.new()
     let kinds: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
@@ -137,10 +136,8 @@ fn follow(mut s: Signals, mut hit_at: f64, score: town.score.Score, at: f64, dia
                 } else { level = shape(c, paint, .Null, at - c.start_sec, length, s.space) * gain }
                 break
             }
-            if dots {
-                let strength = 0.22*gain + if level < 0.004 { 0.0 } else { 1.1*level }
-                band(mut cells,c.start_sec,c.duration_sec,length,number(paint,"row",0.0),rows,strength,colour)
-            }
+            let strength = 0.22*gain + if level < 0.004 { 0.0 } else { 1.1*level }
+            band(mut cells,c.start_sec,c.duration_sec,length,number(paint,"row",0.0),rows,strength,colour,k)
             if level < 0.004 { continue }
             levels.insert(c.id.clone(), level)
             sum += level
@@ -172,6 +169,6 @@ fn follow(mut s: Signals, mut hit_at: f64, score: town.score.Score, at: f64, dia
     }
     s.mix = toward(s.mix, sum * 0.45, went)
     s.travel += dt * (0.25 + 1.1 * s.energy * (0.35 + s.mix))
-    if dots { s.map = paint_map(mut cells,flares,s) } else { s.map.clear() }
+    paint_map(mut cells,flares,mut s)
     levels
 }

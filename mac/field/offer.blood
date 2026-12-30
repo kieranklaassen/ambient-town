@@ -1,0 +1,79 @@
+namespace town.field
+
+struct Offer {
+    id: str, source: str, name: str, sound: f64, bars: f64, to: f64, bar: f64, cut: bool
+}
+
+// A whole sound may still be loading. Remember its id, not a proposed edit.
+fn standing(s: State, score: town.score.Score) -> Option<Offer> {
+    if s.offered == "" { return .None }
+    let end = score.transport.brace.length_sec ?? 32.0
+    for c in town.piece.strokes(score) {
+        if c.id != s.offered { continue }
+        let .Some(sound) = c.source_duration_sec else { return .None }
+        if sound <= end + 1e-6 || c.reversed || c.offset_sec != 0.0 || c.phase_sec.is_some() || (c.start_sec + c.duration_sec - end).abs() > 1e-6 { return .None }
+        let bar = bar_sec(score)
+        let bars = (end / bar).round()
+        let need = ((c.start_sec + sound) / bar - 1e-6).ceil()
+        let to = std.f64.min(need, (1024.0 / meter(score).bar + 1e-9).floor())
+        if to <= bars { return .None }
+        return .Some(Offer { id: c.id.clone(), source: c.source.clone(), name: c.name.clone(), sound, bars, to, bar, cut: need > to })
+    }
+    .None
+}
+
+fn describe_offer(o: Offer) -> std.json.Value {
+    let item = std.json.object()
+    item.push("strokeId", .Str { value: o.id.clone() }); item.push("name", .Str { value: o.name.clone() })
+    item.push("soundId", .from_i64(std.num.parse_i64(o.source) catch { _ => 0 }))
+    item.push("soundSec", number(hundredths(o.sound)))
+    item.push("bars", number(o.bars)); item.push("extendedBars", number(o.to))
+    item.push("loopLengthSec", number((o.bars * o.bar * 10000.0).round() / 10000.0))
+    item.push("extendedLoopLengthSec", number((o.to * o.bar * 10000.0).round() / 10000.0))
+    if o.cut { item.push("stillCutAtEnd", .Bool { value: true }) }
+    item.finish()
+}
+
+fn answer_offer(mut s: State, score: town.score.Score, extend: bool, mut after: After) -> town.score.Edit fails { town.piece.Refused } {
+    let offer = standing(s, score)
+    s.offered = ""
+    let .Some(o) = offer else { fail .DoesNotFit { why: "No offer to extend the loop is up. Drop a sound longer than the loop whole on the field." } }
+    after.was = .Some(describe_offer(o))
+    if extend { return town.piece.extend_to_hold(score, o.id)? }
+    town.score.Edit { operations: [], label: "Keep the loop" }
+}
+
+fn seconds_words(sec: f64) -> str {
+    let n = (sec * 10.0).round() / 10.0
+    if n == 1.0 { "1 second" } else { "${figure(n)} seconds" }
+}
+
+fn offer_window(mut v: ui.View<Msg>, o: Offer, bpm: bool) {
+    let l = town.pro.Look.own()
+    let was = if bpm { if o.bars == 1.0 { "1 bar" } else { "${figure(o.bars)} bars" } } else { seconds_words(o.bars * o.bar) }
+    let next = if bpm { "${figure(o.to)} bars" } else { seconds_words(o.to * o.bar) }
+    let ending = if o.cut { ", the longest a piece can be: the sound is still cut at the end." } else { ": room for the whole sound, and it still comes round as a loop." }
+    let text = "It is ${seconds_words(o.sound)} long and the piece is $was, so its stroke is cut at the end of the loop. Extend the loop makes the piece $next$ending"
+    let w = std.f32.min(440.0, v.width() - 16.0)
+    let modal = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(l.ground.with_alpha(0.68)) })
+    v.stack("offer", ui.Box { h: .Fill, style: modal }) { mut v =>
+        v.key(.Enter, ui.Mods {}, .Offer(true)); v.key(.Escape, ui.Mods {}, .Offer(false))
+        v.rect("shade", ui.Box { h: .Fill })
+        v.on_input { move e => match e.kind {
+            .Down { .. } => .Send(.Offer(false))
+            .Move => .Send(.Say(town.pro.Info { title: "Dimmed page", text: "A press here keeps the loop and the stroke as they are. Escape does the same." }))
+            _ => .Pass
+        } }
+        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let style = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(l.raised), radius: 6.0, shadow_blur: 32.0, shadow_dy: 10.0, shadow_alpha: 0.38 })
+            v.col("question", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 16.0, pad: ui.Insets.all(16.0), style }) { mut v =>
+                v.text("title", "${o.name} is longer than the loop", v.style(l.words(l.text, l.title_size)))
+                v.text_box("why", text, .Fill, .Hug, v.style(l.words(l.text, l.text_size)))
+                v.row("answers", ui.Box { h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+                    town.pro.button(mut v, "keep", "Keep the loop", town.pro.Press {}, town.pro.Info { title: "Keep the loop", text: "Leaves the piece $was long, with the stroke cut at its end, and shuts this window. Escape." }, l, { move i => Msg.Say(move i) }, .Offer(false))
+                    town.pro.main_button(mut v, "extend", "Extend the loop", town.pro.Press {}, town.pro.Info { title: "Extend the loop", text: "Makes the piece $next$ending Nothing else moves. One undo step. Enter." }, l, { move i => Msg.Say(move i) }, .Offer(true))
+                }
+            }
+        }
+    }
+}

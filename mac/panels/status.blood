@@ -274,6 +274,22 @@ pub fn status(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pa
                     .OpenSheet { sheet: .Settings, title: "Settings" },
                     l
                 )
+                let devices_open = desk.sheet is .Devices
+                status_cell(
+                    mut v,
+                    "devices",
+                    "Devices",
+                    devices_open,
+                    false,
+                    s.hovered_info,
+                    Info {
+                        key: "status:devices"
+                        title: "Devices"
+                        text: if devices_open { "Closes the devices." } else { "Opens the audio devices: where the sound goes, what the live input listens to, and the buffer." }
+                    },
+                    .OpenSheet { sheet: .Devices, title: "Devices" },
+                    l
+                )
             }
 
             v.spacer("gap_view", .Fixed { pt: 20.0 }, .Fixed { pt: 1.0 })

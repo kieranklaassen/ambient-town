@@ -87,6 +87,21 @@ fn mixer(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.Look) 
     }
 }
 
+/// Draws the strip of the Keys, 120 points wide with its line at the right, for the left end of the Keys tab.
+pub fn keys_strip(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.of(desk.scheme)
+    let rows = channels(desk)
+    let soloed = solo_count(desk.piece.session.score) > 0
+    for i in 0u64..rows.len() {
+        if !(rows[i].channel is .Keys) { continue }
+        v.row("keys", ui.Box { w: .Fixed(120.0), h: .Fixed(300.0), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
+            draw_strip(mut v, rows[i], i + 1, soloed, s, desk, l)
+            v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(l.line) }) })
+        }
+        return
+    }
+}
+
 priv fn Channel.info(c: Channel, title: str, text: str) -> Info {
     Info { key: "${c.owner}:$title", title: title.clone(), text: text.clone(), scroll: c.scroll }
 }
@@ -184,7 +199,7 @@ priv fn peak(mut v: ui.View<Msg>, c: Channel, s: State, desk: town.desk.Town, l:
     let hot = db >= (if master { MASTER_PEAK_HOT_DB } else { PEAK_HOT_DB })
     let ink = if db >= 0.0 { l.on_danger } else if hot { l.danger } else { l.muted }
     let words = if desk.levels.get_view(c.owner) is .None && !std.f64.is_finite(db) { "—" } else { format_peak(db) }
-    v.button_box("peak", words, .Hug, .Fill, v.style(ui.Style { font: l.font(l.hint_size), bg: .Some(if db >= 0.0 { l.danger } else { ui.Color.clear() }), color: .Some(ink), pad: ui.Insets.zero() }), .ResetPeak(c.owner.clone()))
+    v.button_box("peak", words, .Hug, .Fixed(if master { 16.0 } else { 22.0 }), v.style(ui.Style { font: l.font(l.hint_size, .Regular, .Center), bg: .Some(if db >= 0.0 { l.danger } else { ui.Color.clear() }), color: .Some(ink), pad: ui.Insets.zero() }), .ResetPeak(c.owner.clone()))
     let when = if master { "The limiter holds every piece just under 0, so here it turns to the hot colour only within a tenth of a dB of 0, which the mix reaches with the limiter off or its ceiling raised" } else { "It turns to the hot colour from −6" }
     attach_info(mut v, s.hovered_info, c.info("Peak", "The highest peak this channel has reached since the number was last reset, in dBFS. $when, and is filled with it once the channel has reached 0 and clipped. A press resets it, with the mark and the lamp of the meter. It is not saved with the piece."))
 }
@@ -235,11 +250,11 @@ priv fn fade(mut v: ui.View<Msg>, c: Channel, dim: bool, s: State, desk: town.de
         channel_fader(mut v, "fader", c.owner, c.strip.level, 1.0, s.drag, 123.0, l, s.hovered_info, info)
         v.spacer("before", .Fixed(if master { 0.0 } else { 18.0 }), .Fill)
         v.stack("scale", ui.Box { w: .Fixed(if master { 33.0 } else { 10.0 }), h: .Fill }) { mut v =>
-            v.canvas("marks", ui.Size { w: 10.0, h: 123.0 }) { mut pen, _ => paint_scale_marks(mut pen, 123.0, l) }
+            if !master { v.canvas("marks", ui.Size { w: 10.0, h: 123.0 }) { mut pen, _ => paint_scale_marks(mut pen, 123.0, l) } }
             if master {
                 for i in 0u64..6 {
                     let top = 10.0 + i.to_f32() * 107.0 / 5.5
-                    v.row("db$i", ui.Box { h: .Fill, pad: ui.Insets { top, left: 13.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    v.row("db$i", ui.Box { h: .Fill, pad: ui.Insets { top, left: 3.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                         v.text("db", if i == 0 { "0" } else { "−${12 * i}" }, v.style(l.words(if i == 0 { l.text } else { l.muted }, l.hint_size)))
                     }
                 }

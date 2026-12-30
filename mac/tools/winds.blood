@@ -1,0 +1,79 @@
+namespace town.tools
+
+priv fn wind(file: str, name: str, terms: str) -> SoundEntry {
+    let id = if file == "flute" || file == "clarinet" { "kkf-$file" } else { file.replace("_", "-") }
+    SoundEntry { id, kkf_path: "winds/$file.kkf", display_name: name.clone(), kkf_only: true, terms: terms.clone() }
+}
+
+pub fn wind_spec(entry: SoundEntry, info: KkfInfo) -> DeviceSpec {
+    let params: Vec<DeviceParam> = []
+    for k in info.knobs {
+        let scale = if k.suffix == "%" { 0.01 } else { k.scale }
+        params.push(DeviceParam {
+            key: k.name.clone(), name: k.name.clone(), unit: k.suffix.clone()
+            least: k.min / scale, most: k.max / scale, start: k.def / scale
+        })
+    }
+    DeviceSpec { id: entry.id.clone(), name: entry.display_name.clone(), kind: "kkf", category: "instrument", notes: true, params }
+}
+
+pub fn winds() -> Vec<SoundEntry> {
+    [
+        wind("flute", "Concert flute", "personal")
+        wind("piccolo", "Piccolo", "personal")
+        wind("alto_flute", "Alto flute", "personal")
+        wind("bass_flute", "Bass flute", "personal")
+        wind("garklein_recorder", "Garklein recorder", "personal")
+        wind("sopranino_recorder", "Sopranino recorder", "personal")
+        wind("soprano_recorder", "Soprano recorder", "personal")
+        wind("alto_recorder", "Alto recorder", "personal")
+        wind("tenor_recorder", "Tenor recorder", "personal")
+        wind("bass_recorder", "Bass recorder", "personal")
+        wind("great_bass_recorder", "Great bass recorder", "personal")
+        wind("contrabass_recorder", "Contrabass recorder", "personal")
+        wind("eb_clarinet", "E-flat clarinet", "personal")
+        wind("clarinet", "B-flat clarinet", "personal")
+        wind("a_clarinet", "A clarinet", "personal")
+        wind("basset_horn", "Basset horn", "personal")
+        wind("bass_clarinet", "Bass clarinet", "personal")
+        wind("contrabass_clarinet", "Contrabass clarinet", "personal")
+        wind("sopranino_saxophone", "Sopranino saxophone", "personal")
+        wind("c_soprano_saxophone", "C soprano saxophone", "personal")
+        wind("soprano_saxophone", "Soprano saxophone", "personal")
+        wind("mezzo_soprano_saxophone", "Mezzo-soprano saxophone", "personal")
+        wind("alto_saxophone", "Alto saxophone", "personal")
+        wind("c_melody_saxophone", "C melody saxophone", "personal")
+        wind("tenor_saxophone", "Tenor saxophone", "personal")
+        wind("baritone_saxophone", "Baritone saxophone", "personal")
+        wind("bass_saxophone", "Bass saxophone", "personal")
+        wind("oboe", "Oboe", "free")
+        wind("baroque_oboe", "Baroque oboe", "personal")
+        wind("oboe_damore", "Oboe d'amore", "free")
+        wind("english_horn", "English horn", "free")
+        wind("bassoon", "Bassoon", "free")
+        wind("classical_bassoon", "Classical bassoon", "personal")
+        wind("baroque_bassoon", "Baroque bassoon", "personal")
+        wind("contrabassoon", "Contrabassoon", "free")
+        wind("piccolo_trumpet", "Piccolo trumpet", "free")
+        wind("d_trumpet", "D trumpet", "free")
+        wind("c_trumpet", "C trumpet", "free")
+        wind("trumpet", "B-flat trumpet", "free")
+        wind("bass_trumpet", "Bass trumpet", "free")
+        wind("contrabass_trumpet", "Contrabass trumpet", "free")
+        wind("soprano_cornet", "Soprano cornet", "free")
+        wind("cornet", "Cornet", "free")
+        wind("french_horn", "French horn", "free")
+        wind("vienna_horn", "Vienna horn", "free")
+        wind("alto_horn", "Alto horn", "free")
+        wind("baritone_horn", "Baritone horn", "free")
+        wind("flugelhorn", "Flugelhorn", "free")
+        wind("wagner_tuba", "Wagner tuba", "free")
+        wind("alto_trombone", "Alto trombone", "free")
+        wind("trombone", "Tenor trombone", "free")
+        wind("bass_trombone", "Bass trombone", "free")
+        wind("cimbasso", "Cimbasso", "free")
+        wind("euphonium", "Euphonium", "free")
+        wind("tuba", "F tuba", "free")
+        wind("cc_tuba", "CC tuba", "free")
+    ]
+}

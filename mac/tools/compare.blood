@@ -811,6 +811,7 @@ priv fn compare_native_setting(
     let final_note = base_note.clone()
     if sweep_only { append_note(mut final_note, "sweep") }
     if !diff_note.is_empty() { append_note(mut final_note, diff_note) }
+    else if diff_sq > 0.0 { append_note(mut final_note, "unexplained") }
     if bands {
         let ob = octave_band_levels(cap_orig_l, cap_orig_r)
         let kb = octave_band_levels(cap_kkf_l, cap_kkf_r)
@@ -1286,6 +1287,12 @@ priv fn compare_one_entry(
         for p in about.presets {
             let p_vals = kkf_setting_values(about, .Some(p.clone()))
             emit_row(move compare_kkf_only_setting(about, p.name.clone(), p_vals, kkf_sound, signal, key_sig, events, tag), mut lines, mut rows)?
+        }
+        for k in about.knobs {
+            let lo = kkf_sweep_values(about, k.key, k.least)
+            let hi = kkf_sweep_values(about, k.key, k.most)
+            emit_row(move compare_kkf_only_setting(about, "${k.key}=low", lo, kkf_sound, signal, key_sig, events, "$tag; sweep"), mut lines, mut rows)?
+            emit_row(move compare_kkf_only_setting(about, "${k.key}=high", hi, kkf_sound, signal, key_sig, events, "$tag; sweep"), mut lines, mut rows)?
         }
         return
     }
