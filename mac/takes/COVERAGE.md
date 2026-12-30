@@ -44,12 +44,12 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
 | Record takes with or without the input's effects; let earlier layers fade each pass | set_input_source | no |  |
-| Record the live input onto the field, in time with the loop; on and off while the loop plays | set_recording | no | Cutting, naming and laying a take are written and tested. No button or tool starts them, and the engine does not hand over sound yet. |
-| Read why Record did not start, and go to the Mic tab from there | set_recording, get_live_input, show_channel | no |  |
-| Keep everything that was just played as strokes, with nothing armed | keep_played | no | The buffer, the sections and their strokes are written and tested. No key or tool starts them, and the engine does not hand over sound yet. |
-| See what is being played on the field, notes and sound, and press a section to keep it | set_keep_source, keep_played | no |  |
+| Record the live input onto the field, in time with the loop; on and off while the loop plays | set_recording | no | `set_recording` opens the input, records and lays each pass, in tests with made-up sound. The engine has no input yet, and the app still refuses `Store` and `Edit`. |
+| Read why Record did not start, and go to the Mic tab from there | set_recording, get_live_input, show_channel | no | `set_recording` says why. The Mic tab is not drawn yet. |
+| Keep everything that was just played as strokes, with nothing armed | keep_played | no | `keep_played` keeps each section, in tests with made-up sound. The engine hands over no sound yet, and the app still refuses `Store` and `Edit`. The notes that were played are not kept yet. |
+| See what is being played on the field, notes and sound, and press a section to keep it | set_keep_source, keep_played | no | The ghosts are published for the field to draw, without notes. No sound comes to make them from yet. |
 | Keep what was just played into the live input, with nothing recording | keep_played, set_keep_source | no |  |
-| Choose what Keep listens to: everything played, the keys, the mic, all painted sound, or the mix | set_keep_source | no |  |
+| Choose what Keep listens to: everything played, the keys, the mic, all painted sound, or the mix | set_keep_source | no | `set_keep_source` changes it and answers in the app on a Mac. The engine hands over no sound yet, and the choice is forgotten when the app closes. |
 | Go into a way of recording in the Record panel, see which ways are at work, and go back to the list of them | set_record_mode | no |  |
 | Sing, hum or whistle a line in and have it play the instrument as notes | set_sing | no |  |
 | Play the Keys with the voice, from where the Keys are played | set_sing, set_record_mode | no |  |

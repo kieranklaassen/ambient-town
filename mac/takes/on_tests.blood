@@ -1,0 +1,282 @@
+namespace town.takes
+
+priv struct Rig {
+    desk: town.desk.Town, state: State = State {}, deck: Deck = Deck { number: 0 }
+    out: town.desk.Asks, cmds: ui.Cmds<Msg>
+}
+
+priv fn rig() -> Rig fails { std.json.Bad } {
+    let session = town.score.Session { format: "ambient-town-session", version: 1, name: "Test", score: blank()?, saved_at: .Null, made: .Null, takes: .Null }
+    let desk = town.desk.Town {
+        piece: town.score.Document { session, assets: Map.new() }, catalog: town.sound.Catalog { sounds: [] }
+        levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() }
+    }
+    Rig { desk, out: town.desk.Asks.new(.Takes, 100), cmds: ui.Cmds.new<Msg>() }
+}
+
+priv fn Rig.send(mut r: Rig, b: Bench, move m: Msg) {
+    on(mut r.state, r.desk, move m, mut r.out, mut r.cmds, b)
+}
+
+// Run the actual jobs between two window turns, without racing a timer.
+priv fn Rig.drain(mut r: Rig, b: Bench) needs { std.sys.Clock, std.sys.Random } {
+    while b.jobs.try_recv() is .Ok(job) {
+        let update = process(mut r.deck, move job)
+        assert b.results.try_send(move update) is .Ok(_)
+    }
+    r.send(b, .Poll)
+}
+
+priv fn order(id: u64, tool: str, args: str) -> Msg {
+    let value = std.json.Value.parse(args) catch { _ => .Null }
+    .Do(town.desk.Errand { id, tool: tool.clone(), with: value })
+}
+
+priv fn done(id: u64) -> Msg { .Answer(town.desk.Answer { id, outcome: .Done }) }
+priv fn denied(id: u64) -> Msg { .Answer(town.desk.Answer { id, outcome: .Refused { why: "Not allowed." } }) }
+priv fn live() -> town.desk.Input { .On { rate: 1000.0, latency_sec: 0.0, level: 0.5, dropped: 0 } }
+
+test "Record waits for the input and Play; stopping the piece finishes the take" {
+    provide { std.sys.Host } {
+        let b = Bench.new()
+        defer b.release()
+        let r = rig()?
+        assert r.desk.takes.recording == .Off
+        r.send(b, .Begin)
+        r.drain(b)
+        assert r.out.all.len() == 1 && r.out.all[0].ask is .Listen { from } && from == [.Keys]
+        r.out.all.clear()
+        r.send(b, order(1, "set_recording", r#"{"recording":true}"#))
+        assert r.out.all[0].ask is .Input { slot: 0, device: .Some(_), .. }
+        assert r.out.all[1].ask is .Takes(t) && t.recording == .Opening
+        r.send(b, done(101))
+        r.drain(b)
+        assert r.out.all.len() == 2
+        r.desk.inputs[0] = live()
+        r.send(b, .Poll)
+        assert r.out.all[2].ask is .Play && r.out.all[3].ask is .Listen { .. }
+        r.desk.playing = .Playing
+        r.send(b, done(103))
+        assert r.out.all[4].ask is .Reply { to: 1, outcome: .Told(v) } && member(v, "recording").as_bool() == .Some(true)
+        assert r.out.all[5].ask is .Takes(t) && t.recording == .On
+        r.send(b, .Heard(heard(.Input, 0, .Some(0.0), 1, 500, 0.5)))
+        r.drain(b)
+        assert r.out.all[6].ask is .Takes(t) && t.ghosts.len() == 1 && t.ghosts[0].high[0] == 0.5
+        r.desk.playing = .Stopped
+        r.send(b, .Poll)
+        assert r.out.all[7].ask is .Takes(t) && t.recording == .Finishing
+        r.drain(b)
+        assert r.out.all[8].ask is .Store { source: "3000000001", .. }
+        assert r.out.all[9].ask is .Takes(t) && t.recording == .Off && t.ghosts.is_empty()
+        r.send(b, denied(r.out.all[8].id))
+        assert r.out.all.len() == 11 && r.out.all[10].ask is .Say { text, .. } && text.contains("Not allowed.")
+    }
+}
+
+test "A refused microphone never starts playback or asks twice" {
+    let b = Bench.new()
+    defer b.release()
+    let r = rig()?
+    r.send(b, .Begin)
+    r.send(b, order(1, "set_recording", r#"{"recording":true}"#))
+    r.desk.inputs[0] = .Refused { why: "The microphone is private." }
+    r.send(b, .Poll)
+    r.send(b, done(101))
+    r.send(b, .Poll)
+    assert r.out.all.len() == 5
+    assert r.out.all[3].ask is .Reply { to: 1, outcome: .Refused { why: "The microphone is private." } }
+    assert r.out.all[4].ask is .Takes(t) && t.recording == .Off
+}
+
+test "Record gives the desk time to report the input, waits for permission, but refuses a closed device" {
+    let b = Bench.new()
+    defer b.release()
+    let r = rig()?
+    r.send(b, .Begin)
+    r.send(b, order(1, "set_recording", r#"{"recording":true}"#))
+    for _ in 0..20 { r.send(b, .Poll) }
+    assert r.out.all.len() == 3 && r.out.all[1].ask is .Input { .. }
+    r.send(b, done(101))
+    r.send(b, .Poll)
+    assert r.out.all.len() == 3
+    r.desk.inputs[0] = .Opening
+    for _ in 0..100 { r.send(b, .Poll) }
+    assert r.out.all.len() == 3
+    r.desk.inputs[0] = .Off
+    for _ in 0..20 { r.send(b, .Poll) }
+    assert r.out.all.len() == 5
+    assert r.out.all[3].ask is .Reply { to: 1, outcome: .Refused { why } } && why.contains("did not open") && why.contains("Mic tab")
+    assert r.out.all[4].ask is .Takes(t) && t.recording == .Off
+}
+
+test "Losing the input says why once and lands the unfinished layer without stopping playback" {
+    provide { std.sys.Host } {
+        for refused in [false, true] {
+            let b = Bench.new()
+            defer b.release()
+            let r = rig()?
+            r.desk.inputs[0] = live()
+            r.desk.playing = .Playing
+            r.send(b, .Begin)
+            r.send(b, order(1, "set_recording", r#"{"recording":true}"#))
+            r.send(b, .Heard(heard(.Input, 0, .Some(1.0), 1, 300, 0.5)))
+            r.drain(b)
+            r.out.all.clear()
+            r.desk.inputs[0] = if refused { .Refused { why: "Access was revoked." } } else { .Off }
+            r.send(b, .Poll)
+            r.drain(b)
+            r.send(b, .Poll)
+            assert r.out.all.len() == 5
+            assert r.out.all[0].ask is .Say { title: "Recording was cut short", text } && (!refused || text == "Access was revoked.")
+            assert r.out.all[1].ask is .Listen { from } && from == [.Keys]
+            assert r.out.all[2].ask is .Takes(t) && t.recording == .Finishing
+            assert r.out.all[3].ask is .Store { frames, .. } && frames.left.len() == 300
+            assert r.out.all[4].ask is .Takes(t) && t.recording == .Off
+            let store = r.out.all[3].id
+            r.send(b, done(store))
+            assert r.out.all.len() == 6 && r.out.all[5].ask is .Edit(edit) && edit.label == "Record take"
+        }
+    }
+}
+
+test "Both sides of a wrap finish before Store answers; the second waits for the first Edit" {
+    provide { std.sys.Host } {
+        let b = Bench.new()
+        defer b.release()
+        let r = rig()?
+        r.desk.inputs[0] = live()
+        r.desk.playing = .Playing
+        r.desk.piece.session.score.transport.brace.length_sec = .Some(1.0)
+        r.state.layer_fade_db = 3.0
+        r.send(b, .Begin)
+        r.send(b, order(1, "set_recording", r#"{"recording":true}"#))
+        r.send(b, .Heard(heard(.Input, 0, .Some(0.5), 1, 500, 0.5)))
+        r.send(b, .Heard(heard(.Input, 500, .Some(0.0), 2, 1000, 0.6)))
+        r.send(b, order(2, "set_recording", r#"{"recording":false}"#))
+        assert r.out.all[3].ask is .Reply { to: 2, outcome: .Told(v) } && member(v, "recording").as_bool() == .Some(false)
+        r.out.all.clear()
+        r.drain(b)
+        assert r.out.all.len() == 2 && r.out.all[1].ask is .Takes(_)
+        let .Store { take, prepare, source, file, wav, frames } = r.out.all[0].ask else { assert false; return }
+        assert source == "3000000001" && prepare.len() == 3 && frames.left.len() == 500 && wav.len() == 2080
+        let uid = member(take, "uid").as_str() ?? ""
+        assert std.Uuid.parse(uid)?.version() == 4 && file == "audio/$uid.wav"
+        let .AddTrack { track, .. } = prepare[1] else { assert false; return }
+        let prior = track.clone()
+        let first = r.out.all[0].id
+        r.send(b, done(first))
+        assert r.out.all.len() == 3
+        let .Edit(edit) = r.out.all[2].ask else { assert false; return }
+        let .AddClip { clip, .. } = edit.operations[0] else { assert false; return }
+        assert clip.start_sec == 0.5 && clip.duration_sec == 0.5
+        let .Audio { id, name, destination, strip, lookahead_sec, preload_sec, stretch, loop_length_sec, .. } = prior else { assert false; return }
+        r.desk.piece.session.score.tracks.push(.Audio { id, name, destination, strip, lookahead_sec, preload_sec, stretch, loop_length_sec, clips: [clip.clone()] })
+        let edited = r.out.all[2].id
+        r.send(b, done(edited))
+        assert r.out.all[3].ask is .Store { source: "3000000002", .. }
+        let second = r.out.all[3].id
+        r.send(b, done(second))
+        let .Edit(next) = r.out.all[4].ask else { assert false; return }
+        assert next.operations[2] is .SetStrip { owner: "brush-3000000001", .. }
+        let .AddClip { clip: c, .. } = next.operations[0] else { assert false; return }
+        assert member(member(c.meta ?? std.json.Value.Null, "paint"), "row").as_u64() == .Some(2)
+        let last = r.out.all[4].id
+        r.send(b, denied(last))
+        assert r.out.all.len() == 6 && r.out.all[5].ask is .Say { text, .. } && text.contains("stored")
+    }
+}
+
+test "Keep reports the chosen source once and waits for a ring, Store and Edit before replying" {
+    provide { std.sys.Host } {
+        let b = Bench.new()
+        defer b.release()
+        let r = rig()?
+        r.send(b, .Begin)
+        r.send(b, order(1, "set_keep_source", r#"{"from":"keys"}"#))
+        r.drain(b)
+        assert r.out.all.len() == 3 && r.out.all[1].ask is .Takes(t) && t.keep_from == .Keys
+        assert r.out.all[2].ask is .Reply { to: 1, outcome: .Told(v) } && member(v, "from").as_str() == .Some("keys")
+        r.out.all.clear()
+        r.send(b, done(101))
+        r.send(b, .Poll)
+        r.send(b, .Heard(heard(.Keys, 0, .None, 1, 200, 0.0)))
+        r.drain(b)
+        assert r.out.all.is_empty()
+        r.send(b, order(2, "keep_played", "{}"))
+        r.drain(b)
+        assert r.out.all.len() == 1 && r.out.all[0].ask is .Reply { to: 2, outcome: .Refused { .. } }
+        r.send(b, .Heard(heard(.Keys, 200, .None, 1, 200, -0.4)))
+        r.drain(b)
+        assert r.out.all[1].ask is .Takes(t) && t.ghosts[0].low[1] == -0.4 && t.ghosts[0].open
+        r.out.all.clear()
+        r.send(b, order(3, "keep_played", "{}"))
+        r.drain(b)
+        assert r.out.all.is_empty()
+        r.send(b, .Heard(heard(.Keys, 400, .None, 1, 350, 0.0)))
+        r.drain(b)
+        assert r.out.all.len() == 2 && r.out.all[0].ask is .Store { frames, .. } && frames.left.len() == 270
+        assert r.out.all[1].ask is .Takes(t) && t.ghosts.is_empty()
+        let store = r.out.all[0].id
+        r.send(b, done(store))
+        assert r.out.all.len() == 3 && r.out.all[2].ask is .Edit(e) && e.label == "Keep what was played"
+        let edit = r.out.all[2].id
+        r.send(b, done(edit))
+        assert r.out.all.len() == 4 && r.out.all[3].ask is .Reply { to: 3, outcome: .Told(v) } && member(v, "kept").len() == 1
+    }
+}
+
+test "Keep at names either side of a wrapped section; a new piece forgets its unanswered Store" {
+    provide { std.sys.Host } {
+        let b = Bench.new()
+        defer b.release()
+        let r = rig()?
+        r.desk.playing = .Playing
+        r.desk.piece.session.score.transport.brace.length_sec = .Some(8.0)
+        r.send(b, .Begin)
+        r.send(b, .Heard(heard(.Keys, 0, .Some(5.0), 1, 300, 0.5)))
+        r.send(b, .Heard(heard(.Keys, 300, .Some(5.3), 1, 2500, 0.0)))
+        r.send(b, .Heard(heard(.Keys, 2800, .Some(7.8), 1, 200, 0.3)))
+        r.send(b, .Heard(heard(.Keys, 3000, .Some(0.0), 2, 300, -0.5)))
+        r.send(b, .Heard(heard(.Keys, 3300, .Some(0.3), 2, 400, 0.0)))
+        r.drain(b)
+        let .Takes(t) = r.out.all[1].ask else { assert false; return }
+        assert t.ghosts.len() == 3 && t.ghosts[1].row == t.ghosts[2].row && t.ghosts[2].at == 0.0
+        r.out.all.clear()
+        r.send(b, order(4, "keep_played", r#"{"at":0.1,"from":"keys"}"#))
+        r.drain(b)
+        assert r.out.all[0].ask is .Store { frames, .. } && frames.left.len() == 570
+        assert r.out.all[1].ask is .Takes(left) && left.ghosts.len() == 1 && left.ghosts[0].at == 5.0
+        let store = r.out.all[0].id
+        r.desk.piece.number += 1
+        r.send(b, done(store))
+        r.drain(b)
+        assert r.out.all.len() == 4 && r.out.all[2].ask is .Reply { to: 4, outcome: .Refused { .. } }
+        assert r.out.all[3].ask is .Takes(empty) && empty.ghosts.is_empty()
+    }
+}
+
+test "Keeping just the input lands above the keys ghost that is staying behind" {
+    provide { std.sys.Host } {
+        let b = Bench.new()
+        defer b.release()
+        let r = rig()?
+        r.desk.inputs[0] = live()
+        r.send(b, .Begin)
+        r.send(b, .Heard(heard(.Keys, 0, .None, 1, 500, 0.4)))
+        r.send(b, .Heard(heard(.Input, 0, .None, 1, 500, -0.4)))
+        r.send(b, .Heard(heard(.Keys, 500, .None, 1, 400, 0.0)))
+        r.send(b, .Heard(heard(.Input, 500, .None, 1, 400, 0.0)))
+        r.drain(b)
+        assert r.out.all[1].ask is .Takes(t) && t.ghosts[0].row == 0.0 && t.ghosts[1].row == 2.0
+        r.out.all.clear()
+        r.send(b, order(3, "keep_played", r#"{"at":0.2,"from":"input"}"#))
+        r.drain(b)
+        assert r.out.all[0].ask is .Store { .. }
+        assert r.out.all[1].ask is .Takes(t) && t.ghosts.len() == 1 && t.ghosts[0].from == .Keys
+        let store = r.out.all[0].id
+        r.send(b, done(store))
+        let .Edit(edit) = r.out.all[2].ask else { assert false; return }
+        let .AddClip { clip, .. } = edit.operations[0] else { assert false; return }
+        assert member(member(clip.meta ?? std.json.Value.Null, "paint"), "row").as_u64() == .Some(2)
+    }
+}
