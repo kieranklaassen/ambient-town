@@ -1,0 +1,43 @@
+namespace town.engine
+
+test "a cue wakes the stopped group, survives replacement and forget, and stays out of an export" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
+        let catalog = town.sound.Catalog { sounds: [] }
+        let e = tone(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        let s = piece(0, true, false)
+        let strip = plain(); strip.level = 0.5
+        s.groups = [town.score.Group { id: "clips", name: "Painted", destination: .Master, strip }]
+        e.show(s, catalog)
+        for _ in 0..5 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        assert std.ffi.MutPtr.from_raw<Graph>(e.graph.root).read().resting && !e.cue("extra")
+        e.listen([.Painted, .Master]); e.tape(4.0)
+        let audio = held(600, 0.5); audio.rate = 24000.0
+        e.give("extra", move audio); assert e.cue("extra")
+        e.give("extra", held(50, -0.25)); assert e.cue("extra")
+        e.forget("extra"); assert !e.cue("extra")
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        let b = e.heard()
+        assert b[0].at is .None && b[0].frames.left[49] == 0.125 && b[1].frames.right[50] == 0.25
+        for x in e.bounce(s, [], 0.0, 0.01, town.desk.Pass {}, Map.new()).left { assert x == 0.0 }
+        for _ in 0..8 { e.show(s, catalog); live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        assert read(p, 47) == 0.25 && read(p, 48) == 0.0
+        town.sound.Library.free(p); e.finish()
+    } }
+}
+
+test "a full cue pad refuses another strike until a sample finishes, even without a clips group" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        e.show(piece(0, true, false), town.sound.Catalog { sounds: [] })
+        e.give("tap", held(5, 0.015625)); e.listen([.Painted])
+        for _ in 0..CUES { assert e.cue("tap") }
+        assert !e.cue("tap")
+        live(e.clock, p, p + BLOCK * 4, 5)
+        assert read(p, 4) == CUES.to_f32() / 64.0 && e.heard()[0].frames.left[0] == read(p, 4)
+        assert e.cue("tap")
+        live(e.clock, p, p + BLOCK * 4, 8)
+        assert read(p, 4) == 0.015625 && read(p, 5) == 0.0
+        town.sound.Library.free(p); e.finish()
+    } }
+}

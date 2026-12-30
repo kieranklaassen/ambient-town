@@ -41,7 +41,7 @@ fn frame(sec: f64) -> u64 { std.f64.round(std.f64.max(0.0, sec) * RATE).to_u64()
 @derive(Copy)
 struct Graph {
     length: u64, strips: u64, count: u64, scratch: u64, tempos: u64, changes: u64, head: u64
-    held: u64 = 0, resting: bool = false, owners: u64 = 0
+    held: u64 = 0, resting: bool = false, owners: u64 = 0, painted: u64 = 0
 }
 
 @derive(Copy)
@@ -292,7 +292,7 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
     let scratch = h.space(BLOCK, 16)
     h.root = h.space(1, std.mem.size_of<Graph>())
     let time = tempos(mut h, score.tempo)
-    std.ffi.MutPtr.from_raw<Graph>(h.root).write(Graph { length, strips, count: rows.len(), scratch, tempos: time, changes: score.tempo.len(), head, owners: h.owners })
+    std.ffi.MutPtr.from_raw<Graph>(h.root).write(Graph { length, strips, count: rows.len(), scratch, tempos: time, changes: score.tempo.len(), head, owners: h.owners, painted: buses.get_cloned("clips") ?? 0 })
     move h
 }
 
@@ -435,7 +435,8 @@ priv fn slice(mut g: Graph, mut here: Place, l: u64, r: u64, n: u64, motion: Mot
         capture(tap, DRY, 0, incoming, n, 0, latency)
     }
     let preview = previewing(here.inputs)
-    if jump || incoming != 0 || preview || !(motion is .Hold) { g.held = 0; g.resting = false }
+    let cue = cueing(here.inputs)
+    if jump || incoming != 0 || preview || cue || !(motion is .Hold) { g.held = 0; g.resting = false }
     if g.resting {
         let rows = std.ffi.MutPtr.from_raw<Strip>(g.strips)
         for i in 0..g.count {
@@ -456,6 +457,7 @@ priv fn slice(mut g: Graph, mut here: Place, l: u64, r: u64, n: u64, motion: Mot
         for k in 0..n { write(p, k, 0.0); write(p, BLOCK + k, 0.0) }
         cursor = c.next
     }
+    if cue && g.painted != 0 { fire(here.inputs, g.painted, n) }
     cursor = g.head
     while cursor != 0 {
         let channel = cell(cursor)
@@ -477,6 +479,12 @@ priv fn slice(mut g: Graph, mut here: Place, l: u64, r: u64, n: u64, motion: Mot
         if row.room != 0 && reflect(row.room, g.scratch, p, n) { g.resting = false }
         if row.silent_keys != 0 { play_keys(row.silent_keys, .None, tap, 0) }
         if incoming != 0 && row.tap == MIC { add_input(p, incoming, n) }
+        if cue && g.painted == 0 && row.destination == 0 {
+            for i in 0..n { write(g.scratch, i, 0.0); write(g.scratch, BLOCK + i, 0.0) }
+            fire(here.inputs, g.scratch, n)
+            capture(tap, PAINTED, 0, g.scratch, n, 0, 0)
+            add_input(p, g.scratch, n)
+        }
         if preview && row.destination == 0 { audition(here.inputs, p, n) }
         process(row, row.units, g.scratch, n, tempo, mut here, tap, 0)
         if here.failed { return }
