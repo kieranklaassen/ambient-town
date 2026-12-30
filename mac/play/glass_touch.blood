@@ -1,0 +1,168 @@
+namespace town.play
+
+@derive(Copy, Eq)
+pub struct GlassPointer {
+    pub id: u32 = 0, pub x: f64, pub y: f64, pub pressure: Option<f64> = .None
+    pub size: f64 = 0.0, pub pen: bool = false
+}
+
+@derive(Eq)
+pub enum GlassAction {
+    Change(std.json.Value)
+    Down { pointer: GlassPointer, width: f64, height: f64 }
+    Move(GlassPointer), Up(u32), Cancel(u32)
+    Resize { height: i32, done: bool }
+}
+
+struct Glass {
+    prefs: GlassPrefs = GlassPrefs {}, touches: Vec<GlassTouch> = []
+    turns: u64 = 0, serial: u32 = 0, usual: f64 = 0.0, feels: bool = false
+    resizing: Option<i32> = .None
+}
+
+struct GlassTouch {
+    id: u32, voice: u32, key: u32, sounding: Option<u32>, sheet: GlassSheet
+    row: i32, col: i32, struck: f64, x: f64, y: f64, landed_y: f64, moving: bool
+    along: f64 = 0.0, bent: f64 = 0.0, still: bool = true, rest: f64 = 0.0, behind: f64 = 0.0
+    paused: f64 = 0.0, paused_ms: f64, settling: Option<(f64,f64,f64)> = .None
+    down_ms: f64, time: f64, size: f64, pressing: f64 = 0.0, pressed: f64 = 0.0
+    bend: f64 = 0.0, press: f64 = 0.0, slide: f64 = 0.5
+}
+
+priv fn GlassSheet.upward(g: GlassSheet, y: f64) -> f64 {
+    if y == 0.0 { g.rows.to_f64() - 1e-9 } else { (1.0 - y / g.height) * g.rows.to_f64() }
+}
+
+priv fn GlassTouch.say(mut t: GlassTouch, mut router: NoteRouter, mut sounds: Vec<Sound>) {
+    let place = t.col.to_f64() + t.bent
+    let col = std.f64.floor(place).to_i32()
+    let from = t.sheet.note_at(t.row, col).to_f64()
+    let to = t.sheet.note_at(t.row, col+1).to_f64()
+    let bend = std.f64.clamp(from + (to-from)*(place-col.to_f64()) - t.key.to_f64(), -48.0, 48.0)
+    let slide = std.f64.clamp(t.sheet.upward(t.y) - t.row.to_f64(), 0.0, 1.0)
+    if t.sounding is .Some(id) {
+        if t.bend != bend { router.finger(id, .Bend, bend, mut sounds) }
+        if !t.moving && t.press != t.pressed { router.finger(id, .Press, t.pressed, mut sounds) }
+        if t.slide != slide { router.finger(id, .Slide, slide, mut sounds) }
+        if t.moving && t.press != t.pressed { router.finger(id, .Press, t.pressed, mut sounds) }
+    }
+    t.bend = bend; t.slide = slide; t.press = t.pressed
+}
+
+priv fn GlassTouch.pass(mut t: GlassTouch, now: f64, settle: bool) {
+    let elapsed = std.f64.max(0.0, now - t.time)
+    t.time += elapsed
+    if t.pressed != t.pressing {
+        t.pressed += (t.pressing - t.pressed) * (1.0 - std.f64.exp(-elapsed / 25.0))
+        if std.f64.abs(t.pressing - t.pressed) < 0.002 { t.pressed = t.pressing }
+    }
+    if !settle { return }
+    if !t.still && t.time - t.paused_ms >= 120.0 {
+        let place = t.struck + t.along
+        let key = std.f64.floor(place)
+        let beside = if place-key < 0.5 { key-1.0 } else { key+1.0 }
+        let edge = std.f64.min(place-key, key+1.0-place) < 0.15
+        let to = if edge && std.f64.abs(t.bent-beside) < std.f64.abs(t.bent-key) { beside } else { key }
+        t.rest = t.along; t.still = true; t.settling = .Some((t.bent, to, t.time))
+    }
+    if t.settling is .Some((from, to, since)) {
+        let way = std.f64.min(1.0, (t.time-since) / 160.0)
+        t.bent = from + (to-from)*way*way*(3.0-2.0*way)
+        if way == 1.0 { t.bent = to; t.settling = .None }
+    }
+}
+
+priv fn GlassTouch.slide_to(mut t: GlassTouch, along: f64) {
+    let from = t.along
+    t.along = along
+    if t.still {
+        let off = along-t.rest
+        if std.f64.abs(off) <= 0.15 { return }
+        from = t.rest + (if off > 0.0 { 0.15 } else { -0.15 })
+        t.still = false; t.settling = .None; t.behind = from-t.bent
+    }
+    let good = std.f64.min(std.f64.abs(t.behind), std.f64.abs(along-from)*0.5)
+    t.behind += if t.behind > 0.0 { -good } else { good }
+    t.bent = along-t.behind
+    if std.f64.abs(along-t.paused) > 0.075 { t.paused = along; t.paused_ms = t.time }
+}
+
+priv fn Glass.lift(mut g: Glass, id: u32, cut: bool, mut router: NoteRouter, mut sounds: Vec<Sound>) {
+    let .Some(i) = g.touches.find_index({ t => t.id == id }) else { return }
+    let t = g.touches.remove(i) catch { _ => return }
+    if cut { router.cut("glass:${t.voice}", t.key, mut sounds) }
+    else { router.release("glass:${t.voice}", t.key, mut sounds) }
+}
+
+fn Glass.release(mut g: Glass, mut router: NoteRouter, mut sounds: Vec<Sound>) {
+    for t in g.touches { router.cut("glass:${t.voice}", t.key, mut sounds) }
+    g.touches.clear()
+}
+
+priv fn Glass.pressure(mut g: Glass, p: GlassPointer) -> Option<f64> {
+    let .Some(n) = p.pressure else { return .None }
+    if !p.pen && n != 0.0 && n != 0.5 && n != 1.0 { g.feels = true }
+    if p.pen || g.feels { .Some(std.f64.clamp(n, 0.0, 1.0)) } else { .None }
+}
+
+fn Glass.touch(mut g: Glass, a: GlassAction, piece: GlassPiece, now: f64, mut router: NoteRouter, mut sounds: Vec<Sound>) {
+    match a {
+        .Down { pointer: p, width, height } => {
+            g.lift(p.id, true, mut router, mut sounds)
+            if width <= 0.0 || height <= 0.0 { return }
+            let sheet = glass_sheet(width, height, g.prefs, piece)
+            let across = p.x / width * sheet.columns.to_f64()
+            let col = std.f64.floor(across).to_i32()
+            let row = std.f64.floor(sheet.upward(p.y)).to_i32()
+            if row < 0 || row >= sheet.rows || col < 0 || col >= sheet.columns { return }
+            let note = sheet.note_at(row, col)
+            if note < 0 || note > 127 { return }
+            let pressure = g.pressure(p)
+            if !p.pen && (p.size > 1.0 || pressure.is_some()) { g.prefs.felt = true }
+            let moving = !p.pen && g.prefs.by_moving()
+            let velocity = 0.7f64
+            if !moving && pressure is .Some(n) { velocity = 0.35 + 0.65*n }
+            else if p.size > 1.0 {
+                if g.usual == 0.0 { g.usual = p.size }
+                velocity = std.f64.clamp(0.7 + 0.6*std.f64.log2(p.size/g.usual), 0.2, 1.0)
+                g.usual += (p.size-g.usual)*0.2
+            }
+            g.serial += 1
+            let voice = FINGER_NOTE_BASE + 100_000_000 + g.serial
+            let key = note.to_u32()
+            let sounding = router.press("glass:$voice", key, .None, .Some(voice), std.f64.clamp(velocity/0.7, 0.12, 1.25), mut sounds)
+            let t = GlassTouch { id: p.id, voice, key, sounding, sheet: move sheet, row, col, struck: across-col.to_f64(), x: p.x, y: p.y, landed_y: p.y, moving, paused_ms: now, down_ms: now, time: now, size: p.size }
+            t.say(mut router, mut sounds)
+            g.touches.push(move t)
+        }
+        .Move(p) => {
+            let .Some(i) = g.touches.find_index({ t => t.id == p.id }) else { return }
+            let pressure = g.pressure(p)
+            let t = g.touches[i].clone()
+            t.pass(now, g.prefs.settle)
+            t.x = p.x; t.y = p.y
+            t.slide_to(p.x/t.sheet.width*t.sheet.columns.to_f64()-t.col.to_f64()-t.struck)
+            if t.moving {
+                let reach = std.f64.clamp(t.sheet.height/t.sheet.rows.to_f64(), 72.0, 140.0)
+                t.pressed = std.f64.clamp((t.landed_y-p.y-6.0)/(reach-6.0), 0.0, 1.0)
+                t.pressing = t.pressed
+            } else if pressure is .Some(n) { t.pressing = n; t.pressed = n }
+            else if p.size > 1.0 && t.size > 1.0 {
+                if now - t.down_ms <= 60.0 { t.size = std.f64.max(t.size, p.size) }
+                t.pressing = std.f64.clamp(std.f64.log2(p.size/t.size)/std.f64.log2(1.7), 0.0, 1.0)
+            }
+            t.say(mut router, mut sounds)
+            g.touches[i] = move t
+        }
+        .Up(id) => g.lift(id, false, mut router, mut sounds)
+        .Cancel(id) => g.lift(id, true, mut router, mut sounds)
+        _ => {}
+    }
+}
+
+fn Glass.tick(mut g: Glass, now: f64, mut router: NoteRouter, mut sounds: Vec<Sound>) {
+    for i in 0u64..g.touches.len() {
+        g.touches[i].pass(now, g.prefs.settle)
+        g.touches[i].say(mut router, mut sounds)
+    }
+}

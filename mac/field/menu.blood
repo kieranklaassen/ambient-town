@@ -11,6 +11,16 @@ fn open_menu(mut s: State, desk: town.desk.Town, e: ui.InputEvent, sec: Option<f
 pub fn menus(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field.Msg>) {
     if standing(s, desk.piece.session.score) is .Some(o) { offer_window(mut v, o, meter(desk.piece.session.score).bpm); return }
     let menu = s.menu.at(desk.turns)
+    if menu.walk.open && menu.key == "vibe" {
+        let current = town.score.vibe(desk.piece.session.score)
+        town.pro.menu(mut v, "vibe", menu, "Vibe", town.pro.Look.own(), { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
+            for id in town.score.vibe_ids() {
+                let (name, _, text) = vibe_details(id)
+                rows.option(id, name, current.id == id, town.pro.Info { title: name.clone(), text })
+            }
+        }
+        return
+    }
     if !menu.walk.open || menu.key != "stroke" { return }
     let held = chosen(desk)
     if held.is_empty() { return }
@@ -67,12 +77,14 @@ pub fn menus(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.fiel
 }
 
 fn menu_event(mut s: State, desk: town.desk.Town, move event: town.pro.MenuEvent, mut out: town.desk.Asks) {
+    let vibe = s.menu.at(desk.turns).key == "vibe"
     s.menu.take(event, desk.turns)
     match move event {
         .Walk { info, .. } => { let _ = out.ask(.Say { title: info.title, text: info.text }) }
         .Undo => { let _ = out.ask(.Undo) }
         .Redo => { let _ = out.ask(.Redo) }
         .Pick { id, .. } => {
+            if vibe { timeline(mut s, desk, .Vibe(.Some(id.clone()), .None), mut out); return }
             if id == "merge" { merge(mut s, desk, mut out); return }
             if id == "loop" { timeline(mut s, desk, .Loop, mut out); return }
             if id == "vary_strokes" || id.starts_with("open_stroke_") {

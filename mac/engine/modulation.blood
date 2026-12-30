@@ -1,0 +1,120 @@
+namespace town.engine
+
+@derive(Copy)
+enum Wave { Sine, Triangle, Saw, Square, Random, Macro }
+
+@derive(Copy)
+struct Mod {
+    wave: Wave, depth: f64, bipolar: bool, rate: f64 = 0.0, phase: f64 = 0.0, reach: f64 = 1.0
+    seed: u32 = 1, smooth: bool = false, next: u64 = 0, anchor: u64 = 0
+}
+
+priv fn number(v: std.json.Value, key: str, fallback: f64) -> f64 {
+    if v.get_view(key) is .Some(x) { return x.as_f64() ?? fallback }
+    fallback
+}
+
+@derive(Copy)
+struct Anchor { rate: f64, phase: f64, at: f64, original: f64, ready: bool }
+
+@derive(Copy)
+struct Pin { state: u64, next: u64, rate: f64, phase: f64 }
+
+fn pins(mut h: Heap, mut old: Heap, score: town.score.Score) -> u64 needs { std.Unsafe, town.sound.Library } {
+    let head: u64 = 0
+    for v in score.modulators {
+        if v.get_view("kind") is .Some(kind) && kind.as_str() == .Some("lfo") && v.get_view("id") is .Some(id) && id.as_str() is .Some(name) {
+            let key = "lfo:$name"
+            if h.states.contains(key) { continue }
+            let state = h.keep(mut old, key, std.mem.size_of<Anchor>())
+            let pin = Pin { state, next: head, rate: std.f64.max(0.0, number(v, "rateHz", 0.3)), phase: number(v, "phase", 0.0) }
+            head = h.space(1, std.mem.size_of<Pin>())
+            std.ffi.MutPtr.from_raw<Pin>(head).write(pin)
+        }
+    }
+    head
+}
+
+/// Only the callback knows when an edit actually landed. Pin a changed
+/// rate there, keeping phase unless the edit explicitly set a new one.
+fn reanchor(head: u64, now: f64) needs { std.Unsafe } {
+    let p = head
+    while p != 0 {
+        let pin = std.ffi.MutPtr.from_raw<Pin>(p).read()
+        let ptr = std.ffi.MutPtr.from_raw<Anchor>(pin.state)
+        let a = ptr.read()
+        if !a.ready || a.original != pin.phase || a.rate != pin.rate {
+            let phase = if a.ready && a.original == pin.phase { a.phase + (now - a.at) * a.rate } else { pin.phase }
+            ptr.write(Anchor { rate: pin.rate, original: pin.phase, phase: phase - phase.floor(), at: if a.ready { now } else { 0.0 }, ready: true })
+        }
+        p = pin.next
+    }
+}
+
+fn modulation(h: Heap, score: town.score.Score, r: town.score.Route) -> Option<Mod> {
+    for v in score.modulators {
+        if v.get_view("id") is .Some(id) && id.as_str() is .Some(name) && name == r.source {
+            let kind = v.get_view("kind")?.as_str()?
+            let m = Mod { wave: .Sine, depth: std.num.clamp(r.depth, -1.0, 1.0), bipolar: r.polarity == "bipolar" }
+            m.rate = std.f64.max(0.0, number(v, "rateHz", 1.0))
+            if kind == "random" {
+                m.wave = .Random
+                m.seed = number(v, "seed", 1.0).rem_euclid(4294967296.0).to_u32()
+                m.smooth = v.get_view("smooth") is .Some(x) && x.as_bool() == .Some(true)
+            } else if kind == "macro" {
+                m.wave = .Macro; m.phase = dial(number(v, "value", 0.0))
+            } else if kind == "lfo" || kind == "external-phase" {
+                if v.get_view("shape") is .Some(shape) {
+                    if shape.as_str() == .Some("triangle") { m.wave = .Triangle }
+                    if shape.as_str() == .Some("square") { m.wave = .Square }
+                    if shape.as_str() == .Some("saw") { m.wave = .Saw }
+                }
+                m.reach = dial(number(v, "depth", 1.0))
+                if kind == "lfo" { m.anchor = h.states.get_cloned("lfo:$name") ?? 0 }
+                else { m.rate = 0.0; m.phase = number(v, "phaseOffset", 0.0) }
+                m.phase -= m.phase.floor()
+            } else { return .None }
+            return .Some(m)
+        }
+    }
+    .None
+}
+
+@overflow(wrap)
+priv fn random_step(seed: u32, i: u32) -> f64 {
+    town.score.scramble(seed ^ (i * 0x9e3779b9)).to_f64() / 4294967296.0
+}
+
+/// The source runs on the speaker clock, even when the lane under it stops.
+@overflow(wrap)
+fn offset(m: Mod, seconds: f64) -> f64 {
+    let cycles = m.phase + seconds * m.rate
+    let p = cycles - cycles.floor()
+    let wave = match m.wave {
+        .Macro => m.phase
+        .Sine => std.f64.sin(p * std.f64.TAU) * 0.5 + 0.5
+        .Triangle => if p < 0.25 { 0.5 + 2.0 * p } else if p < 0.75 { 1.5 - 2.0 * p } else { 2.0 * p - 1.5 }
+        .Square => if p < 0.5 { 1.0 } else { 0.0 }
+        .Saw => p
+        .Random => {
+            let i = cycles.floor().rem_euclid(4294967296.0).to_u32()
+            let a = random_step(m.seed, i)
+            if m.smooth { a + (random_step(m.seed, i + 1) - a) * p } else { a }
+        }
+    }
+    let value = if m.wave is .Random || m.wave is .Macro { wave } else { 1.0 - m.reach * (1.0 - wave) }
+    m.depth * (if m.bipolar { 2.0 * value - 1.0 } else { value })
+}
+
+fn moved(base: f64, by: f64, lo: f64, hi: f64, log: bool, steps: bool) -> f64 {
+    if hi <= lo { return lo }
+    let x = std.num.clamp(base, lo, hi)
+    if by != 0.0 {
+        if log && lo > 0.0 {
+            let at = std.f64.log2(x / lo) / std.f64.log2(hi / lo)
+            x = lo * std.f64.pow(hi / lo, std.num.clamp(at + by, 0.0, 1.0))
+        } else { x = lo + (hi - lo) * std.num.clamp((x - lo) / (hi - lo) + by, 0.0, 1.0) }
+    }
+    if steps { x = lo + (x - lo).round() }
+    std.num.clamp(x, lo, hi)
+}

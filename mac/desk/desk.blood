@@ -5,7 +5,7 @@ namespace town.desk
 @derive(Eq)
 pub enum Hand { Nothing, Strip { owner: str }, Clips { ids: Vec<str> }, Device { id: str } }
 
-pub enum Playing { Stopped, Playing }
+pub enum Playing { Stopped, Playing, Paused }
 
 /// How loud each strip is just now, from 0 to 1 and over.
 @derive(Copy)
@@ -24,6 +24,8 @@ pub struct Town {
     pub playing: town.desk.Playing = .Stopped
     /// Where the piece is, in seconds.
     pub at: f64 = 0.0
+    /// Where Space starts and the first Stop returns.
+    pub placed_sec: f64 = 0.0
     /// Which round of the loop it is, counted from 0. Stop goes back to the first.
     pub pass: u64 = 0
     pub click: bool = false
@@ -258,7 +260,7 @@ pub enum Ask {
     Moving(town.score.Edit)
     Cancel
     Undo, Redo
-    Play, Stop
+    Play, PlayPlaced, PlayStart, Pause, Stop
     Click(bool)
     Seek { sec: f64 }
     /// Goes to another round of the loop, where the playhead is.
