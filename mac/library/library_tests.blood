@@ -59,7 +59,9 @@ priv fn show_browser(s: State, mut v: ui.View<Msg>) {
 priv fn wheel_browser(mut s: State, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     let bench = Bench.new("", "")
     let out = town.desk.Asks.new(.Library, 1)
-    let _ = on_samples(mut s.browser, make_test_town(1, 120.0, "{}", move []), bench, move m, mut out, mut cmds)
+    let desk = make_test_town(1, 120.0, "{}", move [])
+    if s.browser.picked is .Some(ix) && s.browser.index is .Some(idx) { desk.brush = .Some(source_for_entry(idx.sounds[ix], desk.piece)) }
+    let _ = on_samples(mut s.browser, mut s.preview, desk, bench, move m, mut out, mut cmds)
     Bench.release(move bench)
     cmds
 }
@@ -282,6 +284,33 @@ priv fn deal_request(id: u64) -> Msg {
     .Do(town.desk.Errand { id, tool: "hand_pool", with: std.json.object().finish() })
 }
 
+test "get_factory_recipe gives Play the base score for a variant or way without a render" {
+    provide { std.sys.Host } {
+        let desk = make_test_town(1, 120.0, "{}", move [])
+        let s = State.new()
+        let out = town.desk.Asks.new(.Library, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        let bank = std.json.decode<Vec<FactorySound>>(r#"[{"id":"air","number":2,"name":"Air","kind":"pad","durationSec":7,"phrase":{"notes":[{"note":60,"atSec":0,"durSec":3}]},"patch":{"id":"b","name":"B","category":"pad","instrument":{"deviceId":"tone"},"effects":[]}}]"#)?
+        let bench = Bench.new("", "")
+        let _ = bench.index.send(.Ok(build_index(bank, [], town.sound.Catalog { sounds: [] })))
+        on(mut s, desk, bench, .ReadIndex, mut out, mut cmds)
+        for url in ["factory:air", "factory:air~7~0-0-0-25", "factory:air@rising@1@50@0", "factory:air~12~10-0-35-25~-2@leave-one-out@-7@50@3", "factory:other", "factory:", "take:2", "air", ""] {
+            out.all.clear()
+            let args = std.json.object()
+            args.push("url", as_json(url))
+            on(mut s, desk, bench, .Do(town.desk.Errand { id: 9, tool: "get_factory_recipe", with: args.finish() }), mut out, mut cmds)
+            assert out.all.len() == 1
+            if url.starts_with("factory:air") {
+                let .Reply { to: 9, outcome: .Told(value) } = out.all[0].ask else { assert false; continue }
+                assert value.get_view("durationSec") is .Some(n) && n.as_f64() == .Some(7.0)
+                assert (try std.json.decode<FactorySound>(value.encode())) is .Ok(recipe) && recipe == bank[0]
+            } else { assert out.all[0].ask is .Reply { to: 9, outcome: .Refused { .. } } }
+        }
+        assert bench.jobs.try_recv().is_err() && s.browser.picked.is_none()
+        Bench.release(move bench)
+    }
+}
+
 test "hand pool waits for Samples, omits silent rows and replies without picking" {
     provide { std.sys.Host } {
         let desk = make_test_town(1, 120.0, "{}", move [town.score.Source { id: "kept", url: .Some("factory:low") }])
@@ -318,7 +347,7 @@ test "hand pool waits for Samples, omits silent rows and replies without picking
         s.failed.insert("kept", "Failed to render")
         on(mut s, desk, bench, deal_request(44), mut out, mut cmds)
         assert out.all[3].ask is .Reply { to: 44, outcome: .Told(pool) } && pool.get_view("drone") is .Some(.List { items }) && items.len() == 0
-        assert s.browser.picked.is_none() && s.browser.preview.is_none() && bench.jobs.try_recv().is_err()
+        assert s.browser.picked.is_none() && s.preview.row.is_none() && bench.jobs.try_recv().is_err()
         Bench.release(move bench)
     }
 }
@@ -418,6 +447,10 @@ test "Patch tabs rank today's searches and load onto a piece" {
             on(mut s, desk, bench, .ReadPatches, mut out, mut cmds)
             if s.presets.load_error is .Some(why) { std.sys.Stdio.eprintln(why) }
             std.sys.Stdio.eprintln("Totals ${s.presets.active_total} ${s.chains.active_total} ${s.effects.active_total}")
+            for i in 0..4 {
+                assert s.chains.kind_chips[i].label == ["Space", "Echo", "Tape", "Motion"][i]
+                assert s.effects.kind_chips[i].label == ["Reverb", "Delay", "Texture", "Pitch"][i]
+            }
             let searches: Vec<(Mode, str, u64, str)> = [
                 (.Presets, "glass", 2940, "glass-octave-pad|glass-ripples|glass-strings|glass-fold-pad|glass-swell-pad|glass-choir-tail|glass-bowed-wire|setting-glass-frozen-cold-hall")
                 (.Presets, "soft brass", 59, "orbit-steel-soft-brass-swell|soft-brass-pad|broadcast-hall-soft-brass-stack|undecided-third-soft-brass-on-tape|dusk-soft-brass|concourse-slowed-synth-brass|window-garden-round-brass-pad|common-air-set-willow-cut-in-april")
@@ -683,6 +716,97 @@ priv fn dummy_ready() -> town.library.Ready {
     town.library.Ready { frames, shape }
 }
 
+test "Shared preview cancels across tabs, uses the picked recipe and replies only after Hear" {
+    provide { std.sys.Host } {
+        let desk = make_test_town(1, 120.0, "{}", move [])
+        desk.piece.session.score = town.piece.plain_score()
+        let s = State.new()
+        let out = town.desk.Asks.new(.Library, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        let row = SoundEntry { id: "bell", sample_id: "bell", name: "Bell", group: "Bell", kind: "bell", url: "", number: 0,
+            description: "", family: .None, pack: .None, pack_name: "", duration_sec: 0.0, bpm: .None, loops: false,
+            why_silent: .None, name_lower: "bell", name_words: "bell", more_lower: "", instrument: .Some(PatchDevice { device_id: "synth" }) }
+        let fx = row.clone()
+        fx.id = "echo"
+        fx.sample_id = "echo"
+        fx.instrument = .None
+        fx.effects = [PatchDevice { device_id: "echo", preset: .Some("Slow") }]
+        let d = std.json.decode<Devices>(r#"{"nodes":[{"id":"echo","name":"Echo","kind":"wasm","category":"delay","description":"","formerIds":[],"insert":true,"words":[],"presets":[{"name":"Slow","params":{"time":0.7}}],"fingers":false,"parameters":[]}],"stock":[],"sine":[],"instruments":[],"chains":[],"effects":[]}"#)?
+        let patch_args = std.json.Value.parse(r#"{"patchId":"bell"}"#)?
+        let args = std.json.Value.parse(r#"{"soundId":123,"fromSec":0.25}"#)?
+        let bench = Bench.new("", "")
+        let chains = Index { sounds: [fx.clone()], packs: [], bank_count: 1 }
+        let _ = bench.patches.send(.Ok(Shelves { devices: d, packs: [], presets: Index { sounds: [row.clone()], packs: [], bank_count: 1 }, effects: chains.clone(), chains }))
+        on(mut s, desk, bench, .ReadPatches, mut out, mut cmds)
+        on(mut s, desk, bench, .Do(town.desk.Errand { id: 91, tool: "audition_patch", with: patch_args }), mut out, mut cmds)
+        let first = drain_jobs(bench)
+        assert first.len() == 1 && first[0].recipe is .Some(r) && r.duration_sec == 8.0 && r.phrase.notes.len() == 4 && r.phrase.notes[0].note == 69.0
+        assert out.all.is_empty() && s.presets.picked.is_none()
+        assert s.preview.play_on_click
+        on(mut s, desk, bench, .PickMode(.Chains), mut out, mut cmds)
+        on(mut s, desk, bench, .PickRow(0), mut out, mut cmds)
+        assert out.all.len() == 1 && out.all[0].ask is .Reply { to: 91, outcome: .Refused { .. } }
+        let second = drain_jobs(bench)
+        assert second.len() == 1 && second[0].recipe is .Some(r) && r.patch.instrument is .Some(ins) && ins.device_id == "tine-piano" && r.phrase.notes.len() == 6
+        assert second[0].through is .Some(chain) && chain.effects[0].preset == .Some("Slow")
+        let ready = dummy_ready()
+        ready.frames.rate = 2.0
+        for job in [first[0].clone(), second[0].clone()] {
+            let _ = bench.results.send(Rendered { source: job.source.clone(), url: "", piece: 1, shift: 0, bpm: .None, tuning: "equal",
+                has_bpm: false, moves_with_key: false, preview: job.preview, outcome: .Ok(ready.clone()) })
+            on(mut s, desk, bench, .Check, mut out, mut cmds)
+            if job.preview == first[0].preview { assert out.all.len() == 1 }
+        }
+        assert out.all.len() == 2 && out.all[1].ask is .Hear { .. }
+        let old = out.all[1].id
+        on(mut s, desk, bench, .ToggleHearBrush, mut out, mut cmds)
+        assert out.all[2].ask is .Hush
+        on(mut s, desk, bench, .Answer(town.desk.Answer { id: old, outcome: .Done }), mut out, mut cmds)
+        assert !s.preview.playing && s.preview.row.is_none()
+        row.sample_id = "123"
+        row.url = "factory:bell"
+        let _ = bench.index.send(.Ok(Index { sounds: [row], packs: [], bank_count: 1 }))
+        on(mut s, desk, bench, .ReadIndex, mut out, mut cmds)
+        out.all.clear()
+        on(mut s, desk, bench, .Do(town.desk.Errand { id: 92, tool: "audition_sound", with: args }), mut out, mut cmds)
+        let third = drain_jobs(bench)
+        assert third.len() == 1 && out.all.is_empty() && s.browser.picked.is_none()
+        let _ = bench.results.send(Rendered { source: "123", url: "factory:bell", piece: 1, shift: 0, bpm: .None, tuning: "equal",
+            has_bpm: false, moves_with_key: false, preview: third[0].preview, outcome: .Ok(ready) })
+        on(mut s, desk, bench, .Check, mut out, mut cmds)
+        assert out.all.len() == 1 && out.all[0].ask is .Hear { from, .. } && from == 0.25
+        let id = out.all[0].id
+        on(mut s, desk, bench, .Answer(town.desk.Answer { id, outcome: .Done }), mut out, mut cmds)
+        assert out.all[1].ask is .Reply { to: 92, outcome: .Told(v) } && v.get_view("lengthSec") is .Some(n) && n.as_f64() == .Some(1.0)
+        on(mut s, desk, bench, .Do(town.desk.Errand { id: 93, tool: "stop_audition", with: std.json.object().finish() }), mut out, mut cmds)
+        assert out.all[2].ask is .Hush && out.all[3].ask is .Reply { to: 93, outcome: .Told(_) }
+
+        out.all.clear()
+        on(mut s, desk, bench, .PickMode(.Effects), mut out, mut cmds)
+        let drag = ui.DragEvent { kind: .Move, x: 403.0, y: 201.0, start_x: 400.0, start_y: 200.0, dx: 3.0, dy: 1.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 200.0, h: 24.0 } }
+        on(mut s, desk, bench, .DragEffect { entry_ix: 0, ev: drag }, mut out, mut cmds)
+        assert out.all[0].ask is .CarryEffect(.Some(c)) && !c.dropped && c.x == 403.0 && c.y == 201.0 && c.device.id == "" && (c.device.params.get("time") ?? 0.0) == 0.7
+        drag.kind = .End
+        on(mut s, desk, bench, .DragEffect { entry_ix: 0, ev: drag }, mut out, mut cmds)
+        assert out.all[1].ask is .CarryEffect(.Some(c)) && c.dropped
+        while cmds.pop() is .Some(effect) {
+            if effect is .After { msg: .ClearEffect, .. } { on(mut s, desk, bench, .ClearEffect, mut out, mut cmds) }
+        }
+        assert out.all[2].ask is .CarryEffect(.None)
+        drag.kind = .Cancel
+        on(mut s, desk, bench, .DragEffect { entry_ix: 0, ev: drag }, mut out, mut cmds)
+        assert out.all.len() == 4 && out.all[3].ask is .CarryEffect(.None) && s.effects.picked.is_none()
+        drag.kind = .End
+        drag.dx = 1.0
+        on(mut s, desk, bench, .DragEffect { entry_ix: 0, ev: drag }, mut out, mut cmds)
+        assert s.effects.picked == .Some(0) && drain_jobs(bench).len() == 1
+        on(mut s, desk, bench, .DragEffect { entry_ix: 0, ev: drag }, mut out, mut cmds)
+        assert out.all.len() == 5 && out.all[4].ask is .Edit(edit) && edit.operations[0] is .AddDevice { device, .. } && device.preset == .Some("Slow")
+        assert s.preview.row.is_none()
+        Bench.release(move bench)
+    }
+}
+
 test "Samples picks and carries the piece's own source, and preview is separate from its render" {
     provide { std.sys.Host } {
         let desk = make_test_town(1, 120.0, "{}", move [town.score.Source { id: "mine", url: .Some("factory:wind") }])
@@ -700,6 +824,26 @@ test "Samples picks and carries the piece's own source, and preview is separate 
         on(mut s, desk, bench, .ReadIndex, mut out, mut cmds)
         let piece = drain_jobs(bench)
         assert piece.len() == 1 && piece[0].preview.is_none()
+        // A row used by a stroke carries a badge behind the play mark.
+        s.browser.in_piece.insert("factory:wind")
+        let shell = ui.FakeShell {}
+        let scene = ui.Scene.new<Msg>(280.0, 640.0)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, show_browser)
+        let body = ui.key("left").child("list").child("body")
+        let foot = body.child("foot")
+        assert scene.rect_of(foot) is .Some(box) && box.h <= 52.0
+        assert scene.rect_of(foot.child("description")) is .Some(h) && scene.rect_of(foot.child("volume").child("levels").child("phones")) is .Some(p) && p.y >= h.y + h.h
+        let row = body.child("list-wrap").child("rows").child("row-0")
+        assert scene.rect_of(row.child("play").child("badge").child("pm")) is .Some(mark) && mark.w == 18.0
+        if scene.rect_of(row.child("body")) is .Some(r) {
+            scene.input_with(mut s, .Down { x: r.x + 5.0, y: r.y + 6.0 }, show_browser, wheel_browser)
+            scene.input_with(mut s, .Up { x: r.x + 5.0, y: r.y + 6.0 }, show_browser, wheel_browser)
+            assert s.preview.row == .Some((Mode.Samples, 0))
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, show_browser)
+            scene.input_with(mut s, .Key { key: .Space }, show_browser, wheel_browser)
+            assert s.preview.row.is_none()
+        } else { assert false }
+        on(mut s, desk, bench, .PlayOnClick, mut out, mut cmds)
         on(mut s, desk, bench, .PickRow(0), mut out, mut cmds)
         assert out.all[0].ask is .Brush(.Some(src)) && src.id == "mine"
         assert out.all.len() == 2 && out.all[1].ask is .Have { part: .Field, .. }
@@ -738,16 +882,18 @@ test "Samples picks and carries the piece's own source, and preview is separate 
                 let answer = town.desk.Answer { id: out.all[0].id, outcome: .Done }
                 on(mut s, desk, bench, .Answer(move answer), mut out, mut cmds)
                 desk.heard_at = .Some(0.25)
-                assert s.browser.playing
+                assert s.preview.playing
+                on(mut s, desk, bench, .Scrub(0.5), mut out, mut cmds)
+                assert out.all[1].ask is .Hear { from, gain, .. } && from == 1.0 / 48000.0 && gain == 0.1
                 on(mut s, desk, bench, .HearRow(0), mut out, mut cmds)
-                assert !s.browser.playing && out.all.len() == 2 && out.all[1].ask is .Hush
+                assert !s.preview.playing && out.all.len() == 3 && out.all[2].ask is .Hush
                 assert drain_jobs(bench).is_empty()
             }
             else {
                 assert out.all.len() == 1 && out.all[0].ask is .Hear { gain, .. } && gain == 1.0
                 let answer = town.desk.Answer { id: out.all[0].id, outcome: .Refused { why: "Cannot play yet" } }
                 on(mut s, desk, bench, .Answer(move answer), mut out, mut cmds)
-                assert s.browser.notice == "Cannot play yet" && !s.browser.playing && s.browser.preview.is_none()
+                assert s.preview.notice == "Cannot play yet" && !s.preview.playing && s.preview.row.is_none()
             }
         }
         out.all.clear()

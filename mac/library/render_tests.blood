@@ -87,8 +87,11 @@ test "Samples explains a missing instrument or effect by its catalog name, never
     instrument.name = "Soft Bell"
     let effect = make_about("effect-id", [], [])
     effect.name = "Small Hall"
-    effect.library = ""
+    effect.samples = ["hall.stereo.f32"]
     let catalog = town.sound.Catalog { sounds: [instrument, effect] }
+    let available = build_index([recipe.clone()], [], catalog)
+    assert available.sounds[0].why_silent.is_none()
+    catalog.sounds[1].library = ""
     let index = build_index([recipe.clone()], [], catalog)
     assert index.sounds[0].why_silent == .Some("The Mac app does not have the effect Small Hall yet.")
     catalog.sounds[0].library = ""

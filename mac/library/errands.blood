@@ -285,6 +285,16 @@ fn edit_errand(s: State, desk: town.desk.Town, tool: str, a: std.json.Value) -> 
 }
 
 fn read_errand(s: State, tool: str, a: std.json.Value) -> town.desk.Outcome {
+    if tool == "get_factory_recipe" {
+        let .Some(idx) = s.browser.index else { return .Refused { why: s.browser.load_error.clone() ?? "Still reading the sounds." } }
+        let url = arg(a, "url")
+        // Play interprets the variation and way; only the base names a bank entry.
+        let end = std.num.min(url.find("~") ?? url.len(), url.find("@") ?? url.len())
+        let id = parse_factory_url(url[0..end].clone()) catch { _ => { return .Refused { why: "Give a factory sound URL." } } }
+        let .Some(encoded) = idx.recipes.get_view_str(id) else { return .Refused { why: "There is no such factory sound." } }
+        let recipe = std.json.Value.parse(encoded) catch { _ => { return .Refused { why: "The sound's recipe cannot be read." } } }
+        return .Told(move recipe)
+    }
     let .Some(d) = s.devices else { return .Refused { why: s.presets.load_error.clone() ?? "Still reading the presets." } }
     match tool {
         "list_packs" => list_packs(s, a)
