@@ -6,24 +6,24 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Vary a stroke again: another variant of its sound | vary_strokes | no |  |
-| Give a stroke several chords to take in turn | set_stroke_chords, list_strokes | no |  |
-| Hold a stroke on another chord of the key | set_stroke_chords | no |  |
-| Set how many passes a stroke stays on each of its chords | set_stroke_chords | no |  |
-| Draw chords nobody chose for a stroke | set_stroke_chords | no |  |
-| Take the chords off a stroke | set_stroke_chords | no |  |
-| See the ways a stroke can be played | list_stroke_ways | no |  |
-| See every way of playing there is, drawn, and why a stroke cannot be given some of them | list_stroke_ways, select_stroke, set_layout | no |  |
-| Play a stroke a way | set_stroke_way, list_strokes | no |  |
-| Give a stroke another way nobody chose | set_stroke_way | no |  |
-| Set how far a stroke's way goes | set_stroke_way | no |  |
-| Set the order a stroke's different passes come in | set_stroke_way | no |  |
-| Set how many passes each place of a stroke's way lasts | set_stroke_way | no |  |
-| Take the way off a stroke | set_stroke_way | no |  |
-| See what a stroke plays on the passes it is coming to | list_stroke_passes | no |  |
-| Hear what a stroke plays on one pass | play_stroke_pass | no |  |
-| Keep a stroke on one pass: Stay | set_stroke_stay, list_strokes | no |  |
-| Let a stroke that stays move again | set_stroke_stay | no |  |
+| Vary a stroke again: another variant of its sound | vary_strokes | part | Factory sounds only. Play checks notes and available variants before the edit, not whether the renderer has every plug-in. |
+| Give a stroke several chords to take in turn | set_stroke_chords, list_strokes | part | The Chords sheet and errand edit factory strokes. No render preflight. |
+| Hold a stroke on another chord of the key | set_stroke_chords | part | The sheet shows steps rather than chord names. |
+| Set how many passes a stroke stays on each of its chords | set_stroke_chords | yes | The errand accepts 1 to 64. The sheet offers powers of two. |
+| Draw chords nobody chose for a stroke | set_stroke_chords | yes | Factory choices, chord draws and variants checked against 1,000 seeded examples on Linux. |
+| Take the chords off a stroke | set_stroke_chords | yes |  |
+| See the ways a stroke can be played | list_stroke_ways | part | All 20 rules on factory notes. Generated sounds are not read yet. |
+| See every way of playing there is, drawn, and why a stroke cannot be given some of them | list_stroke_ways, select_stroke, set_layout | part | Randomize gives reasons and pass counts in a sheet. No drawings yet. |
+| Play a stroke a way | set_stroke_way, list_strokes | part | Set Rising on Low drone D from Field on the Mac. The local sound set lacks Hall Reverb, so playback was not checked. |
+| Give a stroke another way nobody chose | set_stroke_way | part | Factory notes only. |
+| Set how far a stroke's way goes | set_stroke_way | part | The sheet has quarter steps. The errand sets single percentages. |
+| Set the order a stroke's different passes come in | set_stroke_way | yes |  |
+| Set how many passes each place of a stroke's way lasts | set_stroke_way | yes |  |
+| Take the way off a stroke | set_stroke_way | yes |  |
+| See what a stroke plays on the passes it is coming to | list_stroke_passes | part | Passes show chord steps rather than chord names. |
+| Hear what a stroke plays on one pass | play_stroke_pass | part | Hands Library the pass URL and offset. The local sound set lacks Hall Reverb. |
+| Keep a stroke on one pass: Stay | set_stroke_stay, list_strokes | yes | Checked on the Mac with four passes at each place. |
+| Let a stroke that stays move again | set_stroke_stay | yes |  |
 
 ## Playing
 

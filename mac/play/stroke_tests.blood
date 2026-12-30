@@ -1,0 +1,78 @@
+namespace town.play
+
+test "A stroke changes once after its recipe arrives and never lands on a replacement" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town("drone",.None)?
+        desk.piece.session.score = town.piece.plain_score()
+        let h = town.piece.History.new()
+        let sound = town.score.Source { id: "1000000101", url: .Some("factory:low-drone-d"), duration_sec: .Some(16.0) }
+        let x = town.piece.Stroke.new("rain",sound,0.0,.None,0,2)
+        let e = town.piece.paint(desk.piece.session.score,[x],[sound],"Paint")?
+        h.does(mut desk.piece.session.score,move e)?
+        let s = State {}
+        let out = town.desk.Asks.new(.Play,10)
+        let recipe = std.json.Value.parse(r#"{"id":"low-drone-d","phrase":{"notes":[{"atSec":0,"durSec":25,"note":38}]},"durationSec":16,"skipSec":5,"loopCrossfadeSec":3}"#)?
+        for i in 0u64..2 {
+            send_msg(mut s,desk,errand("set_stroke_chords",r#"{"strokeIds":["rain"],"steps":[0,1,-1],"every":3}"#)?,mut out)
+            assert out.all[i].ask is .Have { part: .Library, tool: "get_factory_recipe", .. }
+        }
+        send_msg(mut s,desk,.Answer(town.desk.Answer { id: 10, outcome: .Told(recipe.clone()) }),mut out)
+        let .Edit(edit) = out.all[2].ask else { assert false; return }
+        h.does(mut desk.piece.session.score,edit.clone())?
+        let painted = town.piece.strokes(desk.piece.session.score)[0]
+        assert painted.chords == .Some(town.piece.Chords { steps: [0,1,-1], every: 3 })
+        send_msg(mut s,desk,.Answer(town.desk.Answer { id: 12, outcome: .Done }),mut out)
+        send_msg(mut s,desk,.Answer(town.desk.Answer { id: 11, outcome: .Told(recipe.clone()) }),mut out)
+        assert out.all.len() == 5
+        let .Reply { outcome: .Told(stale), .. } = out.all[4].ask else { assert false; return }
+        assert stale.encode().contains("stroke changed")
+        send_msg(mut s,desk,errand("play_stroke_pass",r#"{"strokeId":"rain","pass":4}"#)?,mut out)
+        let .Have { part: .Library, tool: "play_sample", with: args } = out.all[5].ask else { assert false; return }
+        let .Some(url) = args.get("url")?.as_str() else { assert false; return }
+        assert url.starts_with("factory:low-drone-d~")
+        send_msg(mut s,desk,errand("set_stroke_stay",r#"{"strokeIds":["rain"],"pass":14}"#)?,mut out)
+        let .Edit(stay) = out.all[6].ask else { assert false; return }
+        h.does(mut desk.piece.session.score,stay.clone())?
+        assert town.piece.strokes(desk.piece.session.score)[0].stay == .Some(4)
+    }
+}
+
+@derive(std.Json)
+priv struct ExpectedCell { pass: u64, count: u64, audio: u64, sounds: bool, step: Option<i64> = .None }
+@derive(std.Json)
+priv struct ExpectedStroke {
+    id: str, source: str, base: Written, chance: f64, seed: u32, choices: Vec<i64>, start: u64
+    chords: Option<town.piece.Chords> = .None, another: Option<str> = .None, variants: Vec<u64>, cells: Vec<ExpectedCell>
+}
+
+test "Stroke chords variants and chance match the seeded field" {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Fs.read("play/expected/strokes.json") catch { _ => std.sys.Fs.read("expected/strokes.json")? }
+        let rows = std.json.decode_bytes<Vec<ExpectedStroke>>(bytes)?
+        assert rows.len() >= 8
+        for r in rows {
+            let x = town.piece.Stroke { id: r.id.clone(), source: r.source.clone(), url: "factory:${r.base.id}", start_sec: 0.0, chance: r.chance }
+            let why = "${x.url} ${r.seed}"
+            std.test.assert_eq(why,stroke_choices(r.base),r.choices)
+            std.test.assert_eq(why,another_way(read_way(r.base,0.0),r.seed,""),r.another)
+            if r.chords is .Some(c) { std.test.assert_eq(why,random_steps(x,r.choices,r.seed.to_f64(),4),c.steps) }
+            x.chords = r.chords.clone()
+            let cells = pass_cells(x,r.start,r.seed.to_f64())
+            std.test.assert_eq(why,cells.len(),r.cells.len())
+            for i in 0u64..cells.len() {
+                let a = cells[i]
+                let b = r.cells[i]
+                std.test.assert_eq(why,a.audio,"${b.audio}")
+                std.test.assert_eq(why,a.start,b.pass)
+                std.test.assert_eq(why,a.sounds,b.sounds)
+                std.test.assert_eq(why,a.count,b.count)
+                std.test.assert_eq(why,a.step,b.step)
+            }
+            for v in r.variants {
+                let other = vary_again(x,[],r.base,r.seed)
+                std.test.assert_eq(why,other,.Some("$v"))
+                x.variant = move other
+            }
+        }
+    }
+}
