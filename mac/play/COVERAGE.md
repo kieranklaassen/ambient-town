@@ -8,7 +8,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 |---|---|---|---|
 | Vary a stroke again: another variant of its sound | vary_strokes | part | Factory sounds only. Play checks notes and available variants before the edit, not whether the renderer has every plug-in. |
 | Give a stroke several chords to take in turn | set_stroke_chords, list_strokes | part | The Chords sheet and errand edit factory strokes. No render preflight. |
-| Hold a stroke on another chord of the key | set_stroke_chords | part | The sheet shows steps rather than chord names. |
+| Hold a stroke on another chord of the key | set_stroke_chords | yes | The sheet names the chords in the piece’s key. All seven steps for each of 325 base sounds matched the reference on Linux, including sounds with no chord. |
 | Set how many passes a stroke stays on each of its chords | set_stroke_chords | yes | The errand accepts 1 to 64. The sheet offers powers of two. |
 | Draw chords nobody chose for a stroke | set_stroke_chords | yes | Factory choices, chord draws and variants checked against 1,000 seeded examples on Linux. |
 | Take the chords off a stroke | set_stroke_chords | yes |  |
@@ -20,7 +20,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Set the order a stroke's different passes come in | set_stroke_way | yes |  |
 | Set how many passes each place of a stroke's way lasts | set_stroke_way | yes |  |
 | Take the way off a stroke | set_stroke_way | yes |  |
-| See what a stroke plays on the passes it is coming to | list_stroke_passes | part | Passes show chord steps rather than chord names. |
+| See what a stroke plays on the passes it is coming to | list_stroke_passes | yes | On Mac, Low drone D showed Dm, Em and G for four passes each. Without a recipe, the list describes the steps. |
 | Hear what a stroke plays on one pass | play_stroke_pass | part | Hands Library the pass URL and offset. The local sound set lacks Hall Reverb. |
 | Keep a stroke on one pass: Stay | set_stroke_stay, list_strokes | yes | Checked on the Mac with four passes at each place. |
 | Let a stroke that stays move again | set_stroke_stay | yes |  |

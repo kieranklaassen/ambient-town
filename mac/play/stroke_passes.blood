@@ -95,10 +95,31 @@ fn pass_cells(x: town.piece.Stroke, start: u64, seed: f64) -> Vec<PassCell> {
     cells
 }
 
-fn pass_words(cell: PassCell) -> str {
+// Factory notes are written on the white keys. Their names follow the
+// relative major of the piece, including when the piece uses a mode.
+struct StrokeKey { root: i32, degree: i32 }
+
+fn stroke_key(w: Written, key: ScaleLock) -> Option<StrokeKey> {
+    if w.kit || w.source.is_some() || w.phrase.notes.is_empty() { return .None }
+    let low = w.phrase.notes[0].note
+    for n in w.phrase.notes { low = std.f64.min(low,n.note) }
+    let degree = named_degree(w) ?? white_degree(low)
+    let white = [9i32,0,2,5,7,4][lilt_scale_row(key.scale).to_u64()]
+    .Some(StrokeKey { root: key.root-white, degree })
+}
+
+fn stroke_label(key: Option<StrokeKey>, step: i64) -> str {
+    let .Some(k) = key else { return if step == 0 { "Own" } else { "$step" } }
+    let i = wrap_step(k.degree+step.to_i32(),7).to_u64()
+    let suffix = ["","m","m","","","m","°"][i]
+    "${note_name(k.root+LILT_SCALES[1][i])}$suffix"
+}
+
+fn pass_words(cell: PassCell, key: Option<StrokeKey> = .None) -> str {
     if cell.every { return "every pass" }
     if !cell.sounds { return "sits out" }
     if cell.which is .Some(n) { return ["first","second","third","fourth","fifth","sixth","seventh","eighth"][n].clone() }
+    if key.is_some() && cell.step is .Some(step) { return stroke_label(key,step) }
     if cell.step is .Some(s) { return ["down three","down two","down one","own chord","up one","up two","up three"][(s+3).to_u64()].clone() }
     "plays"
 }

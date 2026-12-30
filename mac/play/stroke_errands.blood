@@ -42,9 +42,10 @@ fn ask_stroke(mut d: StrokeDesk, desk: town.desk.Town, tool: str, with: std.json
         ids.push(id.clone())
         job.originals.push(all[i].clone())
     }
-    if tool != "set_stroke_stay" && tool != "play_stroke_pass" && tool != "list_stroke_passes" && tool != "open_stroke_passes" && args.way != .Some("none") {
+    if tool != "set_stroke_stay" && tool != "play_stroke_pass" && args.way != .Some("none") {
         let asked: Vec<str> = []
         for x in job.originals {
+            if (tool == "list_stroke_passes" || tool == "open_stroke_passes") && x.chords.is_none() { continue }
             if !x.url.starts_with("factory:") || asked.contains(x.url) { continue }
             asked.push(x.url.clone())
             let id = out.ask(.Have { part: .Library, tool: "get_factory_recipe", with: one_arg("url",maker_json(x.url)) })
@@ -115,7 +116,7 @@ priv fn do_stroke(mut d: StrokeDesk, desk: town.desk.Town, mut job: StrokeJob, m
             if x.chords is .Some(c) { d.steps = c.steps.clone(); d.every = c.every }
             return .Done
         }
-        if tool == "list_stroke_passes" { return .Told(stroke_pass_list(x,pass,seed)) }
+        if tool == "list_stroke_passes" { return .Told(stroke_pass_list(x,pass,seed,stroke_key(w,key_of(score)))) }
         if tool == "list_stroke_ways" { return .Told(stroke_way_list(x,w,normalise_seed(seed))) }
         if tool == "play_stroke_pass" {
             if !plays_on(x,pass,seed) { fail .Invalid("The stroke sits this pass out.") }

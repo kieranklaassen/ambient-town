@@ -64,18 +64,19 @@ fn stroke_sheet(d: StrokeDesk, desk: town.desk.Town, mut v: ui.View<Msg>) {
                 }
                 if d.notice != "" { v.text_box("notice",d.notice,.Fill,.Hug,v.style(l.words(l.warn,l.text_size))) }
                 v.scroll("body",ui.Box { max_h: 430.0, gap: l.space }) { mut v =>
+                    let key: Option<StrokeKey> = if d.base is .Some(w) { stroke_key(w,key_of(desk.piece.session.score)) } else { .None }
                     if d.sheet == "open_stroke_passes" {
                         for c in pass_cells(x,lane_pass(desk,x),seed_of(desk.piece.session.score)) {
                             v.row("pass-${c.start}",ui.Box { align: .Center, gap: 4.0 }) { mut v =>
                                 let label = if c.count == 1 { "${c.start+1}" } else { "${c.start+1}–${c.start+c.count}" }
-                                v.text_box("when","$label    ${pass_words(c)}",.Fill,.Hug,v.style(l.words(l.text,l.text_size)))
+                                v.text_box("when","$label    ${pass_words(c,key)}",.Fill,.Hug,v.style(l.words(l.text,l.text_size)))
                                 pick_stroke(mut v,l,"Hear","Play this pass once beside the piece.","play_stroke_pass","",c.start.to_i64()+1,false,!c.sounds)
                                 pick_stroke(mut v,l,"Stay","Keep this pass on every turn.","stay","",c.start.to_i64()+1,c.kept,!c.sounds || c.every)
                             }
                         }
                         if x.stay.is_some() { pick_stroke(mut v,l,"Move again","Let the stroke take its turns again.","stay") }
                     } else if d.base is .Some(w) {
-                        if d.sheet == "open_stroke_chords" { chord_sheet(mut v,l,d,w) }
+                        if d.sheet == "open_stroke_chords" { chord_sheet(mut v,l,d,w,key) }
                         else { way_sheet(mut v,l,d,x,w,normalise_seed(seed_of(desk.piece.session.score))) }
                     } else { v.text_box("missing","No factory notes are available for this stroke.",.Fill,.Hug,v.style(l.words(l.muted,l.text_size))) }
                 }
@@ -84,14 +85,14 @@ fn stroke_sheet(d: StrokeDesk, desk: town.desk.Town, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn chord_sheet(mut v: ui.View<Msg>, l: town.pro.Look, d: StrokeDesk, w: Written) {
+priv fn chord_sheet(mut v: ui.View<Msg>, l: town.pro.Look, d: StrokeDesk, w: Written, key: Option<StrokeKey>) {
     v.row("add",ui.Box { align: .Center, gap: 4.0 }) { mut v =>
         v.text_box("label","Add a chord",.Fill,.Hug,v.style(l.words(l.muted,l.text_size)))
-        for n in stroke_choices(w) { pick_stroke(mut v,l,if n == 0 { "Own" } else { "$n" },"Add this step along the key.","step","",n,false,d.steps.len() >= 8) }
+        for n in stroke_choices(w) { pick_stroke(mut v,l,stroke_label(key,n),"Add this step along the key.","step","",n,false,d.steps.len() >= 8) }
     }
     v.row("list",ui.Box { align: .Center, gap: 4.0 }) { mut v =>
         v.text_box("label","In turn",.Fill,.Hug,v.style(l.words(l.text,l.text_size)))
-        for i in 0u64..d.steps.len() { pick_stroke(mut v,l,"${d.steps[i]} ×","Remove this chord from the list.","drop","",i.to_i64()) }
+        for i in 0u64..d.steps.len() { pick_stroke(mut v,l,"${stroke_label(key,d.steps[i])} ×","Remove this chord from the list.","drop","",i.to_i64()) }
     }
     v.row("length",ui.Box { align: .Center, gap: 4.0 }) { mut v =>
         v.text_box("label","Passes per chord",.Fill,.Hug,v.style(l.words(l.text,l.text_size)))
