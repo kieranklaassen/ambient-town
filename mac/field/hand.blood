@@ -265,6 +265,7 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
     let score = desk.piece.session.score
     s.scroll = scroll_at(s, desk, w)
     let p = pane(w, field_height(desk, e.rect.h) - top - 40.0, (score.transport.brace.length_sec ?? 32.0).to_f32(), s.zoom, s.scroll)
+    let performing = desk.focus && desk.focus_bar is .Perform
     if !s.keeping.is_empty() {
         if proposal_at(desk, p, x, y) is .Some(id) && !s.keeping.contains(id) { s.keeping.push(id) }
         if e.kind is .Up { .. } { resolve_proposals(s.keeping, true, mut out); s.keeping.clear() }
@@ -352,9 +353,11 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
         }
         if y >= -40.0 && y < 0.0 { ruler_press(mut s, desk, p, x, y, e, mut out); return }
         if x >= 0.0 && y >= 0.0 && y < p.y(24.0) {
-            s.mark = ""
-            if s.sketching || s.painting && e.mods.cmd { begin_trace(mut s, p, x, y, e); return }
-            if e.mods.ctrl {
+            if !performing {
+                s.mark = ""
+                if s.sketching || s.painting && e.mods.cmd { begin_trace(mut s, p, x, y, e); return }
+            }
+            if performing || e.mods.ctrl {
                 let all = town.piece.strokes(score)
                 let i = all.len()
                 while i > 0 {
@@ -362,11 +365,19 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
                     let c = all[i]
                     let sec = p.sec(x).to_f64()
                     if sec < c.start_sec || sec >= c.start_sec + c.duration_sec || p.row_at(y) < c.row || p.row_at(y) >= c.row + c.rows { continue }
+                    if performing {
+                        let id = std.num.parse_i64(c.source) catch { _ => return }
+                        let args = std.json.object()
+                        args.push("soundId", .from_i64(id))
+                        s.play_request = .Some(out.ask(.Have { part: .Play, tool: "toggle_sound", with: args.finish() }))
+                        return
+                    }
                     if !selected(desk.hand, c.id) { s.part = .None; let _ = out.ask(.Take(.Clips { ids: [c.id.clone()] })) }
                     open_menu(mut s, desk, e, .Some(snapped(score, sec, if e.mods.opt { 0.0 } else { s.grid.seconds(score) })))
                     return
                 }
             }
+            if performing { return }
             if ghost_at(p, desk, x, y, s.painting) is .Some((i, _)) { keep(desk.takes.ghosts[i], mut out); return }
             if !s.erasing && !s.automating && proposal_at(desk, p, x, y) is .Some(id) {
                 if s.painting { s.keeping.push(id); if desk.playing is .Playing { s.held = s.follow } }
@@ -386,18 +397,18 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
     let .Some(d) = s.drag.take() else {
         s.cursor = .Default
         if y >= -20.0 && y < 0.0 && marker_at(p, score, x) is .Some(_) { s.cursor = .Pointer }
-        if !s.painting && x >= 0.0 && y >= 0.0 {
+        if (performing || !s.painting) && x >= 0.0 && y >= 0.0 {
             for track in score.tracks {
                 let .Audio { id, clips, .. } = track else { continue }
                 if brush_id(id) is .None { continue }
                 for clip in clips {
                     let r = bounds(p, clip)
-                    if r.contains(x, y) { s.cursor = if grip_at(r, x) == .Body { .Pointer } else { .ResizeEW } }
+                    if r.contains(x, y) { s.cursor = if performing || grip_at(r, x) == .Body { .Pointer } else { .ResizeEW } }
                 }
             }
         }
         s.ghost = .None
-        if x >= 0.0 && y >= 0.0 && ghost_at(p, desk, x, y, s.painting) is .Some((i, _)) {
+        if !performing && x >= 0.0 && y >= 0.0 && ghost_at(p, desk, x, y, s.painting) is .Some((i, _)) {
             s.ghost = .Some(i); s.cursor = .Pointer
         }
         let (title, text) = info(s, desk, e.x, e.y, e.rect.w, e.rect.h)

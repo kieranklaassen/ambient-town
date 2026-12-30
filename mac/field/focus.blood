@@ -11,6 +11,13 @@ struct Deck {
     slots: Vec<Slot> = [], pick: str = "any", turns: u64 = 0, seed: u64 = 0
 }
 
+/// Cue numbers follow the hand, including slots without a sound.
+pub fn hand_cues(s: town.field.State) -> Vec<Option<town.score.Source>> {
+    let cues: Vec<Option<town.score.Source>> = []
+    for slot in s.deck.slots { cues.push(slot.sound.clone()) }
+    move cues
+}
+
 fn Slot.deal(mut slot: Slot) {
     if slot.held || slot.pool.is_empty() { return }
     let n = slot.pool.len()

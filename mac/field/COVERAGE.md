@@ -4,7 +4,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 Agent owns the stroke list and arrangement tools, tempo, length, loop on/off, depth, age and seed. Library picks the brush and forwards `set_brush` to Field for size and tool. Field handles selection, spans, view, paint tool, time, markers, loop brace and erasing.
 
-On the Mac satellite, 46 field tests passed. In the release build, Shift-Space paused at 4.064 s with a placed start at 3 s. A marker kept 4.064 s. Going to 7 s stayed paused, and going back with Play resumed. Paused again at 8.95 s, Scatter played from the placed 4.064 s. A click on the brace sought 8 s and a click outside it sought 4 s. The Mac checks used saved files and Agent replies, not listening. Edits took one undo step unless noted.
+On the Mac satellite, 47 field tests passed. In the release build, Shift-Space paused at 4.064 s with a placed start at 3 s. A marker kept 4.064 s. Going to 7 s stayed paused, and going back with Play resumed. Paused again at 8.95 s, Scatter played from the placed 4.064 s. A click on the brace sought 8 s and a click outside it sought 4 s. The Mac checks used saved files and Agent replies, not listening. Edits took one undo step unless noted.
 
 Checked through Agent on a Mac: `list_strokes`, `set_time`, `erase_span`, `set_paint_tool`, `set_marker`, `go_to_marker`, `remove_marker`, `set_loop_brace`, `set_brush`, `select_span`, `edit_span`, `answer_loop_offer`, `list_sketches`, `fill_sketch` and reading `set_timeline_view`. Not checked on a Mac: Automate's fade grips and label placement after a crossfade.
 
@@ -12,7 +12,7 @@ Checked through Agent on a Mac: `list_strokes`, `set_time`, `erase_span`, `set_p
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Enter focus mode, the field alone with a hand of five sounds under it, and leave it | set_layout | part | Tested the field with Focus set at launch on a Mac. Select clears the window controls. Panels owns entry. Leave sends Focus(false). No other Focus bars here. |
+| Enter focus mode, the field alone with a hand of five sounds under it, and leave it | set_layout | part | Only Hand reserves 60 points. Play keeps the hand brush; Perform sends a stroke press to Play as toggle_sound and leaves blank space alone. Mac Field tests cover all three. App owns switching bars and Play owns the resulting sound. |
 | Read the start, draw another or go back to plain | set_start | part | Agent routes to Field. A Mac trial read the start, drew a Hall at 0.5 and went back to plain. Built-in spaces only. No empty-field note yet. |
 
 ## Transport and history

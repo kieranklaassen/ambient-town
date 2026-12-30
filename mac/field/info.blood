@@ -46,6 +46,9 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
         }
         return ("Markers", "Places to send the playhead to. Double-click to set one here. Option lets go of the grid.")
     }
+    if desk.focus && desk.focus_bar is .Perform {
+        return ("Perform", "Press a stroke to bring its sound in or take it out. Switch to Hand or Play to edit the field.")
+    }
     if ghost_at(p, desk, at, y - top - 40.0, s.painting) is .Some((i, corner)) {
         if corner { return ("Keep this section", "Keeps this section of what you just played as a stroke, where it is drawn, with any tool in hand. The other sections stay as they are.") }
         let g = desk.takes.ghosts[i]
@@ -62,7 +65,7 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
     if s.automating { return ("Automate", "Click a stroke to add a level point. Drag a point to move it. Option-click a point to remove it.") }
     if s.erasing { return ("Erase", "Drag across a row to cut a gap in each stroke it crosses. Click a stroke to remove it. Option lets go of the grid.") }
     if s.painting {
-        if desk.brush is .None { return ("Paint", "Pick a sound in the browser to paint with, or drag one onto the field.\nUntil then a click puts the playhead there and lets go of the selection. Ctrl+drag sketches a sound to be made instead.\nHeight is depth: a stroke at the top sounds near, and lower down it plays quieter, duller, off to a side and further into the room.") }
+        if field_brush(s, desk) is .None { return ("Paint", "Pick a sound in the browser to paint with, or drag one onto the field.\nUntil then a click puts the playhead there and lets go of the selection. Ctrl+drag sketches a sound to be made instead.\nHeight is depth: a stroke at the top sounds near, and lower down it plays quieter, duller, off to a side and further into the room.") }
         return ("Paint", "Drag across the field to paint the brush. Bigger brush, louder. Lower, further away.\nA click lays the whole sound down from that point, as far as the loop has room. Option lets go of the snap.")
     }
     for track in desk.piece.session.score.tracks {
