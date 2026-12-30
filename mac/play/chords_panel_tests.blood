@@ -66,6 +66,7 @@ test "Perform draws the live and edit controls; a pad picks instead of launching
 
 test "Keys tab draws Play, the cards, swaps, settings, anchored menu and keyboard with working info and presses" {
     let app = KeysWindow { desk: make_town(BUILT_IN_INSTRUMENT, .None)? }
+    app.desk.tab = .Keys
     let shell = ui.FakeShell {}
     let w = ui.Scene.open<Msg>(1024, 1280.0, 720.0)
     w.prefer(.Instant)
@@ -97,8 +98,18 @@ test "Keys tab draws Play, the cards, swaps, settings, anchored menu and keyboar
     app.state.keyboard = true
     w.invalidate()
     let _ = w.step_with(app, mut shell, ui.OutlineText {}, show_keys)
-    let kb = root.child("inputs").child("frame").child("middle").child("panel").child("keyboard-block")
+    let kb = ui.key("window").child("inputs").child("frame").child("middle").child("panel").child("keyboard-block")
     press_control(mut w, mut app, kb.child("kb-head").child("oct-up").child("action"), .OctaveStep { delta: 1 })
+    press_control(mut w, mut app, kb.child("push").child("field"), .PushSet(one_arg("pads",maker_json("field"))))
+    app.desk.focus = true
+    app.state.keyboard = false
+    w.invalidate()
+    let _ = w.step_with(app, mut shell, ui.OutlineText {}, show_keys)
+    press_control(mut w, mut app, blocks.child("play-block").child("setup").child("inputs").child("action"), .ToggleKeyboard)
+    app.state.keyboard = true
+    w.invalidate()
+    let _ = w.step_with(app, mut shell, ui.OutlineText {}, show_keys)
+    press_control(mut w, mut app, kb.child("kb-head").child("close").child("action"), .ToggleKeyboard)
 }
 
 test "Play and Stop have the same hit area and progress leaves the keys picture in place" {
