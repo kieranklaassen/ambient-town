@@ -1,0 +1,586 @@
+namespace town.score
+
+impl std.Json for Device {
+    fn absent() -> Device fails { std.json.Bad } { fail bad(0, "Device") }
+    fn from_json(b: [u8], mut at: u64) -> Device fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Device fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        Device {
+            id: need<str>(mut f, "id")?,
+            device_id: need<str>(mut f, "deviceId")?,
+            preset: maybe<str>(mut f, "preset")?,
+            params: need<Map<str, f64>>(mut f, "params")?,
+            bypass: maybe<bool>(mut f, "bypass")? ?? false,
+            state: maybe<str>(mut f, "state")?,
+            tuning: maybe<str>(mut f, "tuning")?,
+            extra: move f
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        first(mut out, mut at, "id", x.id)
+        member(mut out, mut at, "deviceId", x.device_id)
+        optional(mut out, mut at, "preset", x.preset)
+        member(mut out, mut at, "params", x.params)
+        member(mut out, mut at, "bypass", x.bypass)
+        optional(mut out, mut at, "state", x.state)
+        optional(mut out, mut at, "tuning", x.tuning)
+        finish(mut out, mut at, x.extra)
+    }
+}
+
+impl std.Json for Send {
+    fn absent() -> Send fails { std.json.Bad } { fail bad(0, "Send") }
+    fn from_json(b: [u8], mut at: u64) -> Send fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Send fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        Send {
+            target: need<str>(mut f, "target")?,
+            level: need<Option<f64>>(mut f, "level")?,
+            extra: move f
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        first(mut out, mut at, "target", x.target)
+        member(mut out, mut at, "level", x.level)
+        finish(mut out, mut at, x.extra)
+    }
+}
+
+impl std.Json for Strip {
+    fn absent() -> Strip fails { std.json.Bad } { fail bad(0, "Strip") }
+    fn from_json(b: [u8], mut at: u64) -> Strip fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Strip fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        Strip {
+            level: maybe<f64>(mut f, "level")? ?? 1.0,
+            pan: maybe<f64>(mut f, "pan")? ?? 0.0,
+            input_gain: maybe<f64>(mut f, "inputGain")? ?? 1.0,
+            mute: maybe<bool>(mut f, "mute")? ?? false,
+            solo: maybe<bool>(mut f, "solo")? ?? false,
+            solo_safe: maybe<bool>(mut f, "soloSafe")? ?? false,
+            inserts: need<Vec<Device>>(mut f, "inserts")?,
+            sends: need<Vec<Send>>(mut f, "sends")?,
+            extra: move f
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        first(mut out, mut at, "level", x.level)
+        member(mut out, mut at, "pan", x.pan)
+        member(mut out, mut at, "inputGain", x.input_gain)
+        member(mut out, mut at, "mute", x.mute)
+        member(mut out, mut at, "solo", x.solo)
+        member(mut out, mut at, "soloSafe", x.solo_safe)
+        member(mut out, mut at, "inserts", x.inserts)
+        member(mut out, mut at, "sends", x.sends)
+        finish(mut out, mut at, x.extra)
+    }
+}
+
+impl std.Json for Source {
+    fn absent() -> Source fails { std.json.Bad } { fail bad(0, "Source") }
+    fn from_json(b: [u8], mut at: u64) -> Source fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Source fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        Source {
+            id: need<str>(mut f, "id")?,
+            url: maybe<str>(mut f, "url")?,
+            duration_sec: maybe<f64>(mut f, "durationSec")?,
+            analysis: maybe<std.json.Value>(mut f, "analysis")?,
+            meta: maybe<std.json.Value>(mut f, "meta")?,
+            extra: move f
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        first(mut out, mut at, "id", x.id)
+        optional(mut out, mut at, "url", x.url)
+        optional(mut out, mut at, "durationSec", x.duration_sec)
+        optional(mut out, mut at, "analysis", x.analysis)
+        optional(mut out, mut at, "meta", x.meta)
+        finish(mut out, mut at, x.extra)
+    }
+}
+
+impl std.Json for Clip {
+    fn absent() -> Clip fails { std.json.Bad } { fail bad(0, "Clip") }
+    fn from_json(b: [u8], mut at: u64) -> Clip fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Clip fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        Clip {
+            id: need<str>(mut f, "id")?,
+            source_id: need<str>(mut f, "sourceId")?,
+            start_sec: need<f64>(mut f, "startSec")?,
+            offset_sec: need<f64>(mut f, "offsetSec")?,
+            duration_sec: need<f64>(mut f, "durationSec")?,
+            fade_in_sec: need<f64>(mut f, "fadeInSec")?,
+            fade_out_sec: need<f64>(mut f, "fadeOutSec")?,
+            fade_curve: need<str>(mut f, "fadeCurve")?,
+            gain_db: need<f64>(mut f, "gainDb")?,
+            looped: maybe<bool>(mut f, "loop")?,
+            loop_start_sec: maybe<f64>(mut f, "loopStartSec")?,
+            loop_end_sec: maybe<f64>(mut f, "loopEndSec")?,
+            warp: maybe<std.json.Value>(mut f, "warp")?,
+            semitones: maybe<f64>(mut f, "semitones")?,
+            muted: maybe<bool>(mut f, "muted")?,
+            reversed: maybe<bool>(mut f, "reversed")?,
+            chance: maybe<f64>(mut f, "chance")?,
+            turns: maybe<std.json.Value>(mut f, "turns")?,
+            pan: maybe<f64>(mut f, "pan")?,
+            lowpass_hz: maybe<f64>(mut f, "lowpassHz")?,
+            space_db: maybe<f64>(mut f, "spaceDb")?,
+            meta: maybe<std.json.Value>(mut f, "meta")?,
+            extra: move f
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        first(mut out, mut at, "id", x.id)
+        member(mut out, mut at, "sourceId", x.source_id)
+        member(mut out, mut at, "startSec", x.start_sec)
+        member(mut out, mut at, "offsetSec", x.offset_sec)
+        member(mut out, mut at, "durationSec", x.duration_sec)
+        member(mut out, mut at, "fadeInSec", x.fade_in_sec)
+        member(mut out, mut at, "fadeOutSec", x.fade_out_sec)
+        member(mut out, mut at, "fadeCurve", x.fade_curve)
+        member(mut out, mut at, "gainDb", x.gain_db)
+        optional(mut out, mut at, "loop", x.looped)
+        optional(mut out, mut at, "loopStartSec", x.loop_start_sec)
+        optional(mut out, mut at, "loopEndSec", x.loop_end_sec)
+        optional(mut out, mut at, "warp", x.warp)
+        optional(mut out, mut at, "semitones", x.semitones)
+        optional(mut out, mut at, "muted", x.muted)
+        optional(mut out, mut at, "reversed", x.reversed)
+        optional(mut out, mut at, "chance", x.chance)
+        optional(mut out, mut at, "turns", x.turns)
+        optional(mut out, mut at, "pan", x.pan)
+        optional(mut out, mut at, "lowpassHz", x.lowpass_hz)
+        optional(mut out, mut at, "spaceDb", x.space_db)
+        optional(mut out, mut at, "meta", x.meta)
+        finish(mut out, mut at, x.extra)
+    }
+}
+
+impl std.Json for Group {
+    fn absent() -> Group fails { std.json.Bad } { fail bad(0, "Group") }
+    fn from_json(b: [u8], mut at: u64) -> Group fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Group fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        Group {
+            id: need<str>(mut f, "id")?,
+            name: need<str>(mut f, "name")?,
+            destination: need<Destination>(mut f, "destination")?,
+            strip: need<Strip>(mut f, "strip")?,
+            extra: move f
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        first(mut out, mut at, "id", x.id)
+        member(mut out, mut at, "name", x.name)
+        member(mut out, mut at, "destination", x.destination)
+        member(mut out, mut at, "strip", x.strip)
+        finish(mut out, mut at, x.extra)
+    }
+}
+
+impl std.Json for Return {
+    fn absent() -> Return fails { std.json.Bad } { fail bad(0, "Return") }
+    fn from_json(b: [u8], mut at: u64) -> Return fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Return fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        Return {
+            id: need<str>(mut f, "id")?,
+            name: need<str>(mut f, "name")?,
+            destination: need<Destination>(mut f, "destination")?,
+            strip: need<Strip>(mut f, "strip")?,
+            device: need<Device>(mut f, "device")?,
+            extra: move f
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        first(mut out, mut at, "id", x.id)
+        member(mut out, mut at, "name", x.name)
+        member(mut out, mut at, "destination", x.destination)
+        member(mut out, mut at, "strip", x.strip)
+        member(mut out, mut at, "device", x.device)
+        finish(mut out, mut at, x.extra)
+    }
+}
+
+impl std.Json for Master {
+    fn absent() -> Master fails { std.json.Bad } { fail bad(0, "Master") }
+    fn from_json(b: [u8], mut at: u64) -> Master fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Master fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        Master {
+            level: need<f64>(mut f, "level")?,
+            inserts: need<Vec<Device>>(mut f, "inserts")?,
+            extra: move f
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        first(mut out, mut at, "level", x.level)
+        member(mut out, mut at, "inserts", x.inserts)
+        finish(mut out, mut at, x.extra)
+    }
+}
+
+impl std.Json for Loop {
+    fn absent() -> Loop fails { std.json.Bad } { fail bad(0, "Loop") }
+    fn from_json(b: [u8], mut at: u64) -> Loop fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Loop fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        Loop {
+            enabled: need<bool>(mut f, "enabled")?,
+            length_sec: need<Option<f64>>(mut f, "lengthSec")?,
+            extra: move f
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        first(mut out, mut at, "enabled", x.enabled)
+        member(mut out, mut at, "lengthSec", x.length_sec)
+        finish(mut out, mut at, x.extra)
+    }
+}
+
+impl std.Json for Transport {
+    fn absent() -> Transport fails { std.json.Bad } { fail bad(0, "Transport") }
+    fn from_json(b: [u8], mut at: u64) -> Transport fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Transport fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        Transport {
+            brace: need<Loop>(mut f, "loop")?,
+            quantize: need<std.json.Value>(mut f, "quantize")?,
+            seed: maybe<f64>(mut f, "seed")?,
+            extra: move f
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        first(mut out, mut at, "loop", x.brace)
+        member(mut out, mut at, "quantize", x.quantize)
+        optional(mut out, mut at, "seed", x.seed)
+        finish(mut out, mut at, x.extra)
+    }
+}
+
+impl std.Json for Tempo {
+    fn absent() -> Tempo fails { std.json.Bad } { fail bad(0, "Tempo") }
+    fn from_json(b: [u8], mut at: u64) -> Tempo fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Tempo fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        Tempo {
+            at_sec: need<f64>(mut f, "atSec")?,
+            bpm: need<f64>(mut f, "bpm")?,
+            beats_per_bar: maybe<f64>(mut f, "beatsPerBar")?,
+            extra: move f
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        first(mut out, mut at, "atSec", x.at_sec)
+        member(mut out, mut at, "bpm", x.bpm)
+        optional(mut out, mut at, "beatsPerBar", x.beats_per_bar)
+        finish(mut out, mut at, x.extra)
+    }
+}
+
+impl std.Json for Breakpoint {
+    fn absent() -> Breakpoint fails { std.json.Bad } { fail bad(0, "Breakpoint") }
+    fn from_json(b: [u8], mut at: u64) -> Breakpoint fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Breakpoint fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        Breakpoint {
+            time_sec: need<f64>(mut f, "timeSec")?,
+            value: need<f64>(mut f, "value")?,
+            curve: maybe<str>(mut f, "curve")?,
+            extra: move f
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        first(mut out, mut at, "timeSec", x.time_sec)
+        member(mut out, mut at, "value", x.value)
+        optional(mut out, mut at, "curve", x.curve)
+        finish(mut out, mut at, x.extra)
+    }
+}
+
+impl std.Json for Lane {
+    fn absent() -> Lane fails { std.json.Bad } { fail bad(0, "Lane") }
+    fn from_json(b: [u8], mut at: u64) -> Lane fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Lane fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        Lane {
+            id: need<str>(mut f, "id")?,
+            target: need<Target>(mut f, "target")?,
+            default_value: maybe<f64>(mut f, "defaultValue")?,
+            breakpoints: need<Vec<Breakpoint>>(mut f, "breakpoints")?,
+            extra: move f
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        first(mut out, mut at, "id", x.id)
+        member(mut out, mut at, "target", x.target)
+        optional(mut out, mut at, "defaultValue", x.default_value)
+        member(mut out, mut at, "breakpoints", x.breakpoints)
+        finish(mut out, mut at, x.extra)
+    }
+}
+
+impl std.Json for Route {
+    fn absent() -> Route fails { std.json.Bad } { fail bad(0, "Route") }
+    fn from_json(b: [u8], mut at: u64) -> Route fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Route fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        Route {
+            id: need<str>(mut f, "id")?,
+            source: need<str>(mut f, "source")?,
+            target: need<Target>(mut f, "target")?,
+            depth: need<f64>(mut f, "depth")?,
+            polarity: need<str>(mut f, "polarity")?,
+            extra: move f
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        first(mut out, mut at, "id", x.id)
+        member(mut out, mut at, "source", x.source)
+        member(mut out, mut at, "target", x.target)
+        member(mut out, mut at, "depth", x.depth)
+        member(mut out, mut at, "polarity", x.polarity)
+        finish(mut out, mut at, x.extra)
+    }
+}
+
+impl std.Json for Scene {
+    fn absent() -> Scene fails { std.json.Bad } { fail bad(0, "Scene") }
+    fn from_json(b: [u8], mut at: u64) -> Scene fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Scene fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        Scene {
+            id: need<str>(mut f, "id")?,
+            name: need<str>(mut f, "name")?,
+            extra: move f
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        first(mut out, mut at, "id", x.id)
+        member(mut out, mut at, "name", x.name)
+        finish(mut out, mut at, x.extra)
+    }
+}
+
+impl std.Json for Score {
+    fn absent() -> Score fails { std.json.Bad } { fail bad(0, "Score") }
+    fn from_json(b: [u8], mut at: u64) -> Score fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Score fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        Score {
+            format: need<u64>(mut f, "format")?,
+            id: need<str>(mut f, "id")?,
+            name: need<str>(mut f, "name")?,
+            transport: need<Transport>(mut f, "transport")?,
+            tempo: need<Vec<Tempo>>(mut f, "tempo")?,
+            master: need<Master>(mut f, "master")?,
+            sources: need<Vec<Source>>(mut f, "sources")?,
+            tracks: need<Vec<Track>>(mut f, "tracks")?,
+            element_tracks: need<Vec<std.json.Value>>(mut f, "elementTracks")?,
+            groups: need<Vec<Group>>(mut f, "groups")?,
+            returns: need<Vec<Return>>(mut f, "returns")?,
+            lanes: need<Vec<Lane>>(mut f, "lanes")?,
+            modulators: need<Vec<std.json.Value>>(mut f, "modulators")?,
+            routes: need<Vec<Route>>(mut f, "routes")?,
+            scenes: need<Vec<Scene>>(mut f, "scenes")?,
+            slots: need<Vec<std.json.Value>>(mut f, "slots")?,
+            meta: maybe<std.json.Value>(mut f, "meta")?,
+            extra: move f
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        first(mut out, mut at, "format", x.format)
+        member(mut out, mut at, "id", x.id)
+        member(mut out, mut at, "name", x.name)
+        member(mut out, mut at, "transport", x.transport)
+        member(mut out, mut at, "tempo", x.tempo)
+        member(mut out, mut at, "master", x.master)
+        member(mut out, mut at, "sources", x.sources)
+        member(mut out, mut at, "tracks", x.tracks)
+        member(mut out, mut at, "elementTracks", x.element_tracks)
+        member(mut out, mut at, "groups", x.groups)
+        member(mut out, mut at, "returns", x.returns)
+        member(mut out, mut at, "lanes", x.lanes)
+        member(mut out, mut at, "modulators", x.modulators)
+        member(mut out, mut at, "routes", x.routes)
+        member(mut out, mut at, "scenes", x.scenes)
+        member(mut out, mut at, "slots", x.slots)
+        optional(mut out, mut at, "meta", x.meta)
+        finish(mut out, mut at, x.extra)
+    }
+}
+
+impl std.Json for Session {
+    fn absent() -> Session fails { std.json.Bad } { fail bad(0, "Session") }
+    fn from_json(b: [u8], mut at: u64) -> Session fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Session fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        Session {
+            format: need<str>(mut f, "format")?,
+            version: need<u64>(mut f, "version")?,
+            name: need<str>(mut f, "name")?,
+            saved_at: need<std.json.Value>(mut f, "savedAt")?,
+            score: need<Score>(mut f, "score")?,
+            made: need<std.json.Value>(mut f, "made")?,
+            takes: need<std.json.Value>(mut f, "takes")?,
+            files: maybe<std.json.Value>(mut f, "files")?,
+            extra: move f
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        first(mut out, mut at, "format", x.format)
+        member(mut out, mut at, "version", x.version)
+        member(mut out, mut at, "name", x.name)
+        member(mut out, mut at, "savedAt", x.saved_at)
+        member(mut out, mut at, "score", x.score)
+        member(mut out, mut at, "made", x.made)
+        member(mut out, mut at, "takes", x.takes)
+        optional(mut out, mut at, "files", x.files)
+        finish(mut out, mut at, x.extra)
+    }
+}
+
+impl std.Json for Destination {
+    fn absent() -> Destination fails { std.json.Bad } { fail bad(0, "Destination") }
+    fn from_json(b: [u8], mut at: u64) -> Destination fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Destination fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        let kind: str = need<str>(mut f, "kind")?
+        match kind {
+            "master" => .Master {
+                    extra: move f
+                }
+            "group" => .Group {
+                    id: need<str>(mut f, "id")?,
+                    extra: move f
+                }
+            _ => fail bad(at, "Unknown Destination kind: $kind")
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Master { extra } => {
+                first(mut out, mut at, "kind", "master")
+                finish(mut out, mut at, extra)
+            }
+            .Group { id, extra } => {
+                first(mut out, mut at, "kind", "group")
+                member(mut out, mut at, "id", id)
+                finish(mut out, mut at, extra)
+            }
+        }
+    }
+}
+
+impl std.Json for Target {
+    fn absent() -> Target fails { std.json.Bad } { fail bad(0, "Target") }
+    fn from_json(b: [u8], mut at: u64) -> Target fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Target fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        let kind: str = need<str>(mut f, "kind")?
+        match kind {
+            "strip" => .Strip {
+                    owner: need<str>(mut f, "owner")?,
+                    param: need<str>(mut f, "param")?,
+                    extra: move f
+                }
+            "device" => .Device {
+                    device: need<str>(mut f, "device")?,
+                    param: need<str>(mut f, "param")?,
+                    extra: move f
+                }
+            _ => fail bad(at, "Unknown Target kind: $kind")
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Strip { owner, param, extra } => {
+                first(mut out, mut at, "kind", "strip")
+                member(mut out, mut at, "owner", owner)
+                member(mut out, mut at, "param", param)
+                finish(mut out, mut at, extra)
+            }
+            .Device { device, param, extra } => {
+                first(mut out, mut at, "kind", "device")
+                member(mut out, mut at, "device", device)
+                member(mut out, mut at, "param", param)
+                finish(mut out, mut at, extra)
+            }
+        }
+    }
+}
+
+impl std.Json for Track {
+    fn absent() -> Track fails { std.json.Bad } { fail bad(0, "Track") }
+    fn from_json(b: [u8], mut at: u64) -> Track fails { std.json.Bad } { std.Json.from_json_at(b, mut at, 0)? }
+    fn from_json_at(b: [u8], mut at: u64, depth: u64) -> Track fails { std.json.Bad } {
+        let f = fields(b, mut at, depth)?
+        let kind: str = need<str>(mut f, "kind")?
+        match kind {
+            "audio" => .Audio {
+                    id: need<str>(mut f, "id")?,
+                    name: need<str>(mut f, "name")?,
+                    destination: need<Destination>(mut f, "destination")?,
+                    strip: need<Strip>(mut f, "strip")?,
+                    lookahead_sec: maybe<f64>(mut f, "lookaheadSec")?,
+                    preload_sec: maybe<f64>(mut f, "preloadSec")?,
+                    stretch: maybe<bool>(mut f, "stretch")?,
+                    loop_length_sec: maybe<f64>(mut f, "loopLengthSec")?,
+                    clips: need<Vec<Clip>>(mut f, "clips")?,
+                    extra: move f
+                }
+            "live" => .Live {
+                    id: need<str>(mut f, "id")?,
+                    name: need<str>(mut f, "name")?,
+                    destination: need<Destination>(mut f, "destination")?,
+                    strip: need<Strip>(mut f, "strip")?,
+                    extra: move f
+                }
+            "instrument" => .Instrument {
+                    id: need<str>(mut f, "id")?,
+                    name: need<str>(mut f, "name")?,
+                    destination: need<Destination>(mut f, "destination")?,
+                    strip: need<Strip>(mut f, "strip")?,
+                    device: need<Device>(mut f, "device")?,
+                    extra: move f
+                }
+            _ => fail bad(at, "Unknown Track kind: $kind")
+        }
+    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Audio { id, name, destination, strip, lookahead_sec, preload_sec, stretch, loop_length_sec, clips, extra } => {
+                first(mut out, mut at, "kind", "audio")
+                member(mut out, mut at, "id", id)
+                member(mut out, mut at, "name", name)
+                member(mut out, mut at, "destination", destination)
+                member(mut out, mut at, "strip", strip)
+                optional(mut out, mut at, "lookaheadSec", lookahead_sec)
+                optional(mut out, mut at, "preloadSec", preload_sec)
+                optional(mut out, mut at, "stretch", stretch)
+                optional(mut out, mut at, "loopLengthSec", loop_length_sec)
+                member(mut out, mut at, "clips", clips)
+                finish(mut out, mut at, extra)
+            }
+            .Live { id, name, destination, strip, extra } => {
+                first(mut out, mut at, "kind", "live")
+                member(mut out, mut at, "id", id)
+                member(mut out, mut at, "name", name)
+                member(mut out, mut at, "destination", destination)
+                member(mut out, mut at, "strip", strip)
+                finish(mut out, mut at, extra)
+            }
+            .Instrument { id, name, destination, strip, device, extra } => {
+                first(mut out, mut at, "kind", "instrument")
+                member(mut out, mut at, "id", id)
+                member(mut out, mut at, "name", name)
+                member(mut out, mut at, "destination", destination)
+                member(mut out, mut at, "strip", strip)
+                member(mut out, mut at, "device", device)
+                finish(mut out, mut at, extra)
+            }
+        }
+    }
+}
