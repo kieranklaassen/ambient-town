@@ -1,0 +1,152 @@
+namespace town.plughost
+
+const SET: u64 = 2816
+const APPLIED: u64 = 2880
+
+@repr(C) @derive(Copy)
+struct Poll { fd: i32 = 0, events: i16 = 1, ready: i16 = 0 }
+
+extern service Pipe {
+    fn duplicate(fd: i32) -> i32 = "dup"
+    fn redirect(fd: i32, target: i32) -> i32 = "dup2"
+    fn read(fd: i32, mut bytes: [u8]) -> i64 = "read"
+    fn write(fd: i32, bytes: [u8]) -> i64 = "write"
+    fn poll(mut fd: Poll, count: u32, timeout: i32) -> i32 = "poll"
+}
+
+fn send(fd: i32, move reply: town.plugins.Reply) -> bool needs { Pipe } {
+    let line = std.json.encode(reply)
+    line.push("\n")
+    let bytes: [u8] = line
+    let at = 0u64
+    while at < bytes.len {
+        let n = Pipe.write(fd, bytes[at..bytes.len])
+        if n <= 0 { return false }
+        at += n.to_u64()
+    }
+    true
+}
+
+priv fn au_save(p: u64) -> Option<str> needs { std.Unsafe, CF, Audio } {
+    let tmp = p + CONTROL
+    int(tmp, 8)
+    if Audio.get(word(p + 2048), 0, 0, 0, tmp + 8, tmp) != 0 { return .None }
+    let plist = word(tmp + 8)
+    if plist == 0 { return .None }
+    defer CF.release(plist)
+    let data = CF.encode(0, plist, 200, 0, 0)
+    if data == 0 { return .None }
+    defer CF.release(data)
+    let n = CF.length(data)
+    if n <= 0 || n.to_u64() > MAX_STATE { return .None }
+    let bytes = bytes_at(CF.bytes(data), n.to_u64())
+    .Some(std.enc.base64_str(bytes.view_of(), .Standard))
+}
+
+priv fn au_restore(p: u64, bytes: [u8]) -> bool needs { std.Unsafe, CF, Audio } {
+    if bytes.len == 0 || bytes.len > MAX_STATE { return false }
+    let data = CF.data(0, bytes)
+    if data == 0 { return false }
+    defer CF.release(data)
+    let plist = CF.decode(0, data, 0, 0, 0)
+    if plist == 0 { return false }
+    defer CF.release(plist)
+    put(p + CONTROL, plist)
+    Audio.set(word(p + 2048), 0, 0, 0, p + CONTROL, 8) == 0
+}
+
+priv fn set_knob(p: u64, au: bool, index: u32, x: f64, editor: bool) -> bool needs { std.Unsafe, Files, Vst } {
+    if index.to_u64() >= word(p + KNOB_COUNT) || !(x >= 0.0 && x <= 1.0) { return false }
+    if !au && !editor {
+        let c = word(p + CONTROLLER)
+        let id = uint(p + KNOBS + index.to_u64() * 16)
+        if Vst.set(method(c, 15), c, id, x) != 0 { return false }
+    }
+    let serial = word(p + SET) + 1
+    int(p + SET + 8, index)
+    sample(p + SET + 12, x.to_f32())
+    std.sync.fence(std.sync.Ordering.Release)
+    put(p + SET, serial)
+    while word(p + APPLIED) != serial {
+        if word(p + ERROR) != 0 { return false }
+        let _ = Files.pause(500)
+    }
+    std.sync.fence(std.sync.Ordering.Acquire)
+    uint(p + APPLIED + 8) == 0
+}
+
+// VST calls performEdit on the run-loop thread. An AU view can change the
+// unit directly, so compare its global values with the previous turn.
+fn edits(fd: i32, p: u64, au: bool) -> bool needs { Pipe, Files, Audio, Vst, std.Unsafe } {
+    for i in 0..word(p + KNOB_COUNT) {
+        let k = p + KNOBS + i * 16
+        let slot = p + EDITS + i * 16
+        let x = 0.0f32
+        if au {
+            let low = value(k + 4)
+            let range = value(k + 8) - low
+            if range <= 0.0 || Audio.current(word(p + 2048), uint(k), 0, 0, p + CONTROL) != 0 { continue }
+            x = (value(p + CONTROL) - low) / range
+            let old = word(slot)
+            let now = 0x100000000 | std.f32.to_bits(x).to_u64()
+            put(slot, now)
+            if old == 0 || old == now { continue }
+        } else {
+            let update = word(k + 8)
+            let pending = word(slot)
+            if update != word(slot + 8) {
+                put(slot + 8, update)
+                if pending == 0 {
+                    let c = word(p + CONTROLLER)
+                    let _ = Vst.set(method(c, 15), c, uint(k), std.f32.from_bits(update.to_u32()).to_f64())
+                }
+            }
+            if pending == 0 { continue }
+            put(slot, 0)
+            x = std.f32.from_bits(pending.to_u32())
+            if !set_knob(p, false, i.to_u32(), x.to_f64(), true) { return false }
+            if uint(k + 4) != 0 { continue }
+        }
+        if x >= 0.0 && x <= 1.0 && !send(fd, .Changed { index: i.to_u32(), value: x.to_f64() }) { return false }
+    }
+    true
+}
+
+priv fn answer(p: u64, au: bool, request: town.plugins.Request) -> town.plugins.Reply needs { std.Unsafe, CF, Audio, Vst, Tables, Streams, town.sound.Library, Files } {
+    match request {
+        .Knobs => .Knobs { params: if au { au_knobs(p) } else { vst_knobs(p) } }
+        .Set { index, value: x } => if set_knob(p, au, index, x, false) { .Done } else { .Error { why: "set parameter $index failed" } }
+        .Save => {
+            let result = if au { au_save(p) } else { vst_save(p) }
+            if result is .Some(state) { return .Saved { state: state.clone() } }
+            .Error { why: "cannot save state" }
+        }
+        .Restore { state } => {
+            let data = std.enc.base64_decode_vec(state, .Standard) catch { _ => { return .Error { why: "invalid base64 state" } } }
+            let ok = if au { au_restore(p, data.view_of()) } else { vst_restore(p, data.view_of()) }
+            if ok { .Done } else { .Error { why: "cannot restore state" } }
+        }
+    }
+}
+
+// The first thread owns the controller and the run loop. Never read an
+// incomplete line synchronously: large states may span many pipe writes.
+fn service_pipe(fd: i32, p: u64, au: bool, mut line: std.bytes.Bytes) -> bool needs { Pipe, std.Unsafe, CF, Audio, Vst, Tables, Streams, town.sound.Library, Files } {
+    let poll = Poll {}
+    let buf = [0u8; 8192]
+    while Pipe.poll(mut poll, 1, 0) > 0 {
+        let n = Pipe.read(0, mut buf)
+        if n <= 0 { return false }
+        for i in 0..n.to_u64() {
+            if buf[i] == 10 {
+                let request = std.json.decode_bytes<town.plugins.Request>(line.view_of()) catch { _ => { return false } }
+                line.clear()
+                if !send(fd, answer(p, au, request)) { return false }
+            } else {
+                if line.len() >= 33554432 { return false }
+                line.push_byte(buf[i])
+            }
+        }
+    }
+    true
+}

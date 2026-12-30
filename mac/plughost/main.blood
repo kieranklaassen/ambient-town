@@ -1,8 +1,12 @@
 namespace town.plughost
 
-priv fn serve(path: std.ffi.CStr, plugin: str, bundle: std.ffi.CStr, cid: str) -> u8 needs { std.Unsafe, Files, town.sound.Library, Thread, Mac, Audio, Tables, Vst, Changes, std.sys.Stdio } {
+priv fn serve(path: std.ffi.CStr, plugin: str, bundle: std.ffi.CStr, cid: str, control: bool) -> u8 needs { std.Unsafe, Files, town.sound.Library, Thread, Mac, Audio, Tables, Vst, Changes, std.sys.Stdio, Pipe, Streams, CF } {
     let parent = Files.parent()
     if parent <= 1 { return 1 }
+    // Keep a private descriptor for replies before any bundle can print.
+    let fd = if control { Pipe.duplicate(1) } else { -1i32 }
+    if control && (fd < 0 || Pipe.redirect(2, 1) < 0) { return 1 }
+    let line = std.bytes.Bytes.new()
     let watch = 0u64
     if Thread.start(mut watch, 0, Thread.watch().raw(), parent.to_u64()) != 0 { return 1 }
     let link = mapping(path, false)
@@ -35,6 +39,7 @@ priv fn serve(path: std.ffi.CStr, plugin: str, bundle: std.ffi.CStr, cid: str) -
             std.sync.fence(std.sync.Ordering.Acquire)
             let status = word(p + PRIORITY).to_i32()
             std.sys.Stdio.eprintln("helper_rt=${status == 0}($status)")
+            if control && !send(fd, .Ready { identifier: identifier(p, plugin, au) }) { return 1 }
             reported = true
         }
         let error = word(p + ERROR).to_i32()
@@ -44,6 +49,8 @@ priv fn serve(path: std.ffi.CStr, plugin: str, bundle: std.ffi.CStr, cid: str) -
             return 1
         }
         let turn = Mac.pool()
+        if control && reported && !edits(fd, p, au) { return 1 }
+        if control && reported && !service_pipe(fd, p, au, mut line) { return 1 }
         let result = Mac.pump(mode, 0.016, 0)
         Mac.drain(turn)
         if result == 1 { let _ = Files.pause(16000) }
@@ -52,16 +59,21 @@ priv fn serve(path: std.ffi.CStr, plugin: str, bundle: std.ffi.CStr, cid: str) -
 }
 
 /// Run the proofs, or host one plug-in on the helper's first thread.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Fs } {
     let arg = std.sys.Env.arg(0) ?? "512"
-    provide { std.Unsafe } { provide { Files, town.sound.Library, Thread, town.sound.Wake, Mac, Audio, Tables, Vst, Changes } {
+    provide { std.Unsafe } { provide { Files, town.sound.Library, Thread, town.sound.Wake, Mac, Audio, Tables, Vst, Changes, Pipe, Streams, CF } {
+        if arg == "compare" {
+            provide { std.tasks.PoolTasks, town.plugins.Files, Trouble } {
+                return compare(std.sys.Env.arg(1) ?? "", std.sys.Env.var("HOME") ?? "")
+            }
+        }
         if arg == "helper" {
             let file = std.sys.Env.arg(1) ?? ""
             let plugin = std.sys.Env.arg(2) ?? ""
             provide { std.mem.Arena } {
                 let path = std.ffi.CStr.from_str(file) catch { std.Malformed { .. } => { return 1 } }
                 let bundle = std.ffi.CStr.from_str(plugin) catch { std.Malformed { .. } => { return 1 } }
-                return serve(path, plugin, bundle, std.sys.Env.arg(3) ?? "")
+                return serve(path, plugin, bundle, std.sys.Env.arg(3) ?? "", (std.sys.Env.arg(4) ?? "") == "control")
             }
         }
         let delay = std.num.parse_u64(arg) catch { std.Malformed { .. } | std.Overflow { .. } => 0u64 }

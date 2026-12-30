@@ -21,6 +21,9 @@ extern service Vst {
     @indirect fn query(fp: u64, obj: u64, iid: u64, out: u64) -> i32
     @indirect fn number(fp: u64, obj: u64) -> i32
     @indirect fn info(fp: u64, obj: u64, index: i32, out: u64) -> i32
+    @indirect fn text(fp: u64, obj: u64, id: u32, value: f64, out: u64) -> i32
+    @indirect fn get(fp: u64, obj: u64, id: u32) -> f64
+    @indirect fn set(fp: u64, obj: u64, id: u32, value: f64) -> i32
     @indirect fn make(fp: u64, obj: u64, cid: u64, iid: u64, out: u64) -> i32
     @indirect fn call(fp: u64, obj: u64, arg: u64) -> i32
     @indirect fn enable(fp: u64, obj: u64, on: u8) -> i32
@@ -31,7 +34,7 @@ extern service Vst {
     @indirect fn bus(fp: u64, obj: u64, media: i32, direction: i32, index: i32, on: u8) -> i32
 }
 
-priv fn method(obj: u64, index: u64) -> u64 needs { std.Unsafe } { word(word(obj) + 8 * index) }
+fn method(obj: u64, index: u64) -> u64 needs { std.Unsafe } { word(word(obj) + 8 * index) }
 
 priv fn ask(obj: u64, id: u64, out: u64) -> u64 needs { Vst, std.Unsafe } {
     put(out, 0)
@@ -71,6 +74,7 @@ fn setup(p: u64, f: u64, cid: str, link: u64) needs { Tables, Changes, Vst, std.
     let host = p + 3072
     let handler = host + 96
     host_tables(host, handler, p + EVENTS)
+    put(handler + 24, p)
     change_tables(p + CHANGES)
     let info = p + 2304
     let iid = p + 2432
@@ -86,6 +90,7 @@ fn setup(p: u64, f: u64, cid: str, link: u64) needs { Tables, Changes, Vst, std.
             if std.ffi.MutPtr.from_raw<u8>(info + j).read() != wanted[j] { matches = false }
         }
         if !matches { continue }
+        copy_bytes(p + CLASS, info, 116)
         let _ = uid(iid, 0xE831FF31F2D54301, 0x928EBBEE25697802)
         if Vst.make(method(f, 6), f, info, iid, out) != 0 || word(out) == 0 { fail Setup { code: -11, step: "createInstance(IComponent)" } }
         component = word(out)
@@ -121,6 +126,9 @@ fn setup(p: u64, f: u64, cid: str, link: u64) needs { Tables, Changes, Vst, std.
     for i in 0..knobs.to_u64() {
         if Vst.info(method(controller, 9), controller, i.to_i32(), scratch) != 0 { fail Setup { code: -29, step: "getParameterInfo($i)" } }
         int(p + KNOBS + i * 16, uint(scratch))
+        // Hide proxies only from the piece. Preserve the original indexes
+        // and every ParamID for the MIDI mappings and the processor.
+        if proxy(wide(scratch + 4)) { int(p + KNOBS + i * 16 + 4, 1) }
     }
     let mapping = ask(controller, uid(iid, 0xDF0FF9F749B74669, 0xB63AB7327ADBF5E5), out)
     if mapping != 0 && Vst.assignment(method(mapping, 3), mapping, 0, 0, 129, out) == 0 {
@@ -178,6 +186,15 @@ fn setup(p: u64, f: u64, cid: str, link: u64) needs { Tables, Changes, Vst, std.
 
 fn process(p: u64, n: u64) -> i32 needs { Vst, std.Unsafe } {
     let processor = word(p + 2048)
+    if n == 0 {
+        // JUCE distinguishes a parameter flush from an empty audio block
+        // by checking that both bus counts are zero as well as numSamples.
+        let flush = p + 2944
+        put(flush + 40, p + CHANGES)
+        let status = Vst.call(method(processor, 9), processor, flush)
+        put(p + CHANGES + 24, 0)
+        return status
+    }
     let data = p + 2056
     int(data + 8, n.to_u32())
     put(p + BUSES + 8, 0)
