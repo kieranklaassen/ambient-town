@@ -107,8 +107,15 @@ Linux tests, as has clearing the list when another piece opens. The errand
 records the person's answer and wakes a waiting agent. Field does not draw
 the ghosts yet.
 
-The Linux tests supply Field's replies for loop offers and check Find's
-matches without opening Panels. With Ports at `d3acebfa` on a Mac,
+On a Mac with Field at `73c214c4`, adding a 16-second drone at 2 seconds
+in an 8-second loop gave the same offer in `add_strokes` and `get_state`.
+Keep left 6 seconds of the drone. Extend made the loop 18 seconds and
+restored all 16 seconds. Undo, explicit lengths and the last eligible sound
+in a batch also worked. A reversed sound added in a separate call cleared
+an earlier unanswered offer in that build.
+
+The Linux tests check Find's matches without opening Panels.
+With Ports at `d3acebfa` on a Mac,
 `get_live_input` and `get_mix` agreed after `set_control` on `input.monitor`,
 muting the Mic strip with `set_channel_mix`, and undoing each change.
 
