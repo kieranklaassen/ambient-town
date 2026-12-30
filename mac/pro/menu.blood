@@ -52,25 +52,56 @@ pub fn Menu.take(mut m: town.pro.Menu, event: town.pro.MenuEvent) {
 /// The key identifies the menu, not just this trigger. Control-click opens at the pointer.
 pub fn menu_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, m: town.pro.Menu, info: town.pro.Info, l: town.pro.Look,
     say: |move town.pro.Info| -> Msg, send: |move town.pro.MenuEvent| -> Msg) {
-    let open = m.key == key
+    trigger(mut v, key, label, m, .None, info, l, say, send)
+}
+
+@derive(Copy)
+pub struct Dropdown {
+    pub usual: bool = false
+    pub off: bool = false
+    pub fill: bool = false
+}
+
+/// Use the same key for the menu and add its values with MenuRows.option.
+pub fn dropdown<Msg>(mut v: ui.View<Msg>, key: str, value: str, how: town.pro.Dropdown, m: town.pro.Menu, info: town.pro.Info, l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg, send: |move town.pro.MenuEvent| -> Msg) {
+    trigger(mut v, key, value, m, .Some(how), info, l, say, send)
+}
+
+priv fn trigger<Msg>(mut v: ui.View<Msg>, key: str, label: str, m: town.pro.Menu, dropdown: Option<town.pro.Dropdown>, info: town.pro.Info, l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg, send: |move town.pro.MenuEvent| -> Msg) {
+    let arrow = dropdown is .Some(_)
+    let how = dropdown ?? town.pro.Dropdown {}
+    let open = !how.off && m.key == key
     let over = v.is_hovered(v.scope_id().child(key))
+    let ink = if how.off { l.off } else if how.usual && !over && !open { l.press_muted } else { l.text }
+    let w: ui.Sizing = if how.fill { .Fill } else { .Hug }
     let style = v.style(ui.Style {
-        bg: .Some(if open { l.raised } else { l.press }), hover_bg: .Some(l.press_over)
+        bg: .Some(if open { l.raised } else { l.press }), hover_bg: .Some(if open && arrow { l.raised } else { l.press_over })
         pressed_bg: .Some(l.press_over), border: .Some(ui.Color.clear()), pressed_border: .Some(l.accent)
-        border_w: 2.0, radius: l.radius, pad: ui.Insets.xy(11.0, 0.0)
+        border_w: 2.0, radius: l.radius, pad: ui.Insets.xy(if arrow { l.space + 1.0 } else { 11.0 }, 0.0)
     })
-    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: l.row }, align: .Center, style }) { mut v =>
-        v.text("label", label, v.style(l.words(l.text, l.text_size)))
+    v.row(key, ui.Box { w, h: .Fixed { pt: l.row }, align: .Center, gap: l.space, style }) { mut v =>
+        v.text_box("label", label, w, .Hug, v.style(l.words(ink, l.text_size)))
+        if arrow {
+            v.canvas("arrow", ui.Size { w: 8.0, h: 6.0 }) { mut c, _ =>
+                let line = ui.canvas.StrokeStyle { width: 1.4, caps: ui.CAP_ROUND, ink: if how.off { l.off } else { l.muted } }
+                c.line(ui.canvas.Pt.new(1.0, 1.5), ui.canvas.Pt.new(4.0, 4.5), line)
+                c.line(ui.canvas.Pt.new(4.0, 4.5), ui.canvas.Pt.new(7.0, 1.5), line)
+            }
+        }
     }
-    v.describe(if open { ui.EXPANDED } else { 0u8 }, label)
+    v.describe(if how.off { ui.DISABLED } else if open { ui.EXPANDED } else { 0u8 }, label)
+    if how.off { return }
     v.on_input { move e =>
         match e.kind {
             .Down { button: .Left, .. } => {
-                let x = if e.mods.ctrl { e.x } else { 0.0 }
-                let y = if e.mods.ctrl { e.y } else { e.rect.h }
+                let x = if !arrow && e.mods.ctrl { e.x } else { 0.0 }
+                let y = if !arrow && e.mods.ctrl { e.y } else { e.rect.h }
                 .Send(send(.Open { key: key.clone(), x: e.rect.x + x, y: e.rect.y + y }))
             }
             .Key { key: .Enter | .Space, repeat: false } => .Send(send(.Open { key: key.clone(), x: e.rect.x, y: e.rect.y + e.rect.h }))
+            .Key { key: .Down | .Up, repeat: false } => if arrow { .Send(send(.Open { key: key.clone(), x: e.rect.x, y: e.rect.y + e.rect.h })) } else { .Pass }
             .Move => if !over { .Send(say(info.clone())) } else { .Pass }
             .Focus => .Send(say(info.clone()))
             _ => .Pass
@@ -82,6 +113,7 @@ priv struct MenuDetail {
     info: town.pro.Info
     top: f32 = 0.0
     choice: Option<bool> = .None
+    stay: bool = false
     line: bool = false
 }
 
@@ -102,6 +134,12 @@ pub fn MenuRows.item(mut rows: town.pro.MenuRows, id: str, label: str, info: tow
 
 pub fn MenuRows.choice(mut rows: town.pro.MenuRows, id: str, label: str, chosen: bool, info: town.pro.Info) {
     rows.entries.push(.Action { id: id.clone(), label: label.clone() })
+    rows.details.push(MenuDetail { info: info.clone(), choice: .Some(chosen), stay: true })
+}
+
+/// A dropdown value has a choice mark but closes the menu on a pick.
+pub fn MenuRows.option(mut rows: town.pro.MenuRows, id: str, label: str, chosen: bool, info: town.pro.Info, off: bool = false) {
+    rows.entries.push(.Action { id: id.clone(), label: label.clone(), disabled: off })
     rows.details.push(MenuDetail { info: info.clone(), choice: .Some(chosen) })
 }
 
@@ -141,7 +179,7 @@ priv fn menu_pick(rows: town.pro.MenuRows, walk: ui.kit.MenuState) -> town.pro.M
     let i = index.to_u64()
     if reveal(rows, i) != rows.offset { return .Wait }
     let .Action { id, .. } = rows.entries[i] else { return .Wait }
-    .Pick { id: id.clone(), choice: rows.details[i].choice is .Some(_) }
+    .Pick { id: id.clone(), choice: rows.details[i].stay }
 }
 
 priv fn menu_keys<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, walk: ui.kit.MenuState, send: |move town.pro.MenuEvent| -> Msg) {
@@ -215,7 +253,7 @@ priv fn menu_row<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, i: u64, hot:
     }
     if rows.entries[i] is .Action { id, disabled, .. } {
         if disabled { v.describe(ui.DISABLED, detail.info.title); return }
-        v.on_click(send(.Pick { id: id.clone(), choice: detail.choice is .Some(_) }))
+        v.on_click(send(.Pick { id: id.clone(), choice: detail.stay }))
         v.describe(if detail.choice == .Some(true) { ui.CHECKED } else { 0u8 }, detail.info.title)
     }
     v.on_input { move e =>
