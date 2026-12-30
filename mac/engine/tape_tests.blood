@@ -1,0 +1,101 @@
+namespace town.engine
+
+test "tape keeps a fractional head through changes of speed, clamps and ignores bad orders" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        let samples: Vec<f32> = []
+        for i in 0..128u64 { samples.push(i.to_f32() / 128.0) }
+        e.give("tone", town.sound.Frames { rate: RATE, left: samples, right: [] })
+        e.show(piece(0, false, false), town.sound.Catalog { sounds: [] })
+        e.listen([.Master]); e.play(0.0); e.tape(0.01)
+        e.tape(0.0); e.tape(-2.0); e.tape(std.f64.from_bits(0x7ff0000000000000)); e.tape(std.f64.from_bits(0x7ff8000000000000))
+        live(e.clock, p, p + BLOCK * 4, 13)
+        assert e.at() == 3.25 / RATE && read(p, 11) == 2.75 / 128.0
+        e.tape(8.0); live(e.clock, p, p + BLOCK * 4, 5)
+        assert read(p, 0) == 3.25 / 128.0 && read(p, 4) == 19.25 / 128.0
+        e.tape(1.0); live(e.clock, p, p + BLOCK * 4, 3)
+        assert read(p, 2) == 25.25 / 128.0 && e.at() == 26.25 / RATE
+        e.seek(10.0 / RATE); live(e.clock, p, p + BLOCK * 4, 2)
+        let b = e.heard()
+        assert b.len() == 4 && b[0].speed == 0.25 && b[1].speed == 4.0 && b[2].speed == 1.0
+        assert b[1].first == 13 && b[1].at == .Some(3.25 / RATE) && b[2].turn == b[0].turn
+        assert b[3].seek && b[3].at == .Some(10.0 / RATE) && e.at() == 12.0 / RATE
+        town.sound.Library.free(p); e.finish()
+    } }
+}
+
+test "tape fades and turns follow the lane across the piece and the first sample past a cut" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        e.give("other", held(480, -0.5))
+        let c = long_clip(); c.start_sec = 2.0 / RATE; c.duration_sec = 8.0 / RATE
+        c.fade_in_sec = 4.0 / RATE; c.fade_out_sec = 4.0 / RATE
+        c.turns = .Some(std.json.decode<std.json.Value>("{\"sourceIds\":[\"tone\",\"other\"]}")?)
+        let s = piece(0, false, false); s.transport.brace.length_sec = .Some(17.0 / RATE)
+        s.tracks = [town.score.Track.Audio { id: "one", name: "One", destination: .Master, strip: plain(), clips: [c], lookahead_sec: .None, preload_sec: .None, stretch: .None, loop_length_sec: .Some(11.0 / RATE) }]
+        e.show(s, town.sound.Catalog { sounds: [] }); e.listen([.Master]); e.play(0.0); e.tape(2.5)
+        live(e.clock, p, p + BLOCK * 4, 31)
+        for i in 0..31u64 {
+            let at = i.to_f64() * 2.5
+            let k = at % 11.0 - 2.0
+            let gain = std.f64.max(0.0, 1.0 - std.f64.abs(k - 4.0) / 4.0)
+            assert read(p, i) == gain.to_f32() * (if at % 22.0 < 11.0 { 0.5 } else { -0.5 })
+        }
+        assert e.pass() == 4 && e.at() == 9.5 / RATE
+        for b in e.heard() { assert b.at == .Some((b.first.to_f64() * 2.5 % 17.0) / RATE) && b.speed == 2.5 }
+        town.sound.Library.free(p); e.finish()
+    } }
+}
+
+test "tape reads a reversed inner loop at fractional pitch and draws chance only on the outer pass" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        e.give("tone", town.sound.Frames { rate: RATE, left: [0.0, 0.25, 0.5, 0.75, 0.5, 0.25, 0.0, -0.25], right: [] })
+        let c = long_clip(); c.chance = .Some(0.5); c.looped = .Some(true); c.reversed = .Some(true)
+        let s = stroke_score(plain(), [c]); s.transport.seed = .Some(7.0)
+        s.transport.brace = town.score.Loop { enabled: true, length_sec: .Some(24.0 / RATE) }
+        e.show(s, town.sound.Catalog { sounds: [] }); e.play(0.0); e.tape(1.5)
+        live(e.clock, p, p + BLOCK * 4, 48)
+        // Output 7 reads source 7 - (10.5 modulo 8) = 4.5. Seed 7 plays twice and skips the third.
+        assert read(p, 2) == 0.5 && read(p, 7) == 0.375 && read(p, 23) == 0.375 && read(p, 39) == 0.0
+        town.sound.Library.free(p); e.finish()
+    } }
+}
+
+test "tape leaves preview, microphone, keys and insert delay on the speaker clock" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        let s = monitor(false); s.tracks.push(instrument("keys", "missing"))
+        s.master.inserts = [town.score.Device { id: "a", device_id: "late", params: Map.new() }]
+        e.show(s, town.sound.Catalog { sounds: [fixture("late", 17)] })
+        let mic = port(e.clock, 0); ready(mic, RATE); feed(mic, 0.5, 512)
+        e.listen([.DryInput, .Keys, .Master]); e.play(1.0); e.tape(2.0); e.hear(row_sound(0.5), 0.0, 1.0)
+        live(e.clock, p, p + BLOCK * 4, 50)
+        e.note_on("keys", town.desk.Note { id: 7, hz: 440.0, force: 0.5 })
+        live(e.clock, p, p + BLOCK * 4, 78)
+        let b = e.heard()
+        assert b[0].lag_frames == 688 && b[2].lag_frames == 17
+        assert b[0].at == .Some((48000.0 - 688.0 * 2.0) / RATE) && b[2].at == .Some(47966.0 / RATE)
+        assert b[4].notes.len() == 1 && b[4].notes[0].at == 50 && b[4].first == 50
+        assert e.heard_at() == .Some(128.0 / RATE) && e.at() == 48256.0 / RATE
+        assert b[2].frames.left[16] == 0.0 && b[2].frames.left[18] > 0.0
+        assert b[5].frames.left[27] == b[3].frames.left[10] * 0.5 + 0.5 * (60.0 / 240.0)
+        town.sound.Library.free(p); e.finish()
+    } }
+}
+
+test "tape at one is bit identical to the default and a live speed does not enter a bounce" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
+        let e = tone(); let p = town.sound.Library.zeroed(BLOCK, 8)
+        let s = piece(7, false, false)
+        let normal = e.bounce(s, [], 0.0, 0.01, town.desk.Pass {}, Map.new())
+        e.show(s, town.sound.Catalog { sounds: [] }); e.play(0.0); e.tape(1.0)
+        for j in 0..4u64 {
+            live(e.clock, p, p + BLOCK * 4, 120)
+            for i in 0..120u64 { assert std.f32.to_bits(read(p, i)) == std.f32.to_bits(normal.left[j * 120 + i]) }
+        }
+        e.tape(0.5); live(e.clock, p, p + BLOCK * 4, 120)
+        assert e.at() == 60.0 / RATE && normal == e.bounce(s, [], 0.0, 0.01, town.desk.Pass {}, Map.new())
+        town.sound.Library.free(p); e.finish()
+    } }
+}

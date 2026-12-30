@@ -1,0 +1,161 @@
+namespace town.play
+
+// A way writes a single pass. Repeated passes in a loop must agree before
+// we can replace them, and borrowed notes never become the written original.
+struct Reading {
+    hits: Vec<Hit> = [], own: u64 = 0, groups: Vec<Moment> = [], singles: Vec<u64> = []
+    upper: Vec<f64> = [], standing: Vec<u64> = [], resting: Vec<u64> = []
+    held: bool, repeated: bool, pitched: bool, timed: bool, audio: bool
+    start: f64, stop: f64, end: f64, duration: f64, peak: f64 = 0.0, repeats: u64 = 1
+    key: f64, why: str = ""
+}
+
+fn cents_of(n: f64) -> i64 { js_round(n * 100.0).to_i64() }
+fn tick_of(n: f64) -> i64 { js_round(n * 10000.0).to_i64() }
+
+fn gain_of(r: Reading, pitch: f64) -> f64 {
+    for p in [pitch, pitch - 12.0] {
+        for h in r.hits { if cents_of(h.note) == cents_of(p) { return h.gain } }
+    }
+    r.peak
+}
+
+fn read_way(w: Written, key: f64) -> Reading {
+    let end = w.skip_sec + w.duration_sec + w.loop_crossfade_sec
+    let held = w.loop_crossfade_sec > 0.0
+    for n in w.phrase.notes { if n.at_sec > w.skip_sec || n.at_sec + n.dur_sec < end { held = false } }
+    let r = Reading { held, repeated: !held && w.loop_crossfade_sec > 0.0, pitched: !w.kit && w.source is .None,
+        timed: w.bpm is .Some(_), audio: w.source is .Some(_), start: w.skip_sec + w.loop_crossfade_sec,
+        stop: w.skip_sec + w.duration_sec, end, duration: w.duration_sec, key }
+    if w.phrase.notes.is_empty() { r.why = "It has no notes."; return r }
+    if w.duration_sec <= 0.0 { r.why = "It has no length."; return r }
+    let parts: Vec<Vec<(i64,i64,f64,f64)>> = []
+    let pitches: Vec<f64> = []
+    for n in w.phrase.notes {
+        let p = if r.repeated { std.f64.floor(n.at_sec / w.duration_sec + 1e-9).to_u64() } else { 0u64 }
+        if p >= w.phrase.notes.len() { r.why = "Its passes are not one pass repeated."; return r }
+        let at = n.at_sec - p.to_f64() * w.duration_sec
+        while parts.len() <= p { parts.push([]) }
+        parts[p].push((tick_of(at),cents_of(n.note),n.dur_sec,n.gain))
+        if p != 0 { continue }
+        pitches.push(n.note)
+        r.peak = std.f64.max(r.peak, n.gain)
+        r.hits.push(Hit { at, dur: n.dur_sec, note: n.note, gain: n.gain, origin: normalise_seed(js_round(at * 10000.0)), pitch: 0 })
+    }
+    if r.hits.is_empty() { r.why = "It has no notes in its first pass."; return r }
+    r.repeats = parts.len()
+    for p in 1u64..parts.len() { if parts[p] != parts[0] { r.why = "Its passes are not one pass repeated."; return r } }
+    if held && r.stop <= r.start { r.why = "Its loop is all crossfade."; return r }
+    r.own = r.hits.len()
+    pitches.sort_by({ a,b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    let floor = pitches[0]
+    for i in 1u64..pitches.len() { if cents_of(pitches[i]) != cents_of(pitches[i-1]) { r.upper.push(pitches[i]) } }
+    if r.pitched {
+        for i in 0u64..r.own { if cents_of(r.hits[i].note) == cents_of(floor) { r.standing.push(i) } }
+        if held && r.upper.len() < 2 {
+            let root = r.hits[r.standing[0]]
+            for step in [2i32,4,7,9,11,14] {
+                if r.upper.len() >= 3 { break }
+                let note = white_move(floor - key, step) + key
+                if note > 96.0 { continue }
+                let gain = r.peak
+                let taken = false
+                for i in 0u64..r.own {
+                    let h = r.hits[i]
+                    if cents_of(h.note) == cents_of(note) { taken = true }
+                    if cents_of(h.note) == cents_of(note - 12.0) { gain = h.gain; break }
+                }
+                if !taken && !r.upper.contains(note) { r.hits.push(Hit { note, gain, ..root }); r.upper.push(note) }
+            }
+            r.upper.sort_by({ a,b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+        }
+    }
+    r.groups = moments(r.hits)
+    for i in 0u64..r.groups.len() {
+        let fixed = false
+        for j in r.groups[i].ids { if r.standing.contains(j) { fixed = true } }
+        if fixed { continue }
+        if i != 0 { r.resting.push(i) }
+        if r.groups[i].ids.len() == 1 { r.singles.push(r.groups[i].ids[0]) }
+    }
+    r
+}
+
+fn way_refusal(r: Reading, id: str) -> str {
+    let known = false
+    for name in WAY_IDS { if name == id { known = true; break } }
+    if !known { return "No such way." }
+    if !r.why.is_empty() { return r.why.clone() }
+    match id {
+        "echoes" => {
+            if r.held || r.repeated || r.groups.len() != 1 { return "Needs one hit that ends." }
+            return if r.audio && r.timed { "Its one key reads other audio in time." } else { "" }
+        }
+        "counted-rests" | "leave-one-out" | "turning-rests" | "gather" | "sliding-window" => {
+            if r.held { return "Needs a phrase." }
+            if id == "sliding-window" && r.groups.len() < 8 { return "Needs a phrase of eight moments." }
+            return if r.groups.len() < 2 { "Needs a phrase." } else { "" }
+        }
+        _ => {}
+    }
+    if !r.pitched { return "Its keys are not notes." }
+    let n = r.singles.len()
+    match id {
+        "staggered-entries" | "voices-come-and-go" | "unequal-rounds" => {
+            if !r.held { return "Needs a held chord." }
+            return if r.upper.len() < 2 { "Needs three notes held, or more." } else { "" }
+        }
+        "rising" | "outside-in" | "there-and-back" => {
+            if r.held { return if r.upper.is_empty() { "Needs two notes held, or more." } else { "" } }
+        }
+        _ => { if r.held { return "Needs a phrase." } }
+    }
+    match id {
+        "neighbours-swap" => if n < 4 { "Needs a phrase of four single notes." } else { "" }
+        "carry-on" => if n < 3 { "Needs a phrase of three single notes." } else { "" }
+        "in-the-gaps" => if way_gaps(r).is_empty() { "Needs a phrase with rests." } else if r.upper.is_empty() { "Needs a phrase of two pitches." } else { "" }
+        _ => if r.upper.len() < 2 || n == 0 || (n == 1 && id != "home-and-away") { "Needs a phrase of three pitches." } else { "" }
+    }
+}
+
+struct Takes { passes: Vec<Vec<Hit>> = [], round: Vec<u64> = [], cut: bool = false, why: str = "" }
+
+fn pass_key(hits: Vec<Hit>) -> Vec<str> {
+    let keys: Vec<str> = []
+    for h in hits { keys.push("${tick_of(h.at)}:${cents_of(h.note)}:${tick_of(h.dur)}:${js_round(h.gain * 1000.0).to_i64()}") }
+    keys.sort()
+    keys
+}
+
+fn count_takes(r: Reading, id: str, seed: u32, far: f64) -> Takes {
+    let t = Takes { why: way_refusal(r, id) }
+    if !t.why.is_empty() { return t }
+    let keys: Vec<Vec<str>> = []
+    for turn in 0u64..16 {
+        let pass = way_turn(r, id, seed, far, turn)
+        let key = pass_key(pass)
+        let found = keys.len()
+        for i in 0u64..keys.len() { if keys[i] == key { found = i; break } }
+        if found == keys.len() {
+            if found == 8 { t.cut = true; break }
+            keys.push(move key)
+            t.passes.push(move pass)
+        }
+        t.round.push(found)
+    }
+    if keys.len() < 2 { return Takes { why: "Every take of it comes out the same." } }
+    let run = 1u64
+    while run < t.round.len() {
+        let repeats = true
+        for j in run..t.round.len() { if t.round[j] != t.round[j % run] { repeats = false; break } }
+        if repeats { break }
+        run += 1
+    }
+    let turn = t.round.len()
+    while !t.cut && turn < 2 * run {
+        t.cut = pass_key(way_turn(r,id,seed,far,turn)) != keys[t.round[turn % run]]
+        turn += 1
+    }
+    t.round.truncate(run)
+    t
+}

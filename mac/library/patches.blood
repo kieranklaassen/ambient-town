@@ -108,6 +108,8 @@ fn shelves(bytes: [u8], d: Devices, names: Map<str, str>, catalog: town.sound.Ca
             if p.pack.is_none() { presets.bank_count += 1 }
             let row = entry(p.id, p.name, c, p.description, p.pack, p.direction, .Some(p.instrument.clone()), p.effects, .Presets, d, names, titles, catalog)
             row.maker = p.maker.clone()
+            row.phrase = p.preview.clone()
+            row.tuning = p.tuning.clone()
             if p.maker is .Some(maker) && maker.parts is .Some(parts) {
                 for key in parts.keys_view() {
                     if row.why_silent.is_none() && parts.get_view(key) is .Some(inst) { row.why_silent = missing(inst, catalog, "instrument", names) }

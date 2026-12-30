@@ -78,8 +78,8 @@ fn take_file(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: t
         if e.tool == "save_take" {
             let file = member(entry, "file").as_str() ?? ""
             if !desk.piece.assets.contains(file) { refuse(mut out, e.id, "The audio of \"$name\" is no longer in this piece."); return }
-            if s.transfer.is_some() || s.instrument.is_some() { refuse(mut out, e.id, "Another file is still being prepared."); return }
-            s.transfer = .Some(Transfer { file, raw: .Null, rate: 0.0, save: .Some(name) })
+            if s.instrument.is_some() { refuse(mut out, e.id, "Another file is still being prepared."); return }
+            s.saving = .Some(Transfer { file, save: .Some(name) })
             s.instrument = .Some(Request { e: e.clone(), ref: .None }); s.dispatched = true
             return
         }

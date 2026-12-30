@@ -1,0 +1,68 @@
+namespace town.library
+
+// Factory audition scores, in seconds and MIDI notes. A preset's own score
+// takes precedence over its named phrase or the category default.
+priv fn note(at: f64, length: f64, pitch: u64, gain: f64 = 0.8) -> PhraseNote {
+    PhraseNote { at_sec: at, dur_sec: length, note: pitch.to_f64(), gain: .Some(gain) }
+}
+
+priv fn phrase_notes(key: str) -> Vec<PhraseNote> {
+    match key {
+        "chain" => [note(0.0, 1.2, 57), note(0.6, 1.2, 64), note(1.2, 1.2, 72), note(2.4, 1.5, 69), note(2.4, 1.5, 53), note(4.0, 1.0, 76, 0.6)]
+        "keys" | "plucked" => [note(0.0, 1.6, 50), note(0.5, 1.6, 57), note(1.0, 1.6, 65, 0.7), note(1.5, 1.6, 69, 0.7), note(2.0, 1.6, 72), note(3.0, 2.5, 76, 0.6), note(3.0, 2.5, 60, 0.6)]
+        "bass" => [note(0.0, 0.9, 38), note(1.0, 0.4, 38, 0.6), note(1.5, 0.9, 45, 0.7), note(2.5, 0.6, 43, 0.7), note(3.0, 1.3, 36), note(4.5, 1.5, 33)]
+        "bell" | "bells" => [note(0.0, 0.4, 69), note(1.0, 0.4, 76, 0.7), note(2.0, 0.4, 72, 0.7), note(3.2, 0.4, 81, 0.6)]
+        "wind" | "line" => [note(0.0, 2.0, 62), note(2.0, 1.5, 65), note(3.5, 2.5, 69)]
+        "drone" | "low" => [note(0.0, 5.5, 38), note(0.0, 5.5, 45, 0.7)]
+        "texture" | "hold" => [note(0.0, 5.5, 60)]
+        "drum" => [
+            note(0.0, 0.1, 60, 1.0), note(0.25, 0.1, 66, 0.5), note(0.5, 0.1, 65, 0.7), note(0.75, 0.1, 66, 0.5),
+            note(1.0, 0.1, 62), note(1.25, 0.1, 66, 0.5), note(1.5, 0.1, 65, 0.7), note(1.75, 0.1, 70, 0.6),
+            note(2.0, 0.1, 60, 1.0), note(2.25, 0.1, 64, 0.6), note(2.5, 0.1, 65, 0.7), note(2.75, 0.1, 60, 0.6),
+            note(3.0, 0.1, 68), note(3.25, 0.1, 66, 0.5), note(3.5, 0.1, 67, 0.7), note(3.75, 0.1, 65, 0.6),
+            note(4.0, 0.1, 61, 1.0), note(4.5, 0.1, 63, 0.7), note(5.0, 0.1, 71, 0.7), note(5.25, 0.1, 69),
+            note(5.5, 0.1, 62, 0.6), note(5.75, 0.1, 62, 0.4), note(6.0, 0.1, 60, 1.0), note(6.0, 0.1, 67, 0.6)
+        ]
+        _ => [note(0.0, 4.5, 50), note(0.0, 4.5, 57), note(0.0, 4.5, 65), note(0.0, 4.5, 72), note(0.0, 4.5, 76, 0.6)]
+    }
+}
+
+fn preview_recipe(row: SoundEntry, move patch: Patch) -> FactorySound fails { RenderError } {
+    let phrase = match row.phrase {
+        .Some(.Str { value }) => Phrase { notes: phrase_notes(value) }
+        .Some(v) => std.json.decode<Phrase>(v.encode()) catch { _ => { fail .Unreadable { what: "preview notes" } } }
+        .None => Phrase { notes: phrase_notes(row.kind) }
+    }
+    if patch.instrument is .Some(inst) && inst.device_id == "sine" {
+        for i in 0..phrase.notes.len() { phrase.notes[i].gain = .Some((phrase.notes[i].gain ?? 0.8) * 0.5) }
+    }
+    let sound = FactorySound { id: row.id.clone(), name: row.name.clone(), kind: row.kind.clone(), phrase, patch: move patch,
+        duration_sec: 8.0, fade_out_sec: .Some(0.25) }
+    validate_recipe_tuning(sound, "equal")?
+    sound
+}
+
+fn dry_piano() -> FactorySound {
+    FactorySound { id: "piano", name: "Dry electric piano", kind: "keys", duration_sec: 6.0, fade_out_sec: .Some(0.0),
+        phrase: Phrase { notes: phrase_notes("chain") }, patch: Patch { id: "piano", name: "Dry electric piano", category: "keys",
+            instrument: .Some(PatchDevice { device_id: "tine-piano" }), effects: [] } }
+}
+
+// Six seconds of input, then two for the effect tails. Fade only a cut.
+fn render_chain(chain: Patch, move dry: town.sound.Frames, cat: town.sound.Catalog, dir: str) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { RenderError } {
+    let end = (dry.rate * 6.0).to_u64()
+    if dry.left.len() > end {
+        let fade = (dry.rate * 0.05).to_u64()
+        for i in 0..fade {
+            let at = end - 1 - i
+            let g = i.to_f32() / fade.to_f32()
+            dry.left[at] *= g
+            dry.right[at] *= g
+        }
+        dry.left.truncate(end)
+        dry.right.truncate(end)
+    }
+    let recipe = FactorySound { id: chain.id.clone(), name: chain.name.clone(), kind: chain.category.clone(), patch: chain.clone(),
+        phrase: Phrase { notes: [] }, duration_sec: 8.0, fade_out_sec: .Some(0.25) }
+    render_recipe_with(recipe, 0, .None, cat, dir, chain.id, .Some(move dry))?
+}

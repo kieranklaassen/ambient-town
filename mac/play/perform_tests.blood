@@ -1,0 +1,188 @@
+namespace town.play
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+priv struct RigStep {
+    at: f64, op: str, scene: Option<str>, queued: Option<str>, performing: bool
+    rides: Map<str, f64>, queued_rides: Map<str, f64>, dials: Map<str, f64>, levels: Map<str, f64>
+}
+@derive(std.Json)
+priv struct Evening { bpm: f64, line: std.json.Value, tracks: Vec<str>, set: LiveSet, steps: Vec<RigStep> }
+
+test "Perform follows every line, ride and Energy level of today's rig" {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Fs.read("play/expected/perform.json") catch { _ => std.sys.Fs.read("expected/perform.json")? }
+        let runs = std.json.decode_bytes<Vec<Evening>>(bytes)?
+        assert runs.len() >= 4
+        for run in runs {
+            let r = Rig { set: run.set.clone(), tracks: run.tracks.clone(), playing: true, beat: 60.0 / run.bpm }
+            for step in run.steps {
+                r.now = step.at
+                r.pos = step.at
+                match step.op {
+                    "tick" => r.flush()
+                    "night" | "dawn" => r.go(step.op, run.line, .Some(0.0))
+                    "cancel" => r.queued = .None
+                    "toggle" => {
+                        let track = run.tracks[2]
+                        let was = r.waiting.get_cloned(track.clone()) ?? (r.rides.get_cloned(track.clone()) ?? 1.0)
+                        r.ride(track, if was > 0.001 { 0.0 } else { 1.0 }, run.line, .Some(0.0))
+                    }
+                    "energy" => r.move_to("energy", 0.625, 0.0, r.now)
+                    "reset" => r.reset(0.0)
+                    _ => assert false
+                }
+                let where = "${run.bpm} ${run.line.encode()} ${step.at} ${step.op}"
+                std.test.assert_eq(where, r.scene, step.scene)
+                std.test.assert_eq(where, r.queued, step.queued)
+                std.test.assert_eq(where, r.rides, step.rides)
+                std.test.assert_eq(where, r.waiting, step.queued_rides)
+                std.test.assert_eq(where, r.dials, step.dials)
+                std.test.assert_eq(where, r.performing(), step.performing)
+                let levels = r.levels()
+                assert levels.len() == step.levels.len()
+                for track in run.tracks { assert std.f64.abs(levels.get(track.clone())? - step.levels.get(track.clone())?) < 1e-12 }
+            }
+        }
+    }
+}
+
+test "Bell can play an unpainted library sample by saved cue id, not by an unknown soundId" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
+        let set = LiveSet { cues: [Cue { id: "bell", name: "Bell", sample: "1000000129" }] }
+        desk.piece.session.score.meta = .Some(one_arg("perform", maker_json(set)))
+        let s = State {}
+        let out = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, errand("play_cue", r#"{"cue":"bell"}"#)?, mut out)
+        assert out.all.len() == 3 && out.all[0].ask is .Cue { source: "1000000129" }
+        assert out.all[1].ask is .Lay(_) && out.all[2].ask is .Reply { to: 71, outcome: .Told(_) }
+        let bad = town.desk.Asks.new(.Play, 4)
+        send_msg(mut s, desk, errand("play_cue", r#"{"soundId":999999}"#)?, mut bad)
+        assert bad.all.len() == 1 && bad.all[0].ask is .Reply { to: 71, outcome: .Refused { .. } }
+    }
+}
+
+test "A cue fires on its line even twice together; later moves keep its mark and the maker" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
+        desk.playing = .Playing
+        desk.at = 31.83
+        desk.piece.session.score.sources.push(town.score.Source { id: "17" })
+        let s = State {}
+        let asks = town.desk.Asks.new(.Play, 1)
+        for i in 0u64..2u64 {
+            send_msg(mut s, desk, errand("play_cue", "{\"soundId\":17}")?, mut asks)
+            assert asks.all.len() == i + 1 && asks.all[i].ask is .Reply { to: 71, outcome: .Told(_) }
+        }
+        desk.pass = 1; desk.at = 0.013
+        let p = desk.perform.clone()
+        p.cue_serial = 7
+        p.voices.push(town.desk.Voice { id: "line", device: town.score.Device { id: "v", device_id: BUILT_IN_INSTRUMENT, params: Map.new() } })
+        let _ = asks.ask(.Lay(p.clone()))
+        let timer = s.chords.timer
+        send_msg(mut s, desk, .ChordTick(timer), mut asks)
+        assert asks.all.len() == 7
+        for i in 0u64..2u64 {
+            assert asks.all[3 + 2 * i].ask is .Cue { source: "17" }
+            let .Lay(laid) = asks.all[4 + 2 * i].ask else { assert false; return }
+            assert laid.cue_serial == 8 + i && laid.cue_at == desk.at
+            assert laid.voices.len() == 1 && laid.voices[0].id == "line" && laid.voices[0].device == p.voices[0].device
+        }
+        s.deck.rig.move_to("tone", 0.2, 0.0, 0.0)
+        s.deck.rig.publish(desk, mut asks)
+        let .Lay(last) = asks.all[7].ask else { assert false; return }
+        assert last.cue_serial == 9 && last.cue_at == desk.at && last.tone == 0.2
+        assert last.voices.len() == 1 && last.voices[0].id == "line" && last.voices[0].device == p.voices[0].device
+    }
+}
+
+test "A Lay answer never drives the next fade step while the playhead stands still" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
+        let harbour = Stage { id: "harbour", name: "Harbour" }
+        let _ = harbour.dials.insert("space", 0.9)
+        desk.piece.session.score.meta = .Some(one_arg("perform", maker_json(LiveSet { scenes: [harbour] })))
+        let s = State {}
+        let start = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, call_deck("go_to_scene", one_arg("scene", maker_json("harbour"))), mut start)
+        assert start.all.len() == 2 && start.all[0].ask is .Play
+        let .Lay(initial) = start.all[1].ask else { assert false; return }
+        desk.perform = initial.clone()
+        desk.playing = .Playing
+        desk.at = 0.0026667
+        let id = start.all[1].id
+        for i in 0u64..3u64 {
+            let timer = s.chords.timer
+            let before = s.deck.rig.now
+            std.sys.Clock.TestControl.advance(std.time.millis(1))
+            let out = town.desk.Asks.new(.Play, id + 1)
+            send_msg(mut s, desk, .Answer(town.desk.Answer { id, outcome: .Done }), mut out)
+            assert out.all.is_empty() && s.deck.rig.now == before && s.chords.timer == timer
+            std.sys.Clock.TestControl.advance(std.time.millis(16))
+            send_msg(mut s, desk, .ChordTick(timer), mut out)
+            assert out.all.len() == 1
+            let .Lay(step) = out.all[0].ask else { assert false; return }
+            assert step.space > desk.perform.space && step.space < 0.9
+            desk.perform = step.clone()
+            id = out.all[0].id
+        }
+    }
+}
+
+test "A scene morph uses elapsed time, follows in bars and resets without disturbing the set" {
+    let first = Stage { id: "a", name: "A", follow: .Some(Rule { after: After { value: 1.0 } }) }
+    let _ = first.rides.insert("brush-2", 0.0)
+    let second = Stage { id: "b", name: "B", morph_bars: .Some(0.0) }
+    let _ = second.dials.insert("energy", 0.0)
+    let set = LiveSet { scenes: [first, second], follow: true, morph_bars: 1.0 }
+    let r = Rig { tracks: ["brush-1", "brush-2", "brush-3"], playing: true, set: set.clone(), pos: 2.0, now: 10.0 }
+    r.go("a", maker_json("bar"), .None)
+    assert r.scene == .Some("a") && r.follow == .Some(4.0)
+    r.pos = 3.0; r.now = 11.0; r.flush()
+    assert std.f64.abs(r.levels().get("brush-2")? - std.f64.exp(-2.0)) < 1e-12
+    r.pos = 4.01; r.now = 12.01; r.flush()
+    assert r.scene == .Some("b") && r.levels().get("brush-3")? == 0.0
+    r.reset(0.5)
+    r.now = 12.52; r.flush()
+    assert !r.performing() && !r.ticking() && r.set == set
+    for n in r.levels().values() { assert n == 1.0 }
+}
+
+test "Perform errands write only the set; scene changes are atomic and live rides are not edits" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
+        desk.brush = .Some(town.score.Source { id: "12", meta: .Some(one_arg("name", maker_json("Rain"))) })
+        let s = State {}
+        let live = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, errand("set_dial", "{\"dial\":\"tone\",\"value\":35}")?, mut live)
+        send_msg(mut s, desk, errand("set_sound_in", "{\"keys\":true,\"in\":false}")?, mut live)
+        for req in live.all { assert req.ask is .Lay(_) || req.ask is .Reply { to: 71, outcome: .Told(_) } }
+        for (tool, args) in [
+            ("capture_scene", "{\"name\":\"Rain\"}"),
+            ("edit_scene", "{\"scene\":1,\"duplicate\":true}"),
+            ("edit_scene", "{\"scene\":2,\"name\":\"Day\",\"moveTo\":1,\"sounds\":[{\"keys\":true,\"state\":\"leaves\"}],\"dials\":{\"energy\":null},\"follow\":{\"afterBars\":2,\"goTo\":\"Rain\"}}"),
+            ("set_perform_options", "{\"morphBars\":0,\"goOn\":\"4bars\",\"followRules\":true}"),
+            ("add_cue", "{\"soundId\":12}"), ("remove_cue", "{\"cue\":1}"), ("remove_scene", "{\"scene\":2}")
+        ] {
+            let out = town.desk.Asks.new(.Play, 1)
+            send_msg(mut s, desk, errand(tool, args)?, mut out)
+            let .Edit(edit) = out.all[0].ask else { assert false; return }
+            assert out.all[out.all.len() - 1].ask is .Reply { to: 71, outcome: .Told(_) }
+            if tool == "add_cue" { assert edit.operations.len() == 2 && edit.operations[0] is .AddSource { .. } }
+            let .SetMeta { patch } = edit.operations[edit.operations.len() - 1] else { assert false; return }
+            desk.piece.session.score.meta = .Some(patch.clone())
+            let set = live_set(desk.piece.session.score)
+            assert set == s.deck.rig.set
+            if tool == "capture_scene" { assert set.scenes[0].rides.get(SYNTH_TRACK)? == 0.0 && set.scenes[0].dials.get("tone")? == 0.35 }
+        }
+        let set = live_set(desk.piece.session.score)
+        assert set.scenes.len() == 1 && set.scenes[0].name == "Day" && set.scenes[0].rides.is_empty() && !set.scenes[0].dials.contains("energy")
+        assert set.follow && set.scenes[0].follow.is_some() && set.cues.is_empty()
+        for (tool, args) in [ ("edit_scene", "{\"scene\":1,\"name\":\"Bad\",\"follow\":{\"chance\":101}}"), ("capture_scene", "{\"name\":\"day\"}"), ("go_to_scene", "{\"cancel\":true}"), ("set_dial", "{\"dial\":\"space\",\"value\":-1}"), ("play_cue", "{}") ] {
+            let out = town.desk.Asks.new(.Play, 1)
+            send_msg(mut s, desk, errand(tool, args)?, mut out)
+            assert out.all.len() == 1 && out.all[0].ask is .Reply { to: 71, outcome: .Refused { .. } }
+            assert set == s.deck.rig.set
+        }
+    }
+}

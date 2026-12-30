@@ -21,6 +21,7 @@ pub enum RenderError {
     MissingPreset { device: str, preset: str }
     /// A compiled library could not be opened or initialised.
     LoadFailed { id: str, path: str }
+    RecordingFailed { name: str }
     /// The bank archive, catalog, or environment path could not be read.
     Unreadable { what: str }
     /// A sound kind or recipe feature not rendered yet in this stage.
@@ -36,6 +37,7 @@ pub fn RenderError.message(e: town.library.RenderError) -> str {
         .MissingDevice { id } => "Device \"$id\" has no compiled library in the catalog."
         .MissingPreset { device, preset } => "Device \"$device\" has no preset \"$preset\"."
         .LoadFailed { id, path } => "Device \"$id\" failed to load from \"$path\"."
+        .RecordingFailed { name } => "The recording for $name could not be opened."
         .Unreadable { what } => "Could not read $what."
         .NotYet { why } => "Not supported yet: $why."
         .NonFinite { url } => "Sound \"$url\" rendered a non-finite sample."
@@ -537,9 +539,9 @@ fn validate_recipe(recipe: town.library.FactorySound, piece: town.score.Document
     validate_recipe_tuning(recipe, piece_source_tuning(piece, "${FACTORY_SAMPLE_ID_BASE + recipe.number}"))?
 }
 
-priv fn load_device(sounds_dir: str, about: town.sound.About, device: town.library.PatchDevice, rate: f64, need_notes: bool) -> town.sound.Sound needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.library.RenderError } {
+priv fn load_device(sounds_dir: str, about: town.sound.About, device: town.library.PatchDevice, rate: f64, need_notes: bool,
+    recording_rate: f64, mut recordings: Vec<u64>) -> town.sound.Sound needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.library.RenderError } {
     if about.library.is_empty() { fail .MissingDevice { id: about.id.clone() } }
-    if !about.samples.is_empty() { fail .NotYet { why: "sample-loading device \"${about.id}\"" } }
     let resolved = device_params(about, device)?
     let lib_path = std.path.join(sounds_dir, about.library)
     let snd = town.sound.load(lib_path, about.floats, rate.to_f32()) catch {
@@ -548,6 +550,16 @@ priv fn load_device(sounds_dir: str, about: town.sound.About, device: town.libra
     if snd.run == 0 || (need_notes && snd.on == 0) {
         town.sound.Sound.release(snd)
         fail .LoadFailed { id: about.id.clone(), path: lib_path }
+    }
+    for i in 0..about.samples.len() {
+        let data = if snd.load != 0 {
+            town.sound.recording(snd, i.to_u32(), std.path.join(sounds_dir, about.samples[i]), recording_rate)
+        } else { 0u64 }
+        if data == 0 {
+            town.sound.Sound.release(snd)
+            fail .RecordingFailed { name: about.name.clone() }
+        }
+        recordings.push(data)
     }
     if snd.set != 0 {
         for i in 0..about.knobs.len() {
@@ -560,7 +572,7 @@ priv fn load_device(sounds_dir: str, about: town.sound.About, device: town.libra
     snd
 }
 
-priv fn release_sounds(inst: Option<town.sound.Sound>, effects: Vec<town.sound.Sound>) needs { town.sound.Library } {
+priv fn release_sounds(inst: Option<town.sound.Sound>, effects: Vec<town.sound.Sound>, recordings: Vec<u64>) needs { town.sound.Library } {
     match inst {
         .Some(s) => town.sound.Sound.release(s)
         .None => {}
@@ -568,6 +580,7 @@ priv fn release_sounds(inst: Option<town.sound.Sound>, effects: Vec<town.sound.S
     for i in 0..effects.len() {
         town.sound.Sound.release(effects[i])
     }
+    for data in recordings { town.sound.Library.free(data) }
 }
 
 priv fn find_about_or_fail(catalog: town.sound.Catalog, device_id: str) -> town.sound.About fails { town.library.RenderError } {
@@ -607,7 +620,7 @@ priv fn faded_peak_stereo(left: [f32], right: [f32], frames: u64, fade_out: u64)
 }
 
 /// Renders one already-validated `FactorySound` at 48 kHz for a given key shift and optional piece BPM.
-fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option<f64>, catalog: town.sound.Catalog, sounds_dir: str, url: str) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.library.RenderError } {
+fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option<f64>, catalog: town.sound.Catalog, sounds_dir: str, url: str, input: Option<town.sound.Frames> = .None, normalize: bool = true) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.library.RenderError } {
     let rate = SAMPLE_RATE
     let semitones = shift.to_f64()
     let ratio = tempo_ratio(recipe.bpm, bpm)
@@ -615,7 +628,7 @@ fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option
     // Transform instrument and effects: key transposition first, then tempo scaling.
     let raw_inst = match recipe.patch.instrument {
         .Some(dev) => dev.clone()
-        .None => fail .NotYet { why: "effect chains without an instrument" }
+        .None => if input.is_some() { PatchDevice { device_id: "", bypass: true } } else { fail .NotYet { why: "effect chains without an instrument" } }
     }
     let inst_about: Option<town.sound.About> = if raw_inst.bypass {
         .None
@@ -688,28 +701,23 @@ fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option
         std.f64.max(0.0, round_half_up(skip_sec * rate)).to_u64()
     }
 
-    // Load active instrument and effects, releasing everything already loaded if a later step fails.
+    // KKF keeps the pointers. Release the devices before freeing their recordings,
+    // including slots loaded before a later recording or device failed.
+    let recordings: Vec<u64> = []
+    let inst_sound: Option<town.sound.Sound> = .None
+    let fx_sounds: Vec<town.sound.Sound> = Vec.with_capacity(fx_devs.len())
+    defer release_sounds(inst_sound, fx_sounds, recordings)
     let late: u64 = 0
     let align_latency = recipe.bpm.is_some()
-    let inst_sound: Option<town.sound.Sound> = match inst_about {
-        .Some(about) => {
-            if align_latency { late += about.latency.to_u64() }
-            .Some(load_device(sounds_dir, about, inst_dev, rate, true)?)
-        }
-        .None => .None
+    if inst_about is .Some(about) {
+        if align_latency { late += about.latency.to_u64() }
+        inst_sound = .Some(load_device(sounds_dir, about, inst_dev, rate, true, catalog.rate, mut recordings)?)
     }
-    let fx_sounds: Vec<town.sound.Sound> = Vec.with_capacity(fx_devs.len())
     for i in 0..fx_devs.len() {
         if align_latency { late += fx_abouts[i].latency.to_u64() }
-        let fx = load_device(sounds_dir, fx_abouts[i], fx_devs[i], rate, false) catch {
-            e => {
-                release_sounds(inst_sound, fx_sounds)
-                fail e
-            }
-        }
+        let fx = load_device(sounds_dir, fx_abouts[i], fx_devs[i], rate, false, catalog.rate, mut recordings)?
         fx_sounds.push(fx)
     }
-    defer release_sounds(inst_sound, fx_sounds)
 
     let total = late + skip + frames + crossfade
     let events = match inst_sound {
@@ -759,8 +767,15 @@ fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option
             .Some(inst) => town.sound.Dsp.play(inst.run, inst.state, cur_l, count, cur_r, count)
             .None => {
                 for k in 0..count {
-                    std.ffi.MutPtr.from_raw<f32>(cur_l + k * 4).write(0.0f32)
-                    std.ffi.MutPtr.from_raw<f32>(cur_r + k * 4).write(0.0f32)
+                    let i = cursor + k
+                    let l = 0.0f32
+                    let r = 0.0f32
+                    if input is .Some(dry) && i < dry.left.len() {
+                        l = dry.left[i]
+                        r = dry.right[i]
+                    }
+                    std.ffi.MutPtr.from_raw<f32>(cur_l + k * 4).write(l)
+                    std.ffi.MutPtr.from_raw<f32>(cur_r + k * 4).write(r)
                 }
             }
         }
@@ -806,7 +821,7 @@ fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option
     let peak_after_fades = recipe.bpm.is_some() && !loops
     let peak = if peak_after_fades { faded_peak_stereo(kept_l, kept_r, frames, fade_out) } else { raw_peak }
 
-    if peak > 0.0 {
+    if normalize && peak > 0.0 {
         let scale = std.f64.pow(10.0, FACTORY_PEAK_DB / 20.0) / peak
         for i in 0..frames {
             kept_l[i] = (kept_l[i].to_f64() * scale).to_f32()

@@ -1,0 +1,142 @@
+namespace town.play
+
+fn way_gcd(a: u64, b: u64) -> u64 { if b == 0 { a } else { way_gcd(b, a % b) } }
+
+priv fn rest_turn(r: Reading, id: str, far: f64, turn: u64) -> Vec<Hit> {
+    let n = r.groups.len()
+    let may = r.resting.clone()
+    if id == "counted-rests" { may = []; for i in r.resting { if i % 4 != 0 { may.push(i) } } }
+    if may.is_empty() { return r.hits.clone() }
+    let m = may.len()
+    let visits = std.num.min(8u64,m)
+    let on = if far > 0.5 { (visits - 1) / 2 } else { 0u64 }
+    let share = std.num.max(1u64,js_round(far * m.to_f64()).to_u64())
+    let rests = std.num.min(n * 2 / 5, std.num.max(1u64,js_round(far * (0.4 * n.to_f64())).to_u64()))
+    let period = n / way_gcd(rests,n)
+    let step = 1u64
+    while step < period && period / way_gcd(step,period) > 8 { step += 1 }
+    if step == period { step = 1 }
+    let size = js_round((0.25 + 0.5 * far) * n.to_f64()).to_u64()
+    let from = turn % 4 * n / 4
+    let count = if turn % 4 == 0 && far > 0.5 { 1u64 } else { (n * (turn % 4 + 1) + 3) / 4 }
+    let gone: Vec<u64> = []
+    for j in 0u64..m {
+        let i = may[j]
+        let skip = match id {
+            "counted-rests" => (j + 1) * share % m < share && turn % [1u64,2,3,2][i % 4] != 0
+            "leave-one-out" => j == turn % visits * m / visits || j == (turn + on) % visits * m / visits
+            "turning-rests" => (i + n - turn * step % n) * (n - rests) % n >= n - rests
+            "sliding-window" => (i + n - from) % n >= size
+            _ => i >= count
+        }
+        if skip { for k in r.groups[i].ids { gone.push(k) } }
+    }
+    let out: Vec<Hit> = []
+    for i in 0u64..r.hits.len() { if !gone.contains(i) { out.push(r.hits[i]) } }
+    out
+}
+
+priv fn slip_turn(r: Reading, seed: u32, far: f64, turn: u64) -> Vec<Hit> {
+    let id = "one-note-slips"
+    let hash = 0x811c9dc5u32
+    for j in 0u64..id.len() { hash = wmul32(hash ^ id.byte(j).to_u32(),0x01000193u32) }
+    let moves: Vec<(f64,u64,f64)> = []
+    let steps = if far > 0.5 { 2i32 } else { 1i32 }
+    let j = 0u32
+    for i in r.singles {
+        if r.groups[0].ids.contains(i) { continue }
+        let by = if variation_draw(seed,[hash,2,j]) < 0.5 { steps } else { -steps }
+        for step in [by,-by] {
+            let to = white_move(r.hits[i].note - r.key,step) + r.key
+            if to > r.hits[r.standing[0]].note && to >= 24.0 && to <= 96.0 {
+                moves.push((variation_draw(seed,[hash,1,j]),i,to)); break
+            }
+        }
+        j += 1
+    }
+    moves.sort_by({ a,b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } })
+    let out = r.hits.clone()
+    for k in 0u64..(turn % (std.num.min(4u64,moves.len()) + 1)) { out[moves[k].1].note = moves[k].2 }
+    out
+}
+
+priv fn ladder_turn(r: Reading, id: str, far: f64, turn: u64) -> Vec<Hit> {
+    let ladder = r.upper.clone()
+    if far > 0.5 {
+        for p in r.upper {
+            let free = p <= 84.0
+            for other in r.upper { if cents_of(other) == cents_of(p + 12.0) { free = false } }
+            if free { ladder.push(p + 12.0) }
+        }
+        ladder.sort_by({ a,b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    }
+    let n = ladder.len()
+    let count = if r.held { 8u64 } else { r.singles.len() }
+    let offset = turn
+    if id == "there-and-back" {
+        for i in 2u64..n { ladder.push(ladder[n-i]) }
+        if count % ladder.len() != 0 { offset *= count }
+    } else if id == "outside-in" {
+        let path: Vec<f64> = []
+        for i in 0u64..n { path.push(ladder[if i % 2 == 0 { i / 2 } else { n - 1 - i / 2 }]) }
+        ladder = move path
+    }
+    let out: Vec<Hit> = []
+    if r.held { for i in r.standing { out.push(r.hits[i]) } } else { out = r.hits.clone() }
+    let step = (r.stop - r.start) / 8.0
+    for i in 0u64..count {
+        let note = ladder[(offset+i) % ladder.len()]
+        if !r.held { out[r.singles[i]].note = note; continue }
+        let at = r.start + i.to_f64() * step
+        out.push(Hit { at, note, dur: std.f64.min(3.0 * step, r.end - at), gain: gain_of(r,note), origin: 0, pitch: 0 })
+    }
+    out
+}
+
+fn way_turn(r: Reading, id: str, seed: u32, far: f64, turn: u64) -> Vec<Hit> {
+    match id {
+        "counted-rests" | "leave-one-out" | "turning-rests" | "sliding-window" | "gather" => return rest_turn(r,id,far,turn)
+        "one-note-slips" => return slip_turn(r,seed,far,turn)
+        "rising" | "there-and-back" | "outside-in" => return ladder_turn(r,id,far,turn)
+        "staggered-entries" | "voices-come-and-go" | "unequal-rounds" => return held_turn(r,id,far,turn)
+        "echoes" | "two-readers" | "in-the-gaps" => return voice_turn(r,id,far,turn)
+        _ => {}
+    }
+    let out = r.hits.clone()
+    let n = r.singles.len()
+    let m = r.upper.len()
+    if id == "neighbours-swap" {
+        let first = if r.groups[0].ids.contains(r.singles[0]) { 1u64 } else { 0u64 }
+        for j in 0u64..(turn % (4 + js_round(far * 4.0).to_u64())) {
+            let k = first + j % 2
+            while k + 1 < n {
+                let a = r.singles[k]
+                let b = r.singles[k+1]
+                let pitch = out[a].note
+                out[a].note = out[b].note
+                out[b].note = pitch
+                k += 2
+            }
+        }
+        return out
+    }
+    let cycle = if far > 0.5 { 2u64 } else { 4u64 }
+    if id == "home-and-away" && turn % cycle != cycle - 1 { return out }
+    let up = turn % (2 + std.num.min(2u64,(far * 3.0).to_u64()))
+    for i in 0u64..n {
+        if id == "carry-on" {
+            let kept = n - (if far > 0.5 && n >= 5 { 2u64 } else { 1u64 })
+            out[r.singles[i]].note = r.hits[r.singles[(turn*n+i) % kept]].note
+            continue
+        }
+        let j = if id == "lean" { (i + n - up % n) % n } else { i }
+        let p = r.hits[r.singles[j]].note
+        for k in 0u64..m {
+            if cents_of(r.upper[k]) != cents_of(p) { continue }
+            let to = if id == "home-and-away" { m-1-k } else { (k+up) % m }
+            out[r.singles[i]].note = r.upper[to]
+            break
+        }
+    }
+    out
+}

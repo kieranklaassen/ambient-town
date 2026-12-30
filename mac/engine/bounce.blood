@@ -81,8 +81,24 @@ pub fn Job.finish(move j: Job) needs { town.sound.Library, std.Unsafe } {
 /// Run once on a worker or synchronously. A cancelled job returns empty channels.
 pub fn Job.run(j: Job) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe, std.sys.Clock, town.sound.Wake, town.sound.Sleep } {
     if j.cancelled.load(.Acquire) { return nothing() }
+    // Render upstream devices only once. In particular a plug-in cannot be
+    // rewound to the exact state it had before the first pass.
+    let limiter: Option<town.sound.Sound> = .None
+    let score = j.score.clone()
+    let last = score.master.inserts.len()
+    if last > 0 {
+        let d = score.master.inserts[last - 1]
+        if !d.bypass && d.device_id == "ambient-limiter" && (d.params.get_cloned("autoGain") ?? 0.0) > 0.0 && j.catalog.find(d.device_id) is .Some(a) && a.library != "" {
+            try {
+                let s = town.sound.load("${j.folder}/${a.library}", a.floats, RATE.to_f32())?
+                if s.shown != 0 { limiter = .Some(s); score.master.inserts.truncate(last - 1) } else { s.release() }
+            } catch { _ => {} }
+        }
+    }
+    defer { if limiter is .Some(s) { s.release() } }
     let prior = Heap.new()
-    let g = build(j.score, j.clips, j.folder, j.catalog, j.sources, j.plugs, mut prior)
+    let g = build(score, j.clips, j.folder, j.catalog, j.sources, j.plugs, mut prior)
+    defer g.release()
     let out = nothing()
     let here = Place { at: j.start + j.length - j.lead }
     let end = j.lead + j.length
@@ -91,19 +107,54 @@ pub fn Job.run(j: Job) -> town.sound.Frames needs { town.sound.Library, town.sou
     let r = l + BLOCK * 4
     let done: u64 = 0
     while done < count + g.delay {
-        if j.cancelled.load(.Acquire) { g.release(); return nothing() }
+        if j.cancelled.load(.Acquire) { return nothing() }
         if done == j.lead { here = Place { at: j.start } }
         let boundary = if done < j.lead { j.lead } else if done < end { end } else { count + g.delay }
         let n = std.num.min(BLOCK, boundary - done)
         here = provide { Exporting } { mix(g.root, here, l, r, n, if done < end { Motion.Play } else { Motion.Tail }) }
-        if here.failed { j.failure.store(true, .Release); g.release(); return nothing() }
+        if here.failed { j.failure.store(true, .Release); return nothing() }
         for i in 0..n {
             if done + i >= g.delay { out.left.push(read(l, i)); out.right.push(read(r, i)) }
         }
         done += n
-        if done > g.delay { j.done.store(done - g.delay, .Release) }
+        if done > g.delay { j.done.store((done - g.delay) / (if limiter is .Some(_) { 3 } else { 1 }), .Release) }
     }
-    g.release()
+    if count > 0 && limiter is .Some(s) && j.catalog.find("ambient-limiter") is .Some(a) {
+        let d = j.score.master.inserts[last - 1]
+        let lowest = d.params.get_cloned("autoGain") ?? 0.0
+        let input = g.space(BLOCK, 8)
+        for pass in 0..2u64 {
+            if pass == 1 { town.sound.Dsp.init(s.init, s.state, RATE.to_f32()) }
+            for k in a.knobs {
+                let value = if pass == 1 && k.key == "autoGain" { 0.0 } else { d.params.get_cloned(k.key) ?? k.start }
+                town.sound.Dsp.set(s.set, s.state, k.index, k.real(value).to_f32())
+            }
+            let gain = if pass == 0 { 1.0 } else { std.f64.pow(10.0, lowest / 20.0) }
+            let delay = if pass == 0 { 0u64 } else { a.latency.to_u64() }
+            let cursor: u64 = 0
+            while cursor < count + delay {
+                if j.cancelled.load(.Acquire) { return nothing() }
+                let n = std.num.min(BLOCK, count + delay - cursor)
+                for i in 0..n {
+                    let k = cursor + i
+                    write(input, i, if k < count { (out.left[k].to_f64() * gain).to_f32() } else { 0.0 })
+                    write(input, BLOCK + i, if k < count { (out.right[k].to_f64() * gain).to_f32() } else { 0.0 })
+                }
+                town.sound.Dsp.through(s.run, s.state, input, n, input + BLOCK * 4, n, l, n, r, n)
+                if pass == 0 {
+                    lowest = std.f64.min(lowest, town.sound.Dsp.shown(s.shown, s.state, 2).to_f64())
+                } else {
+                    for i in 0..n {
+                        if cursor + i < delay { continue }
+                        out.left[cursor + i - delay] = read(l, i)
+                        out.right[cursor + i - delay] = read(r, i)
+                    }
+                }
+                cursor += n
+                j.done.store(((1 + pass) * count + cursor - std.num.min(delay, cursor)) / 3, .Release)
+            }
+        }
+    }
     if count == 0 { j.done.store(1, .Release) }
     move out
 }

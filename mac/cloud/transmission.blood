@@ -1,0 +1,317 @@
+namespace town.cloud
+
+// Broadcasts and direct messages have separate counts, starting afresh on a new run.
+struct Early { from: str, run: str, direct: bool, n: i64, since: i64, body: str }
+
+priv fn next_arrival(mut l: Line) -> Option<(str, std.json.Value)> {
+    if std.mem.replace(mut l.incoming, .None) is .Some((from, body)) {
+        let kind = text_at(body, "kind")
+        if !(kind == "snap" || kind == "entry" || kind == "op" || kind == "call" || kind == "held" || kind == "status" || kind == "retract") {
+            return .Some((move from, move body))
+        }
+        let .Some(i) = peer_index(l, from) else { return .None }
+        let direct = !text_at(body, "to").is_empty()
+        let n = count_at(body, "n")
+        let run = text_at(body, "run")
+        if run != l.peers[i].run || (direct && text_at(body, "to") != l.id) { return .None }
+        let last = if direct { l.peers[i].received } else { l.peers[i].broadcast }
+        if n <= last { return .None }
+        if n == last + 1 { return .Some((move from, move body)) }
+        for h in l.held { if h.from == from && h.run == run && h.direct == direct && h.n == n { return .None } }
+        let text = body.encode()
+        if l.held.len() >= 64 || l.held_bytes + text.len() > 8388608 { l.piece.need = true; return .None }
+        l.held_bytes += text.len()
+        l.held.push(Early { from, run, direct, n, since: l.now, body: move text })
+    }
+    for j in 0..l.held.len() {
+        let h = l.held[j]
+        if peer_index(l, h.from) is .Some(i) && l.peers[i].run == h.run && l.peers[i].compat == COMPAT && l.peers[i].gone == 0 && (l.peers[i].remote || h.from == l.target) {
+            let last = if h.direct { l.peers[i].received } else { l.peers[i].broadcast }
+            if h.n > last + 1 {
+                if l.now - h.since < 400 { continue }
+                let lower = false
+                for other in l.held { if other.from == h.from && other.direct == h.direct && other.run == h.run && other.n < h.n { lower = true } }
+                if lower { continue }
+                if last != 0 && l.following { l.piece.need = true }
+            }
+            if h.n > last {
+                let ready = l.held.remove(j) catch { _ => return .None }
+                l.held_bytes -= ready.body.len()
+                let value = std.json.Value.parse(ready.body) catch { _ => return .None }
+                return .Some((ready.from, move value))
+            }
+        }
+        l.held_bytes -= h.body.len()
+        let _ = l.held.remove(j) catch { _ => return .None }
+        break
+    }
+    .None
+}
+
+struct Transmission {
+    epoch: str = "", seq: i64 = 0, number: Option<u64> = .None
+    packed: Option<(str, str)> = .None, packing: i64 = 0, send_all: bool = false
+    failed_pack: i64 = -1
+    loaded: Option<town.score.Score> = .None, loading: str = "", loading_seq: i64 = 0
+    need: bool = false, sent_at: i64 = 0, remote_at: i64 = 0, offset: Option<i64> = .None
+    status: std.json.Value = .Null, rev: i64 = 0, playing: bool = false, position: f64 = 0.0
+    compare: str = "", repaired: bool = false
+}
+
+pub enum StationAction {
+    Snapshot(town.score.Score)
+    Entry(town.score.Operation)
+    Edit { edit: town.score.Edit, history: bool, from: str, n: i64 }
+    Press { ask: town.desk.Ask, from: str, id: str }
+}
+
+pub fn controlling(s: State) -> bool { s.line.following }
+
+fn numbered(mut l: Line, to: str, move body: std.json.Value) -> bool {
+    let i = peer_index(l, to)
+    let n = if i is .Some(j) { l.peers[j].sent + 1 } else { l.sent + 1 }
+    let b = set_json_key(set_json_key(body, "run", word(l.run)), "n", num(n))
+    if !to.is_empty() { b = set_json_key(b, "to", word(to)) }
+    if !relay(mut l, to, move b) { return false }
+    if i is .Some(j) { l.peers[j].sent = n } else { l.sent = n }
+    true
+}
+
+fn packed_station(mut l: Line, key: u64, move packed: Option<(str, str)>) {
+    if l.job != key { return }
+    l.job = 0
+    if l.piece.packing != l.piece.seq { return }
+    if packed is .None {
+        l.note = "This piece could not fit on the line."
+        l.piece.failed_pack = l.piece.seq
+        l.piece.compare = ""
+        return
+    }
+    if l.piece.failed_pack >= 0 { l.piece.failed_pack = -1; l.note = "" }
+    l.piece.packed = move packed
+}
+
+fn read_station(mut l: Line, key: u64, move score: Option<town.score.Score>) {
+    if l.job != key || !l.following { return }
+    l.job = 0
+    if score is .None {
+        l.note = "This Mac could not read the main station's piece."
+        l.piece.loading = ""
+        l.piece.need = true
+        return
+    }
+    l.piece.loaded = move score
+}
+
+priv fn status(mut l: Line, desk: town.desk.Town) -> std.json.Value {
+    l.piece.rev += 1
+    l.piece.playing = desk.playing is .Playing
+    l.piece.position = desk.at
+    l.piece.sent_at = l.now
+    let brace = desk.piece.session.score.transport.brace
+    let elapsed = desk.at + desk.pass.to_f64() * (brace.length_sec ?? 0.0)
+    let transport = wire([("state", word(if l.piece.playing { "playing" } else { "stopped" })),
+        ("elapsedSec", std.json.Value.from_f64(elapsed)), ("pass", std.json.Value.from_u64(desk.pass)),
+        ("rate", num(1)), ("loop", flag(brace.enabled)), ("at", num(l.now))])
+    let undo = wire([("canUndo", flag(desk.undo is .Some(_))), ("canRedo", flag(desk.redo is .Some(_)))])
+    let audio = wire([("started", flag(true)), ("status", word("live")), ("error", .Null)])
+    let parts = wire([("transport", move transport), ("undo", move undo), ("audio", move audio)])
+    wire([("rev", num(l.piece.rev)), ("parts", move parts)])
+}
+
+pub fn show_status(s: State, mut desk: town.desk.Town) {
+    let parts = field(s.line.piece.status, "parts")
+    let t = field(parts, "transport")
+    let elapsed = field(t, "elapsedSec").as_f64() ?? -1.0
+    let pass = count_at(t, "pass")
+    if elapsed < 0.0 || elapsed > 31536000.0 || pass < 0 || pass > 10000000 { return }
+    let playing = text_at(t, "state") == "playing" && present(s.line)
+    desk.playing = if playing { .Playing } else { .Stopped }
+    let elapsed_now = elapsed
+    if playing {
+        let since = s.line.now + (s.line.piece.offset ?? 0) - count_at(t, "at")
+        if since >= 0 && since < 10000 { elapsed_now += since.to_f64() / 1000.0 }
+    }
+    let length = desk.piece.session.score.transport.brace.length_sec ?? 0.0
+    desk.pass = pass.to_u64()
+    desk.at = std.num.max<f64>(0.0, elapsed_now - pass.to_f64() * length)
+    let undo = field(parts, "undo")
+    desk.undo = if json_bool_field(undo, "canUndo") == .Some(true) { .Some("Main station") } else { .None }
+    desk.redo = if json_bool_field(undo, "canRedo") == .Some(true) { .Some("Main station") } else { .None }
+}
+
+priv fn hear_status(mut p: Transmission, v: std.json.Value) {
+    let rev = count_at(v, "rev")
+    if rev < p.rev { return }
+    let parts = field(v, "parts")
+    let old = field(p.status, "parts")
+    let b = std.json.object()
+    for key in ["transport", "undo"] {
+        let val = field(parts, key)
+        b.push(key, if val is .Null { field(old, key) } else { val })
+    }
+    p.status = wire([("parts", b.finish())])
+    p.rev = rev
+}
+
+priv fn send_score(mut l: Line, desk: town.desk.Town, to: str) {
+    let .Some((data, _)) = l.piece.packed else { return }
+    let piece = wire([("as", word("gzip")), ("data", word(data))])
+    let snap = wire([("kind", word("snap")), ("epoch", word(l.piece.epoch)), ("seq", num(l.piece.seq)),
+        ("piece", move piece), ("status", status(mut l, desk))])
+    let _ = numbered(mut l, to, move snap)
+}
+
+fn no_op(mut l: Line, i: u64, n: i64, why: str) {
+    let id = l.peers[i].id.clone()
+    let body = wire([("kind", word("no")), ("why", word(why)), ("run", word(l.peers[i].run)), ("n", num(n)),
+        ("epoch", word(l.piece.epoch)), ("seq", num(l.piece.seq))])
+    let _ = relay(mut l, id, move body)
+}
+
+priv fn publish(mut l: Line, desk: town.desk.Town) -> bool {
+    if !leading(l) || !has_remotes(l) { return false }
+    let pack = l.piece.send_all
+    if l.piece.send_all && l.piece.packed is .Some(_) {
+        send_score(mut l, desk, "")
+        l.piece.send_all = false
+    }
+    for i in 0..l.peers.len() {
+        if !l.peers[i].remote { continue }
+        if l.peers[i].clock < 0 && !l.peers[i].wants { continue }
+        if l.piece.packed is .None { pack = true; continue }
+        let id = l.peers[i].id.clone()
+        if l.peers[i].clock >= 0 && l.piece.packed is .Some((_, digest)) {
+            let body = wire([("kind", word("back")), ("clock", num(l.peers[i].clock)), ("mainClock", num(l.now)),
+                ("epoch", word(l.piece.epoch)), ("seq", num(l.piece.seq)), ("digest", word(digest))])
+            let _ = relay(mut l, id, move body)
+            l.peers[i].clock = -1
+        }
+        if l.peers[i].wants {
+            send_score(mut l, desk, id)
+            l.peers[i].wants = false
+            let n = l.peers[i].op
+            no_op(mut l, i, n, "settled")
+        }
+    }
+    if l.piece.playing != (desk.playing is .Playing) || (l.piece.playing && l.now - l.piece.sent_at >= 2000) || (!l.piece.playing && l.piece.position != desk.at) || l.piece.sent_at == 0 {
+        let body = set_json_key(status(mut l, desk), "kind", word("status"))
+        let _ = numbered(mut l, "", move body)
+    }
+    pack && l.piece.packed is .None
+}
+
+priv fn follow(mut l: Line) -> bool {
+    if !l.following { return false }
+    if peer_index(l, l.target) is .None || (peer_index(l, l.target) is .Some(j) && l.peers[j].claim == 0) {
+        if first_peer(l) is .Some(i) && l.peers[i].compat == COMPAT {
+            l.target = l.peers[i].id.clone()
+            l.job = 0
+            l.piece = Transmission {}
+            l.beat = 0
+        }
+    }
+    if !present(l) { l.beat = 0; return false }
+    let id = l.target.clone()
+    if l.beat == 0 || l.now - l.beat >= 4000 {
+        let epoch = if l.piece.epoch.is_empty() { std.json.Value.Null } else { word(l.piece.epoch) }
+        let beat = wire([("kind", word("beat")), ("clock", num(l.now)), ("epoch", move epoch), ("seq", num(l.piece.seq))])
+        if relay(mut l, id, move beat) { l.beat = l.now }
+    }
+    if !l.piece.compare.is_empty() && l.piece.failed_pack != l.piece.seq {
+        let .Some((_, digest)) = l.piece.packed else { return true }
+        if digest != l.piece.compare && !l.piece.repaired { l.piece.need = true; l.piece.repaired = true }
+        if digest == l.piece.compare { l.piece.repaired = false }
+        l.piece.compare = ""
+    }
+    if l.piece.need && l.job == 0 {
+        let need = wire([("kind", word("need")), ("run", word(l.run)), ("epoch", .Null), ("seq", num(0))])
+        if relay(mut l, id, move need) { l.piece.need = false }
+    }
+    false
+}
+
+priv fn receive_piece(mut l: Line, i: u64, body: std.json.Value, bench: Bench, key: u64) -> Option<StationAction> {
+    let kind = text_at(body, "kind")
+    let epoch = text_at(body, "epoch")
+    let seq = count_at(body, "seq")
+    if kind == "beat" || kind == "need" {
+        if !leading(l) || !l.peers[i].remote { return .None }
+        if kind == "beat" { l.peers[i].clock = count_at(body, "clock") }
+        if kind == "need" || epoch != l.piece.epoch { l.peers[i].wants = true }
+    } else if kind == "back" && l.following {
+        let clock = count_at(body, "clock")
+        let main = count_at(body, "mainClock")
+        if clock >= 0 && main > 0 && clock <= l.now && l.now - clock < 10000 { l.piece.offset = .Some(main - (clock + l.now) / 2) }
+        if epoch == l.piece.epoch && seq > l.piece.seq { l.piece.need = true }
+        if epoch == l.piece.epoch && seq == l.piece.seq && !epoch.is_empty() { l.piece.compare = text_at(body, "digest") }
+    } else if kind == "no" && l.following && text_at(body, "run") == l.run {
+        if text_at(body, "why") != "settled" { l.note = "The main station did not take that edit." }
+    } else if kind == "answer" && l.following {
+        if json_bool_field(field(body, "outcome"), "ok") == .Some(false) { l.note = "The main station refused that press." }
+    } else if kind == "op" || kind == "call" || kind == "held" || kind == "entry" || kind == "snap" || kind == "status" || kind == "retract" {
+        let n = count_at(body, "n")
+        let to = text_at(body, "to")
+        if n < 1 || text_at(body, "run") != l.peers[i].run || (!to.is_empty() && to != l.id) { return .None }
+        let last = if to.is_empty() { l.peers[i].broadcast } else { l.peers[i].received }
+        if n <= last { return .None }
+        if to.is_empty() { l.peers[i].broadcast = n } else { l.peers[i].received = n }
+        if !l.following {
+            if to == l.id && l.peers[i].remote && leading(l) { return main_action(mut l, i, body) }
+            return .None
+        }
+        if kind == "status" { hear_status(mut l.piece, body); return .None }
+        if epoch.is_empty() || epoch.len() > 128 || seq < 0 || (epoch == l.piece.epoch && seq < l.piece.seq) { return .None }
+        if kind == "snap" {
+            if l.job != 0 { l.piece.need = true; return .None }
+            if epoch != l.piece.epoch { l.piece.rev = 0 }
+            hear_status(mut l.piece, field(body, "status"))
+            l.piece.loading = epoch
+            l.piece.loading_seq = seq
+            l.job = key
+            let _ = bench.jobs.send(.ReadStation { key, piece: field(body, "piece") })
+        } else if kind == "entry" {
+            if epoch == l.piece.epoch && seq == l.piece.seq { return .None }
+            if epoch != l.piece.epoch || count_at(body, "after") != l.piece.seq || !l.piece.loading.is_empty() { l.piece.need = true; return .None }
+            let .Some(op) = station_operation(field(body, "op"), false) else { l.piece.need = true; return .None }
+            l.piece.seq = seq
+            l.piece.compare = ""
+            l.piece.packed = .None
+            return .Some(.Entry(move op))
+        }
+    }
+    .None
+}
+
+/// The app takes at most one change each turn and reports how it went before the next.
+pub fn station_turn(mut s: State, desk: town.desk.Town, bench: Bench, mut cmds: ui.Cmds<Msg>) -> Option<StationAction> {
+    if !s.line.on { return .None }
+    if !s.line.following && s.line.piece.number != .Some(desk.piece.number) {
+        s.line.piece = Transmission { number: .Some(desk.piece.number), epoch: "${s.line.run}-${desk.piece.number}", send_all: has_remotes(s.line) }
+        s.line.job = 0
+    }
+    if present(s.line) && std.mem.replace(mut s.line.piece.loaded, .None) is .Some(score) {
+        s.line.piece.epoch = std.mem.replace(mut s.line.piece.loading, "")
+        s.line.piece.seq = s.line.piece.loading_seq
+        s.line.piece.packed = .None
+        s.line.piece.failed_pack = -1
+        s.line.piece.compare = ""
+        return .Some(.Snapshot(move score))
+    }
+    if present(s.line) && !s.line.piece.loading.is_empty() { return .None }
+    if next_arrival(mut s.line) is .Some((from, body)) && peer_index(s.line, from) is .Some(i) {
+        let key = take_seq(mut s)
+        let action = receive_piece(mut s.line, i, body, bench, key)
+        if s.line.job == key { ensure_poll(mut s, mut cmds) }
+        if action is .Some(_) { return move action }
+    }
+    let pack = if s.line.following { follow(mut s.line) } else { publish(mut s.line, desk) }
+    if pack && s.line.job == 0 && s.line.piece.failed_pack != s.line.piece.seq {
+        let key = take_seq(mut s)
+        s.line.job = key
+        s.line.piece.packing = s.line.piece.seq
+        let _ = bench.jobs.send(.PackStation { key, score: desk.piece.session.score.clone() })
+        ensure_poll(mut s, mut cmds)
+    }
+    .None
+}

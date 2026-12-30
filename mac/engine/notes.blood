@@ -2,20 +2,28 @@ namespace town.engine
 
 /// One writer on the window, one reader on the audio thread. Every down reserves a place for its up.
 const EVENTS: u64 = 1024
-struct Keys { queue: u64, held: Map<u32, f32>, slide: Option<town.sound.Knob> = .None }
+struct Keys {
+    queue: u64, held: Map<u32, f32>, slide: Option<town.sound.Knob> = .None
+    picker: Option<Picker> = .None
+}
 
 @derive(Copy)
 enum Touch { Down, Bend, Up }
 
 @derive(Copy)
-struct Event { touch: Touch, id: u32, value: f32, force: f32, knob: i32 = -1, slide: f32 = 0.0, hz: f32 = 0.0 }
+struct Event { touch: Touch, id: u32, value: f32, force: f32, knob: i32 = -1, slide: f32 = 0.0, hz: f32 = 0.0, layers: u64 = 0 }
+
+fn claim_keys(mut h: Heap, mut old: Heap, track: str, device: str) -> Keys needs { town.sound.Library } {
+    let queue = h.keep(mut old, "keys:$track:$device", 16 + EVENTS * std.mem.size_of<Event>())
+    if old.keys.remove(track) is .Some(last) {
+        if last.queue == queue { return move last }
+    }
+    Keys { queue, held: Map.new() }
+}
 
 fn keys(mut h: Heap, mut old: Heap, track: str, device: str) -> u64 needs { town.sound.Library } {
-    let queue = h.keep(mut old, "keys:$track:$device", 16 + EVENTS * std.mem.size_of<Event>())
-    let keys = Keys { queue, held: Map.new() }
-    if old.keys.remove(track) is .Some(last) {
-        if last.queue == queue { keys = move last }
-    }
+    let keys = claim_keys(mut h, mut old, track, device)
+    let queue = keys.queue
     h.keys.insert(track.clone(), move keys)
     queue
 }
@@ -44,6 +52,10 @@ fn Keys.post(mut keys: Keys, touch: Touch, id: u32, hz: f32, force: f32, slide: 
         }
     }
     let event = Event { touch, id, value, force, hz: pitch }
+    if std.mem.replace(mut keys.picker, .None) is .Some(picker) {
+        picker.prepare(mut event, end)
+        keys.picker = .Some(move picker)
+    }
     if touch is .Bend && keys.slide is .Some(k) {
         event.knob = k.index.to_i32()
         let travel = std.f64.max(0.0, std.f64.min(1.0, slide.to_f64()))
@@ -68,6 +80,7 @@ fn play_keys(q: u64, sound: Option<town.sound.Sound>, tap: u64, plug: u64) needs
             }
         }
         let .Some(s) = sound else { continue }
+        if event.layers != 0 { play_layers(s, event); continue }
         let id = if event.id <= 2147483647 { event.id.to_i32() } else { -1 - (4294967295u32 - event.id).to_i32() }
         match event.touch {
             .Down => town.sound.Dsp.on(s.on, s.state, id, event.value, event.force)

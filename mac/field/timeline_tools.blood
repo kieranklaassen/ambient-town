@@ -7,6 +7,20 @@ fn request_timeline(mut s: State, desk: town.desk.Town, job: town.desk.Errand, m
     let a = job.with
     let after = After { id: out.next, job: .Some(job.clone()) }
     let edit = match job.tool {
+        "lay_across" => {
+            only(a, ["source"])?
+            let source = std.json.decode<town.score.Source>(argument(a, "source").encode()) catch { _ => fail .DoesNotFit { why: "Choose a sound to lay across the piece." } }
+            let duration = if falls_whole(source.id) { std.f64.min(source.duration_sec ?? end, end) } else { end }
+            let all = town.piece.strokes(score)
+            let row = town.piece.free_row(all, 0.0, duration, s.rows, 24 - s.rows)
+            let c = town.piece.Stroke.new(fresh_id(all, out.next, 0), source, 0.0, .Some(duration), row, s.rows)
+            // free_row returns zero both for a free first row and a full field.
+            if occupied(all, c) { fail .DoesNotFit { why: "No room across the piece at this brush size." } }
+            after.ids = [c.id.clone()]
+            after.brush = .Some(source.clone())
+            after.hand = .Some(.Clips { ids: after.ids.clone() })
+            town.piece.paint(score, [c], [source], "Lay across the piece")?
+        }
         "fill_sketch" => fill_sketch(s, desk, a, mut after)?
         "answer_loop_offer" => {
             only(a, ["extend"])?
@@ -91,6 +105,15 @@ fn timeline_reply(mut s: State, desk: town.desk.Town, job: town.desk.Errand, aft
     if tool == "edit_span" { s.part = .None; return part_reply(score, job.with, after) }
     let ids = after.ids
     let answer = std.json.object()
+    if tool == "lay_across" {
+        for c in town.piece.strokes(score) {
+            if c.id != ids[0] { continue }
+            s.offered = c.id.clone(); s.part = .None; s.mark = ""; s.piece_row = false
+            answer.push("stroke", describe_piece(c))
+            return .Told(answer.finish())
+        }
+        return .Refused { why: "The laid stroke is not in the piece." }
+    }
     if tool == "answer_loop_offer" && after.was is .Some(offer) {
         answer.push("answered", .Str { value: if argument(job.with, "extend").as_bool() == .Some(true) { "extended" } else { "kept" } })
         answer.push("offer", offer.clone())

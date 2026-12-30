@@ -29,7 +29,7 @@ priv const LIFT: u64 = 12
 priv const HEADER: u64 = 104
 
 @derive(Copy)
-struct Packet { first: u64, at: u64, turn: u64, end: u64, count: u32, playing: bool, seek: bool }
+struct Packet { first: u64, at: f64, speed: f64, turn: u64, end: u64, count: u32, playing: bool, seek: bool }
 
 priv fn packets(p: u64) -> std.ffi.MutPtr<Packet> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Packet>(p + HEADER) }
 priv fn stream(p: u64, index: u64) -> u64 {
@@ -107,7 +107,7 @@ fn begin_block(p: u64, here: Place, n: u64, length: u64, tempo: Tempo, playing: 
     let pos = word(p, WRITE)
     if pos + n > heard(p, READ) + ROOM { return 0 }
     put(p, FULL, 0); put(p, LIFT, 0)
-    packets(p).write_at(pos % ROOM, Packet { first, at: here.at, turn: word(p, TURN), end: word(p, SENT), count: n.to_u32(), playing, seek: here.seek })
+    packets(p).write_at(pos % ROOM, Packet { first, at: here.at.to_f64() + here.fraction, speed: here.speed, turn: word(p, TURN), end: word(p, SENT), count: n.to_u32(), playing, seek: here.seek })
     for j in 0..word(p, COUNT) {
         let t = stream(p, j) + 16
         put(t, pos % ROOM, 0)
@@ -176,8 +176,9 @@ pub fn Engine.heard(mut e: Engine) -> Vec<town.desk.Heard> needs { std.Unsafe, t
                 let k = ((pos + i) % ROOM) * 2
                 frames.left.push(read(samples, k)); frames.right.push(read(samples, k + 1))
             }
-            let at: Option<f64> = if packet.playing { .Some((packet.at.to_f64() - word(t, pos % ROOM).to_f64()) / RATE) } else { .None }
-            let b = town.desk.Heard { from: e.listening[j].clone(), first: packet.first, at, turn: packet.turn, frames: move frames, seek: packet.seek }
+            let lag_frames = word(t, pos % ROOM)
+            let at: Option<f64> = if packet.playing { .Some((packet.at - packet.speed * lag_frames.to_f64()) / RATE) } else { .None }
+            let b = town.desk.Heard { from: e.listening[j].clone(), first: packet.first, at, lag_frames, speed: packet.speed, turn: packet.turn, frames: move frames, seek: packet.seek }
             if b.from is .Keys {
                 for i in start..packet.end { b.notes.push(std.ffi.MutPtr.from_raw<town.desk.Pressed>(word(p, NOTES)).read_at(i % PRESSES)) }
             }

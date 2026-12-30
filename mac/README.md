@@ -11,7 +11,7 @@ It takes a Mac with macOS 15 or later and Blood 0.0.22 (`workspace.blood` pins i
 ```sh
 cd mac
 blood check --all-errors    # types, on Linux too
-blood test                  # every test, on Linux too
+blood test                  # use macOS for the full suite
 blood build town.main --release --lto thin -o build/town
 TOWN_PIECE=../standalone/public/town.ambient TOWN_SOUNDS=/path/to/sounds build/town
 ```
@@ -22,6 +22,47 @@ The recipes of the factory sounds are in `library/bank.zip`, or in the file
 `TOWN_SOUNDS` is a folder with `catalog.json` and one library for each sound. They are compiled
 from KKF files and are not in this repository, which is public while the KKF
 instruments and effects are not.
+
+## A local Mac preview
+
+From `mac`, set `TOWN_SOUNDS` to a fresh [sound build](tools/README.md).
+This makes an ad hoc signed test app outside the checkout. Use a new folder
+each time so a partial build cannot leave old libraries in the app. Do not
+distribute it: the compiled sounds are private and some are personal use only.
+
+```sh
+set -eu
+app="$(mktemp -d)/Ambient Town.app"
+bin="$app/Contents/MacOS"
+res="$app/Contents/Resources"
+mkdir -p "$bin" "$res/pro" "$res/library" "$res/visuals" "$res/sounds"
+cp app/Info.plist "$app/Contents/"
+cp ../standalone/public/town.ambient "$res/"
+cp -R pro/fonts "$res/pro/"
+cp library/bank.zip "$res/library/"
+cp -R visuals/shaders "$res/visuals/"
+cp "$TOWN_SOUNDS/catalog.json" "$res/sounds/"
+find "$TOWN_SOUNDS" -type f \( -name '*.dylib' -o -name '*.f32' \) -exec cp {} "$res/sounds/" \;
+blood pkg fetch
+blood build town.main --release --lto thin -o "$bin/town"
+blood build town.agent.main --release -o "$bin/town-stdio"
+blood build town.plughost.main --release -o "$bin/plughost"
+codesign --force --deep -s - "$app"
+codesign --verify --deep --strict "$app"
+open "$app"
+```
+
+The preview keeps a local copy and up to twelve recent session paths in
+`~/Library/Application Support/Ambient Town/Blood`. `TOWN_KEPT` changes the
+parent directory. A restored piece opens without a save target. Saving it
+asks for a file instead of replacing the original. Running the loose binary
+with an explicit `TOWN_PIECE` bypasses automatic recovery for fixture runs.
+
+On a macOS 27 satellite, Launch Services opened the preview with a 28-library
+catalog. The ten strokes of Town played and exported at 48 kHz. This was
+not a notarized build. On Linux the UI dependency's `wgpu_linux.c` used
+inline assembly that the local compiler refused. Check the `refused` count
+as well as the test command's exit status.
 
 ## The parts
 

@@ -29,7 +29,11 @@ part does with them. The measures and states are in [Pro UI](../../docs/pro-ui.m
 | Pick from a row of cells | yes | Actions, choices, signs and switches wrap onto more lines as needed. Each enabled cell is a stop. The mark follows its id when other rows change. A cell keeps the menu open unless `shuts` is set. |
 | Drag an amount in a menu or step it down and up | yes | A press jumps to 0, 50 or 100. A drag starts at 3 horizontal points. The scale and signs step by 5. Escape shuts the menu and keeps the last value. The pointer keeps its usual shape. |
 | Scroll a long menu | yes | The arrows, Home and End bring the whole marked row into view. The wheel and trackpad scroll by hand. Enter and Space do nothing if the marked row is out of view or cut off. |
-| Open a panel | no | |
+| Read a row in a panel or window | yes | The name and optional note share the control's info. Window rows line up their controls after a 132-point name and a 24-point gap. |
+| Choose and use a list row | yes | Rows have one height. Up, Down, Home and End move the selection past rows that are off and bring it into view. Enter and Space use a row. The caller owns the items and their order. |
+| Scroll a list or a column of controls | yes | The wheel can leave the selection behind. A long list has a Scroll list stop before the visible rows for scrolling with the keys. A plain column uses Blood's scroll area. There is no fade at the ends. |
+| Open a panel or a sheet | yes | The title stays put while the body scrolls. Only a sheet blocks the page. Escape, × or a press outside closes it. The caller supplies the last enabled stop for Shift-Tab, returns focus and closes on a window turn. |
+| See a short hint after pointing | yes | The caller ticks Blood's tooltip timer and supplies the words for the hovered control. The hint flips or shifts at an edge. It has no Tab stop of its own. |
 
 ## What has been checked, and where
 
@@ -99,3 +103,19 @@ rounded chips and taller search. In a Mac window, selecting and replacing
 text, typing immediately after clicking clear, Escape in search and Find,
 choosing a coloured chip and correcting an invalid Seed worked. The page
 uses sample counts. App shortcuts, composition and a screen reader are untested.
+
+On Linux, scene tests cover list navigation and scrolling, a sheet in a
+160-point window, Tab and Shift-Tab around its ends, the blocked page,
+returning focus, and a delayed hint at the top edge. The gallery keeps the
+last action and info below four pages of examples. The headless renders
+use a 620-point window. Settings is a sample of the window and its rows,
+not the app's settings.
+
+In the Mac gallery, Tab wrapped from Follow to the cross and Shift-Tab
+returned to Follow. Space changed a setting. Escape and a press outside
+returned focus to Settings. The list skipped Soft keys, End reached Ocean,
+and Down wrapped to Low drone. Return reported the right row each time.
+The list and the column beside it scrolled independently. The scroll stop
+took the arrows. Blood draws its ring outside the list, so a parent that
+clips at the same edge can cut off a side of the ring. The Settings hint
+appeared above its button in all nine schemes.

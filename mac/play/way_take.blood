@@ -1,0 +1,39 @@
+namespace town.play
+
+struct WayTake { way: str, seed: u32, far: f64, take: u64 }
+
+fn read_take(parts: Vec<str>) -> Option<WayTake> {
+    if parts.len() != 5 || parts[1].is_empty() { return .None }
+    let id = parts[1]
+    for i in 0u64..id.len() {
+        let c = id.byte(i)
+        if c >= 97 && c <= 122 { continue }
+        if i == 0 || (c != 45 && (c < 48 || c > 57)) { return .None }
+    }
+    let seed = std.num.parse_i64(parts[2]) catch { _ => return .None }
+    let far = std.num.parse_u64(parts[3]) catch { _ => return .None }
+    let take = std.num.parse_u64(parts[4]) catch { _ => return .None }
+    if seed < -9007199254740991 || seed > 9007199254740991 || far > 100 || take > 63 { return .None }
+    if parts[2] != "$seed" || parts[3] != "$far" || parts[4] != "$take" { return .None }
+    .Some(WayTake { way: id.clone(), seed: normalise_seed(seed.to_f64()), far: far.to_f64()/100.0, take })
+}
+
+fn play_take(mut w: Written, take: WayTake, key: f64) -> bool {
+    let r = read_way(w,key)
+    let t = count_takes(r,take.way,take.seed,take.far)
+    if t.passes.is_empty() { return false }
+    let pass = t.passes[take.take % t.passes.len()]
+    let own = r.hits.clone()
+    own.truncate(r.own)
+    if pass_key(own) == pass_key(pass) { return false }
+    let peak = 0.0
+    for h in pass { peak = std.f64.max(peak,h.gain) }
+    let level = if peak > 0.0 { r.peak/peak } else { 1.0 }
+    w.phrase.notes.clear()
+    for p in 0u64..r.repeats {
+        for h in pass {
+            w.phrase.notes.push(PhraseNote { at_sec: h.at + p.to_f64()*r.duration, dur_sec: h.dur, note: h.note, gain: std.f64.clamp(h.gain*level,0.02,1.0) })
+        }
+    }
+    true
+}

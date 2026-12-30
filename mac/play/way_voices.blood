@@ -1,0 +1,142 @@
+namespace town.play
+
+@derive(Copy)
+struct WayGap { i: u64, width: f64, into: f64 = 0.0 }
+
+fn way_gaps(r: Reading) -> Vec<WayGap> {
+    let gaps: Vec<WayGap> = []
+    let least = 1e30
+    for i in 0u64..r.groups.len() {
+        if i+1 == r.groups.len() && !r.repeated { break }
+        let stop = if i+1 == r.groups.len() { r.duration + r.groups[0].at } else { r.groups[i+1].at }
+        let width = stop - r.groups[i].at
+        least = std.f64.min(least,width)
+        gaps.push(WayGap { i,width })
+    }
+    let wide: Vec<WayGap> = []
+    for g in gaps {
+        if tick_of(g.width) <= tick_of(least) { continue }
+        let into = if r.timed { least * std.f64.max(1.0,js_round(tick_of(g.width).to_f64() / tick_of(least).to_f64() / 2.0)) } else { g.width / 2.0 }
+        if tick_of(r.groups[g.i].at + into) < tick_of(r.duration) { wide.push(WayGap { into, ..g }) }
+    }
+    wide.sort_by({ a,b => if tick_of(a.width) > tick_of(b.width) { .Less } else if tick_of(a.width) < tick_of(b.width) { .Greater } else if a.i < b.i { .Less } else if a.i > b.i { .Greater } else { .Equal } })
+    if wide.len() > 8 { wide.truncate(8) }
+    wide
+}
+
+fn voice_turn(r: Reading, id: str, far: f64, turn: u64) -> Vec<Hit> {
+    let out = r.hits.clone()
+    if id == "echoes" {
+        let most = if far > 2.0/3.0 { 3u64 } else if far > 1.0/3.0 { 2u64 } else { 1u64 }
+        let latest = r.duration * (0.3 + 0.4 * far)
+        let space = (latest - r.groups[0].at) / most.to_f64() * [1.0f64,0.5,0.75,0.25][turn % (5 - most)]
+        if r.timed { let unit = r.duration / 16.0; space = std.f64.floor(space / unit + 1e-9) * unit }
+        if space <= 0.0 { return out }
+        for i in 1u64..(2 + turn % most) {
+            for h in r.hits {
+                let at = h.at + i.to_f64() * space
+                out.push(Hit { at, dur: std.f64.min(h.dur,r.duration-at), gain: h.gain * std.f64.pow(0.6,i.to_f64()), ..h })
+            }
+        }
+    } else if id == "two-readers" {
+        let count = r.groups.len() / 3
+        let read = r.singles.len()
+        while read >= 2 {
+            let cycle = read / way_gcd(read,count)
+            if cycle >= 2 && cycle <= 8 { break }
+            read -= 1
+        }
+        if read < 2 { read = r.singles.len() }
+        for i in 0u64..count {
+            let j = i*3 + 2
+            if !r.resting.contains(j) { continue }
+            let h = r.hits[r.groups[j].ids[0]]
+            let note = white_move(r.hits[r.singles[(turn*count+i) % read]].note-r.key,4) + r.key
+            if note > 96.0 { note -= 12.0 }
+            if note <= r.hits[r.standing[0]].note || note > 96.0 { continue }
+            let taken = false
+            for k in r.groups[j].ids { if cents_of(r.hits[k].note) == cents_of(note) { taken = true } }
+            if !taken { out.push(Hit { note, gain: h.gain * (0.3 + 0.6 * far), ..h }) }
+        }
+    } else {
+        let gaps = way_gaps(r)
+        let count = if far > 0.5 && gaps.len() >= 3 { 2u64 } else { 1u64 }
+        for i in 0u64..count {
+            let j = (turn + i) % gaps.len()
+            let gap = gaps[j]
+            let h = r.hits[r.groups[gap.i].ids[0]]
+            let at = h.at + gap.into
+            let note = r.upper[j % r.upper.len()]
+            out.push(Hit { at, note, gain: gain_of(r,note), dur: std.f64.min(h.dur,std.f64.min(gap.width-gap.into,r.duration-at)), ..h })
+        }
+    }
+    out
+}
+
+// Independent strike counts run across the loop boundary. Prefer grids
+// whose combined rhythm comes home in at most eight passes.
+priv fn round_grid(counts: Vec<u64>, far: f64) -> u64 {
+    let longest = counts[counts.len()-1]
+    let fine: Vec<u64> = []
+    for limit in [5u64,3] {
+        for grid in (2*longest)..(limit*longest+1) {
+            let turns = 1u64
+            for count in counts {
+                turns *= count / way_gcd(grid,count)
+                if turns > 8 { break }
+            }
+            if turns >= 2 && (limit == 3 || turns <= 8) { fine.push(grid) }
+        }
+        if !fine.is_empty() { break }
+    }
+    fine[std.num.min(fine.len()-1,(far*fine.len().to_f64()).to_u64())]
+}
+
+fn held_turn(r: Reading, id: str, far: f64, turn: u64) -> Vec<Hit> {
+    let out: Vec<Hit> = []
+    let voices: Vec<u64> = []
+    for i in 0u64..r.hits.len() {
+        if r.standing.contains(i) { out.push(r.hits[i]) } else { voices.push(i) }
+    }
+    voices.sort_by({ a,b => if r.hits[a].note < r.hits[b].note { .Less } else if r.hits[a].note > r.hits[b].note { .Greater } else { .Equal } })
+    let n = voices.len()
+    let span = r.stop - r.start
+    if id == "staggered-entries" {
+        for i in 0u64..n {
+            let h = r.hits[voices[(i+turn) % n]]
+            let at = r.start + span * (0.25 + far*0.75) * i.to_f64() / n.to_f64()
+            out.push(Hit { at, dur: h.at + h.dur - at, ..h })
+        }
+    } else if id == "voices-come-and-go" {
+        out = r.hits.clone()
+        let at = r.start + span * (0.1 + far*0.8)
+        let goes = voices[n-1-turn%n]
+        let comes = voices[n-1-(turn+n-1)%n]
+        out[goes].dur = at - r.hits[goes].at
+        out[comes].dur = r.hits[comes].at + r.hits[comes].dur - at
+        out[comes].at = at
+    } else {
+        let counts: Vec<u64> = []
+        let candidate = 2u64
+        while counts.len() < n {
+            let prime = true
+            for p in counts { if candidate % p == 0 { prime = false; break } }
+            if prime { counts.push(candidate) }
+            candidate += 1
+        }
+        let grid = round_grid(counts,far)
+        let step = span / grid.to_f64()
+        for i in 0u64..n {
+            let h = r.hits[voices[i]]
+            let at = h.at
+            for j in 0u64..grid {
+                if (turn * grid + j) % counts[n-1-i] != 0 { continue }
+                let next = r.start + j.to_f64()*step
+                out.push(Hit { at, dur: next - at, ..h })
+                at = next
+            }
+            out.push(Hit { at, dur: h.at + h.dur - at, ..h })
+        }
+    }
+    out
+}

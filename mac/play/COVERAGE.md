@@ -52,20 +52,20 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Show the perform deck in the bottom bar, and go back to the mix | set_layout | no |  |
-| In focus mode, swap the hand for the glass or the perform bar, and back | set_layout | no |  |
-| See the scenes, the sounds that are in, the dials, the cues and where the performance stands | get_perform | no |  |
-| Go to a scene on the next line, and call off one that waits | go_to_scene | no |  |
-| Bring a sound in, or take a sound out, without touching its fader | set_sound_in | no |  |
-| Turn Energy, Space and Tone | set_dial | no |  |
-| Play a cue on the next beat | play_cue | no |  |
-| Play a sound of the hand once, as a cue, while performing in focus mode | play_cue, get_hand | no |  |
-| Make the sample in hand a cue; take a cue away | add_cue, remove_cue | no |  |
-| Keep what is sounding as a scene | capture_scene | no |  |
-| Change a scene: its name, its morph, which sounds it brings in, the dials it sets and what follows it; update it from now, duplicate it, move it | edit_scene | no |  |
-| Delete a scene | remove_scene | no |  |
-| Set what a move waits for, how long a scene takes to come in, and whether the set plays itself by its follow rules | set_perform_options | no |  |
-| Give the piece back as it was composed | reset_performance | no |  |
+| Show the perform deck in the bottom bar, and go back to the mix | set_layout | yes | Panels opens Perform. Mix asks `Turn(.Mix)`. |
+| In focus mode, swap the hand for the glass or the perform bar, and back | set_layout | no | Focus layout belongs to Main. |
+| See the scenes, the sounds that are in, the dials, the cues and where the performance stands | get_perform | part | The deck and errand show the set and the live moves. Town does not say whether audio is ready (`live`). The list scrolls by hand, not automatically to the playing scene. |
+| Go to a scene on the next line, and call off one that waits | go_to_scene | part | Play starts a stopped piece, follows `at` and `pass` and sends the morph in `Lay`. `Engine.lay` is empty. The clock assumes one tempo and four beats per bar. |
+| Bring a sound in, or take a sound out, without touching its fader | set_sound_in | part | Painted tracks and Keys are ridden in `Perform.levels`; `Engine.lay` is empty. |
+| Turn Energy, Space and Tone | set_dial | part | The pad, knobs and Play errand work. Energy is already in the levels. `Engine.lay` is empty in this build. |
+| Play a cue on the next beat | play_cue | part | Each fire asks `Cue` and `Lay`, with a new serial and the playhead position. Main still needs to play `Cue`. |
+| Play a sound of the hand once, as a cue, while performing in focus mode | play_cue, get_hand | part | `play_cue` accepts a sound in the score or the current brush. Focus layout and cue playback belong to Main. |
+| Make the sample in hand a cue; take a cue away | add_cue, remove_cue | yes | A new brush source and its cue go into one edit. |
+| Keep what is sounding as a scene | capture_scene | yes | Only the set goes in `meta.perform`, never the live moves. |
+| Change a scene: its name, its morph, which sounds it brings in, the dials it sets and what follows it; update it from now, duplicate it, move it | edit_scene | yes |  |
+| Delete a scene | remove_scene | yes |  |
+| Set what a move waits for, how long a scene takes to come in, and whether the set plays itself by its follow rules | set_perform_options | yes |  |
+| Give the piece back as it was composed | reset_performance | part | Play clears pending moves and lays the return over half a second. `Engine.lay` is empty. |
 | Give a key or a pad to a scene, a cue or Reset, and a controller's knob to a dial | map_control, get_map, unmap_control | no |  |
 
 ## Input, MIDI and export

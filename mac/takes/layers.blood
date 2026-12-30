@@ -48,6 +48,7 @@ pub struct Recorder {
     priv hand: Option<town.desk.Heard> = .None, priv tempo: f64 = 0.0
     priv next_at: f64 = 0.0, priv turn: u64 = 0, priv speed: f64 = 1.0
     priv next: u64 = 0, priv rate: f64 = 0.0
+    pin: Option<f64> = .None
     priv lag: Option<u64> = .None, priv until: Option<u64> = .None
 }
 
@@ -57,13 +58,20 @@ pub fn Recorder.hear(mut r: Recorder, move block: town.desk.Heard, bpm: f64, bra
     let .Some(at) = block.at else { return r.finish(bpm, brace) }
     let step = block.speed / block.frames.rate
     let count = block.frames.left.len()
-    let relative = at - brace.start
-    let lead = if relative < 0.0 && step > 0.0 { (-relative / step).round().to_u64() } else { 0 }
-    let cut = std.num.min(count, lead)
     let wrap = brace.looping && std.f64.abs(r.next_at - at - (brace.end - brace.start)) <= step
     let continuing = r.turn == block.turn
+    // A listener joining mid-play has no pin. Starting Play or seeking does:
+    // input before that position belongs to neither the new pass nor Keep.
+    if r.rate > 0.0 && !continuing { r.pin = .None }
+    if block.seek { r.pin = .Some(at + block.lag_frames.to_f64() * step) }
+    let start = std.f64.max(brace.start, r.pin ?? brace.start)
+    let lead = if at < start && step > 0.0 { ((start - at) / step).round().to_u64() } else { 0 }
+    let cut = std.num.min(count, lead)
+    if cut < count { r.pin = .None }
+    let relative = at + cut.to_f64() * step - brace.start
     if r.rate != block.frames.rate || r.next != block.first { r.lag = .None }
-    if lead > 0 && (r.lag.is_none() || block.seek) { r.lag = .Some(lead) }
+    if block.lag_frames > 0 { r.lag = .Some(block.lag_frames) }
+    else if lead > 0 && (r.lag.is_none() || block.seek) { r.lag = .Some(lead) }
     r.next = block.first + count
     r.rate = block.frames.rate
     r.next_at = at + count.to_f64() * step
@@ -83,7 +91,7 @@ pub fn Recorder.hear(mut r: Recorder, move block: town.desk.Heard, bpm: f64, bra
             // On later blocks of the same delayed turn the hand still
             // belongs to the old turn. A seek never lends it samples.
             if same && (wrap || continuing) {
-                if wrap { r.lag = .Some(lead) }
+                if wrap && block.lag_frames == 0 { r.lag = .Some(lead) }
                 append(mut old.frames, block.frames, 0, cut)
                 if cut == count { r.hand = .Some(move old); return .None }
             }
