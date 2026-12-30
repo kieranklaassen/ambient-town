@@ -255,7 +255,14 @@ priv fn split_at(mut c: Call, all: Vec<town.piece.Stroke>, indices: Vec<u64>, pr
     next
 }
 
-priv fn describe(x: town.piece.Stroke) -> str { describe_as(x, "strokeId", "") }
+priv fn describe(x: town.piece.Stroke, seed: f64, pass: u64) -> str {
+    if x.chance >= 1.0 { return describe_as(x, "strokeId", "") }
+    let key = town.score.chance_key(seed, x.id)
+    let now = x.stay.is_some() || town.score.plays_on(key, x.chance, pass)
+    let passes: Vec<u64> = []
+    for i in 0..16u64 { if town.score.plays_on(key, x.chance, i) { passes.push(i + 1) } }
+    describe_as(x, "strokeId", ",\"soundsThisPass\":$now,\"soundsOnPasses\":${std.json.encode(passes)}")
+}
 
 fn describe_as(x: town.piece.Stroke, key_name: str, more: str) -> str {
     let sound = std.text.parse_i64(x.source) catch { _ => 0 }
@@ -283,16 +290,34 @@ fn stroke_result(c: Call, desk: town.desk.Town) -> str {
     let total = all.len()
     if c.name == "clear_strokes" || c.name == "remove_strokes" { return "{\"removed\":${c.ids.len()},\"total\":$total}" }
     let rows: Vec<str> = []
+    let seed = score.transport.seed ?? 0.0
+    let lanes: Map<str, u64> = Map.new()
+    let sec = length(score)
+    let elapsed = desk.pass.to_f64() * sec + desk.at
+    for track in score.tracks {
+        if track is .Audio { id, loop_length_sec: .Some(lane), .. } && lane > 0.0 && lane != sec {
+            let pass = (elapsed / lane).floor()
+            lanes.insert(id.clone(), (pass + if (pass + 1.0) * lane - elapsed <= 1e-9 { 1.0 } else { 0.0 }).to_u64())
+        }
+    }
     if c.name == "set_seed" {
-        let seed = score.transport.seed ?? 0.0
         let was = if seed == c.before { "" } else { ",\"was\":${c.before}" }
         let chancy: u64 = 0
-        for x in all { if x.chance < 1.0 { chancy += 1 } }
-        let forecast = if chancy == 0 { "\"sittingOutThisPass\":[]" } else { "\"note\":\"The Mac engine does not report which strokes sit out this pass yet.\"" }
-        return "{\"seed\":$seed,\"pass\":${desk.pass+1},\"strokesLeftToChance\":$chancy,$forecast$was}"
+        for x in all {
+            if x.chance >= 1.0 { continue }
+            chancy += 1
+            let pass = lanes.get_cloned("brush-${x.source}") ?? desk.pass
+            if x.stay.is_some() || town.score.sounds_on(seed, x.id, x.chance, pass) { continue }
+            let chance = "${(x.chance * 100.0).round().to_u64()}%"
+            for (value, label) in [(0.75f64, "3 in 4"), (2.0/3.0, "2 in 3"), (0.5, "1 in 2"), (1.0/3.0, "1 in 3"), (0.25, "1 in 4")] {
+                if (x.chance - value).abs() < 1e-6 { chance = label.clone(); break }
+            }
+            rows.push("{\"strokeId\":${quote(x.id)},\"name\":${quote(x.name)},\"chance\":${quote(chance)}}")
+        }
+        return "{\"seed\":$seed,\"pass\":${desk.pass+1},\"strokesLeftToChance\":$chancy,\"sittingOutThisPass\":${array(rows)}$was}"
     }
     if c.name == "set_depth" || c.name == "set_age" {
-        for x in all { rows.push(describe(x)) }
+        for x in all { rows.push(describe(x, seed, lanes.get_cloned("brush-${x.source}") ?? desk.pass)) }
         if c.name == "set_age" {
             let rate = number(field(score.meta ?? .Null, "age"), "rows", 0.0)
             let note = if rate == 0.0 { "" } else { ",\"note\":\"The piece keeps this rate. The Mac app does not age strokes during playback yet.\"" }
@@ -305,7 +330,7 @@ fn stroke_result(c: Call, desk: town.desk.Town) -> str {
         for x in all {
             if !sound.is_null() && sound.encode() != x.source { continue }
             if x.start_sec + x.duration_sec <= number(c.args, "fromSec", -1.0) || x.start_sec >= number(c.args, "toSec", 1e20) { continue }
-            rows.push(describe(x))
+            rows.push(describe(x, seed, lanes.get_cloned("brush-${x.source}") ?? desk.pass))
         }
         let selection = "\"selectedStrokeId\":null"
         if desk.hand is .Clips { ids, .. } && !ids.is_empty() {
@@ -313,14 +338,13 @@ fn stroke_result(c: Call, desk: town.desk.Town) -> str {
             if ids.len() > 1 { selection.push(",\"selectedStrokeIds\":${std.json.encode(ids)}") }
         }
         let bpm = tempo(score)
-        let sec = length(score)
         let depth = number(field(score.meta ?? .Null, "depth"), "amount", 1.0)
         let age = number(field(score.meta ?? .Null, "age"), "rows", 0.0)
         let step = (600000.0 / bpm).round() / 10000.0
         return "{\"total\":${rows.len()},\"bpm\":$bpm,\"bars\":${bars(score)},\"loopLengthSec\":${(sec * 10000.0).round() / 10000.0},\"snapSec\":$step,\"fieldRows\":24,\"pass\":${desk.pass + 1},\"depth\":$depth,\"ageRows\":$age,\"seed\":${score.transport.seed ?? 0.0},$selection,\"strokes\":${array(rows)}}"
     }
     let by_id: Map<str, str> = Map.new()
-    for x in all { if c.ids.contains(x.id) { by_id.insert(x.id.clone(), describe(x)) } }
+    for x in all { if c.ids.contains(x.id) { by_id.insert(x.id.clone(), describe(x, seed, lanes.get_cloned("brush-${x.source}") ?? desk.pass)) } }
     for i in 0..c.ids.len() {
         let id = c.ids[i]
         if c.name == "split_strokes" {
