@@ -1,0 +1,154 @@
+namespace town.takes
+
+/// Capture clock, not the loop clock. A change gives off and on at the same frame.
+@derive(Copy, Eq)
+pub struct VoiceEdge { pub at: u64, pub pitch: Option<f64>, pub loud: f64 }
+
+struct VoiceFeel { settle: f64, release: f64, hold: f64, spread: f64 }
+
+priv fn voice_feel(feel: str) -> VoiceFeel {
+    match feel {
+        "quick" => VoiceFeel { settle: 0.035, release: 0.04, hold: 0.9, spread: 0.5 }
+        "steady" => VoiceFeel { settle: 0.1, release: 0.09, hold: 1.3, spread: 1.0 }
+        _ => VoiceFeel { settle: 0.058, release: 0.058, hold: 0.8, spread: 0.5 }
+    }
+}
+
+priv fn voice_step(rate: f64) -> u64 { std.num.max(1u64, (rate / 22050.0).round().to_u64()) }
+
+/// SingListener's expected lag before capture buffering or device latency.
+pub fn voice_delay(feel: str, rate: f64) -> f64 {
+    if !std.f64.is_finite(rate) || rate <= 0.0 { return 0.0 }
+    voice_feel(feel).settle + 512.0 * voice_step(rate).to_f64() / rate
+}
+
+pub struct VoiceEar {
+    end: u64 = 0, rate: f64 = 0.0, feel: str = ""
+    carry: f64 = 0.0, carried: u64 = 0, window: Vec<f32> = [], filled: u64 = 0
+    difference: Vec<f32> = []
+    level: f64 = 0.0, top: f64 = -36.0
+    run: Vec<f64> = [], gap: u64 = 0, centre: f64 = 0.0, settled: Option<f64> = .None
+}
+
+// YIN: the first dip below .15 wins. Only if there isn't one do we need
+// every lag. Sing's .8 clarity gate is stricter than YIN's loose threshold.
+priv fn voice_pitch(window: [f32], rate: f64, mut d: Vec<f32>) -> Option<f64> {
+    let low = std.num.max(2u64, (rate / 2500.0).floor().to_u64())
+    let high = std.num.min(511u64, (rate / 70.0).ceil().to_u64())
+    if high <= low { return .None }
+    d.clear(); d.push(1.0)
+    let running = 0.0f64
+    let lag = low
+    for k in 1..(high + 2) {
+        let sum = 0.0f64
+        for i in 0..512 {
+            let delta = window[i].to_f64() - window[i + k].to_f64()
+            sum += delta * delta
+        }
+        running += sum
+        d.push(if running > 0.0 { (sum * k.to_f64() / running).to_f32() } else { 1.0 })
+        if k <= low { continue }
+        if d[k-1].to_f64() < 0.15 && (k > high || d[k] >= d[k-1]) { lag = k-1; break }
+        if k <= high && d[k] < d[lag] { lag = k }
+    }
+    let at = d[lag].to_f64()
+    if 1.0 - at < 0.8 { return .None }
+    let before = d[lag-1].to_f64(); let after = d[lag+1].to_f64()
+    let bend = before - 2.0 * at + after
+    let shift = if bend > 0.0 { std.num.clamp((before - after) / (2.0 * bend), -0.5, 0.5) } else { 0.0 }
+    .Some(69.0 + 12.0 * std.f64.log2(rate / (lag.to_f64() + shift) / 440.0))
+}
+
+priv fn VoiceEar.loud(mut ear: VoiceEar, rms: f64, hop: f64) -> f64 {
+    let time = if rms > ear.level { 0.01 } else { 0.15 }
+    ear.level += (rms - ear.level) * (1.0 - std.f64.exp(-hop / time))
+    if ear.level < 0.005 { return 0.0 }
+    let db = 20.0 * ear.level.log10()
+    if db > ear.top { ear.top += (db - ear.top) * (1.0 - std.f64.exp(-hop / 0.25)) }
+    else { ear.top = std.f64.max(-36.0, std.f64.max(db, ear.top - 0.3 * hop)) }
+    let bottom = std.f64.max(ear.top - 30.0, 20.0 * std.f64.log10(0.005))
+    std.num.clamp((db - bottom) / (ear.top - bottom), 0.0, 1.0)
+}
+
+priv fn VoiceEar.end_note(mut ear: VoiceEar, at: u64, mut edges: Vec<VoiceEdge>) {
+    ear.run.clear(); ear.gap = 0
+    if ear.settled.is_some() { edges.push(VoiceEdge { at, pitch: .None, loud: 0.0 }) }
+    ear.settled = .None
+}
+
+priv fn VoiceEar.settle(mut ear: VoiceEar, pitch: Option<f64>, loud: f64, at: u64, spec: VoiceFeel, hop: f64, mut edges: Vec<VoiceEdge>) {
+    let .Some(midi) = pitch else {
+        ear.run.clear()
+        if ear.settled.is_some() {
+            ear.gap += 1
+            if ear.gap >= std.num.max(2u64, (spec.release / hop).round().to_u64()) { ear.end_note(at, mut edges) }
+        }
+        return
+    }
+    ear.gap = 0
+    if ear.settled is .Some(note) && std.f64.abs(midi - ear.centre) <= spec.hold {
+        ear.run.clear()
+        ear.centre += (midi - ear.centre) / 10.0
+        if std.f64.abs(ear.centre - note) <= 0.6 { return }
+    } else {
+        // Keep the longest suffix fitting the spread, not just adjacent pairs.
+        let low = midi; let high = midi
+        let n = ear.run.len()
+        while n > 0 {
+            n -= 1
+            low = std.f64.min(low, ear.run[n]); high = std.f64.max(high, ear.run[n])
+            if high - low > spec.spread {
+                for _ in 0..(n+1) { let _ = ear.run.try_remove(0) }
+                break
+            }
+        }
+        ear.run.push(midi)
+        if ear.run.len() < std.num.max(2u64, (spec.settle / hop).round().to_u64()) { return }
+        ear.run.sort()
+        let middle = ear.run.len() / 2
+        ear.centre = (ear.run[middle] + ear.run[(ear.run.len()-1)/2]) / 2.0
+        ear.run.clear()
+        if ear.settled == .Some(ear.centre) { return }
+    }
+    ear.end_note(at, mut edges)
+    ear.settled = .Some(ear.centre)
+    edges.push(VoiceEdge { at, pitch: ear.settled, loud })
+}
+
+/// The first frame after the deciding window is when its note can be played.
+/// Neither a transport jump nor a loop turn breaks a continuous microphone.
+pub fn VoiceEar.hear(mut ear: VoiceEar, block: town.desk.Heard, feel: str) -> Vec<VoiceEdge> {
+    let edges: Vec<VoiceEdge> = []
+    let rate = block.frames.rate
+    if !(block.from is .DryInput) || block.frames.left.is_empty() || rate <= 0.0 || !std.f64.is_finite(rate) { return edges }
+    if ear.end != block.first || ear.rate != rate {
+        ear.end_note(block.first, mut edges)
+        ear.filled = 0; ear.carried = 0; ear.carry = 0.0; ear.level = 0.0
+        ear.rate = rate
+    }
+    if ear.feel != feel { ear.end_note(block.first, mut edges); ear.feel = feel.clone() }
+    let spec = voice_feel(feel)
+    let step = voice_step(rate)
+    let analysis_rate = rate / step.to_f64()
+    let hop = 256.0 / analysis_rate
+    for i in 0..block.frames.left.len() {
+        ear.carry += block.frames.left[i].to_f64()
+        ear.carried += 1
+        if ear.carried < step { continue }
+        let sample = (ear.carry / step.to_f64()).to_f32()
+        ear.carry = 0.0; ear.carried = 0
+        if ear.filled == ear.window.len() { ear.window.push(sample) } else { ear.window[ear.filled] = sample }
+        ear.filled += 1
+        if ear.filled < 1024 { continue }
+        let squares = 0.0f64
+        for x in ear.window { squares += x.to_f64() * x.to_f64() }
+        let rms = if std.f64.is_finite(squares) { std.f64.sqrt(squares / 1024.0) } else { 0.0 }
+        let pitch: Option<f64> = if rms >= 0.005 { voice_pitch(ear.window.view_of(), analysis_rate, mut ear.difference) } else { .None }
+        let loud = ear.loud(rms, hop)
+        ear.settle(pitch, loud, block.first + i + 1, spec, hop, mut edges)
+        for j in 0..768 { ear.window[j] = ear.window[j + 256] }
+        ear.filled = 768
+    }
+    ear.end = block.first + block.frames.left.len()
+    edges
+}

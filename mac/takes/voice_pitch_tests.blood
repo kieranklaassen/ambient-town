@@ -1,0 +1,69 @@
+namespace town.takes
+
+priv fn sung(first: u64, frames: u64, rate: f64, hz: f64, level: f64) -> town.desk.Heard {
+    let left: Vec<f32> = []
+    for i in 0..frames {
+        let phase = 6.283185307179586 * hz * (first + i).to_f64() / rate
+        left.push((level * std.f64.sin(phase)).to_f32())
+    }
+    town.desk.Heard { from: .DryInput, first, at: .None, turn: 0, frames: town.sound.Frames { rate, left, right: [] } }
+}
+
+test "Sing counts windows rather than input blocks and keeps fractional pitch" {
+    // 48 kHz: a 2048-frame first window, then 512 frames for each further reading.
+    // 452.893 Hz is halfway between A4 and A sharp, not either key.
+    for (feel, windows, wait) in [("quick", 3u64, 0.035f64), ("even", 5, 0.058), ("steady", 9, 0.1)] {
+        let ear = VoiceEar {}
+        let start: u64 = 12345
+        let first = start
+        let edges: Vec<VoiceEdge> = []
+        for n in [17u64, 999, 1, 127, 2051, 303, 4021] {
+            edges.append_move(ear.hear(sung(first, n, 48000.0, 452.893, 0.3), feel))
+            first += n
+        }
+        assert edges.len() == 1 && edges[0].at == start + 2048 + (windows-1) * 512
+        assert std.f64.abs((edges[0].pitch ?? 0.0) - 69.5) < 0.01 && edges[0].loud == 1.0
+        assert std.f64.abs(voice_delay(feel, 48000.0) - wait - 1024.0 / 48000.0) < 1e-9
+        let whole = VoiceEar {}
+        assert whole.hear(sung(start, first-start, 48000.0, 452.893, 0.3), feel) == edges
+    }
+}
+
+test "A gap discards a half-heard note, releases a held note and starts a fresh window" {
+    let ear = VoiceEar {}
+    // At 16 kHz Even requires four readings. One missing frame invalidates the first three.
+    assert ear.hear(sung(0, 1791, 16000.0, 110.0, 0.15), "even").is_empty()
+    let on = ear.hear(sung(1792, 1792, 16000.0, 220.0, 0.15), "even")
+    assert on.len() == 1 && on[0].at == 3584 && std.f64.abs((on[0].pitch ?? 0.0) - 57.0) < 0.01
+    let again = ear.hear(sung(5000, 1792, 16000.0, 110.0, 0.15), "even")
+    assert again.len() == 2 && again[0].at == 5000 && again[0].pitch.is_none()
+    assert again[1].at == 6792 && std.f64.abs((again[1].pitch ?? 0.0) - 45.0) < 0.01
+    assert ear.hear(sung(6792, 512, 16000.0, 0.0, 0.0), "even").is_empty()
+    let off = ear.hear(sung(7304, 3000, 16000.0, 0.0, 0.0), "even")
+    assert off.len() == 1 && off[0].pitch.is_none()
+    assert ear.hear(sung(10304, 4096, 16000.0, 440.0, 0.005), "even").is_empty()
+}
+
+test "A sustained drift within the hold band eventually changes note; a smaller one does not" {
+    let ear = VoiceEar {}
+    let on = ear.hear(sung(0, 4800, 48000.0, 440.0, 0.2), "even")
+    assert on.len() == 1
+    // Stay 0.4 semitones above A, then 0.72. Both are inside the 0.8 hold band.
+    assert ear.hear(sung(4800, 14400, 48000.0, 450.284, 0.2), "even").is_empty()
+    let slide = ear.hear(sung(19200, 14400, 48000.0, 458.685, 0.2), "even")
+    assert slide.len() == 2 && slide[0].pitch.is_none() && slide[0].at == slide[1].at
+    let pitch = slide[1].pitch ?? 0.0
+    assert pitch > 69.59 && pitch < 69.66
+}
+
+test "The voice's recent loudest level, not microphone full scale, sets note dynamics" {
+    let ear = VoiceEar {}
+    // A fresh follower has a -36 dB top and a -46 dB gate. A -40 dB RMS
+    // note starts about six tenths of the way up; after a loud note it is softer.
+    let soft = ear.hear(sung(0, 4800, 48000.0, 440.0, 0.014142), "even")
+    assert soft.len() == 1 && soft[0].loud > 0.55 && soft[0].loud < 0.65
+    let strong = ear.hear(sung(5000, 48000, 48000.0, 440.0, 0.4), "even")
+    assert strong.len() == 2 && strong[1].loud == 1.0
+    let quiet = ear.hear(sung(54000, 4800, 48000.0, 440.0, 0.014142), "even")
+    assert quiet.len() == 2 && quiet[1].loud >= 0.0 && quiet[1].loud < 0.2
+}

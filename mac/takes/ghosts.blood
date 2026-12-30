@@ -115,8 +115,9 @@ fn publish(mut s: State, desk: town.desk.Town, redraw: bool, mut out: town.desk.
     let taking: town.desk.Taking = if s.recording { .On } else if s.arming.is_some() { .Opening } else if s.finishing { .Finishing } else { .Off }
     let source = kept_from(s.source)
     let delay: Option<f64> = if desk.inputs[0] is .On { .. } { .Some(rounded(round_trip(desk)*1000.0, 10.0)) } else { .None }
-    if !redraw && taking == s.shown.recording && source == s.shown.keep_from && s.input.record_wet == s.shown.with_effects && s.layer_fade_db == s.shown.layer_fade_db && delay == s.shown.moved_earlier_ms { return }
+    if !redraw && s.sing.settings.plays() == s.shown.plays_keys && taking == s.shown.recording && source == s.shown.keep_from && s.input.record_wet == s.shown.with_effects && s.layer_fade_db == s.shown.layer_fade_db && delay == s.shown.moved_earlier_ms { return }
     let next = town.desk.Takes {
+        plays_keys: s.sing.settings.plays()
         recording: taking, keep_from: source, ghosts: placed(s, desk.piece.session.score)
         with_effects: s.input.record_wet, layer_fade_db: s.layer_fade_db, moved_earlier_ms: delay
     }
