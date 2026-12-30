@@ -1,0 +1,68 @@
+/// The pane starts closed. Its controls can move to the kit when the kit has them.
+namespace town.agent
+
+fn info(mut v: ui.View<Msg>, title: str, words: str) {
+    v.on_input { move event => match event.kind {
+        .Move | .Focus => .Send(.Info { title: title.clone(), words: words.clone() }),
+        _ => .Pass
+    } }
+}
+
+fn button(mut v: ui.View<Msg>, label: str, words: str, move msg: Msg) {
+    let l = town.pro.Look.own()
+    let style = v.style(ui.Style { bg: .Some(l.raised), hover_bg: .Some(l.line), color: .Some(l.text), radius: l.radius, font: ui.Font { scale: l.label_size } })
+    v.button_box(label, label, .Fill, .Fixed { pt: l.row }, style, move msg)
+    info(mut v, label, words)
+}
+
+fn paragraph(mut v: ui.View<Msg>, key: str, words: str, style: ui.StyleId) {
+    let start: u64 = 0
+    while start < words.len() {
+        let end = std.num.min(words.len(), start + 39)
+        while end < words.len() && words.byte(end) >= 128 && words.byte(end) < 192 { end -= 1 }
+        for i in start..end { if words.byte(i) == 10 { end = i; break } }
+        v.text("$key-$start", words[start..end], style)
+        start = if end < words.len() && words.byte(end) == 10 { end + 1 } else { end }
+    }
+}
+
+pub fn draw(s: State, _desk: town.desk.Town, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    let width: f32 = if s.chat.open { 304.0 } else { 56.0 }
+    v.col("talk", ui.Box { w: .Fixed { pt: width }, h: .Fill, gap: l.gap, pad: ui.Insets.all(l.gap), style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
+        if !s.chat.open { button(mut v, "Agent", "Open the conversation beside the field.", .Toggle); return }
+        let plain = v.style(l.words(l.text, l.text_size))
+        let dim = v.style(l.words(l.muted, l.label_size))
+        let field_style = v.style(ui.Style { color: .Some(l.text), bg: .Some(l.sunken) })
+        v.row("head", ui.Box { gap: l.gap }) { mut v =>
+            button(mut v, "New conversation", "Stop and let the conversation go. The piece stays.", .New)
+            button(mut v, "Hide", "Hide the talk without stopping it.", .Toggle)
+        }
+        v.scroll("messages", ui.Box { h: .Fill, gap: l.gap }) { mut v =>
+            let i = s.chat.lines.len()
+            while i > 0 { i -= 1; paragraph(mut v, "line-$i", s.chat.lines[i], plain) }
+        }
+        paragraph(mut v, "status", s.chat.status, plain)
+        v.field("draft", "Ask the agent", s.chat.draft, ui.FieldSpec { style: field_style }, { move value => .Draft(move value) })
+        info(mut v, "Message", "Write what you want to hear or change, then press Send.")
+        v.row("actions", ui.Box { gap: l.gap }) { mut v =>
+            button(mut v, "Send", "Ask the model with the conversation and the piece as it stands.", .Send)
+            button(mut v, "Stop", "Run no further tool. A change already asked for may still take effect.", .Stop)
+        }
+        v.scroll("settings", ui.Box { h: .Fixed { pt: 135.0 }, gap: l.gap }) { mut v =>
+            let status = s.chat.key_status
+            if flag(status, "available") {
+                v.text("key", "${text(status, "model")} · ${text(status, "source")} ${text(status, "hint")}", dim)
+            } else { v.text("key", "No key. Create an API key in the Claude Console.", dim) }
+            v.row("access", ui.Box { gap: l.gap }) { mut v =>
+                // No editor history: the only field ever drawn here is empty.
+                v.text_field("paste", "Paste API key", ui.TextField {}, ui.FieldSpec { style: field_style }, { move change => .Give(move change.text) })
+                info(mut v, "Paste API key", "Paste a complete key to keep it in the Mac's Keychain. It is never shown.")
+                button(mut v, "Forget key", "Remove the key you gave the app from Keychain.", .Forget)
+            }
+            button(mut v, if s.ready { "Outside agent: on" } else { "Outside agent: off" }, "Open or close the door for agents on this Mac.", .Outside)
+            paragraph(mut v, "claude", text(s.connect, "claudeCode"), dim)
+            paragraph(mut v, "codex", text(s.connect, "codex"), dim)
+        }
+    }
+}
