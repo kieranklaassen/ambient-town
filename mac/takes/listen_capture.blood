@@ -1,11 +1,11 @@
 namespace town.takes
 
-// Every tap of a packet has the same first frame. Keep can precede the
-// requested channel in the batch, so find the shared origin before copying.
+// The engine first drains any unread Keep blocks. Before is the new tap
+// shared by every listen, so its first frame is where all taps are present.
 fn Capture.collect_audio(mut c: Capture, blocks: [town.desk.Heard], mut previous: Map<str, std.json.Value>) -> Option<town.desk.Outcome> {
     if c.first.is_none() {
         for b in blocks {
-            if b.from != c.taps[0] || (c.playing && b.at.is_none()) { continue }
+            if !(b.from is .Before { .. }) || (c.playing && b.at.is_none()) { continue }
             c.first = .Some(b.first + (c.lead*b.frames.rate).round().to_u64())
             break
         }
