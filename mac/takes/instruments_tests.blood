@@ -18,10 +18,11 @@ test "A trim moves zone and loop bounds but leaves the recipe, fades and stereo 
     assert r.floats() == 120.0 && sheet.frames.left.len() == 188
     assert sheet.frames.left[84] == 0.5 && sheet.frames.right[84] == -0.25
     assert sheet.frames.left[113] == 0.5 && sheet.frames.left[123] == 0.0
-    let turns = Turns {}
-    let v = sheet.pick(mut turns, 72.0, 0.5, 0.5, 48000.0)[0]
-    assert v.start_sec == 64.0 / 24000.0 && v.length_sec == 60.0 / 24000.0
-    assert v.speed == 1.0 && v.gain == 0.75 && v.pan == 0.5
+    let turns = town.zones.Turns {}
+    let v = town.zones.pick(sheet.map.zones, mut turns, 72.0, 0.5, 0.5, sheet.map.rate, 48000.0).voices[0]
+    assert v.from_sec == 64.0 / 24000.0 && v.to_sec == 124.0 / 24000.0
+    assert v.loop_from == 84.0 / 24000.0 && v.loop_to == v.to_sec
+    assert v.rate == 2.0 && v.level == 0.75 && v.side == 0.5
 }
 
 test "An off-map tie keeps the first key band, a velocity gap its nearer layer, a missing turn its lowest position" {
@@ -29,12 +30,12 @@ test "An off-map tie keeps the first key band, a velocity gap its nearer layer, 
     let .Some(r) = recipe(raw) else { assert false; return }
     let sheet = lay_instrument(r, tone())?
     assert sheet.frames.right[64] == 1.0
-    let turns = Turns {}
-    assert sheet.pick(mut turns, 62.0, 0.2, 0.7, 48000.0)[0].zone == 0
-    assert sheet.pick(mut turns, 64.0, 59.0 / 127.0, 0.7, 48000.0)[0].zone == 0
+    let turns = town.zones.Turns {}
+    assert town.zones.pick(sheet.map.zones, mut turns, 62.0, 0.2, 0.7, sheet.map.rate, 48000.0).voices[0].zone == 0
+    assert town.zones.pick(sheet.map.zones, mut turns, 64.0, 59.0 / 127.0, 0.7, sheet.map.rate, 48000.0).voices[0].zone == 0
     for expected in [2u64, 2, 3, 2, 2, 2, 2, 3] {
-        let voices = sheet.pick(mut turns, 64.0, 61.0 / 127.0, 0.7, 48000.0)
-        assert voices.len() == 1 && voices[0].zone == expected
+        let picks = town.zones.pick(sheet.map.zones, mut turns, 64.0, 61.0 / 127.0, 0.7, sheet.map.rate, 48000.0)
+        assert picks.count == 1 && picks.voices[0].zone == expected
     }
 }
 

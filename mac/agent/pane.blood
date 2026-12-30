@@ -13,11 +13,10 @@ fn button(mut v: ui.View<Msg>, label: str, words: str, move msg: Msg) {
         town.pro.Look.own(), { move i => Msg.Info { title: move i.title, words: move i.text } }, move msg)
 }
 
-pub fn draw(s: State, _desk: town.desk.Town, mut v: ui.View<Msg>) {
+pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    if !desk.talk { return }
     let l = town.pro.Look.own()
-    let width: f32 = if s.chat.open { 304.0 } else { 80.0 }
-    v.col("talk", ui.Box { w: .Fixed { pt: width }, h: .Fill, gap: l.gap, pad: ui.Insets.all(l.gap), style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
-        if !s.chat.open { button(mut v, "Agent", "Open the conversation beside the field.", .Toggle); return }
+    v.col("talk", ui.Box { w: .Fixed { pt: 304.0 }, h: .Fill, gap: l.gap, pad: ui.Insets.all(l.gap), style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
         let plain = v.style(l.words(l.text, l.text_size))
         let dim = v.style(l.words(l.muted, l.label_size))
         let field_style = v.style(ui.Style { color: .Some(l.text), bg: .Some(l.sunken) })
@@ -28,7 +27,7 @@ pub fn draw(s: State, _desk: town.desk.Town, mut v: ui.View<Msg>) {
                 button(mut v, "New", "Stop and start a new conversation. The piece stays.", .New)
                 button(mut v, "Settings", "Manage the model key and access for outside agents.", .Settings)
             }
-            button(mut v, "Hide", "Hide the talk without stopping it.", .Toggle)
+            button(mut v, "Hide", "Hide the talk without stopping it.", .Hide)
         }
         if !s.showing_settings {
             // A fresh scroll starts at the newest message, even after reading older turns.

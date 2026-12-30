@@ -1,0 +1,87 @@
+namespace town.zones
+
+@derive(Copy, Eq)
+pub struct Band { pub low: f64, pub high: f64 }
+
+@derive(Copy, Eq)
+pub struct Voice {
+    pub zone: u64 = 0, pub from_sec: f64 = 0.0, pub to_sec: f64 = 0.0
+    pub rate: f64 = 1.0, pub level: f64 = 1.0, pub side: f64 = 0.0
+    pub loop_from: f64 = 0.0, pub loop_to: f64 = 0.0, pub crossfade: f64 = 0.0, pub sustain_loop: f64 = 0.0
+}
+
+@derive(Copy, Eq)
+pub struct Zone {
+    pub keys: Band, pub velocities: Band, pub root: f64, pub tune: f64, pub track: f64
+    pub group: u64, pub position: u64, pub length: u64, pub voice: Voice
+}
+
+@derive(Eq)
+pub struct Sheet { pub zones: Vec<Zone>, pub rate: f64, pub attack: f64, pub release: f64 }
+
+pub struct Turns { counts: [u64; 256] = [0u64; 256] }
+@derive(Copy)
+pub struct Picks { pub count: u64 = 0, pub voices: [Voice; 4] = [Voice {}; 4] }
+
+priv fn away(x: f64, b: Band) -> f64 { std.f64.abs(x - std.num.clamp(x, b.low, b.high)) }
+
+/// Borrow the engine's map. Only the round-robin counters survive a strike.
+/// Key is fractional MIDI, strike and velocity sensitivity are each 0..1.
+pub fn pick(zones: [Zone], mut turns: Turns, key: f64, strike: f64, velocity: f64, rate: f64, output_rate: f64) -> Picks {
+    let gain = std.num.clamp(strike, 0.0, 1.0)
+    let note = std.num.clamp((key + 0.5).floor(), 0.0, 127.0)
+    let force = (gain * 127.0 + 0.5).floor()
+    let found = [0u64; 16]
+    let n: u64 = 0
+    let best_key = 128.0
+    let best_vel = 128.0
+    let best_root = 128.0
+    // The first sixteen ties, and only the earliest key band off the map.
+    for i in 0..zones.len() {
+        let z = zones[i]
+        let k = away(note, z.keys)
+        let v = away(force, z.velocities)
+        let root = if k > 0.0 { std.f64.abs(note - z.root) } else { 0.0 }
+        if k < best_key || (k == best_key && (v < best_vel || (v == best_vel && root < best_root))) {
+            n = 0
+            best_key = k; best_vel = v; best_root = root
+        }
+        if k != best_key || v != best_vel || root != best_root || n >= 16 { continue }
+        if k > 0.0 && n > 0 && z.keys != zones[found[0]].keys { continue }
+        found[n] = i; n += 1
+    }
+    let result = Picks {}
+    let groups = [0u64; 16]
+    let used: u64 = 0
+    for i in 0..n {
+        let z = zones[found[i]]
+        if z.group > 0 {
+            let turn = turns.counts[z.group % 256] % z.length + 1
+            let lowest: u64 = 1024
+            let there = false
+            let first = true
+            for j in 0..n {
+                let other = zones[found[j]]
+                if other.group != z.group { continue }
+                if j < i { first = false }
+                if other.position == turn { there = true }
+                lowest = std.num.min(lowest, other.position)
+            }
+            if first { groups[used] = z.group; used += 1 }
+            if z.position != (if there { turn } else { lowest }) { continue }
+        }
+        if result.count >= 4 { continue }
+        let pitch = (key - z.root) * z.track + z.tune
+        let v = z.voice
+        // KKF applies source rate conversion itself. Clamp in frames first.
+        v.rate = std.num.clamp(std.f64.exp2(pitch / 12.0) * rate / output_rate, 1.0 / 64.0, 16.0) * output_rate / rate
+        v.level *= 1.0 - velocity + velocity * gain
+        result.voices[result.count] = v
+        result.count += 1
+    }
+    for i in 0..used {
+        let slot = groups[i] % 256
+        turns.counts[slot] = (turns.counts[slot] + 1) % 4294967296
+    }
+    result
+}

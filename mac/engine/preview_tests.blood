@@ -7,7 +7,7 @@ priv fn row_sound(x: f32) -> town.sound.Frames {
 }
 
 test "a stopped preview wakes the master at its own rate, not Painted or the bounce, then rests" {
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Clock.Live, town.sound.Wake, town.sound.Sleep } {
         let e = tone(); let p = town.sound.Library.zeroed(BLOCK, 8)
         let s = piece(0, true, false); s.master.level = 0.5
         s.groups = [town.score.Group { id: "clips", name: "Painted", destination: .Master, strip: plain() }]

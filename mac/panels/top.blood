@@ -157,67 +157,71 @@ priv fn picker(mut v: ui.View<Msg>, s: State, shown: TopMenu, menu: TopMenu, tit
 priv const REACH: str = "The chords and the scale lock are in it, generated sounds are made in it, and the factory sounds move to it. Uploads and recordings stay as they are. Changing it is an undo step."
 priv const TUNE_INFO: str = "The tuning the keys sound in. Changing it is an undo step."
 
-priv fn item(mut v: ui.View<Msg>, s: State, l: town.pro.Look, name: str, text: str, move action: Msg, chosen: bool = false) {
-    v.button_box(name, name, .Fill, .Fixed(26.0), v.style(ui.Style {
-        font: l.font(l.text_size), color: .Some(if chosen { l.accent } else { l.text }),
-        bg: .Some(ui.Color.clear()), hover_bg: .Some(l.quiet_over), radius: l.radius, pad: ui.Insets.all(4.0)
-    }), move action)
-    about(mut v, s, name, text)
+fn words_for(title: str, text: str) -> town.pro.Info {
+    town.pro.Info { title: title.clone(), text: text.clone() }
 }
 
-priv fn menu_box(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, left: f32, height: f32, from_on: bool, tune_on: bool, key_on: bool, l: town.pro.Look) {
-    let rows = match s.menu {
-        .File => 5u64
-        .KeepSource => 5u64
-        .KeyRoot => 12u64
-        .KeyScale => 10u64
-        .Tuning => 24u64
-        _ => 3u64 + (if from_on { 0u64 } else { 1u64 }) + (if tune_on { 0u64 } else { 1u64 }) + (if key_on { 0u64 } else { 2u64 })
-    }
-    let high = std.num.min(height - l.bar, rows.to_f32() * 26.0 + 8.0)
-    v.row("outside", ui.Box { h: .Fixed(height), style: v.style(ui.Style { overlay: true, blocks_input: true }), pad: ui.Insets { left, top: l.bar, right: 0.0, bottom: 0.0 } }) { mut v =>
-        v.key(.Escape, ui.Mods {}, .CloseMenu)
-        v.scroll("list", ui.Box { w: .Fixed(188.0), h: .Fixed(high), pad: ui.Insets.all(4.0), style: v.style(ui.Style { bg: .Some(l.raised), radius: l.radius }) }) { mut v =>
-            let (root, scale) = score_key(desk.piece.session.score)
-            let (tuning, _) = tuning_of(desk.piece.session.score)
-            match s.menu {
-                .None => {}
-                .File => {
-                    item(mut v, s, l, "New", "Starts a new piece.\nKey: ⌘+N.", .NewPiece)
-                    item(mut v, s, l, "Open…", "Opens a piece from a file.\nKey: ⌘+O.", .OpenPiece)
-                    item(mut v, s, l, "Save", "Saves the piece to its file.\nKey: ⌘+S.", .SavePiece)
-                    item(mut v, s, l, "Save As…", "Saves the piece to a file you pick.\nKey: ⇧+⌘+S.", .SaveAs)
-                    item(mut v, s, l, "Account…", "Opens your account: sign in, save this piece there, and open the pieces you saved there on any machine.", .OpenSheet { sheet: .Account, title: "Account" })
-                }
-                .KeepSource => {
-                    for from in [town.desk.Kept.Played, .Keys, .Input, .Strokes, .Mix] {
-                        let id = match from { .Played => "played", .Keys => "keys", .Input => "input", .Strokes => "strokes", .Mix => "mix" }
-                        item(mut v, s, l, kept_label(from), keep_hint(from), .PickKeepSource(id), desk.takes.keep_from == from)
-                    }
-                }
-                .KeyRoot => for i in 0u64..12 { item(mut v, s, l, NOTES[i], REACH, .ChangeKey(.Root(i.to_u8())), i == root.to_u64()) }
-                .KeyScale => for name in SCALES { item(mut v, s, l, name, REACH, .ChangeKey(.Scale(choice_id(name))), scale == choice_id(name)) }
-                .Tuning => for name in TUNINGS { item(mut v, s, l, name, TUNE_INFO, .ChangeKey(.Tuning(choice_id(name))), tuning == choice_id(name)) }
-                .More => {
-                    if !from_on { item(mut v, s, l, "Keep from: ${kept_label(desk.takes.keep_from)}", keep_hint(desk.takes.keep_from), .ToggleMenu(.KeepSource)) }
-                    if !key_on {
-                        item(mut v, s, l, "Key", "The note the piece is in. $REACH", .ToggleMenu(.KeyRoot))
-                        item(mut v, s, l, "Scale", "The scale of the key. $REACH", .ToggleMenu(.KeyScale))
-                    }
-                    if !tune_on { item(mut v, s, l, "Tuning", TUNE_INFO, .ToggleMenu(.Tuning)) }
-                    let pass = desk.pass
-                    if pass > 0 { item(mut v, s, l, "Previous pass", "Goes back a pass of the loop, to hear what it had: the strokes left to chance that sounded on it, and where the chords had drifted to.", .GoPass(pass - 1)) }
-                    else {
-                        v.text_box("first", "Previous pass", .Fill, .Fixed(26.0), v.style(l.words(l.off, l.text_size)))
-                        about(mut v, s, "Previous pass", "This is the first pass of the loop: there is none before it.")
-                    }
-                    item(mut v, s, l, "Pass ${pass + 1}", "Which pass of the loop is playing, counted from Stop. Strokes left to chance and drifting chords are the same on a pass every time, for one seed. A press goes back to pass 1.", .GoPass(0))
-                    item(mut v, s, l, "Next pass", "Goes on a pass of the loop, to hear what it will have: the strokes left to chance that sound on it, and where the chords will have drifted to.", .GoPass(pass + 1))
-                }
-            }
+fn picked(menu: TopMenu, desk: town.desk.Town, id: str) -> Msg {
+    match menu {
+        .File => match id {
+            "new" => .NewPiece
+            "open" => .OpenPiece
+            "save" => .SavePiece
+            "as" => .SaveAs
+            _ => .OpenSheet { sheet: .Account, title: "Account" }
         }
+        .KeepSource => .PickKeepSource(id.clone())
+        .KeyRoot => for i in 0u64..12 { if NOTES[i] == id { break Msg.ChangeKey(.Root(i.to_u8())) } } else { Msg.CloseMenu }
+        .KeyScale => .ChangeKey(.Scale(id.clone()))
+        .Tuning => .ChangeKey(.Tuning(id.clone()))
+        .More => match id {
+            "from" => .ToggleMenu(.KeepSource)
+            "root" => .ToggleMenu(.KeyRoot)
+            "scale" => .ToggleMenu(.KeyScale)
+            "tuning" => .ToggleMenu(.Tuning)
+            "prev" if desk.pass > 0 => .GoPass(desk.pass - 1)
+            "next" => .GoPass(desk.pass + 1)
+            _ => .GoPass(0)
+        }
+        _ => .CloseMenu
     }
-    v.on_click(.CloseMenu)
+}
+
+priv fn top_rows(mut rows: town.pro.MenuRows, menu: TopMenu, desk: town.desk.Town, p: Places) {
+    let (root, scale) = score_key(desk.piece.session.score)
+    let (tuning, _) = tuning_of(desk.piece.session.score)
+    match menu {
+        .File => {
+            rows.item("new", "New", words_for("New", "Starts a new piece.\nKey: ⌘+N."), "⌘N")
+            rows.item("open", "Open…", words_for("Open…", "Opens a piece from a file.\nKey: ⌘+O."), "⌘O")
+            rows.item("save", "Save", words_for("Save", "Saves the piece to its file.\nKey: ⌘+S."), "⌘S")
+            rows.item("as", "Save As…", words_for("Save As…", "Saves the piece to a file you pick.\nKey: ⇧+⌘+S."), "⇧⌘S")
+            rows.item("account", "Account…", words_for("Account…", "Opens your account: sign in, save this piece there, and open the pieces you saved there on any machine."))
+        }
+        .KeepSource => for from in [town.desk.Kept.Played, .Keys, .Input, .Strokes, .Mix] {
+            let id = match from { .Played => "played", .Keys => "keys", .Input => "input", .Strokes => "strokes", .Mix => "mix" }
+            rows.option(id, kept_label(from), desk.takes.keep_from == from, words_for(kept_label(from), keep_hint(from)))
+        }
+        .KeyRoot => for i in 0u64..12 { rows.option(NOTES[i], NOTES[i], i == root.to_u64(), words_for(NOTES[i], REACH)) }
+        .KeyScale => for name in SCALES { rows.option(choice_id(name), name, scale == choice_id(name), words_for(name, REACH)) }
+        .Tuning => for name in TUNINGS { rows.option(choice_id(name), name, tuning == choice_id(name), words_for(name, TUNE_INFO)) }
+        .More => {
+            if !p.from_on {
+                let label = "Keep from: ${kept_label(desk.takes.keep_from)}"
+                rows.item("from", label, words_for(label, keep_hint(desk.takes.keep_from)))
+            }
+            if !p.key_on {
+                rows.item("root", "Key", words_for("Key", "The note the piece is in. $REACH"))
+                rows.item("scale", "Scale", words_for("Scale", "The scale of the key. $REACH"))
+            }
+            if !p.tune_on { rows.item("tuning", "Tuning", words_for("Tuning", TUNE_INFO)) }
+            let pass = desk.pass
+            rows.item("prev", "Previous pass", words_for("Previous pass", if pass == 0 { "This is the first pass of the loop: there is none before it." } else { "Goes back a pass of the loop, to hear what it had: the strokes left to chance that sounded on it, and where the chords had drifted to." }), "", pass == 0)
+            rows.item("first", "Pass ${pass + 1}", words_for("Pass ${pass + 1}", "Which pass of the loop is playing, counted from Stop. Strokes left to chance and drifting chords are the same on a pass every time, for one seed. A press goes back to pass 1."))
+            rows.item("next", "Next pass", words_for("Next pass", "Goes on a pass of the loop, to hear what it will have: the strokes left to chance that sound on it, and where the chords will have drifted to."))
+        }
+        _ => {}
+    }
 }
 
 // Where the cells of the bar stand, for the bar and for the menus under them.
@@ -249,8 +253,10 @@ priv fn places(desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.Look) -> P
 pub fn menus(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
     if !menu_open(s, desk) { return }
     let l = town.pro.Look.of(desk.scheme)
+    if s.menu is .Rack { rack_menu(s, desk, mut v, l); return }
+    // A pressed menu row has focus too. Hiding it while typing is true loses its mouse-up.
     let p = places(desk, mut v, l)
-    let end = v.width() - 196.0
+    let end = v.width() - 284.0
     let left = match s.menu {
         .File => p.file_x
         .KeepSource => p.keep_x + 64.0
@@ -259,12 +265,14 @@ pub fn menus(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
         .Tuning => p.key_x + 40.0 + p.scale_w
         _ => end
     }
-    let height = v.height()
-    menu_box(mut v, s, desk, std.num.min(left, end), height, p.from_on, p.tune_on, p.key_on, l)
+    let m = s.popup.clone()
+    m.x = left
+    m.y = l.bar
+    town.pro.menu(mut v, "top", m, "Menu", l, { move i => Msg.MenuInfo(move i) }, { move e => Msg.Menu(move e) }) { mut rows => top_rows(mut rows, s.menu, desk, p) }
 }
 
 // A menu is shut once the window has changed size or is no longer the one in front.
-fn menu_open(s: State, desk: town.desk.Town) -> bool { !(s.menu is .None) && s.menu_turn == desk.turns }
+fn menu_open(s: State, desk: town.desk.Town) -> bool { !(s.menu is .None) && s.popup.opened == desk.turns }
 
 pub fn top(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
     let l = town.pro.Look.of(desk.scheme)

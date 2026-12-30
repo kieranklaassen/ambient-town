@@ -70,7 +70,7 @@ fn tell(e: u64, i: u64, v: u64) needs { std.Unsafe } {
 }
 
 @derive(Copy)
-struct Place { at: u64, pass: u64 = 0, jump: bool = false, seek: bool = false, listen: u64 = 0, inputs: u64 = 0 }
+struct Place { at: u64, pass: u64 = 0, jump: bool = false, seek: bool = false, listen: u64 = 0, inputs: u64 = 0, failed: bool = false }
 
 fn request(e: u64, serial: u64) -> u64 { e + (10 + (serial % 2) * 5) * 8 }
 
@@ -116,14 +116,15 @@ fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
     let graph = heard(e, NEXT)
     if graph != 0 {
         let prior = word(e, SEEN)
-        if prior != 0 && prior != graph {
+        if prior != graph {
             let ptr = std.ffi.MutPtr.from_raw<Graph>(graph)
             let g = ptr.read()
-            g.head = splice(std.ffi.MutPtr.from_raw<Graph>(prior).read().head, g.head, true)
+            claim_plugs(g.owners)
+            if prior != 0 { g.head = splice(std.ffi.MutPtr.from_raw<Graph>(prior).read().head, g.head, true) }
             ptr.write(g)
         }
         if word(e, AGE) == 0 { put(e, BATCH, graph) }
-        here = mix(graph, here, l, r, n, if (flags & 1) != 0 { Motion.Play } else { Motion.Hold })
+        here = provide { Playing } { mix(graph, here, l, r, n, if (flags & 1) != 0 { Motion.Play } else { Motion.Hold }) }
         let elapsed = word(e, AGE) + n
         if elapsed >= JOIN {
             tell(e, SAFE, word(e, BATCH))
@@ -152,7 +153,7 @@ fn host_frame(time: u64, tick: u64) -> f64 needs { std.Unsafe } {
 /// `io` is an AudioBufferList with one buffer for each side.
 @c_fn("town_render")
 pub fn render(context: u64, _flags: u64, time: u64, _bus: u32, frames: u32, io: u64) -> i32 {
-    provide { std.Unsafe } { provide { town.sound.Dsp, Timer } {
+    provide { std.Unsafe } { provide { town.sound.Dsp, Timer, town.sound.Wake } {
         let start = now()
         put(context, PLAY_TIME, std.f64.to_bits(host_frame(time, word(context, TICK))))
         put(context, BURST, frames.to_u64()); put(context, WITHIN, 0)
@@ -164,6 +165,7 @@ pub fn render(context: u64, _flags: u64, time: u64, _bus: u32, frames: u32, io: 
             live(context, l + done * 4, r + done * 4, n)
             done += n
         }
+        wake_plugs(context)
         let end = now()
         if start > 0 && end > start && done > 0 {
             let cost = (end - start).to_f64() * RATE / (done.to_f64() * 1000000000.0)

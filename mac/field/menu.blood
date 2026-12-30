@@ -49,7 +49,7 @@ pub fn menus(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.fiel
         rows.item("split", if part { "Split at the ends of the part" } else if here { "Split here" } else { "Split at the playhead" }, town.pro.Info { title: "Split", text: "Cuts the selection without changing what plays." }, if here { "" } else { "⌘E" })
         if m.bpm { rows.item("quantize", "Quantize$count", town.pro.Info { title: "Quantize", text: "Puts both ends on the grid." }, "⌘U", aligned) }
         rows.item("loop", if part { "Loop the part" } else if count == "" { "Loop this stroke" } else { "Loop$count" }, town.pro.Info { title: "Loop", text: "Puts the loop brace around the selection." }, "⌘L", looped)
-        rows.item("merge", "Merge$count", town.pro.Info { title: "Merge", text: "Piece cannot merge strokes yet." }, "⌘J", true)
+        rows.item("merge", "Merge$count", town.pro.Info { title: "Merge", text: if count == "" { "Merge takes two strokes or more: hold Shift and click each one, then Merge." } else { "Makes one take of the selected strokes and puts one stroke of it where they were. A muted stroke stays. One undo step." } }, "⌘J", count == "")
         rows.group()
         rows.item("delete", if part { "Delete the part" } else { "Delete$count" }, town.pro.Info { title: "Delete", text: "Removes the selection." }, "Delete")
         rows.group(true)
@@ -67,6 +67,7 @@ fn menu_event(mut s: State, desk: town.desk.Town, move event: town.pro.MenuEvent
         .Undo => { let _ = out.ask(.Undo) }
         .Redo => { let _ = out.ask(.Redo) }
         .Pick { id, .. } => {
+            if id == "merge" { merge(mut s, desk, mut out); return }
             if id == "loop" { timeline(mut s, desk, .Loop, mut out); return }
             let action: Action = match id {
                 "reverse" => .Reverse, "mute" => .Mute, "delete" => .Delete, "quantize" => .Quantize, "split" => .Split

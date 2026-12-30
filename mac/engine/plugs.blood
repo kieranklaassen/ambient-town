@@ -1,0 +1,122 @@
+namespace town.engine
+
+@derive(Copy)
+struct Plug { address: u64, wake: u64 = 0, gone: bool = false }
+struct Plugs { devices: Map<str, Plug>, wakes: Map<u64, u64> }
+fn Plugs.new() -> Plugs { Plugs { devices: Map.new(), wakes: Map.new() } }
+
+/// Attach by instance id. A dead helper leaves its mapped delay behind so
+/// the replacement dry path and every parallel strip stay in time.
+pub fn Engine.plug(mut e: Engine, device: str, link: Option<u64>) needs { std.Unsafe, town.sound.Library, town.sound.Dsp } {
+    let address = link ?? 0
+    if address == 0 {
+        if !e.plugs.devices.contains(device) { return }
+        let _ = e.plugs.devices.modify(device) { mut p => p.gone = true }
+    } else {
+        let wake = e.plugs.wakes.get_cloned(address) ?? 0
+        if wake == 0 {
+            wake = town.sound.Library.zeroed(4, 8)
+            put(wake, 0, address)
+            e.plugs.wakes.insert(address, wake)
+        }
+        e.plugs.devices.insert(device.clone(), Plug { address, wake })
+    }
+    if std.mem.replace(mut e.shown, .None) is .Some(score) {
+        let catalog = e.catalog.clone()
+        e.show(score, catalog)
+    }
+}
+
+// A device request can span several graphs. Keep one list cell per mapping,
+// not per graph: a release may finish before the request does.
+priv const WAKES: u64 = 38
+
+priv fn queue_wake(clock: u64, wake: u64) needs { std.Unsafe } {
+    if word(wake, 1) != 0 { return }
+    put(wake, 1, 1); put(wake, 2, word(clock, WAKES)); put(clock, WAKES, wake)
+}
+
+fn wake_plugs(clock: u64) needs { std.Unsafe, town.sound.Wake } {
+    let p = word(clock, WAKES)
+    while p != 0 {
+        if std.os.target() is .MacOs { town.sound.link_wake(word(p, 0)) }
+        put(p, 1, 0); p = word(p, 2)
+    }
+    put(clock, WAKES, 0)
+}
+
+fn native_insert(mut h: Heap, mut old: Heap, mut row: Strip, d: town.score.Device, catalog: town.sound.Catalog) needs { std.Unsafe, town.sound.Library } {
+    h.native = true
+    let .Some(plug) = h.devices.remove(d.id) else { return }
+    let delay = town.sound.link_late(plug.address)
+    let slot = h.keep(mut old, "slot:${row.state}:piece:${d.id}", 8)
+    let key = "native:$slot:${plug.address}"
+    let node = Insert { sound: .None, next: row.first, keyed: false, delay, bypass: d.bypass, slot, blend: h.keep(mut old, "blend:$key", 8), plug: .Some(plug) }
+    if delay > 0 { node.line = h.keep(mut old, "dry:$key:$delay", (delay + 1) * 8) }
+    let entry = catalog.find(d.id)
+    if entry is .None { entry = catalog.find(d.device_id) }
+    if entry is .Some(a) {
+        node.settings = h.space(a.knobs.len(), 16)
+        for k in a.knobs {
+            let .Some(value) = d.params.get_cloned(k.key) else { continue }
+            let state = h.keep(mut old, "$key:knob:${k.index}", 8)
+            put(node.settings, node.count * 2, state)
+            put(node.settings, node.count * 2 + 1, (k.index.to_u64() << 32) | std.f32.to_bits(k.real(value).to_f32()).to_u64())
+            node.count += 1
+        }
+    }
+    row.first = h.space(1, std.mem.size_of<Insert>())
+    if plug.wake != 0 {
+        let entry = h.space(3, 8)
+        put(entry, 0, h.owners); put(entry, 1, plug.wake); put(entry, 2, node.blend)
+        h.owners = entry
+    }
+    std.ffi.MutPtr.from_raw<Insert>(row.first).write(node)
+    row.delay += delay
+}
+
+// A plug-in moved to another strip can still be releasing on its old one.
+// Only the new owner may advance the shared mapping during that overlap.
+fn claim_plugs(head: u64) needs { std.Unsafe } {
+    let p = head
+    while p != 0 { put(word(p, 1), 3, word(p, 2)); p = word(p, 0) }
+}
+
+fn native_block(mut node: Insert, plug: Plug, dry: u64, l: u64, r: u64, n: u64, tap: u64, clock: u64) -> bool needs { Exchange, std.Unsafe, town.sound.Dsp } {
+    if plug.wake != 0 && word(plug.wake, 3) != node.blend { return false }
+    let address = if plug.gone { 0 } else { plug.address }
+    if address != 0 {
+        for i in 0..node.count {
+            let state = word(node.settings, 2 * i)
+            let setting = word(node.settings, 2 * i + 1)
+            let bits = setting & 0xffffffff
+            if word(state, 0) == bits + 1 { continue }
+            put(state, 0, bits + 1)
+            town.sound.link_knob(address, (setting >> 32).to_u32(), std.f32.from_bits(bits.to_u32()), 0)
+        }
+        node.count = 0
+    }
+    if node.queue != 0 { play_keys(node.queue, .None, tap, address) }
+    if address == 0 { return false }
+    let il = if node.queue == 0 { dry } else { 0 }
+    let ir = if node.queue == 0 { dry + BLOCK * 4 } else { 0 }
+    let ok = Exchange.block(address, il, ir, l, r, n)
+    if clock != 0 { queue_wake(clock, plug.wake) }
+    ok
+}
+
+service Exchange {
+    fn block(link: u64, il: u64, ir: u64, l: u64, r: u64, n: u64) -> bool
+}
+
+layer Playing: Exchange needs { std.Unsafe } {
+    fn block(link: u64, il: u64, ir: u64, l: u64, r: u64, n: u64) -> bool {
+        town.sound.link_play(link, il, ir, l, r, n)
+    }
+}
+
+layer Exporting: Exchange needs { std.Unsafe, std.sys.Clock, town.sound.Wake, town.sound.Sleep } {
+    fn block(link: u64, il: u64, ir: u64, l: u64, r: u64, n: u64) -> bool {
+        town.sound.link_wait(link, il, ir, l, r, n)
+    }
+}

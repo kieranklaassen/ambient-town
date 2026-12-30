@@ -38,6 +38,35 @@ test "one frame either side of a fractional wrap, and the next pass has an extra
     assert r.finish(120.0, brace).is_none()
 }
 
+test "Record divides a delayed pass inside a block and discards the lead after a seek" {
+    let brace = Brace { start: 2.0, end: 2.25 }
+    let r = Recorder.new()
+    // Half speed: 500 frames a pass, plus 77 frames before the sound arrives.
+    // The first layer is [77,577), the second [577,700).
+    for i in 0..28u64 {
+        let first = i * 25
+        let b = heard(.Input, first, .Some(1.9615 + (first % 500).to_f64()/2000.0), 1 + first/500, 25, 0.5)
+        b.speed = 0.5
+        for k in 0..25u64 { b.frames.left[k] = (first+k).to_f32() }
+        let p = r.hear(move b, 120.0, brace)
+        if first == 575 {
+            let .Some(layer) = p else { assert false; return }
+            assert layer.spans[0].at == 2.0 && layer.audio.left.len() == 500
+            for k in 0..500u64 { assert layer.audio.left[k] == (77+k).to_f32() }
+        } else { assert p.is_none() }
+    }
+    let jump = heard(.Input, 700, .Some(1.9615), 3, 100, -0.5)
+    jump.speed = 0.5; jump.seek = true
+    let .Some(second) = r.hear(move jump, 120.0, brace) else { assert false; return }
+    assert second.audio.left.len() == 123 && second.spans[0].at == 2.0
+    for k in 0..123u64 { assert second.audio.left[k] == (577+k).to_f32() }
+    let rest = heard(.Input, 800, .Some(2.0115), 3, 50, 0.5)
+    rest.speed = 0.5
+    assert r.hear(move rest, 120.0, brace).is_none()
+    let .Some(after) = r.finish(120.0, brace) else { assert false; return }
+    assert after.audio.left.len() == 73 && after.audio.left[22] == -0.5 && after.audio.left[23] == 0.5
+}
+
 test "a tempo change moves the beat but does not stretch the source, and a seek splits turns" {
     let brace = Brace { end: 16.0 }
     let r = Recorder.new()

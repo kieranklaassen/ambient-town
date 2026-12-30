@@ -1,0 +1,270 @@
+namespace town.play
+
+fn MakerKey.inside(k: MakerKey, n: i32) -> bool { k.steps.contains(wrap_step(n - k.root, 12)) }
+
+fn MakerKey.tonic(k: MakerKey, degree: i32) -> i32 {
+    let at = wrap_step(degree - 1, 7)
+    if k.size() == 7 { return at }
+    let major = MakerKey {}
+    wrap_step(k.index((k.root + major.note(at)).to_f64()), k.size())
+}
+
+priv fn MakerKey.triad_member(k: MakerKey, i: i32, wanted: Vec<i32>) -> i32 {
+    let best = k.note(i)
+    let distance: i32 = 1000
+    for above in 1..k.size() {
+        let n = k.note(i + above)
+        for rank in 0u64..wanted.len() {
+            let d = std.i32.abs(n - k.note(i) - wanted[rank]) * 10 + rank.to_i32()
+            if d < distance { distance = d; best = n }
+        }
+    }
+    wrap_step(best, 12)
+}
+
+fn MakerKey.triad(k: MakerKey, i: i32) -> Vec<i32> {
+    let root = wrap_step(k.note(i), 12)
+    if k.size() == 7 { return [root, wrap_step(k.note(i + 2), 12), wrap_step(k.note(i + 4), 12)] }
+    [root, k.triad_member(i, [4, 3]), k.triad_member(i, [7, 6, 8])]
+}
+
+priv fn MakerKey.interval(k: MakerKey, n: f64, way: i32, steps: i32, own: Vec<i32>, fallback: i32) -> i32 {
+    let i = k.index(n)
+    let from = k.note(i)
+    let stepped = k.note(i + way * steps)
+    if k.size() == 7 && own.contains(std.i32.abs(stepped - from)) { return stepped }
+    for s in own { if k.inside(from + way * s) { return from + way * s } }
+    if k.inside(from + way * fallback) { return from + way * fallback }
+    if steps == 2 && k.inside(from + way * 7) { return from + way * 7 }
+    from + way * 12
+}
+
+enum CompanionWork {
+    Hear(u64, i32), Begin(u64), End(u64), Left(f64, f64), Open(u64, f64), Change
+}
+
+struct Beside { part: str, pitch: i32, gain: f64 = 0.0, made: u64 = 0 }
+struct CompanionVoice {
+    h: Held, lag: f64, released: f64 = 1e30
+    own: u64 = 0, gain: f64 = 0.0, beside: Vec<Beside> = []
+    heard: bool = false, followed: bool = false, chosen: bool = false, begun: bool = false
+    alternate: i32 = -1, behind: i32 = -1, opened: bool = false, opening: u64 = 0
+}
+struct Companion {
+    voices: Map<u64, CompanionVoice> = Map.new()
+    recent: Vec<Held> = []
+    followed: i32 = 0, answered: i32 = 0, last: Option<f64> = .None, way: i32 = -1, changing: bool = false
+}
+
+priv fn Maker.beside(m: Maker, v: CompanionVoice) -> Vec<Beside> {
+    if m.p("level") <= 0.0 { return [] }
+    let rule = m.int("rule")
+    let way: i32 = match m.int("side") { 1 => 1, 2 => v.alternate, 3 => v.behind, _ => -1 }
+    let n = v.h.note
+    let pitch = m.key.snap(n) + way * 12
+    let shift = m.int("octave") * 12
+    if rule <= 2 {
+        let triad = m.key.triad(m.key.tonic(m.int("tonic")))
+        let sixth = wrap_step(triad[0] + 8, 12)
+        if wrap_step(triad[1] - triad[0], 12) == 3 && wrap_step(triad[2] - triad[0], 12) == 6 && m.key.inside(sixth) { triad[2] = sixth }
+        pitch = n.to_i32()
+        let count: i32 = if v.opened { 1 } else { rule + 1 }
+        for _ in 0..count {
+            pitch += way
+            while (v.opened && wrap_step(pitch, 12) != triad[0]) || !triad.contains(wrap_step(pitch, 12)) { pitch += way }
+        }
+    } else if !v.opened {
+        pitch = match rule {
+            3 => m.key.interval(n, way, 2, [4, 3], 5)
+            5 => m.key.interval(n, way, 4, [7], 5)
+            6 => m.key.interval(n, way, 3, [5], 7)
+            8 => n.to_i32()
+            _ => m.key.interval(n, way, 5, [9, 8], 7)
+        }
+    }
+    let notes: Vec<Beside> = [Beside { part: "companion", pitch: folded(pitch + shift) }]
+    if rule == 7 {
+        let inner = if v.opened {
+            if way == 1 { m.key.interval(n, way, 4, [7], 5) } else { m.key.interval(n, way, 3, [5], 7) }
+        } else if way == 1 { m.key.interval(n, way, 2, [4, 3], 5) } else { m.key.interval(n, way, 3, [5, 6], 7) }
+        notes.push(Beside { part: "third", pitch: folded(inner + shift) })
+    }
+    notes
+}
+
+priv fn Maker.companion_write(mut m: Maker, id: u64) {
+    let .Some(v) = m.companion.voices.get_cloned(id) else { return }
+    let wanted = m.beside(v)
+    let kept: Vec<Beside> = []
+    for b in v.beside {
+        let same = false
+        for w in wanted { if w.part == b.part && w.pitch == b.pitch { same = true } }
+        if same { kept.push(b.clone()) } else { m.end(b.made) }
+    }
+    let gain = v.h.gain * m.p("level")
+    for w in wanted {
+        let skip = false
+        for b in kept { if b.part == w.part { skip = true } }
+        if m.own(w.part) == "" {
+            for other in m.companion.voices.values() {
+                if other.own != 0 && folded(other.h.note.to_i32()) == w.pitch && other.gain >= gain { skip = true }
+            }
+        }
+        if !skip { kept.push(Beside { gain, made: m.start(w.pitch, gain, w.part), ..w.clone() }) }
+    }
+    v.beside = kept
+    let _ = m.companion.voices.insert(id, v)
+}
+
+priv fn Maker.companion_strike(mut m: Maker, id: u64, h: Held) {
+    let gain = h.gain * m.p("melody")
+    let pitch = folded(h.note.to_i32())
+    for other in m.companion.voices.keys() {
+        let .Some(v) = m.companion.voices.get_cloned(other) else { continue }
+        let kept: Vec<Beside> = []
+        for b in v.beside {
+            if b.pitch == pitch && m.own(b.part) == "" && b.gain <= gain { m.end(b.made) }
+            else { kept.push(b.clone()) }
+        }
+        v.beside = kept
+        let _ = m.companion.voices.insert(other, v)
+    }
+    let .Some(v) = m.companion.voices.get_cloned(id) else { return }
+    v.own = m.start(pitch, gain)
+    v.gain = gain
+    let _ = m.companion.voices.insert(id, v)
+}
+
+fn Maker.companion_down(mut m: Maker, h: Held) {
+    let follow = m.int("follow")
+    let delay = m.p("delay")
+    let wait = if follow == 0 { 0.005 } else { std.f64.min(0.06, std.f64.max(1.0 / 30.0, delay)) }
+    m.serial += 1
+    let id = m.serial
+    let _ = m.companion.voices.insert(id, CompanionVoice { h, lag: std.f64.max(wait, delay) })
+    let recent: Vec<Held> = []
+    for other in m.companion.recent { if other.at > m.now - 0.12 { recent.push(other) } }
+    recent.push(h)
+    m.companion.recent = recent
+    if m.p("melody") > 0.0 { m.companion_strike(id, h) }
+    let _ = m.at(m.now + wait, .Companion(.Hear(id, follow)))
+}
+
+fn Maker.companion_up(mut m: Maker, h: Held) {
+    for id in m.companion.voices.keys() {
+        let .Some(v) = m.companion.voices.get_cloned(id) else { continue }
+        if v.h.id != h.id || v.released < 1e30 { continue }
+        v.released = m.now
+        m.end(v.own)
+        v.own = 0
+        let _ = m.at(m.now + v.lag + m.p("ring"), .Companion(.End(id)))
+        let _ = m.at(m.now + 0.03, .Companion(.Left(h.at, m.now)))
+        let _ = m.companion.voices.insert(id, v)
+        break
+    }
+}
+
+priv fn Maker.answer(mut m: Maker, id: u64, follow: i32) {
+    let .Some(v) = m.companion.voices.get_cloned(id) else { return }
+    v.heard = true
+    if follow != 0 {
+        let blocked = false
+        for other in m.companion.recent {
+            if std.f64.abs(other.at - v.h.at) >= 1.0 / 30.0 { continue }
+            if (follow == 1 && other.note > v.h.note) || (follow == 2 && other.note < v.h.note) { blocked = true }
+        }
+        for other in m.held.values() {
+            if (follow == 1 && other.note > v.h.note) || (follow == 2 && other.note < v.h.note) { blocked = true }
+        }
+        if blocked { let _ = m.companion.voices.insert(id, v); return }
+    }
+    v.followed = true
+    let twin = false
+    for other in m.companion.voices.values() {
+        if other.released == 1e30 && other.followed && other.h.note == v.h.note && std.f64.abs(other.h.at - v.h.at) < 1.0 / 30.0 {
+            twin = true
+            v.chosen = other.chosen
+            v.alternate = other.alternate
+            v.behind = other.behind
+            break
+        }
+    }
+    if !twin {
+        if m.companion.last is .Some(last) && last != v.h.note { m.companion.way = if v.h.note > last { -1 } else { 1 } }
+        m.companion.last = .Some(v.h.note)
+        v.behind = m.companion.way
+        v.chosen = m.companion.followed % m.int("every") == 0
+        m.companion.followed += 1
+        if v.chosen {
+            v.alternate = if m.companion.answered % 2 == 0 { -1 } else { 1 }
+            m.companion.answered += 1
+        }
+    }
+    if v.chosen { let _ = m.at(v.h.at + v.lag, .Companion(.Begin(id))) }
+    let _ = m.companion.voices.insert(id, v)
+}
+
+priv fn Maker.companion_begin(mut m: Maker, id: u64) {
+    let .Some(v) = m.companion.voices.get_cloned(id) else { return }
+    v.begun = true
+    m.cancel(v.opening)
+    v.opening = 0
+    let home = m.key.note(m.key.tonic(m.int("tonic")))
+    let tonic = wrap_step(v.h.note.to_i32() - home, 12) == 0
+    let cadence = m.int("cadence")
+    v.opened = cadence == 2 && tonic
+    if m.key.inside(v.h.note.to_i32()) && (cadence == 1 || (cadence == 3 && tonic)) {
+        let long = m.p("opens") + 0.02
+        let due = v.h.at + v.lag + long
+        let threshold = v.h.at + long + std.f64.min(v.lag, 0.1)
+        if m.now >= due { v.opened = v.released >= threshold }
+        else { v.opening = m.at(due, .Companion(.Open(id, threshold))) }
+    }
+    let _ = m.companion.voices.insert(id, v)
+    m.companion_write(id)
+}
+
+fn Maker.companion_change(mut m: Maker, name: str) {
+    if m.companion.changing || name == "delay" || name == "ring" || name == "follow" || name == "every" { return }
+    m.companion.changing = true
+    let _ = m.at(m.now + 0.03, .Companion(.Change))
+}
+
+fn Maker.companion_work(mut m: Maker, work: CompanionWork) {
+    match work {
+        .Hear(id, follow) => m.answer(id, follow)
+        .Begin(id) => m.companion_begin(id)
+        .End(id) => if m.companion.voices.shift_remove(id) is .Some(v) {
+            m.cancel(v.opening)
+            for b in v.beside { m.end(b.made) }
+        }
+        .Open(id, threshold) => if m.companion.voices.get_cloned(id) is .Some(v) && v.released >= threshold {
+            v.opened = true
+            let _ = m.companion.voices.insert(id, v)
+            m.companion_write(id)
+        }
+        .Left(at, released) => {
+            for id in m.companion.voices.keys() {
+                let .Some(v) = m.companion.voices.get_cloned(id) else { continue }
+                if v.released < 1e30 { continue }
+                if v.begun { m.companion_write(id) }
+                if !v.followed && m.int("follow") != 0 && v.heard && v.h.at - at > 0.06 && released - v.h.at <= 1.0 { m.answer(id, m.int("follow")) }
+            }
+        }
+        .Change => {
+            m.companion.changing = false
+            for id in m.companion.voices.keys() {
+                let .Some(v) = m.companion.voices.get_cloned(id) else { continue }
+                if v.released < 1e30 { continue }
+                if m.p("melody") <= 0.0 {
+                    m.end(v.own)
+                    v.own = 0
+                    let _ = m.companion.voices.insert(id, v)
+                } else if v.own == 0 { m.companion_strike(id, v.h) }
+            }
+            for id in m.companion.voices.keys() {
+                if m.companion.voices.get_cloned(id) is .Some(v) && v.begun && m.now < v.released + v.lag { m.companion_begin(id) }
+            }
+        }
+    }
+}

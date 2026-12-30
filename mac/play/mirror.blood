@@ -1,0 +1,246 @@
+namespace town.play
+
+enum MirrorWork { Due(u64), End(u64), Move }
+
+struct Opening { id: u64 = 0, notes: Vec<i32> = [], at: f64 = -1e30 }
+struct MirrorVoice {
+    held: Held, phrase: u64, index: i32, opening: Opening, due: f64
+    ready: bool = false, tail: bool = false, turn: Option<i32> = .None
+    own: u64 = 0, own_at: f64 = -1e30
+    echo: u64 = 0, pitch: i32 = 0, gain: f64 = 0.0, at: f64 = -1e30
+}
+struct Mirror {
+    voices: Map<u64, MirrorVoice> = Map.new()
+    phrase: u64 = 0, index: i32 = -1, strikes: i32 = 0, opening: Opening = Opening {}
+    strike: f64 = -1e30, empty: f64 = 0.0, moved: f64 = -1e30, moving: bool = false
+}
+
+// Held keys in playing order, then lingering echoes in release order.
+priv fn Mirror.order(m: Mirror) -> Vec<u64> {
+    let keys: Vec<u64> = []
+    let tails: Vec<u64> = []
+    for id in m.voices.keys_view() {
+        if m.voices.get_cloned(id) is .Some(v) && v.tail { tails.push(id) }
+        else { keys.push(id) }
+    }
+    for id in tails { keys.push(id) }
+    keys
+}
+
+priv fn Maker.mirror_axis(m: Maker) -> (i32, bool) {
+    let home = 2 + 12 * (m.int("octave") + 1)
+    for step in m.key.steps {
+        let even = true
+        for n in m.key.steps {
+            if !m.key.steps.contains(wrap_step(2 * step - n, 12)) { even = false; break }
+        }
+        if even { return (near_class(m.key.root + step, home, true), true) }
+    }
+    (near_class(m.key.root, home, true), false)
+}
+
+priv fn Maker.stays(m: Maker, pitch: i32) -> bool {
+    let (home, _) = m.mirror_axis()
+    let axis = home + 6 * m.int("axis")
+    (m.int("turns") == 1 && pitch < axis) || (m.int("turns") == 2 && pitch > axis)
+}
+
+priv fn Maker.turned(m: Maker, pitch: i32) -> i32 {
+    let (home, even) = m.mirror_axis()
+    let i = m.key.index(pitch.to_f64())
+    let turned = if even { 2 * home - pitch }
+        else { m.key.note(2 * m.key.index(home.to_f64()) - i) - pitch + m.key.note(i) }
+    turned + 12 * m.int("axis")
+}
+
+priv fn towards(away: f64, most: i32) -> i32 {
+    let shift: i32 = 0
+    for _ in 0..most {
+        let d = away + shift.to_f64()
+        if std.f64.abs(d) <= 6.0 { break }
+        if d > 0.0 { shift -= 12 } else { shift += 12 }
+    }
+    shift
+}
+
+priv fn Maker.shift_of(m: Maker, opening: Opening, most: i32) -> i32 {
+    if opening.notes.is_empty() { return 0 }
+    let away: i32 = 0
+    for n in opening.notes { away += m.turned(n) - n }
+    towards(away.to_f64() / opening.notes.len().to_f64(), most)
+}
+
+priv fn Maker.mirror_pass(m: Maker, index: i32) -> i32 {
+    if m.int("mode") == 2 { index % (2 + m.int("round")) } else { 1 }
+}
+
+priv fn Maker.most(m: Maker, index: i32) -> i32 {
+    if m.mirror_pass(index) == 2 { 3 } else { m.int("fold") }
+}
+
+fn Maker.mirror_down(mut m: Maker, h: Held) {
+    let strike = m.now - m.mirror.strike >= 0.065
+    if strike { m.mirror.strike = m.now }
+    let rested = m.held.len() == 1 && m.now - m.mirror.empty >= m.p("rest") - 1e-6
+    let full = strike && m.int("strikes") > 0 && m.mirror.strikes >= m.int("strikes")
+    m.serial += 1
+    let id = m.serial
+    if m.mirror.index == -1 || rested || full {
+        m.mirror.index += 1
+        m.mirror.phrase = id
+        m.mirror.opening = Opening { id }
+        m.mirror.strikes = 1
+    } else if strike { m.mirror.strikes += 1 }
+    let due = m.now + m.p("delay")
+    let n = h.note.to_i32()
+    let index = m.mirror.index
+    if !m.stays(n) {
+        let most = m.most(index)
+        let away = m.turned(n) - n
+        if m.now - m.mirror.opening.at >= 0.065 && std.i32.abs(away + m.shift_of(m.mirror.opening, most)) > 24 && std.i32.abs(away + towards(away.to_f64(), most)) <= 24 {
+            m.mirror.opening = Opening { id }
+        }
+        if m.mirror.opening.notes.is_empty() { m.mirror.opening.at = m.now }
+        if m.now - m.mirror.opening.at < 0.065 { m.mirror.opening.notes.push(n) }
+        if m.int("foldBy") == 0 && m.mirror_pass(index) != 0 && most > 0 {
+            due = std.f64.max(due, m.mirror.opening.at + 0.065)
+        }
+    }
+    let v = MirrorVoice { held: h, phrase: m.mirror.phrase, index, opening: m.mirror.opening.clone(), due, ready: due <= m.now }
+    let _ = m.mirror.voices.insert(id, v)
+    for other in m.mirror.order() {
+        let .Some(voice) = m.mirror.voices.get_cloned(other) else { continue }
+        if voice.opening.id == m.mirror.opening.id {
+            voice.opening = m.mirror.opening.clone()
+            m.mirror_place(other, voice)
+        }
+    }
+    if due > m.now { let _ = m.at(due, .Mirror(.Due(id))) }
+}
+
+fn Maker.mirror_up(mut m: Maker, h: Held) {
+    m.mirror.empty = m.now
+    for id in m.mirror.voices.keys() {
+        let .Some(v) = m.mirror.voices.get_cloned(id) else { continue }
+        if v.tail || v.held.id != h.id { continue }
+        m.end(v.own)
+        v.own = 0
+        v.tail = true
+        let _ = m.at(std.f64.max(v.due, m.now + (v.due - h.at)), .Mirror(.End(id)))
+        let _ = m.mirror.voices.shift_remove(id)
+        let _ = m.mirror.voices.insert(id, v)
+        break
+    }
+}
+
+priv fn Maker.mirror_strike(mut m: Maker, h: Held) -> u64 {
+    let n = folded(h.note.to_i32())
+    if m.own("mirror") != "" { return m.start(n, h.gain) }
+    let meeting: Vec<u64> = []
+    for id in m.mirror.order() {
+        let .Some(v) = m.mirror.voices.get_cloned(id) else { continue }
+        if v.echo == 0 || v.pitch != n || m.now - v.at >= 0.065 { continue }
+        if m.now - v.at >= 0.02 && v.gain >= h.gain / 2.0 { return m.share(v.echo) }
+        if m.now - v.at < 0.02 && v.gain < h.gain { meeting.push(id) }
+    }
+    for id in meeting { if m.mirror.voices.get_cloned(id) is .Some(v) { m.end(v.echo) } }
+    let made = m.start(n, h.gain)
+    for id in meeting {
+        let .Some(v) = m.mirror.voices.get_cloned(id) else { continue }
+        v.echo = m.start(n, h.gain, "mirror")
+        let _ = m.mirror.voices.insert(id, v)
+    }
+    made
+}
+
+priv fn Maker.mirror_echo(mut m: Maker, pitch: i32, gain: f64) -> u64 {
+    if m.own("mirror") == "" {
+        for v in m.mirror.voices.values() {
+            if v.own != 0 && folded(v.held.note.to_i32()) == pitch && m.now - v.own_at < 0.065 && v.held.gain >= gain { return m.share(v.own) }
+        }
+    }
+    m.start(pitch, gain, "mirror")
+}
+
+priv fn Maker.mirror_place(mut m: Maker, id: u64, move v: MirrorVoice) {
+    let n = v.held.note.to_i32()
+    let stays = m.stays(n)
+    let pass = m.mirror_pass(v.index)
+    if v.tail && (v.turn == .None || stays) { return }
+    if !v.tail && (stays || pass == 0) { v.turn = .None }
+    else {
+        let turn = m.turned(n)
+        let most = m.most(v.index)
+        let shift = if m.int("foldBy") == 1 { towards((turn - n).to_f64(), most) } else { m.shift_of(v.opening, most) }
+        v.turn = .Some(turn + shift)
+    }
+    if !v.tail {
+        if stays || m.int("mode") == 1 || pass == 0 {
+            if v.own == 0 { v.own = m.mirror_strike(v.held); v.own_at = m.now }
+        } else { m.end(v.own); v.own = 0 }
+    }
+    let _ = m.mirror.voices.insert(id, v)
+    m.mirror_sound(id)
+}
+
+priv fn Maker.mirror_sound(mut m: Maker, id: u64) {
+    let .Some(v) = m.mirror.voices.get_cloned(id) else { return }
+    if !v.ready { return }
+    let before = v.echo
+    if v.turn is .Some(turn) {
+        if before != 0 && folded(turn) == v.pitch { return }
+        v.pitch = folded(turn)
+        v.gain = v.held.gain * m.p("level")
+        v.at = m.now
+        v.echo = if v.gain > 0.0 { m.mirror_echo(v.pitch, v.gain) } else { 0 }
+    } else { v.echo = 0 }
+    m.end(before)
+    let _ = m.mirror.voices.insert(id, v)
+}
+
+fn Maker.mirror_change(mut m: Maker, name: str) {
+    if name == "level" || name == "delay" || name == "rest" || name == "strikes" { return }
+    if name == "mode" && m.int("mode") == 2 {
+        m.mirror.index = if m.held.is_empty() { -1 } else { 0 }
+        for id in m.mirror.voices.keys() {
+            let .Some(v) = m.mirror.voices.get_cloned(id) else { continue }
+            if !v.tail { v.index = 0; let _ = m.mirror.voices.insert(id, v) }
+        }
+    }
+    if m.mirror.moving { return }
+    let at = m.mirror.moved + 0.05
+    if m.mirror.moved == m.now || at <= m.now { m.mirror_work(.Move) }
+    else { m.mirror.moving = true; let _ = m.at(at, .Mirror(.Move)) }
+}
+
+fn Maker.mirror_work(mut m: Maker, work: MirrorWork) {
+    match work {
+        .End(id) => if m.mirror.voices.shift_remove(id) is .Some(v) { m.end(v.echo) }
+        .Due(id) => if m.mirror.voices.get_cloned(id) is .Some(v) {
+            v.ready = true
+            let _ = m.mirror.voices.insert(id, v)
+            m.mirror_sound(id)
+        }
+        .Move => {
+            m.mirror.moving = false
+            m.mirror.moved = m.now
+            // Released echoes keep their old fold when held notes regroup.
+            m.serial += 1
+            let openings: Map<u64, Opening> = Map.new()
+            let _ = openings.insert(m.mirror.phrase, Opening { id: m.serial })
+            for v in m.mirror.voices.values() {
+                if v.tail || m.stays(v.held.note.to_i32()) { continue }
+                let opening = openings.get_cloned(v.phrase) ?? Opening { id: v.phrase }
+                opening.notes.push(v.held.note.to_i32())
+                opening.at = v.held.at
+                let _ = openings.insert(v.phrase, opening)
+            }
+            m.mirror.opening = openings.get_cloned(m.mirror.phrase) ?? Opening { id: m.serial }
+            for id in m.mirror.order() {
+                let .Some(v) = m.mirror.voices.get_cloned(id) else { continue }
+                if !v.tail { v.opening = openings.get_cloned(v.phrase) ?? Opening { id: v.phrase } }
+                m.mirror_place(id, v)
+            }
+        }
+    }
+}

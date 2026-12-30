@@ -1,0 +1,193 @@
+namespace town.visuals
+
+fn show_section(mut b: Browser, shown: bool) needs { std.sys.Fs } {
+    if b.shelf.picks.section == shown { return }
+    b.drag = .None
+    let picks = b.shelf.picks.clone()
+    picks.section = shown
+    if !keep(mut b.shelf,move picks) {
+        b.shelf.picks.section = shown
+        b.why = "Could not keep the section setting for next time."
+    }
+}
+
+@derive(Eq, Copy)
+struct Block { lane: u64, beat: f64, beats: f64 }
+enum Part { Body, Start, End }
+struct BlockDrag {
+    index: u64, original: std.json.Value, part: Part
+    x: f32, y: f32, grab: f64, moved: bool = false, preview: Block
+}
+
+priv fn block(item: std.json.Value) -> Block {
+    let beats = town.paint.number(item,"beats",0.0)
+    Block { lane: std.num.min(3u64,town.paint.number(item,"lane",0.0).to_u64()),
+        beat: if beats > 0.0 { town.paint.number(item,"beat",0.0) } else { 0.0 }, beats }
+}
+
+priv struct Lane { left: f32, right: f32, origin: f32, step: f32, total: f64 }
+
+priv fn lane(desk: town.desk.Town, axis: (f32,f32,f32,f32)) -> Lane {
+    let (left,width,second,scroll) = axis
+    let score: view town.score.Score = desk.piece.session.score
+    let bpm = if score.tempo.is_empty() || score.tempo[0].bpm <= 0.0 { 120.0 } else { score.tempo[0].bpm }
+    Lane { left, right: left+width, origin: left-scroll, step: second*(60.0/bpm).to_f32(), total: (score.transport.brace.length_sec ?? 32.0)*bpm/60.0 }
+}
+
+priv fn bounds(p: Lane, a: Block) -> ui.Rect {
+    let end = if a.beats > 0.0 { std.f64.min(p.total,a.beat+a.beats) } else { p.total }
+    ui.Rect.new(p.origin+a.beat.to_f32()*p.step,a.lane.to_f32()*20.0,(end-a.beat).to_f32()*p.step,20.0)
+}
+
+/// The field's gutter, visible width, points per second and scroll, all in points.
+pub fn section(s: State, desk: town.desk.Town, axis: (f32,f32,f32,f32), mut v: ui.View<Msg>) {
+    let b: view Browser = s.browser
+    if !b.shelf.picks.section { return }
+    let p = lane(desk,axis)
+    let l = town.pro.Look.own()
+    let list = town.paint.member(visuals(desk),"list")
+    let rows: u64 = 1
+    let order: Vec<u64> = []
+    let picked = false
+    for i in 0..list.len() {
+        let .Some(item) = list.at_view(i) else { continue }
+        if town.paint.text(item,"stroke") != "" { continue }
+        rows = std.num.max(rows,std.num.min(4u64,block(item).lane+2))
+        if i == b.picked { picked = true } else { order.push(i) }
+    }
+    if picked { order.push(b.picked) }
+    let id = v.scope_id().child("lanes")
+    let over = v.is_hovered(id)
+    v.stack("lanes",ui.Box { h: .Fixed { pt: rows.to_f32()*20.0 }, style: v.style(ui.Style { bg: .Some(l.panel), clip_children: true }) }) { mut v =>
+        for i in 0..rows {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(p.left,i.to_f32()*20.0,p.right-p.left,19.0), fill: l.sunken })
+        }
+        v.text("name","Visuals",v.style(l.words(l.muted,l.hint_size)))
+        for i in order {
+            let .Some(item) = list.at_view(i) else { continue }
+            let a = block(item)
+            if b.drag is .Some(d) && d.index == i { a = d.preview }
+            let r = bounds(p,a)
+            let x = std.f32.max(p.left,r.x)
+            let w = std.f32.min(p.right,r.x+r.w)-x
+            if w <= 0.0 { continue }
+            let chosen = i == b.picked
+            let fill = if chosen { l.accent_soft } else { l.raised }
+            let ink = if chosen { l.on_soft } else { l.text }
+            v.stack("row-$i",ui.Box { h: .Fill, pad: ui.Insets { left: x, top: r.y+1.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.stack("block",ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 18.0 }, style: v.style(ui.Style { bg: .Some(fill), clip_children: true }) }) { mut v =>
+                    if chosen { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,2.0,18.0), fill: l.accent }) }
+                    let name = style_name(b.book,town.paint.text(item,"kind"))
+                    v.text("name","  $name",v.style(l.words(ink,l.label_size)))
+                }
+            }
+        }
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Move if b.drag.is_none() => {
+                if over { .Pass } else { .Send(.Say(town.pro.Info { title: "Visuals", text: "Pick a block to edit it. Drag to move, drag an end to trim, or double-click to switch between a stretch and the whole piece. Arrows move, Shift with Left or Right trims the end, and Delete removes it." })) }
+            }
+            .Down { button: .Left, .. } => {
+                let hit: Option<u64> = .None
+                if e.x >= p.left && e.x < p.right {
+                    for i in order {
+                        let .Some(item) = list.at_view(i) else { continue }
+                        let r = bounds(p,block(item))
+                        if e.x >= r.x && e.x < r.x+r.w && e.y >= r.y && e.y < r.y+r.h { hit = .Some(i) }
+                    }
+                }
+                if hit is .Some(i) { .Send(.Lane(e,axis,id,i)) } else { .Pass }
+            }
+            .Move | .Up { button: .Left } | .Cancel => .Send(.Lane(e,axis,id,b.picked))
+            .Key { key: .Left | .Right | .Up | .Down | .Delete | .Backspace | .Escape, .. } if !e.mods.cmd && !e.mods.ctrl && !e.mods.opt => .Send(.Lane(e,axis,id,b.picked))
+            _ => .Pass
+        }
+    }
+}
+
+priv fn snapped(n: f64, free: bool) -> f64 { if free { n } else { std.f64.round(n) } }
+
+priv fn start(n: f64, total: f64) -> f64 { std.f64.max(0.0,std.f64.min(total-0.25,n)) }
+
+priv fn moved(a: Block, part: Part, by: f64, row: u64, total: f64, free: bool) -> Block {
+    let next = a
+    let end = a.beat+a.beats
+    match part {
+        .Body => {
+            next.lane = row
+            if a.beats > 0.0 { next.beat = start(snapped(a.beat+by,free),total) }
+        }
+        .Start => {
+            next.beat = start(snapped(a.beat+by,free),end)
+            next.beats = end-next.beat
+        }
+        .End => next.beats = std.f64.max(0.25,std.f64.min(total,snapped(end+by,free))-a.beat)
+    }
+    next
+}
+
+fn lane_input(mut b: Browser, desk: town.desk.Town, e: ui.InputEvent, axis: (f32,f32,f32,f32), id: ui.Id, index: u64, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    if e.kind is .Cancel || e.kind is .Key { key: .Escape, .. } { b.drag = .None; return }
+    let p = lane(desk,axis)
+    if p.step <= 0.0 { b.drag = .None; return }
+    let set = visuals(desk)
+    let list = town.paint.member(set,"list")
+    let at = ((e.x-p.origin)/p.step).to_f64()
+    if e.kind is .Down { clicks, .. } {
+        b.drag = .None
+        b.picked = index; b.tab = "In piece"; b.menu = ""
+        if desk.side != .Visuals { let _ = out.ask(.Side(.Visuals)) }
+        let item = list.at(index) catch { _ => return }
+        let a = block(item)
+        let r = bounds(p,a)
+        let part: Part = .Body
+        if a.beats > 0.0 {
+            if e.x-r.x < std.f32.min(6.0,r.w/2.0) { part = .Start }
+            else if r.x+r.w-e.x <= 6.0 { part = .End }
+        }
+        b.drag = .Some(BlockDrag { index, original: move item, part, x: e.x, y: e.y, grab: at, preview: a })
+        if clicks < 2 { return }
+    }
+    let i = b.picked
+    let .Some(item) = list.at_view(i) else { b.drag = .None; return }
+    if town.paint.text(item,"stroke") != "" { b.drag = .None; return }
+    let a = block(item)
+    let next = a
+    match e.kind {
+        .Down { .. } => {
+            b.drag = .None
+            next.beat = if a.beats > 0.0 { 0.0 } else { start(snapped(at,e.mods.opt),p.total) }
+            next.beats = if a.beats > 0.0 { 0.0 } else { std.f64.max(0.25,std.f64.min(16.0,p.total-next.beat)) }
+        }
+        .Move | .Up { .. } => {
+            if e.kind is .Up { .. } { cmds.focus(id) }
+            let .Some(d) = b.drag.clone() else { return }
+            b.drag = .None
+            if d.index != i || d.original != item { return }
+            if !d.moved && std.f32.abs(e.x-d.x) < 3.0 && std.f32.abs(e.y-d.y) < 3.0 {
+                if e.kind is .Move { b.drag = .Some(move d) }
+                return
+            }
+            let row = std.f32.max(0.0,std.f32.min(3.0,e.y/20.0)).to_u64()
+            next = moved(a,d.part,at-d.grab,row,p.total,e.mods.opt)
+            if e.kind is .Move { d.moved = true; d.preview = next; b.drag = .Some(move d); return }
+        }
+        .Key { key, .. } => {
+            if b.drag.is_some() { return }
+            if key == .Delete || key == .Backspace { let _ = save(town.paint.replace(set,i,.Null),mut out); return }
+            if key == .Up { next.lane = a.lane.saturating_sub(1) }
+            else if key == .Down { next.lane = std.num.min(3u64,a.lane+1) }
+            else if a.beats > 0.0 {
+                let by: f64 = if key == .Left { -1.0 } else { 1.0 }
+                next = moved(a,if e.mods.shift { .End } else { .Body },by,a.lane,p.total,true)
+                if e.mods.shift && (next.beats-a.beats)*by <= 0.0 { return }
+            }
+        }
+        _ => return
+    }
+    if next == a { return }
+    let changed = town.paint.placed(item,"",next.beat,next.beats)
+    changed = town.paint.put(changed,"lane",.from_u64(next.lane))
+    let _ = save(town.paint.replace(set,i,changed),mut out)
+}

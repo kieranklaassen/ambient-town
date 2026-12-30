@@ -1,0 +1,46 @@
+/// One station socket per scope. Action Cable, timers and reconnects belong to cloud.
+namespace town.net
+
+// Rails limits the body to 4 MiB. Cable quotes it once more, then adds its envelope.
+pub const SOCKET_MAX_BYTES: u64 = 2 * 4 * 1024 * 1024 + 4096
+
+@derive(Copy, Eq)
+pub enum SocketSend { Accepted, Busy, TooLarge, Closed }
+
+@derive(Eq)
+pub enum SocketRead { Pending, Text(str), Closed(Reason) }
+
+/// Keep this on the window thread. Only cloud supplies its configured origin and
+/// `Bearer …` header. There is no destination, path or headers argument for a frame.
+pub service Socket {
+    /// A number means started, not signed in. Wait for Cable's welcome before sending.
+    fn open(server: str, bearer: str) -> Option<u64>
+    /// One send in flight. Busy means nothing was taken; retry the same frame later.
+    fn send(id: u64, text: str) -> SocketSend
+    /// Takes the next text frame, if any. Close even after a terminal result.
+    fn receive(id: u64) -> SocketRead
+    fn close(id: u64)
+}
+
+/// Build the handshake only from a bare account origin. Never pass this to Net or its recorder.
+fn handshake(server: str, bearer: str) -> Option<Request> {
+    if !url_allowed(server) || bearer.len() <= 7 || bearer.len() > 4096 || !std.text.starts_with(bearer, "Bearer ") { return .None }
+    for i in 7u64..bearer.len() {
+        let b = bearer.byte(i)
+        if b <= 32 || b >= 127 { return .None }
+    }
+    let secure = ascii_eq_ignore_case(server[0..5], "https")
+    let from = if secure { 8u64 } else { 7u64 }
+    for i in from..server.len() {
+        let b = server.byte(i)
+        if !((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+            || b == 45 || b == 46 || b == 58 || b == 91 || b == 93) { return .None }
+    }
+    let scheme = if secure { "wss" } else { "ws" }
+    let host = server[from..server.len()].clone()
+    .Some(Request { method: "GET", url: "$scheme://$host/cable", headers: [
+        Header { name: "Origin", value: "app://ambient-live" }
+        Header { name: "Sec-WebSocket-Protocol", value: "actioncable-v1-json, actioncable-unsupported" }
+        Header { name: "Authorization", value: bearer.clone() }
+    ] })
+}

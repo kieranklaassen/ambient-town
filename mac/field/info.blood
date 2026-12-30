@@ -53,6 +53,7 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
         let notes = if g.notes.len() == 0 { "" } else if g.notes.len() == 1 { " and 1 note" } else { " and ${g.notes.len()} notes" }
         return ("Played, not kept", "${std.f64.round(g.sec * 10.0) / 10.0} s$notes $what, drawn where it would land. It is only remembered for now: it does not sound again and is not saved until you keep it. Press it to keep this section as a stroke.")
     }
+    if s.sketching { return tool_info(s, "Sketch", 0.0, seconds) }
     if s.automating { return ("Automate", "Click a stroke to add a level point. Drag a point to move it. Option-click a point to remove it.") }
     if s.erasing { return ("Erase", "Drag across a row to cut a gap in each stroke it crosses. Click a stroke to remove it. Option lets go of the grid.") }
     if s.painting {
@@ -112,7 +113,7 @@ fn tool_info(s: State, title: str, dx: f32, seconds: u64) -> (str, str) {
         }
         "Erase" => return ("Erase", "Drag across a stroke to cut a gap. Click a stroke to remove it.\nKey: 3.")
         "Automate" => return ("Automate", "Click a stroke to add a level point. Drag points to shape it. Option-click removes a point. Key: 4.")
-        "Sketch" => "Drag from where a sound should start to where it ends, up for loud and down for soft. Then say what it is."
+        "Sketch" => return ("Sketch", "Drag from where a sound should start to where it ends, up for loud and down for soft. Then say what it is. Key: 5.")
         "Bars" => "How long the piece is, in bars of its time signature."
         "Length" => "How long the piece is: $seconds seconds now, 2 to 512. The loop, the ruler and an export all run to that end, and the brace on the ruler shows it."
         "Double" => "Double the length of the piece, with every stroke painted again in its second half."

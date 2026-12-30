@@ -26,7 +26,7 @@ priv fn wave(out: town.sound.Frames) -> Vec<u8> {
 }
 
 test "the town piece plays through its group with a missing insert or a compiled catalog" {
-    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp, town.sound.Wake, town.sound.Sleep } {
         let file = std.sys.Env.var("TOWN_WAV") ?? ""
         let folder = std.sys.Env.var("TOWN_SOUNDS") ?? "sounds"
         let path = if file == "" { "../standalone/public/town.ambient" } else { std.sys.Env.var("TOWN_PIECE") ?? "../standalone/public/town.ambient" }
