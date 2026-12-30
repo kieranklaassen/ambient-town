@@ -3,6 +3,7 @@ namespace town.agent
 
 struct Proposal { stroke: town.piece.Stroke, note: str, by: str }
 struct Wait { to: u64, ids: Vec<str>, armed: bool = false }
+struct Keep { piece: u64, call: Call }
 struct Offers {
     draw: std.rand.Rng = std.rand.seeded(0)
     piece: u64 = 0
@@ -10,7 +11,7 @@ struct Offers {
     serial: u64 = 0
     waiting: Vec<Proposal> = []
     answered: Vec<str> = []
-    keeping: Option<Wait> = .None
+    keeping: Option<Keep> = .None
     waits: Vec<Wait> = []
 }
 
@@ -20,7 +21,7 @@ fn Offers.sync(mut o: Offers, desk: town.desk.Town) {
         o.piece = desk.piece.number
         o.waiting.clear()
         o.answered.clear()
-        o.keeping = .None
+        // A keep still owes the field an answer, even for the previous piece.
     }
     let bpm = tempo(score)
     if bpm == o.bpm { return }
@@ -55,13 +56,14 @@ fn Offers.listing(o: Offers, score: town.score.Score, waited: str) -> str {
     "{\"waiting\":${array(rows)},\"answered\":${array(o.answered)}$more}"
 }
 
-priv fn Offers.record(mut o: Offers, ids: Vec<str>, answer: str) {
+priv fn Offers.record(mut o: Offers, ids: Vec<str>, answer: str, person: bool) {
+    let by = if person { "person" } else { "agent" }
     let rest: Vec<Proposal> = []
     for p in o.waiting {
         let x = p.stroke
         if !ids.contains(x.id) { rest.push(p.clone()); continue }
         let kept = if answer == "kept" { ",\"strokeId\":${quote(x.id)}" } else { "" }
-        o.answered.push("{\"proposalId\":${quote(x.id)},\"soundId\":${x.source},\"name\":${quote(x.name)},\"answer\":\"$answer\",\"answeredBy\":\"agent\"$kept}")
+        o.answered.push("{\"proposalId\":${quote(x.id)},\"soundId\":${x.source},\"name\":${quote(x.name)},\"answer\":\"$answer\",\"answeredBy\":\"$by\"$kept}")
         if o.answered.len() > 64 { let _ = try o.answered.remove(0) }
     }
     o.waiting = move rest
@@ -80,7 +82,7 @@ fn Offers.resolve(mut o: Offers, mut c: Call, score: town.score.Score, serial: u
     if ids.is_empty() { fail cannot_edit("No proposals are waiting.") }
     if o.keeping.is_some() { fail cannot_edit("The app is still keeping proposals. Wait for its answer first.") }
     if text(c.args, "answer") == "drop" {
-        o.record(ids, "dropped")
+        o.record(ids, "dropped", c.person)
         c.body = "{\"dropped\":${ids.len()},\"waiting\":${o.waiting.len()}}"
         return town.score.Edit { operations: [], label: "" }
     }
@@ -105,18 +107,44 @@ fn Offers.resolve(mut o: Offers, mut c: Call, score: town.score.Score, serial: u
     }
     for id in ids { if added.find_index({ x => x.id == id }) is .Some { c.ids.push(id.clone()) } }
     let edit = town.piece.paint(score, added, [], "Keep proposals")?
-    if !edit.operations.is_empty() { o.keeping = .Some(Wait { to: serial, ids: c.ids.clone() }) }
+    if !edit.operations.is_empty() {
+        c.ask = serial
+        o.keeping = .Some(Keep { piece: o.piece, call: c.clone() })
+    }
     edit
 }
 
-/// An edit can still land after Stop or after the caller disconnected.
-fn Offers.finish(mut o: Offers, answer: town.desk.Answer, desk: town.desk.Town) {
-    o.sync(desk)
-    if o.keeping is .Some(w) && w.to == answer.id {
-        let ids = w.ids.clone()
-        o.keeping = .None
-        if answer.outcome is .Done { o.record(ids, "kept") }
+fn Offers.from_field(mut o: Offers, e: town.desk.Errand, desk: town.desk.Town, mut out: town.desk.Asks) {
+    let why = validate(json(TOOLS), e.tool, e.with)
+    if !why.is_empty() {
+        let _ = out.ask(.Reply { to: e.id, outcome: .Refused { why } })
+        return
     }
+    let c = Call { id: e.id, until: 0, name: e.tool.clone(), args: e.with.clone(), person: true }
+    let ask = prepare(mut c, desk, out.next, mut o) catch {
+        Refusal { why } => { let _ = out.ask(.Reply { to: e.id, outcome: .Refused { why } }); return }
+    }
+    match move ask {
+        .Some(edit) => { let _ = out.ask(move edit) }
+        .None => { let _ = out.ask(.Reply { to: e.id, outcome: .Told(json(c.body)) }) }
+    }
+}
+
+/// An edit can still land after Stop or after the caller disconnected.
+fn Offers.finish(mut o: Offers, answer: town.desk.Answer, desk: town.desk.Town, mut out: town.desk.Asks) {
+    o.sync(desk)
+    if !(o.keeping is .Some(k) && k.call.ask == answer.id) { return }
+    let .Some(keep) = std.mem.replace(mut o.keeping, .None) else { return }
+    let c = move keep.call
+    if answer.outcome is .Done && keep.piece == o.piece { o.record(c.ids, "kept", c.person) }
+    if !c.person { return }
+    c.waiting = o.waiting.len()
+    let outcome: town.desk.Outcome = match answer.outcome {
+        .Refused { why } => .Refused { why: why.clone() }
+        .Done if keep.piece == o.piece => .Told(json(stroke_result(c, desk)))
+        _ => .Refused { why: "The piece changed before the app answered the keep." }
+    }
+    let _ = out.ask(.Reply { to: c.id, outcome })
 }
 
 fn Offers.wait(mut o: Offers, e: town.desk.Errand, desk: town.desk.Town, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {

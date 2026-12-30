@@ -384,7 +384,70 @@ test "proposals only touch the piece when kept and keep their ids through one ed
         s.receive(desk, message(5, "list_proposals", "{}"), mut out, 0)
         let list = read_answer(mut s)
         assert list.get("waiting")?.len() == 0 && list.get("answered")?.len() == 2
+        assert text(list.get("answered")?.at(0)?, "answeredBy") == "agent"
     }
+}
+
+test "the person's keep waits for one edit and can be tried again after a refusal" {
+    provide { std.Unsafe } { provide { System, std.os.Libc, std.sys.SystemFs, std.sys.Clock.Live } {
+        let desk = sample()?
+        let before = desk.piece.session.score.clone()
+        let s = State {}
+        let out = town.desk.Asks.new(.Agent, 12)
+        let cmds = ui.Cmds.new<Msg>()
+        s.receive(desk, message(1, "propose_strokes", r#"{"strokes":[{"soundId":1000000101,"startSec":4},{"soundId":1000000101,"startSec":8}]}"#), mut out, 0)
+        let pair = read_answer(mut s).get("proposed")?
+        let keep = r#"{"answer":"keep"}"#
+        on(mut s, desk, .Do(town.desk.Errand { id: 3, tool: "resolve_proposals", with: json(keep) }), mut out, mut cmds)
+        assert out.all.len() == 1 && out.all[0].ask is .Edit(_)
+        s.receive(desk, message(2, "resolve_proposals", keep), mut out, 0)
+        assert s.wire.output.to_str()?.contains("still keeping")
+        s.wire.output.clear()
+        on(mut s, desk, .Answer(town.desk.Answer { id: 12, outcome: .Refused { why: "Not yet." } }), mut out, mut cmds)
+        assert out.all.len() == 2 && out.all[1].ask is .Reply { to: 3, outcome: .Refused { why: "Not yet." } }
+        s.receive(desk, message(3, "list_proposals", "{}"), mut out, 0)
+        assert read_answer(mut s).get("waiting")? == pair
+        on(mut s, desk, .Do(town.desk.Errand { id: 4, tool: "resolve_proposals", with: json(keep) }), mut out, mut cmds)
+        let h = town.piece.History.new()
+        if out.all[2].ask is .Edit(e) { h.does(mut desk.piece.session.score, e.clone())? }
+        assert out.all.len() == 3 && h.back.len() == 1 && count(desk.piece.session.score) == count(before) + 2
+        on(mut s, desk, .Answer(town.desk.Answer { id: 14, outcome: .Done }), mut out, mut cmds)
+        assert out.all.len() == 4 && out.all[3].ask is .Reply { to: 4, outcome: .Told(body) } && field(body, "kept").len() == 2 && number(body, "waiting", -1.0) == 0.0
+        s.receive(desk, message(4, "list_proposals", "{}"), mut out, 0)
+        assert text(read_answer(mut s).get("answered")?.at(1)?, "answeredBy") == "person"
+        h.undo(mut desk.piece.session.score)?
+        assert desk.piece.session.score == before
+    } }
+}
+
+test "a field errand cannot take over an agent's keep or carry a keep to another piece" {
+    provide { std.Unsafe } { provide { System, std.os.Libc, std.sys.SystemFs, std.sys.Clock.Live } {
+        let desk = sample()?
+        let s = State {}
+        let out = town.desk.Asks.new(.Agent, 12)
+        let cmds = ui.Cmds.new<Msg>()
+        let args = r#"{"strokes":[{"soundId":1000000101,"startSec":4}]}"#
+        let keep = r#"{"answer":"keep"}"#
+        s.receive(desk, message(1, "propose_strokes", args), mut out, 0)
+        let _ = read_answer(mut s)
+        on(mut s, desk, .Do(town.desk.Errand { id: 1, tool: "resolve_proposals", with: json(r#"{"answer":"drop","extra":1}"#) }), mut out, mut cmds)
+        assert out.all[0].ask is .Reply { to: 1, outcome: .Refused { why } } && why.contains("extra")
+        s.receive(desk, message(2, "resolve_proposals", keep), mut out, 0)
+        on(mut s, desk, .Do(town.desk.Errand { id: 2, tool: "resolve_proposals", with: json(keep) }), mut out, mut cmds)
+        assert out.all[2].ask is .Reply { to: 2, outcome: .Refused { why } } && why.contains("still keeping")
+        s.answered(desk, town.desk.Answer { id: 13, outcome: .Refused { why: "Not yet." } }, mut out)
+        s.wire.output.clear()
+        on(mut s, desk, .Do(town.desk.Errand { id: 3, tool: "resolve_proposals", with: json(keep) }), mut out, mut cmds)
+        assert out.all[3].ask is .Edit(_)
+        desk.piece.number += 1
+        s.receive(desk, message(3, "propose_strokes", args), mut out, 0)
+        let fresh = read_answer(mut s).get("proposed")?
+        for _ in 0..2 { on(mut s, desk, .Answer(town.desk.Answer { id: 15, outcome: .Done }), mut out, mut cmds) }
+        assert out.all.len() == 5 && out.all[4].ask is .Reply { to: 3, outcome: .Refused { why } } && why.contains("piece changed")
+        s.receive(desk, message(4, "list_proposals", "{}"), mut out, 0)
+        let list = read_answer(mut s)
+        assert list.get("waiting")? == fresh && list.get("answered")?.len() == 0
+    } }
 }
 
 test "a proposal beyond a shorter end can be dropped but not kept" {
@@ -477,9 +540,10 @@ test "list waits only for proposals already there when called" {
         s.receive(desk, message(3, "propose_strokes", args), mut out, 0)
         on(mut s, desk, .Do(town.desk.Errand { id: 1, tool: "list_proposals", with: json(r#"{"waitSec":30}"#) }), mut out, mut cmds)
         assert out.all.len() == 1
-        s.receive(desk, message(4, "resolve_proposals", "{\"answer\":\"drop\",\"proposalIds\":[\"$id\"]}"), mut out, 0)
-        assert out.all.len() == 2 && out.all[1].ask is .Reply { to: 1, outcome: .Told(body) } && text(body, "waited") == "every proposal was answered" && field(body, "waiting").len() == 1
+        on(mut s, desk, .Do(town.desk.Errand { id: 6, tool: "resolve_proposals", with: json("{\"answer\":\"drop\",\"proposalIds\":[\"$id\"]}") }), mut out, mut cmds)
+        assert out.all[1].ask is .Reply { to: 6, outcome: .Told(report) } && number(report, "dropped", 0.0) == 1.0
+        assert out.all[2].ask is .Reply { to: 1, outcome: .Told(body) } && text(body, "waited") == "every proposal was answered" && field(body, "waiting").len() == 1 && text(field(body, "answered").at(0)?, "answeredBy") == "person"
         on(mut s, desk, .WaitEnded(1), mut out, mut cmds)
-        assert out.all.len() == 2
+        assert out.all.len() == 3
     } }
 }

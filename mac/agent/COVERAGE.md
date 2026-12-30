@@ -29,8 +29,8 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Suggest strokes without painting them | propose_strokes | part | Through the tools only. No ghosts on the field or new variants. |
 | See what is proposed, who proposed it and why | list_proposals | part | The tools show the note and agent, not the field. |
 | Hear a proposed stroke's sound | audition_sound | no | There is no proposal to click on the field yet. |
-| Keep a proposed stroke, or all of them | resolve_proposals | part | One edit through the tool. No painting over a ghost or Keep all button. |
-| Drop a proposed stroke, or all of them | resolve_proposals | part | Through the tool only. No erasing a ghost or Drop all button. |
+| Keep a proposed stroke, or all of them | resolve_proposals | part | One edit through the tool or an errand from Field. No painting over a ghost or Keep all button. |
+| Drop a proposed stroke, or all of them | resolve_proposals | part | Through the tool or an errand from Field. No erasing a ghost or Drop all button. |
 | Say what a sketch should sound like and have that sound made and put there | fill_sketch, create_sound, generate_sound | no |  |
 
 ## Mixing
@@ -96,6 +96,10 @@ town piece: ranges, a seam, a lower master, a stale revision, and 30 seconds
 while other calls were answered. The WAV was measured, not listened to.
 set_loop and its undo ran too, but its lane lengths were only checked on Linux.
 
+The `resolve_proposals` errand has run only in Linux tests. It records the
+person's answer and wakes a waiting agent. The field does not yet receive
+or show the proposals.
+
 Linux tests use the site's
 sample piece and the same `town.piece.History` as the app. They apply edits,
 read the answer from the changed piece and compare the score after undo
@@ -122,7 +126,7 @@ unchanged depth, age and seed, and where a request for several undos stops.
 | set_age | part | Piece saves the rate and Field reads it. The app does not yet call Piece's `aged` on each pass. No passes left in the descriptions. |
 | set_seed | part | Reads, sets or draws a different seed. Reports the pass and count left to chance. With chance strokes there is no forecast of which sit out. |
 | propose_strokes | part | Up to 64 in memory for the open piece. Notes and free rows, using sounds already in the piece as for add_strokes. No factory variation or ghosts on the field. |
-| list_proposals | part | Waiting proposals, the last 64 answers and a timed wait for those already proposed. Only agents can answer. |
+| list_proposals | part | Waiting proposals, the last 64 answers and a timed wait for those already proposed. Answers distinguish a person from an agent. No field display yet. |
 | resolve_proposals | part | Drop makes no edit. Keep paints the named proposals or all that fit, under the same ids, in one edit. No audio status or field gestures. |
 | get_mix, set_sound_mix, set_channel_mix, set_control | part | The strips already in the piece and master level. No merged routing, tool states, meters, effects, monitor, reverb or device settings. Town does not report whether audio is available. |
 | undo, redo | part | Several steps, one ask at a time. Reports the count taken and canUndo and canRedo from the next labels, not the sizes of the stacks. No wait for fresh audio renders after a tempo change. |

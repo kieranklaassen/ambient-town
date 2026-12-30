@@ -48,6 +48,7 @@ struct Call {
     name: str
     args: std.json.Value
     by: str = "The agent"
+    person: bool = false
     steps: u64 = 1
     ids: Vec<str> = []
     before: f64 = 0.0
@@ -104,7 +105,7 @@ fn State.receive(mut s: State, desk: town.desk.Town, msg: std.json.Value, mut ou
 }
 
 fn State.answered(mut s: State, desk: town.desk.Town, answer: town.desk.Answer, mut out: town.desk.Asks) {
-    s.chat.offers.finish(answer, desk)
+    s.chat.offers.finish(answer, desk, mut out)
     for i in 0..s.pending.len() {
         if s.pending[i].ask != answer.id { continue }
         let call = s.pending.remove(i) catch { _ => return }
@@ -208,6 +209,11 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         .Do(errand) => {
             if errand.tool == "list_proposals" {
                 s.chat.offers.wait(errand, desk, mut out, mut cmds)
+                return
+            }
+            if errand.tool == "resolve_proposals" {
+                s.chat.offers.from_field(errand, desk, mut out)
+                s.chat.offers.wake(desk, mut out, .None)
                 return
             }
             if std.text.split(SETTINGS, " ").contains(errand.tool) {
