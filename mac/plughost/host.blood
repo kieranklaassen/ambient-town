@@ -19,15 +19,16 @@ fn uid(p: u64, a: u64, b: u64) -> u64 needs { std.Unsafe } {
     p
 }
 
-// Each object has a table pointer, its 16-byte interface id, a count and
-// seven method slots. The event list has space for 256 note events after it.
+// An object has a table pointer, its 16-byte id, a count and seven method slots.
+fn interface(p: u64) needs { std.Unsafe, Tables } {
+    put(p, p + 32)
+    put(p + 32, Tables.query().raw())
+    put(p + 40, Tables.ref().raw())
+    put(p + 48, Tables.ref().raw())
+}
+
 fn host_tables(host: u64, handler: u64, events: u64) needs { std.Unsafe, Tables } {
-    for p in [host, handler, events] {
-        put(p, p + 32)
-        put(p + 32, Tables.query().raw())
-        put(p + 40, Tables.ref().raw())
-        put(p + 48, Tables.ref().raw())
-    }
+    for p in [host, handler, events] { interface(p) }
     let _ = uid(host + 8, 0x58E595CCDB2D4969, 0x8B6AAF8C36A664E5)
     put(host + 56, Tables.name().raw())
     put(host + 64, Tables.create().raw())
@@ -108,7 +109,7 @@ pub fn count(obj: u64) -> i32 {
 @c_fn("town_plug_event")
 pub fn event(obj: u64, index: i32, out: u64) -> i32 {
     provide { std.Unsafe } {
-        if obj == 0 || out == 0 || index < 0 || index >= 256 || index.to_u64() >= word(obj + 24) { return 2 }
+        if obj == 0 || out == 0 || index < 0 || index.to_u64() >= EVENT_LIMIT || index.to_u64() >= word(obj + 24) { return 2 }
         let src = obj + 96 + index.to_u64() * 48
         for i in 0..6 { put(out + i * 8, word(src + i * 8)) }
     }
@@ -121,7 +122,7 @@ pub fn add(_obj: u64, _event: u64) -> i32 { 1 }
 
 fn note_on_list(events: u64, note: town.sound.LinkNote) needs { std.Unsafe } {
     let n = word(events + 24)
-    if n >= 256 || !(note.hz > 0.0 && note.hz <= 24000.0) { return }
+    if n >= EVENT_LIMIT || !(note.hz > 0.0 && note.hz <= 24000.0) { return }
     let p = events + 96 + n * 48
     for i in 0..6 { put(p + i * 8, 0) }
     let pitch = 69.0 + 12.0 * (note.hz / 440.0).log2()
