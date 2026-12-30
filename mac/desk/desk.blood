@@ -1,0 +1,64 @@
+/// Every part of the window sees the same Town and changes nothing in it. It asks, and the app does it: once, in one place, and so that one undo takes it back.
+namespace town.desk
+
+/// What is in hand: what the panels along the bottom show and what a key acts on.
+@derive(Eq)
+pub enum Hand { Nothing, Strip { owner: str }, Clips { track: str, ids: Vec<str> }, Device { id: str } }
+
+pub enum Playing { Stopped, Playing, Recording }
+
+/// How loud each strip is just now, from 0 to 1 and over.
+@derive(Copy)
+pub struct Level { pub left: f32, pub right: f32 }
+
+pub struct Town {
+    pub score: town.score.Score
+    pub catalog: town.sound.Catalog
+    pub playing: town.desk.Playing = .Stopped
+    /// Where the piece is, in seconds.
+    pub at: f64 = 0.0
+    pub hand: town.desk.Hand = .Nothing
+    pub levels: Map<str, town.desk.Level>
+    pub scheme: town.desk.Scheme = .Graphite
+    /// What the info view says of the control under the pointer.
+    pub info: Option<(str, str)> = .None
+    pub sheet: town.desk.Sheet = .None
+    /// The file the piece is on, if it is on one.
+    pub file: Option<str> = .None
+    pub unsaved: bool = false
+}
+
+/// What stands over the window. There is one at a time.
+@derive(Copy, Eq)
+pub enum Sheet { None, Account, Stations, Export, Input, PlugIns, Settings, Shortcuts, Find }
+
+/// The nine colour schemes, by the names the web app keeps them under.
+@derive(Copy, Eq)
+pub enum Scheme { Graphite, Water, Dusk, Night, Paper, Sand, Groovebox, Chalk, Mist }
+
+/// What a part can ask for. An agent's tools ask for the same things.
+pub enum Ask {
+    Edit(town.score.Edit)
+    /// A change while a hand still moves. The next `Edit` makes one step of all of them, and `Cancel` puts the piece back.
+    Moving(town.score.Edit)
+    Cancel
+    Undo, Redo
+    Play, Stop, Record
+    Seek { sec: f64 }
+    Take(town.desk.Hand)
+    /// Plays a sound that is not in the piece, such as a row of the browser.
+    Hear { sound: str }
+    NoteOn { key: u8, force: f32 }, NoteOff { key: u8 }
+    New, Open, Save, SaveAs
+    Show(town.desk.Sheet)
+    /// Plays the piece into a WAV at `path`, faster than it sounds.
+    Bounce { path: str, from: f64, to: f64 }
+    Dress(town.desk.Scheme)
+    Say { title: str, text: str }
+}
+
+/// The asks of one turn, in order.
+pub struct Asks { pub all: Vec<town.desk.Ask> }
+
+pub fn Asks.new() -> town.desk.Asks { town.desk.Asks { all: [] } }
+pub fn Asks.ask(mut a: town.desk.Asks, move what: town.desk.Ask) { a.all.push(move what) }

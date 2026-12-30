@@ -1,0 +1,17 @@
+/// What a change to the piece means: applying it, and taking it back.
+namespace town.piece
+
+pub enum Refused { NotBuilt, DoesNotFit { why: str } }
+
+/// The steps that can be taken back and done again.
+pub struct History { pub back: Vec<town.score.Edit>, pub forth: Vec<town.score.Edit> }
+
+pub fn History.new() -> town.piece.History { town.piece.History { back: [], forth: [] } }
+
+/// Makes a change to the piece and keeps how to take it back.
+pub fn History.does(mut _h: town.piece.History, mut _score: town.score.Score, move _edit: town.score.Edit) fails { town.piece.Refused } { fail .NotBuilt }
+
+/// Takes the last step back.
+pub fn History.undo(mut _h: town.piece.History, mut _score: town.score.Score) fails { town.piece.Refused } { fail .NotBuilt }
+
+pub fn History.redo(mut _h: town.piece.History, mut _score: town.score.Score) fails { town.piece.Refused } { fail .NotBuilt }

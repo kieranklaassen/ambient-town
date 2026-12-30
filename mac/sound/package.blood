@@ -1,0 +1,6 @@
+/// The sounds: what each compiled KKF sound is called, its knobs, and a way to load it.
+Package {
+    name: "town.sound"
+    test_caps: [.Fs]
+    ffi: Ffi { symbols: ["@indirect", "dlopen", "dlsym", "calloc", "free"] }
+}

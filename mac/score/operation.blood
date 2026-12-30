@@ -1,0 +1,78 @@
+/// The only ways a piece changes. A hand, an agent, a station and undo all go through these, and each is written as the web app writes it.
+namespace town.score
+
+@std.Json(tag: "type", rename_all_fields: "camelCase") @derive(std.Json, Eq)
+pub enum Operation {
+    @std.Json(rename: "score.rename") Rename { name: str }
+    @std.Json(rename: "score.setMeta") SetMeta { patch: std.json.Value }
+    @std.Json(rename: "score.replace") Replace { score: town.score.Score, @std.Json(omit_empty) label: Option<str> }
+    /// Reads a length that is left out as `.Unchanged`. Written, that would say there is none, so an operation made here always names the length.
+    @std.Json(rename: "transport.loop") SetLoop { @std.Json(omit_empty) enabled: Option<bool>, @std.Json(default: true) length_sec: std.FieldPatch<f64> }
+    @std.Json(rename: "transport.seed") SetSeed { seed: f64 }
+    @std.Json(rename: "transport.quantize") SetQuantize { quantize: str }
+    @std.Json(rename: "tempo.set") SetTempo { segments: Vec<town.score.Tempo> }
+    @std.Json(rename: "source.add") AddSource { source: town.score.Source, @std.Json(omit_empty) index: Option<u64> }
+    @std.Json(rename: "source.remove") RemoveSource { id: str }
+    @std.Json(rename: "source.update") UpdateSource { id: str, patch: std.json.Value }
+    @std.Json(rename: "track.add") AddTrack { track: town.score.Track, @std.Json(omit_empty) index: Option<u64> }
+    @std.Json(rename: "track.remove") RemoveTrack { id: str }
+    @std.Json(rename: "track.move") MoveTrack { id: str, index: u64 }
+    @std.Json(rename: "track.loop") LoopTrack { id: str, length_sec: Option<f64> }
+    @std.Json(rename: "elementTrack.add") AddElementTrack { track: std.json.Value, @std.Json(omit_empty) index: Option<u64> }
+    @std.Json(rename: "elementTrack.remove") RemoveElementTrack { id: str }
+    @std.Json(rename: "elementTrack.route") RouteElementTrack { id: str, destination: town.score.Destination }
+    @std.Json(rename: "elementTrack.setClips") SetElementClips { id: str, clips: Vec<town.score.Clip> }
+    @std.Json(rename: "group.add") AddGroup { group: town.score.Group, @std.Json(omit_empty) index: Option<u64> }
+    @std.Json(rename: "group.remove") RemoveGroup { id: str }
+    @std.Json(rename: "group.move") MoveGroup { id: str, index: u64 }
+    @std.Json(rename: "return.add") AddReturn { @std.Json(rename: "return") to: town.score.Return, @std.Json(omit_empty) index: Option<u64> }
+    @std.Json(rename: "return.remove") RemoveReturn { id: str }
+    @std.Json(rename: "return.move") MoveReturn { id: str, index: u64 }
+    @std.Json(rename: "strip.rename") RenameStrip { id: str, name: str }
+    @std.Json(rename: "strip.route") RouteStrip { id: str, destination: town.score.Destination }
+    @std.Json(rename: "strip.set") SetStrip { owner: str, param: str, value: f64 }
+    @std.Json(rename: "strip.mute") Mute { owner: str, mute: bool }
+    @std.Json(rename: "strip.solo") Solo { owner: str, solo: bool }
+    @std.Json(rename: "strip.soloSafe") SoloSafe { owner: str, solo_safe: bool }
+    @std.Json(rename: "clip.add") AddClip { track: str, clip: town.score.Clip }
+    @std.Json(rename: "clip.remove") RemoveClip { track: str, id: str }
+    @std.Json(rename: "clip.move") MoveClip { track: str, id: str, start_sec: f64 }
+    @std.Json(rename: "clip.trim") TrimClip { track: str, id: str, @std.Json(omit_empty) start_sec: Option<f64>, @std.Json(omit_empty) offset_sec: Option<f64>, @std.Json(omit_empty) duration_sec: Option<f64> }
+    @std.Json(rename: "clip.update") UpdateClip { track: str, id: str, patch: std.json.Value }
+    @std.Json(rename: "clip.replaceFrom") ReplaceClips { track: str, from_sec: f64, clips: Vec<town.score.Clip> }
+    @std.Json(rename: "device.add") AddDevice { owner: str, device: town.score.Device, @std.Json(omit_empty) index: Option<u64> }
+    @std.Json(rename: "device.remove") RemoveDevice { id: str }
+    @std.Json(rename: "device.move") MoveDevice { id: str, index: u64 }
+    @std.Json(rename: "device.setParam") SetParam { device: str, param: str, value: f64 }
+    @std.Json(rename: "device.setParams") SetParams { device: str, params: std.json.Value }
+    @std.Json(rename: "device.preset") LoadPreset { device: str, preset: Option<str>, @std.Json(omit_empty) params: Option<Map<str, f64>> }
+    @std.Json(rename: "device.bypass") Bypass { device: str, bypass: bool }
+    @std.Json(rename: "device.setState") SetState { device: str, state: Option<str> }
+    @std.Json(rename: "device.replace") ReplaceDevice { id: str, device: town.score.Device }
+    @std.Json(rename: "send.add") AddSend { owner: str, target: str, level: Option<f64>, @std.Json(omit_empty) index: Option<u64> }
+    @std.Json(rename: "send.remove") RemoveSend { owner: str, target: str }
+    @std.Json(rename: "send.set") SetSend { owner: str, target: str, level: Option<f64> }
+    @std.Json(rename: "lane.add") AddLane { lane: town.score.Lane, @std.Json(omit_empty) index: Option<u64> }
+    @std.Json(rename: "lane.remove") RemoveLane { id: str }
+    @std.Json(rename: "lane.setBreakpoints") SetBreakpoints { id: str, breakpoints: Vec<town.score.Breakpoint> }
+    @std.Json(rename: "lane.addBreakpoint") AddBreakpoint { id: str, breakpoint: town.score.Breakpoint }
+    @std.Json(rename: "lane.removeBreakpoint") RemoveBreakpoint { id: str, time_sec: f64 }
+    @std.Json(rename: "modulator.add") AddModulator { modulator: std.json.Value, @std.Json(omit_empty) index: Option<u64> }
+    @std.Json(rename: "modulator.remove") RemoveModulator { id: str }
+    @std.Json(rename: "modulator.update") UpdateModulator { id: str, patch: std.json.Value }
+    @std.Json(rename: "route.add") AddRoute { route: town.score.Route, @std.Json(omit_empty) index: Option<u64> }
+    @std.Json(rename: "route.remove") RemoveRoute { id: str }
+    @std.Json(rename: "route.update") UpdateRoute { id: str, @std.Json(omit_empty) depth: Option<f64>, @std.Json(omit_empty) polarity: Option<str> }
+    @std.Json(rename: "scene.add") AddScene { scene: town.score.Scene, @std.Json(omit_empty) index: Option<u64> }
+    @std.Json(rename: "scene.remove") RemoveScene { id: str }
+    @std.Json(rename: "scene.move") MoveScene { id: str, index: u64 }
+    @std.Json(rename: "scene.rename") RenameScene { id: str, name: str }
+    @std.Json(rename: "slot.add") AddSlot { slot: std.json.Value, @std.Json(omit_empty) index: Option<u64> }
+    @std.Json(rename: "slot.remove") RemoveSlot { id: str }
+    @std.Json(rename: "slot.update") UpdateSlot { id: str, patch: std.json.Value }
+    /// Several changes as one, in order. Each is an `Operation` as it is written, since a type that holds itself cannot carry a tag.
+    @std.Json(rename: "batch") Batch { ops: Vec<std.json.Value>, @std.Json(omit_empty) label: Option<str> }
+}
+
+/// Changes that are one step of undo, with the words the history shows for it.
+pub struct Edit { pub operations: Vec<town.score.Operation>, pub label: str }

@@ -1,0 +1,22 @@
+namespace town.score
+
+test "the piece that ships with the site reads, and is the same after it is written and read again" {
+    provide { std.sys.Host } {
+        let session = town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
+        assert session.score.tracks.len() == 6
+        assert session.score.tracks[0] is .Instrument { id: "synth", .. }
+        assert session.score.master.inserts[1].params.get("ratio")? == 1.5
+        assert session.score.transport.brace.length_sec == .Some(32.0)
+        assert std.json.decode<town.score.Session>(std.json.encode(session))? == session
+    }
+}
+
+test "a change is read as the web app writes it, and no length is not the same as a length left out" {
+    let none = r#"{"type":"transport.loop","lengthSec":null}"#
+    let same = r#"{"type":"transport.loop","enabled":true}"#
+    assert std.json.decode<town.score.Operation>(none)? == .SetLoop { enabled: .None, length_sec: .Clear }
+    assert std.json.decode<town.score.Operation>(same)? == .SetLoop { enabled: .Some(true), length_sec: .Unchanged }
+    assert std.json.encode(std.json.decode<town.score.Operation>(none)?) == none
+    let both = r#"{"type":"batch","ops":[{"type":"device.preset","device":"d","preset":null}]}"#
+    assert std.json.encode(std.json.decode<town.score.Operation>(both)?) == both
+}

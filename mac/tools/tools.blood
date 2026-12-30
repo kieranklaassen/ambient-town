@@ -1,0 +1,4 @@
+namespace town.tools
+
+/// Whether this part does its work yet.
+pub const READY: bool = false

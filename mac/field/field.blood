@@ -1,0 +1,49 @@
+/// The field. Time runs to the right, and a row is how far back in the room a stroke sits.
+namespace town.field
+
+@derive(Eq)
+pub enum Msg { Pick { track: str, clip: str }, Seek { sec: f64 } }
+
+/// What is the field's own and in no piece, such as the tool in hand and how far it is zoomed.
+pub struct State { pub width: f32 = 960.0 }
+
+pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field.Msg>) {
+    let l = town.pro.Look.own()
+    let length = (desk.score.transport.brace.length_sec ?? 32.0).to_f32()
+    v.stack("field", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(l.sunken), clip_children: true }) }) { mut v =>
+        for track in desk.score.tracks {
+            if track is .Audio { id, clips, .. } {
+                for clip in clips {
+                    let row = (paint(clip, "row") ?? 0.0).to_f32()
+                    let rows = (paint(clip, "rows") ?? 1.0).to_f32()
+                    v.stack(clip.id, ui.Box { h: .Fill, pad: ui.Insets { left: clip.start_sec.to_f32() / length * s.width, top: row * 16.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                        v.rect("stroke", ui.Box {
+                            w: .Fixed { pt: clip.duration_sec.to_f32() / length * s.width }
+                            h: .Fixed { pt: rows * 16.0 }
+                            style: v.style(ui.Style { bg: .Some(l.accent.with_alpha(0.55)), radius: 6.0 })
+                        })
+                        v.on_click(.Pick { track: id.clone(), clip: clip.id.clone() })
+                    }
+                }
+            }
+        }
+        v.stack("now", ui.Box { h: .Fill, pad: ui.Insets { left: desk.at.to_f32() / length * s.width, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.rect("line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(l.danger) }) })
+        }
+    }
+}
+
+/// A number of a stroke that only the painting knows, which the file keeps under `meta.paint`.
+pub fn paint(clip: town.score.Clip, name: str) -> Option<f64> {
+    let .Some(meta) = clip.meta else { return .None }
+    let .Some(paint) = meta.get_view("paint") else { return .None }
+    let .Some(value) = paint.get_view(name) else { return .None }
+    value.as_f64()
+}
+
+pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Msg, mut out: town.desk.Asks, mut _cmds: ui.Cmds<town.field.Msg>) {
+    match move msg {
+        .Pick { track, clip } => out.ask(.Take(.Clips { track, ids: [clip] }))
+        .Seek { sec } => out.ask(.Seek { sec })
+    }
+}

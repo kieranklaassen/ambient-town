@@ -46,3 +46,6 @@ desktop/signing.json
 # Local agent workflow settings; the shared AFG settings are kept
 /.compound-engineering/*
 !/.compound-engineering/config.yaml
+
+/mac/.blood/
+/mac/build/

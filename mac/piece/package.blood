@@ -1,0 +1,5 @@
+/// What a change to the piece means: applying it, taking it back, and all that a stroke, a pass and a key do.
+Package {
+    name: "town.piece"
+    deps: [Dep { name: "town.desk" }, Dep { name: "town.score" }, Dep { name: "town.sound" }]
+}

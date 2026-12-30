@@ -1,0 +1,15 @@
+/// Other makers' instruments and effects, played inside a piece.
+namespace town.plugins
+
+@derive(Eq)
+pub enum Msg { Begin }
+
+pub struct State { pub ready: bool = false }
+
+/// Draws the sheet `PlugIns`. It draws nothing until this part is built.
+pub fn draw(_s: town.plugins.State, _desk: town.desk.Town, mut _v: ui.View<town.plugins.Msg>) {}
+
+pub fn on(mut s: town.plugins.State, _desk: town.desk.Town, move msg: town.plugins.Msg, mut _out: town.desk.Asks, mut _cmds: ui.Cmds<town.plugins.Msg>) {
+    // `Begin` comes once, when the window opens.
+    match move msg { .Begin => s.ready = true }
+}

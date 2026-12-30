@@ -1,0 +1,31 @@
+/// The list of sounds, which `town.tools` writes beside their libraries.
+namespace town.sound
+
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct Knob { pub key: str, pub name: str, pub least: f64, pub most: f64, pub start: f64, pub unit: str = "", pub taper: str = "linear", pub choices: Vec<str>, pub scale: f64 = 1.0 }
+
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct About {
+    /// The id a piece names it by, which is live-mix's.
+    pub id: str
+    pub name: str
+    pub kind: str
+    pub category: str
+    pub description: str = ""
+    pub notes: bool
+    /// How much memory one copy takes, in 32-bit numbers.
+    pub floats: u64
+    /// The library beside the list. Empty where KKF has no such sound yet.
+    pub library: str = ""
+    pub knobs: Vec<town.sound.Knob>
+    /// What may be done with it: `free`, or `personal` where a recording behind it is for non-commercial use only.
+    pub terms: str = "free"
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct Catalog { pub rate: f64 = 48000.0, pub sounds: Vec<town.sound.About> }
+
+pub fn Catalog.find(c: town.sound.Catalog, id: str) -> Option<view town.sound.About> {
+    for i in 0..c.sounds.len() { if c.sounds[i].id == id { return c.sounds.get_view(i) } }
+    .None
+}

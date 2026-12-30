@@ -1,0 +1,26 @@
+/// Pro UI's colours and measures. Each has the name it has in `tokens.css`.
+namespace town.pro
+
+pub fn ink(hex: u32) -> ui.Color { ui.Color.srgb((hex >> 16).to_u8(), ((hex >> 8) & 255).to_u8(), (hex & 255).to_u8(), 1.0) }
+
+@derive(Copy)
+pub struct Look {
+    pub ground: ui.Color, pub panel: ui.Color, pub raised: ui.Color, pub sunken: ui.Color, pub field: ui.Color
+    pub line: ui.Color, pub edge: ui.Color, pub text: ui.Color, pub muted: ui.Color, pub off: ui.Color
+    pub accent: ui.Color, pub on_accent: ui.Color, pub danger: ui.Color, pub warn: ui.Color
+    pub solo: ui.Color, pub mute: ui.Color, pub record: ui.Color, pub automation: ui.Color, pub note: ui.Color
+    pub row: f32 = 24.0, pub bar: f32 = 40.0, pub gap: f32 = 4.0, pub space: f32 = 8.0, pub radius: f32 = 3.0
+    /// Sizes as parts of the 13 points that `ui` writes in: text 12, a label or number 11, a hint 10, a title 18.
+    pub text_size: f32 = 0.923, pub label_size: f32 = 0.846, pub hint_size: f32 = 0.769, pub title_size: f32 = 1.385
+}
+
+pub fn Look.own() -> town.pro.Look {
+    town.pro.Look {
+        ground: ink(0x171B1A), panel: ink(0x222726), raised: ink(0x323937), sunken: ink(0x141817), field: ink(0x141817)
+        line: ink(0x343C39), edge: ink(0x77847F), text: ink(0xE9EEEB), muted: ink(0xAAB5B0), off: ink(0x7C8783)
+        accent: ink(0x7FD0BD), on_accent: ink(0x0C1614), danger: ink(0xF08A78), warn: ink(0xECC557)
+        solo: ink(0xF2D14E), mute: ink(0xF0A35E), record: ink(0xFF7A6B), automation: ink(0xC9A6FF), note: ink(0x8FC7F5)
+    }
+}
+
+pub fn Look.words(l: town.pro.Look, color: ui.Color, size: f32) -> ui.Style { ui.Style { color: .Some(color), font: ui.Font { scale: size } } }

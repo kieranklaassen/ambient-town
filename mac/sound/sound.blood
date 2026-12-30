@@ -1,0 +1,46 @@
+/// One compiled KKF sound. Each is a library of its own that keeps nothing between calls, so a piece can hold any number of copies, each with its own state.
+namespace town.sound
+
+pub extern service Library {
+    fn open(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    fn find(library: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    fn zeroed(count: u64, size: u64) -> u64 = "calloc"
+}
+
+pub shareable extern service Dsp {
+    @indirect fn init(fp: u64, state: u64, rate: f32)
+    @indirect fn set(fp: u64, state: u64, knob: u32, value: f32)
+    @indirect fn on(fp: u64, state: u64, id: i32, hz: f32, force: f32)
+    @indirect fn off(fp: u64, state: u64, id: i32)
+    @indirect fn play(fp: u64, state: u64, l: u64, l_len: u64, r: u64, r_len: u64)
+    @indirect fn through(fp: u64, state: u64, in_l: u64, in_l_len: u64, in_r: u64, in_r_len: u64, l: u64, l_len: u64, r: u64, r_len: u64)
+}
+
+/// Audio in memory: what a recording is read into, and what a piece is played into.
+pub struct Frames { pub rate: f64, pub left: Vec<f32>, pub right: Vec<f32> }
+
+/// The functions of a sound and one copy of its state. A sound that takes no notes has 0 for `on` and `off`.
+@derive(Copy)
+pub struct Sound { pub state: u64, pub set: u64, pub run: u64, pub on: u64, pub off: u64 }
+
+pub enum Failed { Missing }
+
+/// Loads a sound from its library, with room for `floats` numbers of state.
+pub fn load(path: str, floats: u64, rate: f32) -> Sound needs { Library, Dsp, std.Unsafe } fails { Failed } {
+    provide { std.mem.Arena } {
+        let at = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => { fail .Missing } }
+        let library = Library.open(at, 6)
+        if library == 0 { fail .Missing }
+        let state = Library.zeroed(floats, 4)
+        let init = Library.find(library, c"kk_init")
+        if state == 0 || init == 0 { fail .Missing }
+        Dsp.init(init, state, rate)
+        Sound {
+            state
+            set: Library.find(library, c"kk_set")
+            run: Library.find(library, c"kk_run")
+            on: Library.find(library, c"kk_note_on")
+            off: Library.find(library, c"kk_note_off")
+        }
+    }
+}

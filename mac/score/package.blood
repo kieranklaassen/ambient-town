@@ -1,0 +1,7 @@
+/// The piece: what an `.ambient` file and an account keep, as it always was, and the operations that change it.
+Package {
+    name: "town.score"
+    caps: []
+    test_caps: [.Fs]
+    deps: [Dep { name: "zip", source: .Blood }]
+}

@@ -1,0 +1,9 @@
+/// The engine: it plays a piece through its sounds, live or into a file, on a thread that takes no lock and asks for no memory.
+Package {
+    name: "town.engine"
+    deps: [Dep { name: "town.sound" }, Dep { name: "town.score" }]
+    ffi: Ffi {
+        symbols: ["@indirect", "AudioComponent*", "AudioUnit*", "AudioOutputUnit*", "town_render"]
+        macos: Link { frameworks: ["AudioToolbox", "CoreAudio"] }
+    }
+}

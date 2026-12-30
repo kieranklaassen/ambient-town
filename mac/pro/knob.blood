@@ -1,0 +1,57 @@
+/// Pro UI's knob: a dial of 40 points that sweeps 280 degrees. Dragging 200 points goes from one end to the other.
+namespace town.pro
+
+@derive(Copy, Eq)
+pub enum Taper { Linear, Log }
+
+@derive(Copy)
+pub struct Range { pub least: f32, pub most: f32, pub start: f32, pub taper: town.pro.Taper = .Linear }
+
+/// What a hand does to a control. `Hold` and `Turn` come while it moves, and `Done` once, which is the step undo takes back.
+@derive(Copy, Eq)
+pub enum Turned { Hold, Turn { by: f32 }, Done, Reset }
+
+pub fn Range.place(r: town.pro.Range, value: f32) -> f32 {
+    ui.clamp01(match r.taper {
+        .Log => std.f32.ln(value / r.least) / std.f32.ln(r.most / r.least),
+        .Linear => (value - r.least) / (r.most - r.least)
+    })
+}
+
+pub fn Range.value(r: town.pro.Range, place: f32) -> f32 {
+    let at = ui.clamp01(place)
+    match r.taper {
+        .Log => r.least * std.f32.exp(at * std.f32.ln(r.most / r.least)),
+        .Linear => r.least + at * (r.most - r.least)
+    }
+}
+
+priv fn dial(at: f32, l: town.pro.Look, mut c: ui.canvas.Ctx) {
+    let middle = ui.canvas.Pt.new(20.0, 20.0)
+    let sweep: f32 = 4.886922
+    let from: f32 = -1.5707964 - sweep / 2.0
+    let to = from + sweep * at
+    c.arc(middle, 18.0, from, from + sweep, ui.canvas.StrokeStyle { width: 3.0, ink: l.line })
+    if at > 0.001 { c.arc(middle, 18.0, from, to, ui.canvas.StrokeStyle { width: 3.0, ink: l.accent }) }
+    c.arc(middle, 6.5, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 13.0, ink: l.raised })
+    c.arc(middle, 13.0, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 1.0, ink: l.edge })
+    let x = std.f32.cos(to)
+    let y = std.f32.sin(to)
+    c.line(ui.canvas.Pt.new(20.0 + 5.0 * x, 20.0 + 5.0 * y), ui.canvas.Pt.new(20.0 + 11.0 * x, 20.0 + 11.0 * y), ui.canvas.StrokeStyle { width: 2.0, ink: l.text, caps: ui.CAP_ROUND })
+}
+
+/// Draws a knob that stands at `place`, from 0 to 1, with `words` as its number.
+pub fn knob<Msg>(mut v: ui.View<Msg>, key: str, label: str, words: str, place: f32, l: town.pro.Look, send: |town.pro.Turned| -> Msg) {
+    v.col(key, ui.Box { w: .Fixed { pt: 64.0 }, gap: 2.0, align: .Center }) { mut v =>
+        v.on_drag { e =>
+            match e.kind {
+                .Start => .Some(send(.Hold)),
+                .Move => .Some(send(.Turn { by: (e.dx - e.dy) / 200.0 })),
+                .End | .Cancel => .Some(send(.Done))
+            }
+        }
+        v.text("label", label, v.style(l.words(l.muted, l.label_size)))
+        v.canvas("dial", ui.Size { w: 40.0, h: 40.0 }) { mut c, _ => dial(place, l, mut c) }
+        v.text("number", words, v.style(l.words(l.text, l.label_size)))
+    }
+}

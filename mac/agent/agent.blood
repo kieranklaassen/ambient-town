@@ -1,0 +1,15 @@
+/// The agent: its tools, the talk with it, and the door for an agent outside the app.
+namespace town.agent
+
+@derive(Eq)
+pub enum Msg { Begin }
+
+pub struct State { pub ready: bool = false }
+
+/// Draws the talk with the agent, at the right of the field. It draws nothing until this part is built.
+pub fn draw(_s: town.agent.State, _desk: town.desk.Town, mut _v: ui.View<town.agent.Msg>) {}
+
+pub fn on(mut s: town.agent.State, _desk: town.desk.Town, move msg: town.agent.Msg, mut _out: town.desk.Asks, mut _cmds: ui.Cmds<town.agent.Msg>) {
+    // `Begin` comes once, when the window opens.
+    match move msg { .Begin => s.ready = true }
+}

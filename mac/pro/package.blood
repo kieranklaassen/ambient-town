@@ -1,0 +1,6 @@
+/// Pro UI in Blood: the same controls, measures and colours as the web components, drawn by the graphics card.
+Package {
+    name: "town.pro"
+    caps: []
+    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
+}

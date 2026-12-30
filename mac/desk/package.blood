@@ -1,0 +1,2 @@
+/// What the parts of the window share: what each may see, and what each may ask for.
+Package { name: "town.desk", caps: [], deps: [Dep { name: "town.score" }, Dep { name: "town.sound" }] }

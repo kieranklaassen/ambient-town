@@ -1,0 +1,5 @@
+/// The field in the middle: the strokes, the brush, the markers and the line that plays.
+Package {
+    name: "town.field"
+    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "town.desk" }, Dep { name: "town.score" }, Dep { name: "town.sound" }, Dep { name: "town.pro" }]
+}
