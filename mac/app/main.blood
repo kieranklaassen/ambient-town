@@ -218,6 +218,7 @@ priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs
     }
     s.engine.show(s.town.piece.session.score, s.town.catalog)
     s.town.unsaved = true
+    s.town.edits += 1
     s.changed = true
     .Done
 }

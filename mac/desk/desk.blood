@@ -47,6 +47,8 @@ pub struct Town {
     /// The file the piece is on, if it is on one.
     pub file: Option<str> = .None
     pub unsaved: bool = false
+    /// Rises with each change to the piece, also with an undo.
+    pub edits: u64 = 0
     /// What Undo would take back and Redo would do again, by name.
     pub undo: Option<str> = .None
     pub redo: Option<str> = .None
