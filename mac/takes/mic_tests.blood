@@ -19,6 +19,7 @@ test "Every Mic press asks the corresponding errand and gives hover info" {
     let sh = ui.FakeShell {}
     let _ = w.step_with(p, mut sh, ui.OutlineText {}, paint_panel)
     for (row, key, tool, arg, expected) in [
+        ("source", "input", "set_live_input", "enabled", value(true)),
         ("source", "record", "set_recording", "recording", value(true)),
         ("source", "device", "set_input_source", "deviceId", value("Studio")),
         ("channels", "mono", "set_input_source", "channels", value("mono")),
@@ -51,7 +52,7 @@ test "Every Mic press asks the corresponding errand and gives hover info" {
         let info = false; let sent = false
         for request in p.r.out.all {
             if request.ask is .Say { title, text } && title != "" && text != "" { info = true }
-            let target = if arg == "deviceId" || arg == "channels" { town.desk.Part.Ports } else { town.desk.Part.Takes }
+            let target = if arg == "deviceId" || arg == "channels" || arg == "enabled" { town.desk.Part.Ports } else { town.desk.Part.Takes }
             if request.ask is .Have { part, tool: name, with } && part == target && name == tool && member(with, arg) == expected { sent = true }
         }
         assert info && sent

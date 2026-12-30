@@ -4,6 +4,7 @@ namespace town.takes
 @derive(Eq)
 pub enum Msg {
     Say(town.pro.Info)
+    Monitor(bool)
     Press { part: town.desk.Part, tool: str, with: std.json.Value }
     /// Comes once, when the window opens.
     Begin
@@ -203,6 +204,10 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     let files: Option<Vec<str>> = .None
     match move msg {
         .Say(info) => { let _ = out.ask(.Say { title: info.title, text: info.text }) }
+        .Monitor(on) => {
+            let edit = town.score.Edit { label: "Hear myself", operations: [.Mute { owner: "input", mute: !on }] }
+            s.buttons.insert(out.ask(.Edit(move edit)), true)
+        }
         .Press { part, tool, with } => { s.buttons.insert(out.ask(.Have { part, tool, with }), true) }
         .OpenInstrument(paths) => files = .Some(move paths)
         .Begin => restore(mut s)

@@ -3,7 +3,7 @@ namespace town.takes
 priv fn press(tool: str, key: str, argument: std.json.Value) -> Msg {
     let args: Map<str, std.json.Value> = Map.new()
     if key != "" { args.insert(key.clone(), argument.clone()) }
-    let part = if key == "deviceId" || key == "channels" { town.desk.Part.Ports } else { town.desk.Part.Takes }
+    let part = if key == "deviceId" || key == "channels" || tool == "set_live_input" { town.desk.Part.Ports } else { town.desk.Part.Takes }
     .Press { part, tool: tool.clone(), with: value(args) }
 }
 
@@ -19,13 +19,13 @@ pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
     if !(desk.tab is .Mic) || desk.sheet is .Record || desk.sheet is .Wave { return }
     let l = town.pro.Look.of(desk.scheme)
     let label = v.style(l.words(l.muted, l.label_size))
-    let heading = v.style(ui.Style { font: l.font(l.text_size, .Medium), color: .Some(l.text) })
     let group = ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { bg: .Some(l.press), radius: l.radius, pad: ui.Insets.all(1.0) }) }
     let column = ui.Box { h: .Fill, gap: 6.0, style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.xy(l.space+l.gap, l.space) }) }
     // Leave room for all four switches at the Mac's text size.
     v.row("mic", ui.Box { h: .Fixed { pt: 200.0 }, gap: 1.0, style: v.style(ui.Style { bg: .Some(l.line) }) }) { mut v =>
         v.col("source", ui.Box { w: .Fixed { pt: 232.0 }, ..column }) { mut v =>
-            v.text("input", "Live input", heading)
+            let live = desk.inputs[0] is .On { .. } || desk.inputs[0] is .Opening
+            choice(mut v, l, "input", "Live input", live, "Opens the same input Record uses. With Record off, Keep can still catch what you play. Switch off to close the input.", press("set_live_input", "enabled", value(!live)))
             v.text("label", "Input", label)
             let device = desk.input_choice.device
             let selected = desk.input_choice.channels
@@ -53,6 +53,12 @@ pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
                 .On { level, .. } => if level > 0.0 { let db = ""; std.text.push_f64(mut db, 20.0 * level.to_f64().log10(), 1); "$db dB" } else { "−∞ dB" }
             }
             v.text("status", status, v.style(l.words(if desk.inputs[0] is .Refused { .. } { l.danger } else { l.text }, l.number_size)))
+            for track in desk.piece.session.score.tracks {
+                if track is .Live { id: "input", strip, .. } {
+                    choice(mut v, l, "monitor", "Hear myself", !strip.mute, "Listen to the live input through the mix. Turn this off when monitoring through your interface to avoid hearing the input twice.", .Monitor(strip.mute))
+                    break
+                }
+            }
         }
         v.col("takes", ui.Box { w: .Fixed { pt: 200.0 }, ..column }) { mut v =>
             v.text("takes", "A take keeps", label)
