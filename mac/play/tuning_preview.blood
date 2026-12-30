@@ -121,6 +121,7 @@ fn audition(mut p: TuningPreview, desk: town.desk.Town, args: std.json.Value, no
     p.stop(desk, mut out)
     p = TuningPreview { tuning: t, root, scale, began: now, plain: device is .None, steps: preview_steps(t, root, key_of(desk.piece.session.score).scale, scale) }
     let voice = device ?? town.score.Device { id: "$PREVIEW_TRACK:sine", device_id: "sine", params: Map.new() }
+    if p.plain { let _ = voice.params.insert("gain",0.2) }
     preview_voice(desk, .Some(voice), mut out)
     p.tick(desk, now, mut out)
     let result = std.json.object()

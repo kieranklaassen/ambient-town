@@ -52,6 +52,7 @@ pub struct State {
     pub mapping: town.desk.Mapping = .Off
     deck: Deck = Deck {}
     strokes: StrokeDesk = StrokeDesk {}
+    midi: MidiHands = MidiHands {}
     agent: AgentKeys = AgentKeys {}
     preview: TuningPreview = TuningPreview {}
     browser: TuningBrowser = TuningBrowser {}
@@ -286,7 +287,16 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
             s.deck.rig.publish(desk, mut out)
             let _ = out.ask(.Reply { to: errand.id, outcome: move outcome })
         }
-        .Midi { .. } | .MidiGone { .. } => {}
+        .Midi { port, bytes } => {
+            let notes: Vec<Sound> = []
+            s.midi.read(port,bytes,mut s.router,mut notes)
+            emit_sounds(mut s,desk,move notes,mut out)
+        }
+        .MidiGone { port } => {
+            let notes: Vec<Sound> = []
+            s.midi.gone(port,mut s.router,mut notes)
+            emit_sounds(mut s,desk,move notes,mut out)
+        }
         .ComputerKeyDown { letter } => {
             let lo = lower_ascii(letter)
             if s.keys.held_keys.contains(lo) { return }
