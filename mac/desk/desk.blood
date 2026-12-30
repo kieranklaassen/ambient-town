@@ -20,6 +20,8 @@ pub struct Town {
     pub at: f64 = 0.0
     /// Which round of the loop it is, counted from 0. Stop goes back to the first.
     pub pass: u64 = 0
+    /// How many seconds into it the sound is that `Hear` plays, while one sounds.
+    pub heard_at: Option<f64> = .None
     /// How far a bounce is, from 0 to 1, while one runs.
     pub bounce: Option<f64> = .None
     pub hand: town.desk.Hand = .Nothing
@@ -178,8 +180,8 @@ pub enum Ask {
     /// How fast the tape runs, where 1 is as written.
     Tape { speed: f64 }
     Take(town.desk.Hand)
-    /// Plays a sound by its address beside the piece, or stops what is heard.
-    Hear { url: str }, Hush
+    /// Plays a sound beside the piece, from `from` seconds into it and with `gain` as a factor, or stops what is heard.
+    Hear { frames: town.sound.Frames, from: f64, gain: f64 }, Hush
     NoteOn { track: str, note: town.desk.Note }
     /// `slide` is how far up the key the finger is, from 0 to 1.
     Bend { track: str, id: u32, hz: f32, press: f32, slide: f32 = 0.0 }

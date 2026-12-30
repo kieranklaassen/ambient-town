@@ -12,7 +12,7 @@ It takes a Mac with macOS 15 or later and Blood 0.0.22 (`workspace.blood` pins i
 cd mac
 blood check --all-errors    # types, on Linux too
 blood test                  # every test, on Linux too
-blood build town.main --release -o build/town
+blood build town.main --release --lto thin -o build/town
 TOWN_PIECE=../standalone/public/town.ambient TOWN_SOUNDS=/path/to/sounds build/town
 ```
 
@@ -62,8 +62,8 @@ Slow work leaves the window's thread. A part that has some gives a `Bench` with
 two channels, jobs and results, and a function `work(bench)` that takes jobs
 until the channel closes. `main` forks one for each such part, closes it at the
 end and hands the bench to the part's `on`, which looks for results with
-`cmds.after`. A loop and one worker have run side by side like this on Linux, and
-not yet beside the window on a Mac.
+`cmds.after`. Four workers run
+beside the window like this on a Mac.
 
 The window's outer column hears the keys, and `town.play.hears` says at once
 which of them it plays. The rest go on to the shortcuts (`v.key`). A click on
@@ -92,6 +92,12 @@ anything but a text field gives the focus back to that column (`astray` in
   hands on no right clicks, though `on_input` has a name for them, and a `v.canvas` draws 256 strokes at most (`v.tris` draws more).
 - A font file is drawn in its first weight, whatever weight is asked for. So each
   weight is a file and a slot of its own (`pro/look.blood`).
+- On a Mac only a press and the keys carry modifiers. A `.Move` or an `.Up` has
+  none, so a drag keeps those of its press and follows `ui.InputKind.Mods`,
+  which comes to whatever has the focus.
+- Without `--lto thin` the audio thread slows down as the program grows: Blood
+  then calls a check for null at each read of a pointer. `blood test` has no
+  such flag, so its times are slower than the app's.
 - The space bar comes as `ui.KeyIn.Space`, never as a `Char` or as `Text`.
 - `blood test` fails on Linux for a part that draws when libharfbuzz-dev is
   installed, as `.agents/setup` does: `ui` then uses inline assembly that Blood

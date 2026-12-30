@@ -38,6 +38,8 @@ pub struct State {
     /// Who waits for the end of an errand, by its number.
     waiting: Map<u64, town.desk.Part>
     began: bool = false
+    // The piece changed, and `library` has not heard of it.
+    changed: bool = false
     // The part whose hand still moves, and what the others asked of the piece meanwhile.
     mover: Option<town.desk.Part> = .None
     held: Vec<town.desk.Request> = []
@@ -194,6 +196,7 @@ priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs
     }
     s.engine.show(s.town.piece.session.score, s.town.catalog)
     s.town.unsaved = true
+    s.changed = true
     .Done
 }
 
@@ -212,6 +215,7 @@ priv fn put(mut s: State, move piece: town.score.Document, move file: Option<str
     s.town.file = move file
     s.town.unsaved = false
     s.history = town.piece.History.new()
+    s.changed = true
 }
 
 // Puts the piece in a file in place of this one.
@@ -424,6 +428,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
             }
         }
     }
+    if s.changed { s.changed = false; cmds.send(Msg.Library(.Changed)) }
 }
 
 // The list beside the sounds. Without it the app opens and stays silent.
