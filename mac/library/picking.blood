@@ -37,11 +37,11 @@ fn prepare_brush(mut b: BrowserState, desk: town.desk.Town, args: std.json.Value
         choose(mut b, desk, ix, move source, mut out)
         return .None
     }
-    .Some("There is no factory sound with that soundId.")
+    .Some("There is no sound with that soundId.")
 }
 
 priv fn pick(mut b: BrowserState, mut p: Preview, desk: town.desk.Town, bench: Bench, ix: u64, play: bool, mut out: town.desk.Asks) -> bool {
-    let again = p.row == .Some((b.mode, ix)) && (!p.playing || desk.heard_at.is_some())
+    let again = playing_row(p, b, ix, desk)
     stop(mut p, mut out)
     if again && play { return false }
     let .Some(index) = b.index else { return false }
@@ -77,7 +77,6 @@ fn on_samples(mut b: BrowserState, mut p: Preview, desk: town.desk.Town, bench: 
     match move msg {
         .Query(q) => b.query = move q
         .ClearQuery => b.query = ""
-        .PickSource(src) => { b.source = src; b.pack_menu_open = false }
         .TogglePackMenu => { b.pack_menu_open = !b.pack_menu_open; return false }
         .PickPack(id) => { b.pack = move id; b.pack_menu_open = false }
         .PickScope(scope) => b.scope = scope
@@ -108,6 +107,7 @@ fn on_samples(mut b: BrowserState, mut p: Preview, desk: town.desk.Town, bench: 
                 return false
             }
             let .Some(index) = b.index else { return false }
+            if entry_ix >= index.sounds.len() { b.dragging = false; let _ = out.ask(.Carry(.None)); return false }
             let source = source_for_entry(index.sounds[entry_ix], desk.piece)
             let dropped = ev.kind is .End
             b.dragging = !dropped

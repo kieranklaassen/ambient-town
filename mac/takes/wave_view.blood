@@ -1,0 +1,126 @@
+namespace town.takes
+
+fn wave_button(mut v: ui.View<Msg>, l: town.pro.Look, key: str, label: str, note: str, off: bool, move msg: WaveMsg) {
+    town.pro.button(mut v, key, label, town.pro.Press { off }, town.pro.Info { title: label.clone(), text: note.clone() }, l, { move i => Msg.Say(move i) }, .Wave(move msg))
+}
+
+priv fn library_column(w: Wave, mut v: ui.View<Msg>, l: town.pro.Look) {
+    let busy = w.wait.is_some()
+    let row = ui.Box { gap: l.gap, align: .Center }
+    v.row("files", row) { mut v =>
+        wave_button(mut v, l, "open", "Open file…", "Choose an SFZ or a Decent Sampler preset together with its WAV samples, or a folder containing them.", busy, .Open)
+        wave_button(mut v, l, "refresh", "Refresh", "Read the library and the piece again. Discards unapplied values.", busy, .Refresh)
+    }
+    if w.less || w.notice != "" {
+        v.row("note", row) { mut v =>
+            if w.less { wave_button(mut v, l, "less", "Load less", "Try fewer layers or keys until the instrument fits in sample memory.", busy, .Less) }
+            wave_button(mut v, l, "dismiss", "Dismiss", "Put the report away and discard any file still waiting for Load less.", busy, .Dismiss)
+        }
+    }
+    if w.ids.is_empty() {
+        if !busy { v.text("empty", "No instruments in this library.", v.style(l.words(l.muted, l.text_size))) }
+        return
+    }
+    town.pro.list(mut v, "instruments", w.instruments.view_of(), w.list, 168.0, l, { move i => Msg.Say(move i) }, { e => Msg.Wave(.Instrument(e)) })
+    v.row("play", row) { mut v =>
+        wave_button(mut v, l, "preview", "Preview", "Hear the selected instrument without changing the keys.", busy, .Preview)
+        wave_button(mut v, l, "load", "Load on keys", "Replace the instrument on the keys with this one from the library.", busy || w.active == w.id, .Load)
+    }
+    v.row("rename", row) { mut v =>
+        town.pro.text_field(mut v, "name", "Name", w.name, town.pro.Field { off: busy }, town.pro.Info { title: "Instrument name", text: "Type a new library name. Press Return or Rename to keep it." }, l, { move i => Msg.Say(move i) }, { move c => Msg.Wave(.Type(5, move c)) })
+        if !busy { v.on_key(.Enter, ui.Mods {}, .Wave(.Rename)) }
+        wave_button(mut v, l, "rename", "Rename", "Use this name for the selected library instrument.", busy, .Rename)
+    }
+    v.row("export", row) { mut v =>
+        wave_button(mut v, l, "sfz", "Export SFZ…", "Save the library instrument as an SFZ with edited WAV samples in a zip.", busy, .Export("sfz"))
+        wave_button(mut v, l, "dspreset", ".dspreset…", "Save a Decent Sampler preset with the library's edited WAV samples in a zip.", busy, .Export("dspreset"))
+    }
+    v.row("remove", row) { mut v =>
+        if w.confirm {
+            wave_button(mut v, l, "delete", "Delete from library", "Remove this instrument from this Mac's library. Piece undo cannot bring it back.", busy, .Delete)
+            wave_button(mut v, l, "cancel", "Cancel", "Leave the instrument in the library.", busy, .Confirm(false))
+        } else {
+            wave_button(mut v, l, "confirm", "Delete…", "Ask to remove this instrument. An instrument on the keys cannot be deleted.", busy || w.id == w.active, .Confirm(true))
+        }
+    }
+}
+
+priv fn sound_column(w: Wave, mut v: ui.View<Msg>, l: town.pro.Look) {
+    if w.sounds.is_empty() { return }
+    let busy = w.wait.is_some()
+    let row = ui.Box { gap: l.gap, align: .Center }
+    let label = v.style(l.words(l.muted, l.label_size))
+    v.row("scope", row) { mut v =>
+        v.text("label", "Edit in", label)
+        for (scope, name, note) in [
+            ("piece", "This piece", "Changes go into this piece's undo history and leave the library alone."),
+            ("library", "Library", "Change the library instrument directly, outside piece undo. Pieces keeping their own edits keep them.")
+        ] {
+            town.pro.switch(mut v, scope, name, town.pro.Press { on: w.scope == scope, off: busy || (scope == "piece" && w.id != w.active) }, town.pro.Info { title: name.clone(), text: note.clone() }, l, { move i => Msg.Say(move i) }, .Wave(.Scope(scope.clone())))
+        }
+    }
+    if w.id == w.active { v.text("own", if w.own { "This piece keeps its own edits." } else { "This piece follows the library." }, label) }
+    town.pro.list(mut v, "sounds", w.sounds.view_of(), w.sound, 96.0, l, { move i => Msg.Say(move i) }, { e => Msg.Wave(.Sound(e)) })
+    if w.draft.len() != 5 { return }
+    v.row("values", row) { mut v =>
+        let labels = ["Start · s", "End · s", "Fade in · s", "Fade out · s", "Level · dB"]
+        let notes = ["Start this sound here, in seconds from its original beginning.", "Stop this sound here, in seconds from its original beginning.", "Fade in from the trimmed start over this many seconds.", "Fade out to the trimmed end over this many seconds.", "Adjust this sound by −24 to +12 dB relative to its original level."]
+        for i in 0..labels.len() {
+            v.col_at("number", i, ui.Box { gap: l.gap }) { mut v =>
+                v.text("label", labels[i], label)
+                town.pro.text_field(mut v, "input", "0", w.draft[i], town.pro.Field { off: busy }, town.pro.Info { title: labels[i].clone(), text: notes[i].clone() }, l, { move info => Msg.Say(move info) }, { move c => Msg.Wave(.Type(i, move c)) })
+                if !busy { v.on_key(.Enter, ui.Mods {}, .Wave(.Apply)) }
+            }
+        }
+    }
+    v.row("edit", row) { mut v =>
+        wave_button(mut v, l, "apply", "Apply", "Keep the values you changed for this sound in the selected scope. Return does the same.", busy, .Apply)
+        wave_button(mut v, l, "hear", "Apply and hear", "Apply changes to the selected sound and play it once.", busy, .Hear)
+        wave_button(mut v, l, "reset", "Reset sound", "Put this sound back as it was made, including its full length and original level.", busy, .Reset(false))
+    }
+    v.row("all", row) { mut v =>
+        wave_button(mut v, l, "fades", "Set fades for all", "Give every sound the two fade lengths above. Other uncommitted fields are discarded.", busy, .Fades)
+        wave_button(mut v, l, "reset", "Reset all", "Return every sound to its original length, fades and level in the selected scope.", busy, .Reset(true))
+    }
+    if w.scope == "piece" {
+        v.row("save", row) { mut v =>
+            wave_button(mut v, l, "save", "Save to instrument", "Copy the piece's applied edits to the library instrument. The piece keeps its own edits.", busy || !w.own, .Save("instrument"))
+            wave_button(mut v, l, "new", "Save as new", "Make a new library instrument with this piece's applied edits and play it on the keys.", busy, .Save("new"))
+            wave_button(mut v, l, "revert", "Revert", "Drop this piece's edits and follow the library again. This is different from Reset all.", busy || !w.own, .Revert)
+        }
+    }
+}
+
+fn draw_wave(w: Wave, mut v: ui.View<Msg>, l: town.pro.Look) {
+    let shade = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0, 0, 0, 0.28)) })
+    let width = std.f32.min(778.0, v.width() - 24.0)
+    let height = std.f32.max(100.0, v.height() - 104.0)
+    v.stack("wave", ui.Box { h: .Fill, style: shade }) { mut v =>
+        v.rect("outside", ui.Box.fill()); v.on_click(.Wave(.Close)); v.decorative()
+        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let panel = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(l.raised), radius: l.panel_radius, pad: ui.Insets.all(16.0), border_w: 1.0, border: .Some(l.edge) })
+            v.col("made", ui.Box { w: .Fixed(width), gap: l.space, style: panel }) { mut v =>
+                v.describe_dialog(); v.key(.Escape, ui.Mods {}, .Wave(.Close))
+                v.row("head", ui.Box { gap: l.space, align: .Center }) { mut v =>
+                    v.text_box("title", "Made instruments", .Fill, .Hug, v.style(l.words(l.text, l.title_size)))
+                    if w.wait.is_some() { v.text("wait", "Working…", v.style(l.words(l.muted, l.label_size))) }
+                    wave_button(mut v, l, "stop", "Stop", "Stop the current preview without stopping the piece.", false, .Stop)
+                    wave_button(mut v, l, "close", "Close", "Stop previewing and close the editor. Unapplied values are discarded. Escape also closes it.", false, .Close)
+                }
+                v.scroll("body", ui.Box { max_h: height, gap: l.space }) { mut v =>
+                    if w.playing != "" { v.text_box("playing", w.playing, .Fill, .Hug, v.style(l.words(l.muted, l.text_size))) }
+                    if w.notice != "" { v.text_box("notice", w.notice, .Fill, .Hug, v.style(l.words(l.warn, l.label_size))) }
+                    if width < 710.0 {
+                        library_column(w, mut v, l)
+                        sound_column(w, mut v, l)
+                    } else {
+                        v.row("columns", ui.Box { gap: 18.0 }) { mut v =>
+                            v.col("book", ui.Box { w: .Fixed(256.0), gap: l.space }) { mut v => library_column(w, mut v, l) }
+                            v.col("editor", ui.Box { gap: l.space }) { mut v => sound_column(w, mut v, l) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

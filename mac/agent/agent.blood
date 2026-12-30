@@ -190,6 +190,15 @@ priv fn handle(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.
                 s.chat.offers.publishing = .None
                 return
             }
+            if s.chat.context is .Some((pending, words)) && pending == id {
+                let unchanged = words == s.chat.draft
+                s.chat.context = .None
+                if !unchanged { return }
+                let cloud = if answer.outcome is .Told(value) { value.clone() } else { std.json.Value.Null }
+                s.chat.send(desk, cloud)
+                s.chat.poll(desk, mut out, mut cmds)
+                return
+            }
             let answer = match move answer.outcome {
                 .Rendered(audio) => { s.begin_preview(id, move audio, desk, mut cmds); return }
                 other => town.desk.Answer { id, outcome: move other }
@@ -215,7 +224,13 @@ priv fn handle(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.
             return
         }
         .Poll => { s.chat.ticking = false; s.chat.poll(desk, mut out, mut cmds); return }
-        .Send => { s.chat.send(desk); s.chat.poll(desk, mut out, mut cmds); return }
+        .Send => {
+            if !s.chat.busy() && !std.text.trim(s.chat.draft).is_empty() {
+                let id = out.ask(.Have { part: .Cloud, tool: "get_cloud_state", with: json("{}") })
+                s.chat.context = .Some((id, s.chat.draft.clone()))
+            }
+            return
+        }
         .Stop => { s.chat.halt(false); s.chat.poll(desk, mut out, mut cmds); return }
         .New => { s.chat.halt(true); s.chat.poll(desk, mut out, mut cmds); return }
         .Give(value) => { s.chat.give(value); s.chat.poll(desk, mut out, mut cmds); return }

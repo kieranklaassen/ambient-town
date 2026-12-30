@@ -166,6 +166,79 @@ priv fn open_recordings(desk: town.desk.Town, mut s: State, mut out: town.desk.A
     Bench.release(move bench)
 }
 
+test "Takes searches session recordings, paints, drags and lays one not yet in the score" {
+    provide { std.sys.Host } {
+        let desk = make_test_town(1, 120.0, "{}", move [])
+        let bench = Bench.new("", "")
+        defer { Bench.release(move bench) }
+        let s = State.new()
+        let cmds = ui.Cmds.new<Msg>()
+        let out = town.desk.Asks.new(.Library, 1)
+        on(mut s, desk, bench, .Begin, mut out, mut cmds)
+        on(mut s, desk, bench, .PickSource(.Takes), mut out, mut cmds)
+        on(mut s, desk, bench, .Query("voice"), mut out, mut cmds)
+        desk.piece.session.takes = std.json.Value.parse(r#"[{"sampleId":3000000002,"name":"Piano","file":"missing"},{"sampleId":3000000007,"name":"Soft voice","file":"v","durationSec":2.5,"notes":[{"note":62}]}]"#)?
+        let _ = desk.piece.assets.insert("v", test_wav(1, 16, [0,128,255,127]))
+        on(mut s, desk, bench, .Changed, mut out, mut cmds)
+        assert s.takes.flat.len() == 1 && s.takes.flat[0] is .Sample { entry_ix: 1 }
+        on(mut s, desk, bench, .PlayOnClick, mut out, mut cmds)
+        on(mut s, desk, bench, .PickRow(1), mut out, mut cmds)
+        let .Brush(.Some(src)) = out.all[0].ask.clone() else { assert false; return }
+        assert src.id == "3000000007" && src.url == .Some("take:7") && src.duration_sec == .Some(2.5)
+        let drag = ui.DragEvent { kind: .End, x: 8.0, y: 3.0, start_x: 0.0, start_y: 0.0, dx: 8.0, dy: 3.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 200.0, h: 24.0 } }
+        on(mut s, desk, bench, .DragRow { entry_ix: 1, ev: drag }, mut out, mut cmds)
+        assert out.all[2].ask is .Carry(.Some(c)) && c.dropped && c.source == src
+        on(mut s, desk, bench, .LoadPicked, mut out, mut cmds)
+        let .Have { part: .Field, tool: "lay_across", with } = out.all[3].ask else { assert false; return }
+        assert std.json.decode<town.score.Source>(with.get("source")?.encode())? == src
+        out.all.clear()
+        on(mut s, desk, bench, .PickSource(.Factory), mut out, mut cmds)
+        let args = std.json.Value.parse(r#"{"soundId":3000000007}"#)?
+        on(mut s, desk, bench, .Do(town.desk.Errand { id: 10, tool: "set_brush", with: args.clone() }), mut out, mut cmds)
+        assert out.all[0].ask is .Brush(.Some(sound)) && sound.url == .Some("take:7")
+        assert out.all[1].ask is .Have { part: .Field, tool: "set_brush", .. }
+        on(mut s, desk, bench, .Do(town.desk.Errand { id: 11, tool: "get_sound", with: args }), mut out, mut cmds)
+        let .Reply { to: 11, outcome: .Told(row) } = out.all[2].ask else { assert false; return }
+        assert arg(row, "source") == "take" && arg(row, "name") == "Soft voice" && row.get("played")? == std.json.Value.parse(r#"[{"note":62}]"#)?
+        let filter = std.json.Value.parse(r#"{"source":"take","query":"piano"}"#)?
+        on(mut s, desk, bench, .Do(town.desk.Errand { id: 12, tool: "list_sounds", with: filter }), mut out, mut cmds)
+        let .Reply { to: 12, outcome: .Told(page) } = out.all[3].ask else { assert false; return }
+        assert page.get("total")?.as_u64() == .Some(1) && page.get("sounds")? is .List { items } && items.len() == 1 && arg(items[0], "unreadable").contains("missing")
+        assert drain_jobs(bench).is_empty()
+        desk.piece.session.takes = .Null
+        on(mut s, desk, bench, .Changed, mut out, mut cmds)
+        assert s.takes.flat.is_empty() && s.takes.picked.is_none()
+    }
+}
+
+test "audition_sound decodes a take on the worker without the bank, picking or giving it to the piece" {
+    provide { std.Unsafe } {
+        provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+            let desk = make_test_town(1, 120.0, "{}", move [])
+            desk.piece.session.takes = std.json.Value.parse(r#"[{"sampleId":3000000007,"name":"Bird","file":"v"}]"#)?
+            let _ = desk.piece.assets.insert("v", test_wav(1, 16, [0,128,255,127]))
+            let bench = Bench.new("missing-catalog", "missing-bank")
+            defer { Bench.release(move bench) }
+            let s = State.new()
+            let cmds = ui.Cmds.new<Msg>()
+            let out = town.desk.Asks.new(.Library, 1)
+            on(mut s, desk, bench, .Begin, mut out, mut cmds)
+            let args = std.json.Value.parse(r#"{"soundId":3000000007}"#)?
+            on(mut s, desk, bench, .Do(town.desk.Errand { id: 15, tool: "audition_sound", with: args }), mut out, mut cmds)
+            assert out.all.is_empty() && s.takes.picked.is_none()
+            bench.jobs.close()
+            provide { std.tasks.PoolTasks } { work(bench) }
+            on(mut s, desk, bench, .Check, mut out, mut cmds)
+            assert out.all.len() == 1 && out.all[0].ask is .Hear { frames, .. } && frames.rate == 44100.0 && frames.left[0] == -1.0f32 && frames.right == frames.left
+            on(mut s, desk, bench, .Answer(town.desk.Answer { id: out.all[0].id, outcome: .Done }), mut out, mut cmds)
+            assert out.all.len() == 2 && out.all[1].ask is .Reply { to: 15, outcome: .Told(value) } && arg(value, "playing") == "Bird"
+            desk.piece.number += 1
+            on(mut s, desk, bench, .Changed, mut out, mut cmds)
+            assert out.all.len() == 3 && out.all[2].ask is .Hush && !s.preview.playing
+        }
+    }
+}
+
 test "a factory failure does not prevent a saved take giving its frames and shape" {
     provide { std.Unsafe } {
         provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
@@ -646,12 +719,16 @@ test "Samples lists the bank in groups and ranks the same matches as the live br
                 let _ = taller.step_with(s, mut shell, ui.OutlineText {}, show_browser)
                 assert s.browser.flat[19] is .Sample { entry_ix } && taller.rect_of(rows.child("row-$entry_ix")) is .Some(r) && r.y == area.y + 456.0
             }
-            for source in [SourceTab.Made, SourceTab.Library, SourceTab.Local, SourceTab.Takes] {
+            for source in [SourceTab.Made, SourceTab.Library, SourceTab.Local] {
                 on(mut s, desk, bench, .PickSource(source), mut out, mut cmds)
                 scene.invalidate()
                 let _ = scene.step_with(s, mut shell, ui.OutlineText {}, show_browser)
                 assert scene.rect_of(body.child("source-soon").child("msg")).is_some() && scene.rect_of(rows).is_none()
             }
+            on(mut s, desk, bench, .PickSource(.Takes), mut out, mut cmds)
+            scene.invalidate()
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, show_browser)
+            assert scene.rect_of(body.child("nothing").child("empty")).is_some()
             on(mut s, desk, bench, .PickSource(.Factory), mut out, mut cmds)
             let reasons: Map<str, u64> = Map.new()
             let unavailable = 0u64
@@ -773,7 +850,10 @@ test "stop_audition sends exactly one Hush even when another part started playba
         for playing in [false, true] {
             s.preview.playing = playing
             on(mut s, desk, bench, .Do(town.desk.Errand { id: 9, tool: "stop_audition", with: std.json.object().finish() }), mut out, mut cmds)
-            assert out.all.len() == 2 && out.all[0].ask is .Hush && out.all[1].ask is .Reply { to: 9, outcome: .Told(_) }
+            assert out.all.len() == 3 && out.all[0].ask is .Hush && out.all[2].ask is .Reply { to: 9, outcome: .Told(_) }
+            assert out.all[1].ask is .Have { part: .Play, tool: "stop_audition", with } && with == std.json.object().finish()
+            on(mut s, desk, bench, .Answer(town.desk.Answer { id: out.all[1].id, outcome: .Done }), mut out, mut cmds)
+            assert out.all.len() == 3
             out.all.clear()
         }
     }
@@ -842,7 +922,7 @@ test "Shared preview cancels across tabs, uses the picked recipe and replies onl
         on(mut s, desk, bench, .Answer(town.desk.Answer { id, outcome: .Done }), mut out, mut cmds)
         assert out.all[1].ask is .Reply { to: 92, outcome: .Told(v) } && v.get_view("lengthSec") is .Some(n) && n.as_f64() == .Some(1.0)
         on(mut s, desk, bench, .Do(town.desk.Errand { id: 93, tool: "stop_audition", with: std.json.object().finish() }), mut out, mut cmds)
-        assert out.all[2].ask is .Hush && out.all[3].ask is .Reply { to: 93, outcome: .Told(_) }
+        assert out.all[2].ask is .Hush && out.all[4].ask is .Reply { to: 93, outcome: .Told(_) }
 
         out.all.clear()
         on(mut s, desk, bench, .PickMode(.Effects), mut out, mut cmds)
@@ -898,7 +978,7 @@ test "play_sample sends the full factory address and supplied holder to the shar
         on(mut s, desk, bench, .Answer(town.desk.Answer { id, outcome: .Done }), mut out, mut cmds)
         assert out.all[1].ask is .Reply { to: 71, outcome: .Told(v) } && v.get_view("soundId") is .Some(n) && n.as_u64() == .Some(456)
         on(mut s, desk, bench, .Do(town.desk.Errand { id: 72, tool: "stop_audition", with: std.json.object().finish() }), mut out, mut cmds)
-        assert out.all[2].ask is .Hush && out.all[3].ask is .Reply { to: 72, outcome: .Told(_) }
+        assert out.all[2].ask is .Hush && out.all[4].ask is .Reply { to: 72, outcome: .Told(_) }
     }
 }
 
@@ -960,6 +1040,14 @@ test "Samples picks and carries the piece's own source, and preview is separate 
         on(mut s, desk, bench, .ReadIndex, mut out, mut cmds)
         let piece = drain_jobs(bench)
         assert piece.len() == 1 && piece[0].preview.is_none()
+        let filter = std.json.Value.parse(r#"{"pack":"factory","kind":"texture","query":"WIND"}"#)?
+        on(mut s, desk, bench, .Do(town.desk.Errand { id: 12, tool: "list_sounds", with: filter }), mut out, mut cmds)
+        let .Reply { to: 12, outcome: .Told(page) } = out.all[0].ask else { assert false; return }
+        assert page.get("total")?.as_u64() == .Some(1) && page.get("sounds")? is .List { items } && items.len() == 1 && items[0].get("soundId")?.as_u64() == .Some(1000000001)
+        let args = std.json.Value.parse(r#"{"soundId":1000000001}"#)?
+        on(mut s, desk, bench, .Do(town.desk.Errand { id: 13, tool: "get_sound", with: args }), mut out, mut cmds)
+        assert out.all[1].ask is .Reply { to: 13, outcome: .Told(row) } && arg(row, "name") == "Wind" && arg(row, "source") == "factory"
+        out.all.clear()
         // A row used by a stroke carries a badge behind the play mark.
         s.browser.in_piece.insert("factory:wind")
         let shell = ui.FakeShell {}

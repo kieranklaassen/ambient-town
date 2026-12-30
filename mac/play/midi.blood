@@ -1,0 +1,143 @@
+namespace town.play
+
+// Ports splits packets and running status. A keyboard stays plain until it
+// declares a zone, sends a finger's landing, or plays three channels singly.
+struct MidiHands { ports: Map<str,MidiPort> = Map.new(), serial: u32 = 0 }
+struct MidiPort {
+    channels: Vec<MidiChannel> = Vec.filled(16,MidiChannel {})
+    notes: Vec<MidiKey> = [], lower: u8 = 0, upper: u8 = 0, pedal: bool = false
+}
+@derive(Copy)
+struct MidiChannel {
+    wheel: f64 = 0.0, press: f64 = 0.0, slide: f64 = 0.5, range: Option<f64> = .None
+    high: u8 = 127, low: u8 = 127, said: u8 = 0
+}
+struct MidiKey {
+    channel: u8, key: u32, voice: Option<u32>, up: bool = false, pressure: Option<f64> = .None
+    bend: f64 = 0.0, press: f64 = 0.0, slide: f64 = 0.5
+}
+
+fn MidiHands.gone(mut hands: MidiHands, port: str, mut r: NoteRouter, mut notes: Vec<Sound>) {
+    let _ = hands.ports.shift_remove(port)
+    r.cut_source("midi:${port.len()}:$port",mut notes)
+}
+
+priv fn MidiPort.master(p: MidiPort, c: u8) -> u8 {
+    if c > 0 && c <= p.lower { return 0 }
+    if c < 15 && c >= 15-p.upper { return 15 }
+    c
+}
+
+priv fn MidiPort.move_hands(mut p: MidiPort, mut r: NoteRouter, mut notes: Vec<Sound>) {
+    for i in 0u64..p.notes.len() {
+        let n = p.notes[i]
+        let .Some(id) = n.voice else { continue }
+        let c = p.channels[n.channel.to_u64()]
+        let master = p.master(n.channel)
+        let bend = c.wheel * (c.range ?? (if master == n.channel { 2.0 } else { 48.0 }))
+        let press = n.pressure ?? c.press
+        let slide = if p.lower + p.upper > 0 { c.slide } else { 0.5f64 }
+        if master != n.channel {
+            let all = p.channels[master.to_u64()]
+            bend = std.f64.clamp(bend + all.wheel*(all.range ?? 2.0),-48.0,48.0)
+            press = std.f64.max(press,all.press)
+            slide = std.f64.clamp(slide+all.slide-0.5,0.0,1.0)
+        }
+        if n.bend != bend { r.finger(id,.Bend,bend,mut notes); p.notes[i].bend = bend }
+        if n.press != press { r.finger(id,.Press,press,mut notes); p.notes[i].press = press }
+        if n.slide != slide { r.finger(id,.Slide,slide,mut notes); p.notes[i].slide = slide }
+    }
+}
+
+fn MidiHands.read(mut hands: MidiHands, port: str, bytes: [u8], mut r: NoteRouter, mut notes: Vec<Sound>) {
+    if bytes.len < 2 || bytes[0] < 128 || bytes[0] >= 240 || bytes[1] > 127 { return }
+    let op = bytes[0] & 240u8
+    let ch = bytes[0] & 15u8
+    if op == 192 || (op != 208 && (bytes.len != 3 || bytes[2] > 127)) { return }
+    let a = bytes[1]
+    let b = if op == 208 { 0u8 } else { bytes[2] }
+    let source = "midi:${port.len()}:$port"
+    let p = hands.ports.shift_remove(port) ?? MidiPort {}
+    let c = p.channels[ch.to_u64()]
+    let held = p.notes.find_index({ n => n.channel == ch && !n.up }).is_some()
+    if op == 144 || op == 128 {
+        let down = op == 144 && b > 0
+        let key = a.to_u32()
+        if p.notes.find_index({ n => n.channel == ch && n.key == key }) is .Some(i) {
+            if !p.notes[i].up {
+                if down { r.cut("$source:$ch",key,mut notes) } else { r.release("$source:$ch",key,mut notes) }
+            }
+            if !down && p.pedal && p.lower+p.upper == 0 { p.notes[i].up = true }
+            else { let _ = try p.notes.remove(i) }
+        }
+        if down {
+            if p.lower+p.upper == 0 && ch > 0 && ch < 15 {
+                let seen: Set<u8> = Set.new()
+                let _ = seen.insert(ch)
+                let split = false
+                for n in p.notes {
+                    if n.up || n.channel == 0 || n.channel == 15 { continue }
+                    if seen.contains(n.channel) { split = true }
+                    let _ = seen.insert(n.channel)
+                }
+                if (!held && c.said == 7) || (!split && seen.len() >= 3) { p.lower = 15 }
+            }
+            c.said = 0
+            let own: Option<u32> = .None
+            if p.lower+p.upper > 0 { hands.serial += 1; own = .Some(FINGER_NOTE_BASE + 200_000_000 + hands.serial) }
+            let gain = std.f64.max(0.05,b.to_f64()/127.0*0.8)
+            let voice = r.press("$source:$ch",key,.Some(gain),own,1.0,mut notes)
+            p.notes.push(MidiKey { channel: ch,key,voice })
+        } else if p.master(ch) != ch && p.notes.find_index({ n => n.channel == ch }).is_none() {
+            c.wheel = 0.0; c.press = 0.0
+        }
+    } else if op == 224 {
+        let raw = b.to_f64()*128.0+a.to_f64()-8192.0
+        c.wheel = raw / (if raw > 0.0 { 8191.0 } else { 8192.0 })
+        if !held { c.said = c.said | 1u8 }
+    } else if op == 208 || op == 160 {
+        if op == 208 { c.press = a.to_f64()/127.0; if !held { c.said = c.said | 2u8 } }
+        for i in 0u64..p.notes.len() {
+            if p.notes[i].channel != ch { continue }
+            if op == 208 { p.notes[i].pressure = .None }
+            else if p.notes[i].key == a.to_u32() { p.notes[i].pressure = .Some(b.to_f64()/127.0) }
+        }
+    } else if op == 176 {
+        match a {
+            74 => {
+                c.slide = if b <= 64 { b.to_f64()/128.0 } else { 0.5 + (b-64).to_f64()/126.0 }
+                if !held { c.said = c.said | 4u8 }
+            }
+            64 | 121 => {
+                if a == 121 { c.wheel = 0.0; c.press = 0.0 }
+                p.pedal = a == 64 && b >= 64
+                r.pedal(source,p.pedal,mut notes)
+                if !p.pedal { p.notes.retain({ n => !n.up }) }
+            }
+            101 => c.high = b
+            100 => c.low = b
+            98 | 99 => { c.high = 127; c.low = 127 }
+            6 | 38 => {
+                if c.high == 0 && c.low == 6 && a == 6 && b <= 15 && (ch == 0 || ch == 15) {
+                    let room = if b == 0 { 15u8 } else { 15u8-std.num.max(b,1u8) }
+                    if ch == 0 { p.lower = b; p.upper = std.num.min(p.upper,room) }
+                    else { p.upper = b; p.lower = std.num.min(p.lower,room) }
+                } else if c.high == 0 && c.low == 0 {
+                    let master = p.master(ch)
+                    let range = if a == 6 { b.to_f64() } else { std.f64.floor(c.range ?? (if master == ch { 2.0 } else { 48.0 })) + std.num.min(99u8,b).to_f64()/100.0 }
+                    c.range = .Some(range)
+                    if master != ch { for j in 0u64..16 { if j.to_u8() != master && p.master(j.to_u8()) == master { p.channels[j].range = c.range } } }
+                }
+            }
+            120 | 123 => {
+                for n in p.notes { if n.channel == ch || p.master(n.channel) == ch { r.cut("$source:${n.channel}",n.key,mut notes) } }
+                let lower = p.lower; let upper = p.upper
+                p.notes.retain({ n => n.channel != ch && !(ch == 0 && n.channel <= lower) && !(ch == 15 && n.channel >= 15-upper) })
+            }
+            _ => {}
+        }
+    }
+    p.channels[ch.to_u64()] = c
+    p.move_hands(mut r,mut notes)
+    let _ = hands.ports.insert(port.clone(),move p)
+}

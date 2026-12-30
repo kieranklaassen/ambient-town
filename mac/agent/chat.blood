@@ -18,21 +18,24 @@ struct Chat {
     calls: Vec<std.json.Value> = []
     results: Vec<str> = []
     waiting: Option<Call> = .None
+    context: Option<(u64, str)> = .None
 }
 
-fn Chat.busy(c: Chat) -> bool { c.active != 0 || !c.calls.is_empty() }
+fn Chat.busy(c: Chat) -> bool { c.context.is_some() || c.active != 0 || !c.calls.is_empty() }
 
 fn content_of(reply: str) -> str {
     let first = field(json(reply), "content").at(0) ?? .Null
     text(first, "text")
 }
 
-fn Chat.send(mut c: Chat, desk: town.desk.Town) {
+fn Chat.send(mut c: Chat, desk: town.desk.Town, cloud: std.json.Value) {
     if c.busy() { return }
     let words = std.text.trim(c.draft)
     if words.is_empty() { return }
     c.offers.sync(desk)
-    let state = content_of(result(Call { id: 0, until: 0, name: "get_state", args: .Null, waiting: c.offers.waiting.len() }, desk))
+    let state = if field(cloud, "following").as_bool() == .Some(false) {
+        snapshot(desk, c.offers.waiting.len(), .Null, .Null)
+    } else { "{\"station\":${field(cloud, "station").encode()}}" }
     let safe = std.text.replace(state, "<", "\\u003c")
     let message = quote("$words\n\n<session>\n$safe\n</session>")
     c.history.push("{\"role\":\"user\",\"content\":$message}")
@@ -169,6 +172,7 @@ fn Chat.answer(mut c: Chat, answer: town.desk.Answer, desk: town.desk.Town, mut 
 }
 
 fn Chat.halt(mut c: Chat, fresh: bool) {
+    c.context = .None
     if c.active != 0 { c.wire.output.push_str("{\"stop\":true}\n") }
     c.active = 0
     if c.waiting is .Some { c.record(outcome("The person pressed Stop while this ran. It may still take effect.", true)) }

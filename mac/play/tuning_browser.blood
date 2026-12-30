@@ -1,0 +1,109 @@
+namespace town.play
+
+@derive(Eq)
+pub enum TuneAction {
+    Open(str), Close, Kind(Option<TuningKind>), Pick(Option<TuningId>), Root(Option<i32>)
+    Search { value: str, anchor: u64, caret: u64 }
+    Plain, Hear { tuning: TuningId, scale: bool, row: bool = false }, Stop, Take { stay: bool }
+}
+
+struct TuningBrowser {
+    open: bool = false, holder: str = "piece", query: ui.TextField = ui.TextField {}
+    kind: Option<TuningKind> = .None, pick: Option<TuningId> = .None
+    root: Option<i32> = .None, plain: bool = false
+}
+
+fn TuningBrowser.matches(b: TuningBrowser) -> Vec<TuningId> {
+    let rows: Vec<TuningId> = []
+    let words = b.query.value.trim().lower().split(" ")
+    for k in ALL_TUNING_KINDS {
+        if b.kind.is_some() && b.kind != .Some(k) { continue }
+        for t in k.tunings() {
+            let text = "${t.label()} ${t.id()} ${k.label()} ${k.short_label()} ${t.about()}".lower()
+            let found = true
+            for w in words { if w != "" && !text.contains(w) { found = false } }
+            if found { rows.push(t) }
+        }
+    }
+    rows
+}
+
+fn TuningBrowser.home(b: TuningBrowser, score: town.score.Score) -> i32 {
+    if b.holder == "piece" { key_of(score).root } else { tunings_of(score).piece.root }
+}
+
+fn TuningBrowser.follow(b: TuningBrowser, score: town.score.Score) -> str {
+    "${note_name(b.home(score))}, the ${if b.holder == "piece" { "key" } else { "piece" }}"
+}
+
+fn tuning_options(s: State, desk: town.desk.Town, mut picks: Vec<Pick>) {
+    let score = desk.piece.session.score
+    let b = s.browser
+    if s.keys.menu.key == "tune-holder" {
+        let holders: Vec<str> = ["piece", KEYS_TUNED]
+        for track in painted(score) { holders.push(track.clone()) }
+        for h in holders {
+            let label = if h == "piece" { "Piece" } else { track_name(score, h) }
+            menu_row(mut picks, h, label, b.holder == h, "Tune", "Choose the piece, the instrument on Keys or one painted sound alone.", .Tune(.Open(h.clone())))
+        }
+    } else {
+        let text = "The note the tuning is built on. The first option follows the key for the piece, or the piece's root for one instrument."
+        menu_row(mut picks, "follow", b.follow(score), b.root is .None, "Root", text, .Tune(.Root(.None)))
+        for i in 0i32..12i32 { menu_row(mut picks, "$i", note_name(i), b.root == .Some(i), "Root", text, .Tune(.Root(.Some(i)))) }
+    }
+}
+
+fn tune_action(mut s: State, desk: town.desk.Town, a: TuneAction, mut out: town.desk.Asks) {
+    let score = desk.piece.session.score
+    if a is .Open(holder) {
+        let ts = tunings_of(score)
+        s.preview.stop(desk, mut out)
+        s.browser = TuningBrowser { open: true, holder: holder.clone() }
+        if holder == "piece" {
+            s.browser.pick = .Some(ts.piece.tuning)
+            s.browser.root = piece_tuning_root_of(score)
+        } else if ts.own.get_cloned(holder.clone()) is .Some(own) {
+            s.browser.pick = .Some(own.tuning)
+            s.browser.root = own.root
+        }
+        return
+    }
+    if !(a is .Hear { .. }) { s.preview.stop(desk, mut out) }
+    if a is .Close { s.browser.open = false; s.keys.menu.take(.Close); return }
+    if !s.browser.open { return }
+    match a {
+        .Kind(k) => s.browser.kind = k
+        .Search { value, anchor, caret } => {
+            s.browser.query.value = value.clone()
+            s.browser.query.selection = ui.FieldSelection { anchor, caret }
+        }
+        .Pick(t) => s.browser.pick = t
+        .Root(root) => s.browser.root = root
+        .Plain => s.browser.plain = !s.browser.plain
+        .Hear { tuning, scale, row } => {
+            if row { s.browser.pick = .Some(tuning) }
+            let b = s.browser
+            let args = std.json.object()
+            args.push("tuning", maker_json(tuning.id()))
+            args.push("root", maker_json(if b.pick is .None { b.home(score) } else { b.root ?? b.home(score) }))
+            args.push("heard", maker_json(if scale { "scale" } else { "chord" }))
+            if b.plain { args.push("on", maker_json("plain")) }
+            else if b.holder.starts_with("brush-") { sound_field(mut args, b.holder) }
+            let _ = audition(mut s.preview, desk, args.finish(), s.chords.clock_ns.to_f64() / 1e9, mut out) catch { _ => return }
+        }
+        .Take { stay } => {
+            let b = s.browser
+            let target = tune_target(desk, b.holder) catch { _ => return }
+            let root: Option<i32> = if b.pick is .None || b.pick == .Some(.Equal) { .None } else { b.root }
+            let _ = take_tuning(desk, target, b.pick, .Some(root), mut out) catch { PlayingError.Bad(why) => {
+                let _ = out.ask(.Say { title: "Tuning", text: why.clone() }); return
+            } }
+            s.browser.open = stay
+        }
+        _ => {}
+    }
+    if a is .Search { .. } || a is .Kind(_) {
+        let rows = s.browser.matches()
+        if !rows.is_empty() { s.browser.pick = .Some(rows[0]) }
+    }
+}

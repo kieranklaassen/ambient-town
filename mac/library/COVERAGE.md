@@ -6,7 +6,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Switch the browser between samples, presets and chains, and between its tabs | set_layout | part | The five main tabs switch. Of the five Samples sources only Factory has a list. The window does not ask set_layout. |
+| Switch the browser between samples, presets and chains, and between its tabs | set_layout | part | The five main tabs switch. Samples lists Factory and Takes. The window does not ask set_layout. |
 | Turn Play on click on and off: whether a click on a browser row also plays it | set_layout | part | On by default, shared across tabs until close. No set_layout here. |
 | Set the preview volume: how loud a browser row is heard | set_layout | part | Shared across tabs until close. Changes on release. No set_layout here. |
 
@@ -14,14 +14,14 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Browse factory, made, library and local sounds, with kind, tempo and length | list_sounds, get_sound | part | Factory only. The foot shows the written tempo where the bank gives one. No other lists or agent tools yet. |
+| Browse factory, made, library and local sounds, with kind, tempo and length | list_sounds, get_sound | part | Factory and the open piece's Takes. Library answers both errands for these lists, including played notes on takes. No analysis on request, orphan sources or stroke-way and chord flags. Agent still answers these names itself. |
 | Tell what pitch a sample is tuned to, how bright it is and whether it is in the key of the piece | get_sound | no |  |
-| Narrow the factory sounds to one pack, to the factory bank or to every pack, and read what a pack is | list_packs, list_sounds | part | In the window and list_packs. No list_sounds yet. |
-| Search the samples, and narrow them to one kind | list_sounds | part | Factory only. |
-| Show only the samples in the piece, the ones picked lately, or the starred | list_sounds, get_picks | part | Factory only. Recent and starred last until close. |
-| Star a sample, and take the star off | set_starred | part | Factory only, until close. |
-| Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | set_brush, audition_sound, stop_audition | part | Factory only. Space in the list. Return asks Field to lay the picked sound across the piece. Field owns brush size. No vary in set_brush yet. |
-| Play and stop a sound | audition_sound, stop_audition | part | Factory sounds the Mac can render. The internal play_sample accepts variations and ways. Piece and brush tunings apply. |
+| Narrow the factory sounds to one pack, to the factory bank or to every pack, and read what a pack is | list_packs, list_sounds | part | In the window and Library's errands. Agent still needs to route list_sounds here. |
+| Search the samples, and narrow them to one kind | list_sounds | part | Search Factory and Takes. Kind chips on Factory only. |
+| Show only the samples in the piece, the ones picked lately, or the starred | list_sounds, get_picks | part | Factory and Takes. No get_picks or saved history. |
+| Star a sample, and take the star off | set_starred | part | Factory and Takes in the window only. No saved stars. |
+| Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | set_brush, audition_sound, stop_audition | part | Factory and Takes. Space in the list. Return asks Field to lay the picked sound across the piece. Field owns brush size. No vary in set_brush yet. |
+| Play and stop a sound | audition_sound, stop_audition | part | Playable Factory sounds and saved takes. The internal play_sample accepts factory variations and ways. Piece and brush tunings apply to factory sounds. Explicit stop also silences playback started by another part. |
 | Play a sound of the hand once as a cue | play_cue | part | Library prepares an unpainted factory sound on request and sends Give then Cue. Main and Engine own playback. |
 | Put the play anywhere in a sound that is heard, or start it from there: skip and scrub through a long sample | audition_sound, stop_audition, get_state | part | Seek on release during playback or start at fromSec through audition_sound. No waveform, keyboard seeking or get_state here. |
 | Upload a sound to the library | save_sound_to_library | no |  |

@@ -1,0 +1,104 @@
+namespace town.play
+
+fn way_order(w: town.piece.Way) -> town.score.Passes {
+    let order = match w.order { .InTurn => "in-turn", .Dealt => "dealt", .MostlyStays => "mostly-stays", .Grows => "grows" }
+    town.score.Passes { id: w.id.clone(), seed: w.seed, far: w.far, order, holds: w.holds, takes: w.takes, round: w.round.clone() }
+}
+
+fn stroke_voice(x: town.piece.Stroke) -> town.score.Voice {
+    let v = town.score.Voice { source: x.source.clone(), url: x.url.clone(), variant: x.variant.clone() }
+    if x.chords is .Some(c) { v.steps = c.steps.clone(); v.every = c.every }
+    if x.way is .Some(w) { v.way = .Some(way_order(w)) }
+    v
+}
+
+fn lane_pass(desk: town.desk.Town, x: town.piece.Stroke) -> u64 {
+    let score = desk.piece.session.score
+    let length = loop_length_of(score)
+    for t in score.tracks {
+        if t is .Audio { id, loop_length_sec: .Some(sec), .. } && id == "brush-${x.source}" && sec > 0.0 && sec != length {
+            return std.f64.floor((desk.pass.to_f64()*length + desk.at)/sec + 1e-9).to_u64()
+        }
+    }
+    desk.pass
+}
+
+fn plays_on(x: town.piece.Stroke, pass: u64, seed: f64) -> bool {
+    x.chance >= 1.0 || seed_hash(seed,[.Text("clip"),.Text(x.id.clone()),.Num(pass.to_i64())]).to_f64()/4294967296.0 < x.chance
+}
+
+fn moves_on(x: town.piece.Stroke) -> bool {
+    x.chance < 1.0 || x.way.is_some() || (x.chords is .Some(c) && c.steps.len() > 1)
+}
+
+fn set_stay(mut x: town.piece.Stroke, pass: Option<u64>, seed: f64) -> str {
+    if pass is .None {
+        if x.stay is .None { return "This stroke is not staying on a pass." }
+        x.stay = .None
+        return ""
+    }
+    if !moves_on(x) { return "This stroke plays the same on every pass." }
+    let p = pass ?? 0
+    if !plays_on(x,p,seed) { return "Stay needs a pass the stroke sounds on." }
+    let a = town.score.audio_for(stroke_voice(x))
+    x.stay = .Some(p % (a.ids.len() * a.every))
+    ""
+}
+
+fn give_way(mut x: town.piece.Stroke, next: Option<town.piece.Way>) {
+    let before = x.way.clone()
+    x.way = next.clone()
+    let .Some(pass) = x.stay else { return }
+    if !moves_on(x) { x.stay = .None; return }
+    x.stay = .Some(0)
+    let .Some(w) = next else { return }
+    let .Some(old) = before else { return }
+    let was = town.score.places(way_order(old))
+    let now = town.score.places(way_order(w))
+    if was.is_empty() || now.is_empty() { return }
+    let turn = pass / old.holds % was.len()
+    let at = std.num.min(turn,now.len()-1)
+    if w.id == old.id && w.seed == old.seed && w.far == old.far && w.takes == old.takes {
+        for i in 0u64..now.len() { if now[i] == was[turn] { at = i; break } }
+    }
+    x.stay = .Some(at*w.holds + std.num.min(pass % old.holds,w.holds-1))
+}
+
+struct PassCell {
+    start: u64, count: u64 = 1, audio: str, sounds: bool, kept: bool, every: bool
+    step: Option<i64> = .None, which: Option<u64> = .None
+}
+
+fn pass_cells(x: town.piece.Stroke, start: u64, seed: f64) -> Vec<PassCell> {
+    let a = town.score.audio_for(stroke_voice(x))
+    let seen: Vec<str> = []
+    if x.way.is_some() { for id in a.ids { if !seen.contains(id) { seen.push(id.clone()) } } }
+    let end = start + 64
+    if !moves_on(x) { end = start+1 }
+    else if x.chance >= 1.0 { end = std.num.min(end,(start/a.every + a.ids.len())*a.every) }
+    let cells: Vec<PassCell> = []
+    for p in start..end {
+        let turn = p/a.every % a.ids.len()
+        let id = a.ids[turn]
+        let sounds = plays_on(x,p,seed)
+        if !cells.is_empty() {
+            let last = cells.len()-1
+            if cells[last].sounds == sounds && (!sounds || cells[last].audio == id) { cells[last].count += 1; continue }
+        }
+        if cells.len() == 8 { break }
+        let kept = sounds && x.stay is .Some(k) && a.ids[k/a.every % a.ids.len()] == id
+        let cell = PassCell { start: p, audio: id.clone(), sounds, kept, every: !moves_on(x) }
+        if x.chords is .Some(c) { cell.step = .Some(c.steps[p/c.every % c.steps.len()]) }
+        for i in 0u64..seen.len() { if seen[i] == id { cell.which = .Some(i) } }
+        cells.push(move cell)
+    }
+    cells
+}
+
+fn pass_words(cell: PassCell) -> str {
+    if cell.every { return "every pass" }
+    if !cell.sounds { return "sits out" }
+    if cell.which is .Some(n) { return ["first","second","third","fourth","fifth","sixth","seventh","eighth"][n].clone() }
+    if cell.step is .Some(s) { return ["down three","down two","down one","own chord","up one","up two","up three"][(s+3).to_u64()].clone() }
+    "plays"
+}

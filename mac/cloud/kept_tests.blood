@@ -22,6 +22,28 @@ priv fn answer_export(text: str) needs { town.net.TestControl } {
 
 priv const LIST: str = "{\"exports\":[{\"uid\":\"web_1234\",\"name\":\"Web.mp3\",\"format\":\"mp3\",\"status\":\"kept\",\"duration\":12.3,\"byte_size\":1024,\"bytes_received\":1024,\"url\":\"https://other.example/file\"}],\"used\":{\"files\":1,\"bytes\":1024},\"limits\":{\"files\":100,\"bytes\":5368709120,\"file_bytes\":1258291200}}"
 
+test "get_cloud_state is cached and following hides this Mac's session and exports" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = test_exports()
+        let b = Bench.new()
+        defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        let desk = test_town(test_doc(7), false)
+        s.link = .Some(SessionLink { id: .Some(42), name: "Drift", score_hash: "", behind: true })
+        turn(mut s, desk, ask_export(1, "get_cloud_state", .Null), b, mut a)
+        let .Reply { outcome: .Told(v), .. } = a.all[0].ask else { assert false; return }
+        assert count_at(field(field(v, "session"), "saved"), "sessionId") == 42
+        assert text_at(field(v, "kept"), "state") == "ready"
+        assert !contains_str(v.encode(), "test-token") && !contains_str(v.encode(), "https:")
+        s.line.following = true
+        turn(mut s, desk, ask_export(2, "get_cloud_state", .Null), b, mut a)
+        let .Reply { outcome: .Told(remote), .. } = a.all[1].ask else { assert false; return }
+        assert remote == wire([("following", flag(true)), ("station", field(remote, "station"))])
+        assert text_at(field(remote, "station"), "mode") == "control"
+        assert town.net.TestControl.sent().is_empty()
+    }
+}
+
 test "get_kept_exports reads the room and builds the audio address itself" {
     provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
         let s = test_exports()

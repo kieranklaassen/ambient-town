@@ -1,0 +1,146 @@
+namespace town.play
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+struct WaySpec { id: str, name: str, family: str, words: str, needs: str, far_words: str, far: u64 }
+
+fn way_specs() -> Vec<WaySpec> {
+    let rows: Vec<WaySpec> = []
+    for data in WAY_DATA {
+        let .Ok(row) = try std.json.decode<WaySpec>(data) else { continue }
+        rows.push(move row)
+    }
+    rows
+}
+
+fn another_way(r: Reading, seed: u32, current: str) -> Option<str> {
+    let ranks: Vec<(u32,str)> = []
+    for row in way_specs() {
+        let t = count_takes(r,row.id,seed,row.far.to_f64()/100.0)
+        if t.passes.is_empty() { continue }
+        let hash = 0x811c9dc5u32 ^ seed
+        for j in 0u64..row.id.len() { hash = wmul32(hash ^ row.id.byte(j).to_u32(),0x01000193u32) }
+        ranks.push((hash,row.id.clone()))
+    }
+    if ranks.is_empty() { return .None }
+    ranks.sort_by({ a,b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } })
+    for i in 0u64..ranks.len() {
+        if ranks[i].1 == current {
+            if ranks.len() == 1 { return .None }
+            return .Some(ranks[(i+1)%ranks.len()].1.clone())
+        }
+    }
+    .Some(ranks[0].1.clone())
+}
+
+fn stroke_choices(w: Written) -> Vec<i64> {
+    let choices: Vec<i64> = []
+    if w.kit || w.source.is_some() || w.phrase.notes.is_empty() { return choices }
+    let named = named_degree(w)
+    for i in -3i32..4 {
+        if i != 0 && (named_steps(w,i).is_none() || (named is .Some(n) && wrap_step(n+i,7) == 6)) { continue }
+        choices.push(i.to_i64())
+    }
+    choices
+}
+
+fn random_steps(x: town.piece.Stroke, choices: Vec<i64>, seed: f64, every: u64) -> Vec<i64> {
+    if choices.len() < 2 { return [] }
+    let before = if x.chords is .Some(c) { std.json.encode(c) } else { "null" }
+    let steps: Vec<i64> = []
+    for i in 0i64..8 {
+        let parts: Vec<SeedPart> = [.Text("chords"),.Text(x.id.clone()),.Text(before.clone())]
+        if i > 0 { parts.push(.Num(i)) }
+        let rng = seeded_random(seed,parts)
+        steps = [0]
+        for j in 1u64..4 {
+            let candidates: Vec<i64> = []
+            for c in choices { if c != steps[j-1] && (j != 3 || c != 0) { candidates.push(c) } }
+            if candidates.is_empty() { candidates.push(0) }
+            steps.push(candidates[(rng.next()*candidates.len().to_f64()).to_u64()])
+        }
+        if x.chords != .Some(town.piece.Chords { steps: steps.clone(), every }) { break }
+    }
+    steps
+}
+
+fn chord_base(x: town.piece.Stroke) -> str {
+    let v = stroke_voice(x)
+    v.way = .None
+    town.score.audio_for(v).ids[0].clone()
+}
+
+fn way_notes(x: town.piece.Stroke, w: Written) -> Reading {
+    let plain = w.clone()
+    let url = town.score.audio_url(x.source,x.url,chord_base(x))
+    if variation_of(url) is .Some(v) { let _ = vary_written(mut plain,Variation { touch: 0.0, ..v }) }
+    read_way(plain,0.0)
+}
+
+priv const VARIANT_START: u64 = 1000000000000000
+priv const AMOUNTS: u64 = 21 * 21 * 21 * 21
+priv const PER_SEED: u64 = AMOUNTS * 21 * 21
+
+priv fn stroke_seed(seed: u32, sound: u32, n: u32) -> u64 {
+    1 + (variation_draw(seed,[sound,n])*4294967296.0).to_u64() % 999
+}
+
+priv fn without_touch(x: town.piece.Stroke, id: str, base: Written) -> str {
+    let w = base.clone()
+    if variation_of(town.score.audio_url(x.source,x.url,id)) is .Some(v) {
+        let _ = vary_written(mut w,Variation { touch: 0.0, ..v })
+    }
+    std.json.encode(w.phrase.notes)
+}
+
+// An audible change wins over a new touch. When all slots are in use,
+// share the least-used variant at the same setting before trying others.
+fn vary_again(x: town.piece.Stroke, all: Vec<town.piece.Stroke>, w: Written, seed: u32) -> Option<str> {
+    let sound = std.num.parse_u64(x.source) catch { _ => return .None }
+    if sound < 1000000000 || sound >= 1000100000 || !x.url.starts_with("factory:") { return .None }
+    let number = (sound - 1000000000).to_u32()
+    let amount: u64 = 8 + 5*21 + 10*441 + 10*9261
+    let start = 0u32
+    if x.variant is .Some(id) {
+        let value = std.num.parse_u64(id) catch { _ => return .None }
+        if value < VARIANT_START { return .None }
+        amount = (value-VARIANT_START) % AMOUNTS
+        let current = (value-VARIANT_START)/PER_SEED % 999 + 1
+        for n in 0u32..999 { if stroke_seed(seed,number,n) == current { start = n+1; break } }
+    }
+    let used: Vec<str> = []
+    let counts: Map<str,u64> = Map.new()
+    for s in all {
+        if x.id == s.id { continue }
+        let .Some(id) = s.variant else { continue }
+        if !used.contains(id) { used.push(id.clone()) }
+        if x.source == s.source { let _ = counts.insert(id.clone(),(counts.get_cloned(id.clone()) ?? 0) + 1) }
+    }
+    let same = 0u64
+    let best: Option<str> = .None
+    let least = all.len()+1
+    let matched = false
+    for id in used {
+        let .Some(count) = counts.get_cloned(id.clone()) else { continue }
+        let value = std.num.parse_u64(id) catch { _ => continue }
+        if value < VARIANT_START { continue }
+        let fits = (value-VARIANT_START)%AMOUNTS == amount
+        if fits { same += 1 }
+        if x.variant != .Some(id.clone()) && ((fits && !matched) || (fits == matched && count < least)) {
+            matched = fits; least = count; best = .Some(id.clone())
+        }
+    }
+    if same >= 8 || used.len() >= 48 { return best }
+    let notes = without_touch(x,x.variant.clone() ?? x.source.clone(),w)
+    let first: Option<str> = .None
+    let looked = 0u64
+    for n in start..(start+999) {
+        let value = VARIANT_START + (number.to_u64()*999 + stroke_seed(seed,number,n)-1)*PER_SEED + amount
+        let id = "$value"
+        if value > 9007199254740991 || x.variant == .Some(id.clone()) || used.contains(id) { continue }
+        if first.is_none() { first = .Some(id.clone()) }
+        if without_touch(x,id,w) != notes { return .Some(id) }
+        looked += 1
+        if looked == 24 { break }
+    }
+    first
+}

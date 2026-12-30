@@ -21,7 +21,9 @@ pub fn menus(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.fiel
     let a = score.transport.brace.length_sec ?? 32.0
     let b = 0.0f64
     let aligned = true
+    let factory = !part
     for clip in held {
+        if !clip.url.starts_with("factory:") { factory = false }
         a = std.f64.min(a, clip.start_sec); b = std.f64.max(b, clip.start_sec + clip.duration_sec)
         if m.bpm {
             let q = clip.quantize(s.grid.beats(m) * beat(score), score.transport.brace.length_sec ?? 32.0)
@@ -43,7 +45,7 @@ pub fn menus(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.fiel
         }
         rows.item("reverse", if part { "Reverse the part" } else if count == "" && c.reversed { "Play forwards" } else { "Reverse$count" }, town.pro.Info { title: "Reverse", text: "Plays the selection backwards, or forwards again." }, "R")
         rows.item("mute", if part { "Mute the part" } else { "$mute$count" }, town.pro.Info { title: mute.clone(), text: "Silences the selection, or brings it back." }, "0")
-        rows.item("vary", "Vary again", town.pro.Info { title: "Vary again", text: "Varying strokes is not built yet." }, "V", true)
+        rows.item("vary_strokes", "Vary again", town.pro.Info { title: "Vary again", text: "Give the selected Factory strokes another variation." }, "V", !factory)
         rows.group()
         let here = !part && s.menu_sec.is_some()
         rows.item("split", if part { "Split at the ends of the part" } else if here { "Split here" } else { "Split at the playhead" }, town.pro.Info { title: "Split", text: "Cuts the selection without changing what plays." }, if here { "" } else { "⌘E" })
@@ -53,7 +55,11 @@ pub fn menus(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.fiel
         rows.group()
         rows.item("delete", if part { "Delete the part" } else { "Delete$count" }, town.pro.Info { title: "Delete", text: "Removes the selection." }, "Delete")
         rows.group(true)
-        for name in ["Chords", "Way", "Randomize", "Passes"] { rows.item(name, name, town.pro.Info { title: name.clone(), text: "$name is not built in this menu yet." }, "", true) }
+        let single = !part && held.len() == 1
+        rows.item("open_stroke_chords", "Chords", town.pro.Info { title: "Chords", text: "Choose which chords one Factory stroke plays and how long each lasts." }, "", !single || !factory)
+        rows.item("open_stroke_way", "Way", town.pro.Info { title: "Way", text: "Choose how one Factory stroke changes from pass to pass." }, "", !single || !factory)
+        rows.item("open_stroke_randomize", "Randomize", town.pro.Info { title: "Randomize", text: "Set how much one Factory stroke varies." }, "", !single || !factory)
+        rows.item("open_stroke_passes", "Passes", town.pro.Info { title: "Passes", text: "See the passes of one stroke and choose which to play." }, "", !single)
         rows.group(true)
         rows.head("Sound", c.name)
         for name in ["Clean audio", "Pull instrument"] { rows.item(name, name, town.pro.Info { title: name.clone(), text: "$name is not built in this menu yet." }, "", true) }
@@ -69,6 +75,23 @@ fn menu_event(mut s: State, desk: town.desk.Town, move event: town.pro.MenuEvent
         .Pick { id, .. } => {
             if id == "merge" { merge(mut s, desk, mut out); return }
             if id == "loop" { timeline(mut s, desk, .Loop, mut out); return }
+            if id == "vary_strokes" || id.starts_with("open_stroke_") {
+                let held = chosen(desk)
+                if held.is_empty() || valid_part(s, desk) { return }
+                let args = if id == "vary_strokes" {
+                    for c in held {
+                        if !c.url.starts_with("factory:") { let _ = out.ask(.Say { title: "Vary again", text: "Select Factory strokes to vary." }); return }
+                    }
+                    stroke_args(stroke_ids(held))
+                } else {
+                    if held.len() != 1 { return }
+                    let one = std.json.object()
+                    one.push("strokeId", .Str { value: held[0].id.clone() })
+                    one.finish()
+                }
+                s.play_request = .Some(out.ask(.Have { part: .Play, tool: id.clone(), with: args }))
+                return
+            }
             let action: Action = match id {
                 "reverse" => .Reverse, "mute" => .Mute, "delete" => .Delete, "quantize" => .Quantize, "split" => .Split
                 "crop" => .Crop, "duplicate" => .Duplicate, "copy" => .Copy, "cut" => .Cut, _ => return

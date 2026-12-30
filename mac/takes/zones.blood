@@ -58,6 +58,23 @@ priv fn safe(x: f32, factor: f64) -> f32 {
     if sample >= -8.0 && sample <= 8.0 { sample } else { 0.0 }
 }
 
+// A key gets its level from the zone. Hearing a sample alone bakes it in.
+fn sample_frames(mut audio: town.sound.Frames, take: town.sound.Frames, s: Sample, c: Cut, level: f64) -> bool {
+    if s.start + s.frames > take.left.len().to_f64() { return false }
+    let start = s.start.to_u64() + c.start.to_u64()
+    let n = (c.end - c.start).to_u64()
+    let stereo = s.channels == 2 && !take.right.is_empty()
+    if n == 0 || start + n > take.left.len() || (stereo && start + n > take.right.len()) { return false }
+    for j in 0..n {
+        let tail = n - 1 - j
+        let fade = if j.to_f64() < c.fade_in { j.to_f64() / c.fade_in } else if tail.to_f64() < c.fade_out { tail.to_f64() / c.fade_out } else { 1.0 }
+        let left = safe(take.left[start + j], fade * level)
+        audio.left.push(left)
+        audio.right.push(if stereo { safe(take.right[start + j], fade * level) } else { left })
+    }
+    true
+}
+
 /// The budget counts edited sample planes, not stereo expansion or guards.
 pub fn lay_instrument(r: Recipe, take: town.sound.Frames) -> Sheet fails { CannotLay } {
     if r.floats() > 16000000.0 { fail .TooLarge }
@@ -68,20 +85,10 @@ pub fn lay_instrument(r: Recipe, take: town.sound.Frames) -> Sheet fails { Canno
     guard_band(mut audio)
     for s in r.sounds {
         let c = effective(s.frames, s.edit)
-        if s.start + s.frames > take.left.len().to_f64() { fail .MissingSound }
-        let start = s.start.to_u64() + c.start.to_u64()
         let n = (c.end - c.start).to_u64()
         if n < 4 { fail .TooShort }
-        let stereo = s.channels == 2 && !take.right.is_empty()
-        if start + n > take.left.len() || (stereo && start + n > take.right.len()) { fail .MissingSound }
         offsets.insert(s.name.clone(), (audio.left.len(), n))
-        for j in 0..n {
-            let tail = n - 1 - j
-            let factor = if j.to_f64() < c.fade_in { j.to_f64() / c.fade_in } else if tail.to_f64() < c.fade_out { tail.to_f64() / c.fade_out } else { 1.0 }
-            let left = safe(take.left[start + j], factor)
-            audio.left.push(left)
-            audio.right.push(if stereo { safe(take.right[start + j], factor) } else { left })
-        }
+        if !sample_frames(mut audio, take, s, c, 1.0) { fail .MissingSound }
         guard_band(mut audio)
     }
     let zones: Vec<town.zones.Zone> = []

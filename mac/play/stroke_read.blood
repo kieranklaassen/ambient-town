@@ -1,0 +1,104 @@
+namespace town.play
+
+fn pass_description(mut row: std.json.ObjectBuilder, c: PassCell) {
+    let words = pass_words(c)
+    let when = if c.count == 1 { "Pass ${c.start+1}" } else { "Passes ${c.start+1} to ${c.start+c.count}" }
+    row.push("plays",maker_json(words))
+    row.push("says",maker_json("$when: $words."))
+    if c.step is .Some(n) { row.push("chordSteps",maker_json(n)) }
+    if c.which is .Some(n) { row.push("differentPass",maker_json(n+1)) }
+    if c.kept { row.push("kept",maker_json(true)) }
+}
+
+fn describe_stroke(mut row: std.json.ObjectBuilder, x: town.piece.Stroke) {
+    if x.variant is .Some(id) { row.push("variant",sound_number(id)) }
+    if x.chords is .Some(c) { row.push("chords",maker_json(c)) }
+    if x.way is .Some(w) {
+        let how = std.json.object()
+        how.push("way",maker_json(w.id))
+        for spec in way_specs() { if spec.id == w.id { how.push("name",maker_json(spec.name)) } }
+        how.push("seed",maker_json(w.seed)); how.push("far",maker_json(w.far.to_f64()/100.0))
+        how.push("order",maker_json(w.order)); how.push("holdsPasses",maker_json(w.holds)); how.push("passes",maker_json(w.takes))
+        row.push("way",how.finish())
+    }
+    if x.stay is .Some(p) {
+        let kept = std.json.object()
+        let sounding = x.clone()
+        sounding.chance = 1.0
+        if moves_on(sounding) { kept.push("pass",maker_json(p+1)) }
+        let words = if moves_on(sounding) { pass_words(pass_cells(sounding,p,0.0)[0]) } else { "plays" }
+        kept.push("plays",maker_json(words)); kept.push("says",maker_json("It plays this on every pass and sits none out."))
+        row.push("stays",kept.finish())
+    }
+}
+
+fn stroke_pass_list(x: town.piece.Stroke, pass: u64, seed: f64) -> std.json.Value {
+    let result = std.json.object()
+    result.push("strokeId",maker_json(x.id)); result.push("name",maker_json(x.name))
+    result.push("pass",maker_json(pass+1)); result.push("moves",maker_json(moves_on(x) && x.stay.is_none()))
+    describe_stroke(mut result,x)
+    let cells: Vec<std.json.Value> = []
+    for c in pass_cells(x,pass,seed) {
+        let row = std.json.object()
+        row.push("fromPass",maker_json(c.start+1)); row.push("toPass",maker_json(c.start+c.count))
+        row.push("sounds",maker_json(c.sounds)); pass_description(mut row,c)
+        cells.push(row.finish())
+    }
+    result.push("cells",maker_json(cells))
+    result.finish()
+}
+
+const ORDERS: [str;4] = ["in-turn","dealt","mostly-stays","grows"]
+const ORDER_LABELS: [str;4] = ["In turn","Dealt","Mostly stays","Grows"]
+const ORDER_TEXT: [str;4] = ["The way’s own order, round and round.","Deal every pass once before any comes twice.","Stay a few turns, then move to a neighbour and back.","Play the first pass, then the first two, then three, until all have played."]
+
+fn stroke_way_list(x: town.piece.Stroke, w: Written, seed: u32) -> std.json.Value {
+    let result = std.json.object()
+    result.push("strokeId",maker_json(x.id)); result.push("name",maker_json(x.name))
+    describe_stroke(mut result,x)
+    let r = way_notes(x,w)
+    if x.chords is .Some(c) && c.steps.len() > 1 { r.why = "Keep one chord before giving this stroke a way." }
+    if r.why != "" { result.push("why",maker_json(r.why)) }
+    if r.hits.len() > r.own { result.push("lent",maker_json(r.hits.len()-r.own)) }
+    if x.way is .Some(now) {
+        let t = count_takes(r,now.id,now.seed,now.far.to_f64()/100.0)
+        result.push("nowPasses",maker_json(t.passes.len()))
+        if t.why != "" { result.push("says",maker_json(t.why)) }
+    }
+    let families: Vec<std.json.Value> = []
+    let held: Vec<std.json.Value> = []
+    let specs = way_specs()
+    for (family,label) in [("one-at-a-time","One at a time"),("counting","Counting"),("growth","Growth"),("trades","Trades"),("held","Held"),("voices","Hits and voices")] {
+        let ways: Vec<std.json.Value> = []
+        for s in specs {
+            if s.family != family || r.why != "" { continue }
+            let far = s.far.to_f64()/100.0
+            let t = count_takes(r,s.id,seed,far)
+            let row = std.json.object()
+            row.push("way",maker_json(s.id)); row.push("name",maker_json(s.name)); row.push("words",maker_json(s.words))
+            if t.why != "" {
+                row.push("family",maker_json(family)); row.push("needs",maker_json(s.needs)); row.push("why",maker_json(t.why))
+                held.push(row.finish())
+            } else {
+                row.push("far",maker_json(far)); row.push("farWords",maker_json(s.far_words)); row.push("passes",maker_json(t.passes.len()))
+                if t.cut { row.push("comesRound",maker_json(false)) }
+                ways.push(row.finish())
+            }
+        }
+        if ways.is_empty() { continue }
+        let group = std.json.object()
+        group.push("family",maker_json(family)); group.push("name",maker_json(label)); group.push("ways",maker_json(ways))
+        families.push(group.finish())
+    }
+    result.push("families",maker_json(families))
+    if !held.is_empty() { result.push("held",maker_json(held)) }
+    let orders: Vec<std.json.Value> = []
+    for i in 0u64..4 {
+        let row = std.json.object()
+        row.push("order",maker_json(ORDERS[i])); row.push("name",maker_json(ORDER_LABELS[i])); row.push("words",maker_json(ORDER_TEXT[i]))
+        orders.push(row.finish())
+    }
+    let holds: Vec<u64> = [1,2,4,8]
+    result.push("orders",maker_json(orders)); result.push("holds",maker_json(holds))
+    result.finish()
+}

@@ -1,0 +1,75 @@
+namespace town.takes
+
+priv fn wave_click(mut p: Panel, b: Bench, mut scene: ui.Scene<Msg>, id: ui.Id) {
+    let shell = ui.FakeShell {}
+    scene.invalidate()
+    let _ = scene.step_with(p, mut shell, ui.OutlineText {}, paint_panel)
+    let .Some(i) = scene.slab.shown.find(id) else { assert false; return }
+    let box = scene.slab.shown.presented[i]
+    let x = box.x + box.w / 2.0; let y = box.y + box.h / 2.0
+    scene.input_with(mut p, .Move { x, y }, paint_panel, panel_message)
+    scene.input_with(mut p, .Down { x, y }, paint_panel, panel_message)
+    scene.input_with(mut p, .Up { x, y }, paint_panel, panel_message)
+    p.r.out.all.clear()
+    while p.messages.try_remove(0) is .Some(m) { p.r.send(b, move m) }
+}
+
+priv fn wave_reply(mut r: Rig, b: Bench, tool: str, answer: str) fails { std.json.Bad } {
+    let .Some(id) = r.state.wave.wait else { assert false; return }
+    assert r.out.all.any({ req => req.id == id && req.ask is .Have { part: .Takes, tool: name, .. } && name == tool })
+    r.out.all.clear()
+    r.send(b, .Answer(town.desk.Answer { id, outcome: .Told(std.json.Value.parse(answer)?) }))
+}
+
+test "Mic opens Made instruments; the editor applies just the changed field and resets all without naming a sound" {
+    let b = Bench.new(); defer b.release()
+    let p = Panel { r: rig()? }; p.r.desk.tab = .Mic; p.r.send(b, .Begin)
+    let scene = ui.Scene.open<Msg>(512, 1000.0, 680.0); scene.prefer(.Instant)
+    wave_click(mut p, b, mut scene, ui.key("mic").child("made").child("library"))
+    assert p.r.out.all.any({ req => req.ask is .Show(.Wave) })
+    p.r.desk.sheet = .Wave; p.r.send(b, .Changed)
+    wave_reply(mut p.r, b, "list_instruments", r#"{"instruments":[{"id":"b","name":"Bell"},{"id":"a","name":"Air"}],"playing":{"id":"a","name":"Air"}}"#)?
+    let answer = r#"{"in":"piece","sounds":[{"name":"Long","startSec":0.123,"endSec":4,"gainDb":0,"fadeInSec":0,"fadeOutSec":0}]}"#
+    wave_reply(mut p.r, b, "edit_instrument_sounds", answer)?
+    let root = ui.key("wave").child("center").child("made")
+    let editor = root.child("body").child("columns").child("editor")
+    wave_click(mut p, b, mut scene, editor.child("values").child("number").index(4).child("input"))
+    scene.input_with(mut p, .Key { key: .Char { ch: '1' } }, paint_panel, panel_message)
+    while p.messages.try_remove(0) is .Some(m) { p.r.send(b, move m) }
+    wave_click(mut p, b, mut scene, editor.child("edit").child("apply"))
+    assert p.r.out.all.any({ req => req.ask is .Say { title: "Apply", text } && text != "" })
+    assert p.r.out.all.any({ req => req.ask is .Have { with, .. } && text(with, "instrument") == "a" && text(with, "sound") == "Long" && text(with, "in") == "piece" && number(with, "gainDb").is_some() && with.get_view("startSec").is_none() })
+    wave_reply(mut p.r, b, "edit_instrument_sounds", answer)?
+    wave_click(mut p, b, mut scene, editor.child("all").child("reset"))
+    assert p.r.out.all.any({ req => req.ask is .Have { with, .. } && member(with, "reset") == value(true) && with.get_view("sound").is_none() })
+    wave_reply(mut p.r, b, "edit_instrument_sounds", answer)?
+    wave_click(mut p, b, mut scene, root.child("body").child("columns").child("book").child("play").child("preview"))
+    assert p.r.out.all.any({ req => req.ask is .Have { tool: "audition_instrument", with, .. } && text(with, "instrument") == "a" })
+    let pending = p.r.state.wave.wait ?? 0
+    wave_click(mut p, b, mut scene, root.child("head").child("stop"))
+    assert p.r.out.all.any({ req => req.ask is .Hush })
+    p.r.out.all.clear()
+    p.r.send(b, .Answer(town.desk.Answer { id: pending, outcome: .Told(std.json.Value.parse(r#"{"previewing":"Air"}"#)?) }))
+    assert p.r.out.all.any({ req => req.ask is .Hush })
+    wave_click(mut p, b, mut scene, root.child("head").child("close"))
+    assert p.r.out.all.any({ req => req.ask is .Hush }) && p.r.out.all.any({ req => req.ask is .Show(.None) })
+}
+
+test "A refused file exposes Load less only when the worker kept it; dismiss goes to the worker" {
+    let b = Bench.new(); defer b.release()
+    let p = Panel { r: rig()? }; p.r.desk.sheet = .Wave; p.r.send(b, .Begin)
+    wave_reply(mut p.r, b, "list_instruments", r#"{"instruments":[]}"#)?
+    let scene = ui.Scene.open<Msg>(512, 1000.0, 680.0); scene.prefer(.Instant)
+    let book = ui.key("wave").child("center").child("made").child("body").child("columns").child("book")
+    wave_click(mut p, b, mut scene, book.child("files").child("open"))
+    assert p.r.out.all.any({ req => req.ask is .Have { tool: "open_instrument", .. } })
+    p.r.send(b, denied(p.r.state.wave.wait ?? 0))
+    wave_reply(mut p.r, b, "import_instrument", r#"{"said":["Too large"],"waitsForLoadLess":true}"#)?
+    wave_click(mut p, b, mut scene, book.child("note").child("less"))
+    assert p.r.out.all.any({ req => req.ask is .Have { with, .. } && member(with, "loadLess") == value(true) })
+    p.r.send(b, denied(p.r.state.wave.wait ?? 0))
+    wave_click(mut p, b, mut scene, book.child("note").child("dismiss"))
+    assert p.r.out.all.any({ req => req.ask is .Have { with, .. } && member(with, "dismiss") == value(true) })
+    wave_reply(mut p.r, b, "import_instrument", r#"{"said":[],"waitsForLoadLess":false}"#)?
+    assert !p.r.state.wave.less && p.r.state.wave.notice == ""
+}

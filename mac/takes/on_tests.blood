@@ -747,6 +747,22 @@ test "Instrument edits stay in their scope, reset keeps an empty override and re
     }
 }
 
+test "Hear waits for the edit and plays only the trimmed and faded sample at its new level" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Live, std.sys.Random.Live } {
+        let b = Bench.new(); defer b.release()
+        let r = with_bell()?
+        r.desk.piece.assets.insert("audio/b.wav", wav(tone(), 1))
+        r.send(b, .Begin); r.drain(b)
+        r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","sound":"hit","startSec":0.01,"gainDb":-6,"hear":true}"#)
+        assert r.out.all[0].ask is .Edit(_)
+        r.send(b, done(r.out.all[0].id))
+        let .Hear { frames, .. } = r.out.all[1].ask else { assert false; return }
+        assert frames.left.len() == 90 && frames.left[0] > 0.501 && frames.left[0] < 0.502
+        assert frames.right[69] == frames.left[0]*0.5 && frames.right[89] == 0.0
+        assert r.out.all[2].ask is .Reply { to: 9, outcome: .Told(_) }
+    }
+}
+
 test "Reopening never overwrites a made instrument; its WAV outlives the piece" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Live, std.sys.Random.Live } {
         std.sys.Env.Test.set("HOME", "/home")
@@ -756,13 +772,12 @@ test "Reopening never overwrites a made instrument; its WAV outlives the piece" 
         r.send(b, .Begin)
         r.drain(b)
         r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","sound":"hit","hear":true,"gainDb":-4}"#)
-        assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("cannot play")
+        assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("not whole")
         for tool in ["load_instrument", "audition_instrument"] {
             r.instrument_order(b, tool, r#"{"instrument":"no such bell"}"#)
             assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("No made instrument")
             r.instrument_order(b, tool, r#"{"instrument":"b"}"#)
-            let reason = if tool == "load_instrument" { "could not be read" } else { "cannot play" }
-            assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains(reason)
+            assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("could not be read")
         }
         r.instrument_order(b, "delete_instrument", r#"{"instrument":"b"}"#)
         assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("This piece plays it")

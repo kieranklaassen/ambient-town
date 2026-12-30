@@ -1,0 +1,132 @@
+namespace town.play
+
+@derive(Copy)
+struct PreviewStep { at: f64, end: f64, key: i32, frequency: f64, gain: f64, on: bool = false }
+
+struct TuningPreview {
+    steps: Vec<PreviewStep> = [], began: f64 = 0.0, plain: bool = false
+    tuning: TuningId = .Equal, root: i32 = 0, scale: bool = false
+}
+
+const PREVIEW_TRACK: str = "maker:tuning:preview"
+
+priv fn preview_step(t: TuningId, root: i32, chord: i32, key: i32, at: f64, end: f64, share: f64) -> PreviewStep {
+    let pitch = tune_key(key.to_f64(), KeyTuning { tuning: t, root, chord_root: .Some(chord) })
+    PreviewStep { at, end, key, frequency: hz(pitch), gain: INSTRUMENT_KEY_GAIN * share }
+}
+
+priv fn roll_preview(mut steps: Vec<PreviewStep>, t: TuningId, root: i32, low: i32, keys: Vec<i32>, at: f64, end: f64) {
+    let chord = mod12(low.to_i64())
+    steps.push(preview_step(t, root, chord, low, at, end, 0.9))
+    for i in 0u64..keys.len() { steps.push(preview_step(t, root, chord, low + 12 + keys[i], at + (i + 1).to_f64() * 0.12, end, 0.75)) }
+}
+
+fn preview_steps(t: TuningId, root: i32, scale: ScaleId, line: bool) -> Vec<PreviewStep> {
+    let low = if root > 5 { 36 + root } else { 48 + root }
+    let keys = t.laid() ?? scale.steps()
+    let steps: Vec<PreviewStep> = []
+    if line {
+        let count = keys.len() * 2 + 1
+        steps.push(preview_step(t, root, root, low, 0.0, count.to_f64() * 0.44 + 0.6, 0.45))
+        keys.push(12)
+        for i in 0u64..count {
+            let at = i.to_f64() * 0.44
+            let key = keys[if i < keys.len() { i } else { count - 1 - i }]
+            steps.push(preview_step(t, root, root, low + 12 + key, at, at + (if i + 1 == count { 1.0 } else { 0.44 * 0.95 }), 0.9))
+        }
+        return steps
+    }
+    let third = keys[1]
+    let fifth = 7i32
+    for k in [5i32, 3, 4] { if keys.contains(k) { third = k } }
+    for k in [8i32, 6, 7] { if keys.contains(k) { fifth = k } }
+    let chord: Vec<i32> = match t {
+        .Blue | .Overtones => [0, 4, 7, 10], .Sevens => [0, 2, 7, 9]
+        .Neutral => [0, 4, 7, 11], .Undertones => [0, 3, 7, 10], _ => [0, third, fifth, 12]
+    }
+    roll_preview(mut steps, t, root, low, chord, 0.0, if t == .ByEar { 2.6 } else { 3.6 })
+    if t == .ByEar {
+        let minor = !scale.has_degree(4)
+        roll_preview(mut steps, t, root, low - (if minor { 4 } else { 3 }), [0, if minor { 4 } else { 3 }, 7], 2.6, 5.2)
+    }
+    steps
+}
+
+priv fn preview_voice(desk: town.desk.Town, device: Option<town.score.Device>, mut out: town.desk.Asks) {
+    let p = desk.perform.clone()
+    for request in out.all { if request.ask is .Lay(laid) { p = laid.clone() } }
+    let voices: Vec<town.desk.Voice> = []
+    for voice in p.voices { if voice.id != PREVIEW_TRACK { voices.push(voice.clone()) } }
+    if device is .Some(d) { voices.push(town.desk.Voice { id: PREVIEW_TRACK, device: d.clone() }) }
+    p.voices = move voices
+    let _ = out.ask(.Lay(move p))
+}
+
+fn TuningPreview.stop(mut p: TuningPreview, desk: town.desk.Town, mut out: town.desk.Asks) {
+    if p.steps.is_empty() { return }
+    for i in 0u64..p.steps.len() { if p.steps[i].on { let _ = out.ask(.NoteOff { track: PREVIEW_TRACK, id: i.to_u32() + 1 }) } }
+    preview_voice(desk, .None, mut out)
+    p.steps.clear()
+}
+
+fn TuningPreview.tick(mut p: TuningPreview, desk: town.desk.Town, now: f64, mut out: town.desk.Asks) {
+    let at = now - p.began
+    let done = true
+    for i in 0u64..p.steps.len() {
+        let note = p.steps[i]
+        let on = at >= note.at && at < note.end
+        if at < note.end + 0.9 { done = false }
+        if on == note.on { continue }
+        let id = i.to_u32() + 1
+        if on { let _ = out.ask(.NoteOn { track: PREVIEW_TRACK, note: town.desk.Note { id, hz: note.frequency.to_f32(), force: note.gain.to_f32() } }) }
+        else { let _ = out.ask(.NoteOff { track: PREVIEW_TRACK, id }) }
+        p.steps[i].on = on
+    }
+    if done { p.stop(desk, mut out) }
+}
+
+priv fn quick_device(desk: town.desk.Town, target: TuneTarget, scale: bool) -> Option<town.score.Device> {
+    let .Some(d) = target.device.clone() else { return .None }
+    if target.tunes != .Notes || device_silent(desk, d.device_id) { return .None }
+    match d.device_id {
+        "atmosphere" | "outdoors" | "coloured-noise" | "breath-pacer" | "sampler" | "granular-synth" | "zone-instrument" => return .None
+        _ => {}
+    }
+    d.id = "$PREVIEW_TRACK:${d.device_id}"
+    d.bypass = false
+    if desk.catalog.find(d.device_id) is .Some(spec) {
+        for knob in spec.knobs {
+            if knob.key != "attack" && knob.key != "release" { continue }
+            let limit = if knob.key == "attack" { if scale { 0.02f64 } else { 0.25 } } else if scale { 0.3 } else { 0.8 }
+            let plain = knob.start
+            for preset in spec.presets { if d.preset == .Some(preset.id.clone()) { plain = preset.params.get_cloned(knob.key.clone()) ?? plain } }
+            if (d.params.get_cloned(knob.key.clone()) ?? plain) > limit { let _ = d.params.insert(knob.key.clone(), std.f64.max(limit, knob.least)) }
+        }
+    }
+    .Some(move d)
+}
+
+fn audition(mut p: TuningPreview, desk: town.desk.Town, args: std.json.Value, now: f64, mut out: town.desk.Asks) -> std.json.Value fails { PlayingError } {
+    arguments(args, ["tuning", "heard", "on", "soundId", "root"])?
+    let .Some(t) = TuningId.from_id(field_of(args, "tuning").as_str() ?? "") else { fail .Bad("Choose a tuning from list_tunings.") }
+    let heard = if has(args, "heard") { field_of(args, "heard").as_str() ?? "" } else { "chord" }
+    let on = if has(args, "on") { field_of(args, "on").as_str() ?? "" } else if has(args, "soundId") { "sound" } else { "keys" }
+    if heard != "chord" && heard != "scale" { fail .Bad("Choose chord or scale.") }
+    if on != "keys" && on != "sound" && on != "plain" { fail .Bad("Choose keys, sound or plain.") }
+    let holder = tuning_holder(args, if on == "plain" { "keys" } else { on })?
+    let target = tune_target(desk, holder)?
+    let root = tuning_root(args)? ?? tunings_of(desk.piece.session.score).piece.root
+    let scale = heard == "scale"
+    let device: Option<town.score.Device> = if on == "plain" { .None } else { quick_device(desk, target, scale) }
+    p.stop(desk, mut out)
+    p = TuningPreview { tuning: t, root, scale, began: now, plain: device is .None, steps: preview_steps(t, root, key_of(desk.piece.session.score).scale, scale) }
+    let voice = device ?? town.score.Device { id: "$PREVIEW_TRACK:sine", device_id: "sine", params: Map.new() }
+    if p.plain { let _ = voice.params.insert("gain",0.2) }
+    preview_voice(desk, .Some(voice), mut out)
+    p.tick(desk, now, mut out)
+    let result = std.json.object()
+    result.push("playing", maker_json(heard)); describe_pitch(mut result, t, root)
+    result.push("heardOn", maker_json(if p.plain { "a plain tone" } else if on == "sound" { target.name.clone() } else { "the instrument on Keys" }))
+    if p.plain && on != "plain" { result.push("note", maker_json("A tuning does not show on that instrument, so it is heard on a plain tone.")) }
+    result.finish()
+}

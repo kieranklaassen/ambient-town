@@ -40,7 +40,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Set the tuning of the piece, and the note it is built on | set_play_tools, set_tuning | part | The list changes tuning and any associated scale together (checked on macOS 27). No tuning root picker. |
 | Make the piece longer or shorter | set_length | part | Length in bars in Settings and Find. Linux tests check the edit. No seconds entry here. |
 | Choose how long before the piece comes round to the same place: every pass, a time, or never | set_realign | part | Settings offers every pass, ten minutes, one or eight hours, or never. Linux tests check the edit. No tool here. |
-| See which pass of the loop is playing; go on or back a pass, or to the first | set_pass | part | More shows the pass and goes on, back or to the first (going on was checked on macOS 27).  |
+| See which pass of the loop is playing; go on or back a pass, or to the first | set_pass | yes | More and set_pass count from one. On macOS 27 the live tool showed pass 7. With all ten strokes at 50% chance, the skipped IDs matched live-mix on passes 1, 6, 7, 8, 14 and 7 again. |
 | Tap the tempo in | set_tempo | part | Settings averages up to five taps. Linux tests check the interval and the reset after two seconds. Not tapped on a Mac. |
 | Set the tempo | set_tempo | yes | Settings and Find. On macOS 27, `tempo 96` took town.ambient from 32 to 40 seconds; Undo restored 32. Agent handles set_tempo. |
 

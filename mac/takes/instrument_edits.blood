@@ -7,7 +7,8 @@ priv fn asked_frames(args: std.json.Value, key: str, rate: f64) -> Option<f64> f
     .Some(count(sec * rate))
 }
 
-fn edit_sounds(mut kept: Recipe, before: Option<Named>, args: std.json.Value, rate: f64, book: Book) -> Response needs { std.sys.Random, std.sys.Clock } fails { Problem } {
+fn edit_sounds(mut kept: Recipe, before: Option<Named>, args: std.json.Value, rate: f64, book: Book, dir: str) -> Response needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { Problem } {
+    let preview: Option<town.sound.Frames> = .None
     let change = Change {
         start: asked_frames(args, "startSec", rate)?, end: asked_frames(args, "endSec", rate)?
         fade_in: asked_frames(args, "fadeInSec", rate)?, fade_out: asked_frames(args, "fadeOutSec", rate)?, gain_db: number(args, "gainDb")
@@ -101,7 +102,18 @@ fn edit_sounds(mut kept: Recipe, before: Option<Named>, args: std.json.Value, ra
             let list = std.text.join(names, ", ")
             fail Problem { why: "$quote${kept.name}$end has no sound called $quote$name$end: it has $list." }
         }
-        if hear { fail Problem { why: "This app cannot play made instruments yet." } }
+        if hear && sound is .Some(name) {
+            let missing = Problem { why: "“$name” is not whole in the recording that holds it, so it cannot be heard." }
+            let (_, audio) = read_recording(dir, book, next, missing.clone())?
+            for s in next.sounds {
+                if s.name != name { continue }
+                let frames = town.sound.Frames { rate: audio.rate, left: [], right: [] }
+                let c = effective(s.frames, s.edit)
+                if !sample_frames(mut frames, audio, s, c, std.f64.pow(10.0, c.gain_db / 20.0)) { fail missing }
+                preview = .Some(move frames)
+                break
+            }
+        }
         if changed && scope == "library" { kept = move next }
         else if changed {
             ref = .Some(Named { id: kept.id.clone(), name: kept.name.clone(), edits: .Some(edits(next)) })
@@ -110,7 +122,7 @@ fn edit_sounds(mut kept: Recipe, before: Option<Named>, args: std.json.Value, ra
             label = "$verb $which of ${kept.name}"
         }
     }
-    let result = Response { answer: describe_sounds(kept, ref, scope, rate, move extra) }
+    let result = Response { answer: describe_sounds(kept, ref, scope, rate, move extra), preview }
     if label != "" && ref is .Some(n) {
         let patch: Map<str, std.json.Value> = Map.new()
         patch.insert("instrument", value(n))

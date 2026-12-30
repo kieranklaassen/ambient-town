@@ -33,7 +33,7 @@ priv fn source_info(src: town.library.SourceTab) -> town.pro.Info {
         .Made => info_of("Made", "Lists the sounds made in the app, kept in this browser: the ones the agent made, from New sound or its own pane, and the ones generated with Make a new sound. They are painted with, played and deleted like any other.")
         .Library => info_of("Library", "Lists the samples of your library, kept in your account: the same list on the website and in the desktop app, read again when the window comes back to the front. The plus beside the search uploads an audio file.")
         .Local => info_of("Local", "Lists the audio files of folders on this computer as a tree, read where they are and not uploaded: WAV, AIFF, MP3, M4A, FLAC, Ogg, Opus and CAF.")
-        .Takes => info_of("Takes", "Lists what you recorded from the live input, newest last, kept in this browser. A take is painted with like any sample and can be saved as a WAV file.")
+        .Takes => info_of("Takes", "Lists recordings kept in this piece, newest last. Paint with a take like any other sample.")
     }
 }
 
@@ -206,8 +206,10 @@ priv fn attach_say(mut v: ui.View<town.library.Msg>, node_id: ui.Id, info: town.
 
 priv fn draw_search_row(mut v: ui.View<town.library.Msg>, b: town.library.BrowserState, l: town.pro.Look, list_id: ui.Id) {
     let typed = !b.query.is_empty()
-    let noun = match b.mode { .Samples => "samples", .Presets => "presets", .Chains => "chains", .Effects => "effects and presets" }
-    let placeholder = if b.active_total == 0 || b.mode is .Effects { "Search $noun" } else { "Search ${b.active_total} $noun" }
+    let noun = match b.mode { .Samples => if b.source is .Takes { "takes" } else { "samples" }, .Presets => "presets", .Chains => "chains", .Effects => "effects and presets" }
+    let placeholder = if b.active_total == 0 || b.mode is .Effects { "Search $noun" }
+        else if b.source is .Takes && b.active_total == 1 { "Search 1 take" }
+        else { "Search ${b.active_total} $noun" }
     let box_st = v.style(ui.Style {
         bg: .Some(l.field)
         border_w: 1.0
@@ -408,7 +410,7 @@ priv fn draw_row(
     } }
     let in_piece = b.in_piece.contains(entry.url)
     let starred = b.starred.contains(entry.sample_id)
-    let playing = p.row == .Some((b.mode, entry_ix)) && (!p.playing || desk.heard_at.is_some())
+    let playing = playing_row(p, b, entry_ix, desk)
     let fault = entry.why_silent
     let is_silent = fault.is_some()
 
@@ -506,14 +508,14 @@ priv fn list_info(b: BrowserState, p: Preview, desk: town.desk.Town, at: ui.List
     }
     if entry.why_silent is .Some(why) { return .Some(info_of("Cannot be read", "$why It stays listed so you can see why it is silent.")) }
     if e.x < 28.0 {
-        if p.row == .Some((b.mode, entry_ix)) && (!p.playing || desk.heard_at.is_some()) { return .Some(info_of("Stop", "Stops this sound. The field plays on as it was.")) }
+        if playing_row(p, b, entry_ix, desk) { return .Some(info_of("Stop", "Stops this sound. The field plays on as it was.")) }
         if !(b.mode is .Samples) { return .Some(info_of("Play", "Hear ${entry.name} without loading it into the piece.")) }
         return .Some(info_of("Play", "Plays this sound once and picks its row, so it is the brush and the arrow keys go on from it."))
     }
     if !(b.mode is .Samples) { return .Some(info_of(entry.name, entry.description)) }
     let click = if desk.brush is .Some(br) && br.url is .Some(url) && url == entry.url { "The brush now: the strokes you paint play it." } else { "A click makes it the brush." }
     let painted = if b.in_piece.contains(entry.url) { " It is on the field." } else { "" }
-    .Some(info_of("Factory sound", "$click Drag it onto the field for one stroke.$painted"))
+    .Some(info_of(if b.source is .Takes { "Take" } else { "Factory sound" }, "$click Drag it onto the field for one stroke.$painted"))
 }
 
 priv fn channel_dot(mut v: ui.View<Msg>, channel: Channel, l: town.pro.Look) {
@@ -541,7 +543,7 @@ fn draw_list(mut v: ui.View<town.library.Msg>, b: BrowserState, p: Preview, desk
 
     // Head: search, sources, packs + scopes, kind chips.
     v.col("head", ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets.xy(12.0, 5.5), style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
-        if b.source is .Factory { draw_search_row(mut v, b, l, list_id) }
+        if b.source is .Factory || b.source is .Takes { draw_search_row(mut v, b, l, list_id) }
         if b.mode is .Samples { draw_source_row(mut v, b, l) }
         if b.mode is .Chains || b.mode is .Effects {
             v.row("onto", ui.Box { h: .Fixed { pt: l.row }, align: .Center, gap: 8.0 }) { mut v =>
@@ -563,24 +565,22 @@ fn draw_list(mut v: ui.View<town.library.Msg>, b: BrowserState, p: Preview, desk
                 }
             }
         }
-        if b.source is .Factory {
+        if b.source is .Factory || b.source is .Takes {
             if b.index is .Some(idx) {
                 if !idx.packs.is_empty() || b.active_total > 0 {
                     draw_pack_and_scopes(mut v, b, idx, l)
                 }
-                draw_kind_chips(mut v, b, desk, l)
+                if !(b.source is .Takes) { draw_kind_chips(mut v, b, desk, l) }
             }
         }
     }
 
-    // Non-Factory sources: state honestly that the Mac app does not have them yet.
-    if !(b.source is .Factory) {
+    if !(b.source is .Factory || b.source is .Takes) {
         let line = match b.source {
             .Made => "Made sounds are not in the Mac app yet."
             .Library => "Your account library is not in the Mac app yet."
             .Local => "Local folders are not in the Mac app yet."
-            .Takes => "Recorded takes are not listed in the Mac app yet."
-            .Factory => ""
+            .Factory | .Takes => ""
         }
         v.rect("list-line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(l.line) }) })
         v.col("source-soon", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
@@ -625,7 +625,7 @@ fn draw_list(mut v: ui.View<town.library.Msg>, b: BrowserState, p: Preview, desk
         }
     } else if b.flat.is_empty() {
         v.col("nothing", ui.Box { h: .Fill, pad: ui.Insets.all(12.0) }) { mut v =>
-            v.text("empty", "Nothing found", v.style(l.words(l.muted, l.text_size)))
+            v.text("empty", if b.source is .Takes && b.active_total == 0 { "Nothing recorded yet." } else { "Nothing found" }, v.style(l.words(l.muted, l.text_size)))
             if b.hidden_out_of_piece > 0 {
                 v.button("outside", "${b.hidden_out_of_piece} outside this piece", .PickScope(.All))
                 attach_say(mut v, v.scope_id().child("outside"), info_of("All", "Shows the matches outside the piece too."))
@@ -703,7 +703,7 @@ priv fn scope_button(mut v: ui.View<Msg>, b: BrowserState, key: str, scope: Scop
 priv fn draw_pack_and_scopes(mut v: ui.View<Msg>, b: BrowserState, idx: Index, l: town.pro.Look) {
     v.row("narrow", ui.Box { h: .Fixed { pt: l.row }, gap: 6.0 }) { mut v =>
         let st = v.style(ui.Style { bg: .Some(l.press), hover_bg: .Some(l.press_over), radius: l.radius })
-        if !(b.mode is .Effects) {
+        if !(b.mode is .Effects || b.source is .Takes) {
             v.row("pack", ui.Box { h: .Fill, pad: ui.Insets.xy(9.0, 0.0), align: .Center, style: st }) { mut v =>
                 v.text_box("choice", current_pack_label(idx, b.pack), .Fill, .Fixed { pt: 18.0 }, v.style(l.words(l.text, l.text_size)))
                 draw_chevron(mut v, "arrow", !b.pack_menu_open, l.muted)
@@ -716,7 +716,7 @@ priv fn draw_pack_and_scopes(mut v: ui.View<Msg>, b: BrowserState, idx: Index, l
             scope_button(mut v, b, "All", .All, b.counts.all, 32.0, l)
             let context = if b.mode is .Samples { "In piece" } else { "For ${b.context}" }
             scope_button(mut v, b, context, .InPiece, b.counts.in_piece, if b.mode is .Samples { 57.0 } else { 72.0 }, l)
-            let width = if b.mode is .Effects { 66.0f32 } else { 25.0f32 }
+            let width = if b.mode is .Effects || b.source is .Takes { 66.0f32 } else { 25.0f32 }
             scope_button(mut v, b, "Recent", .Recent, b.counts.recent, width, l)
             scope_button(mut v, b, "Starred", .Starred, b.counts.starred, width, l)
         }
