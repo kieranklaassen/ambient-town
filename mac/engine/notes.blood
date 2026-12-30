@@ -99,27 +99,3 @@ fn tempos(mut h: Heap, points: [town.score.Tempo]) -> u64 needs { town.sound.Lib
     }
     p
 }
-
-/// KKF's interleaved floats have four guard frames at each end. Keep the allocation alive with the device.
-fn recording(s: town.sound.Sound, slot: u32, path: str, rate: f64) -> u64 needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
-    if !path.ends_with(".f32") || rate <= 0.0 { return 0 }
-    let stride: u64 = if path.ends_with(".stereo.f32") { 8 } else { 4 }
-    provide { std.mem.Arena } {
-        let name = std.ffi.CStr.from_str(path) catch { _ => { return 0 } }
-        let file = town.sound.Library.file(name, c"rb")
-        if file == 0 { return 0 }
-        defer { let _ = town.sound.Library.shut(file) }
-        if town.sound.Library.seek(file, 0, 2) != 0 { return 0 }
-        let size = town.sound.Library.position(file)
-        if size <= 0 || town.sound.Library.seek(file, 0, 0) != 0 { return 0 }
-        let count = size.to_u64() / stride
-        if count <= 8 || count > 2147483647 || count * stride != size.to_u64() { return 0 }
-        // Leave room for both channels even if a catalog names a mono file for a stereo slot.
-        let p = town.sound.Library.zeroed(count, 8)
-        if p == 0 { return 0 }
-        let data = p + 32
-        if town.sound.Library.read(data - 4 * stride, stride, count, file) != count { town.sound.Library.free(p); return 0 }
-        town.sound.Dsp.load(s.load, s.state, slot, data, (count - 8).to_i32(), rate.to_f32())
-        p
-    }
-}

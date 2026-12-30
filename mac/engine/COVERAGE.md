@@ -66,7 +66,7 @@ device. No take has been recorded in the app yet.
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Read the mixer and the output meter | get_mix | part | The last block's stereo peaks, after each gate and after the master inserts. Peak hold belongs to the desk. |
+| Read the mixer and the output meter | get_mix | part | The last block's stereo peaks after each gate, plus linear stereo RMS and total limiter reduction in dB after master inserts. The macOS 27 callback tests cover RMS and an idle or bypassed limiter. Older libraries without `kk_shown` give no reduction reading. Peak hold belongs to the desk. |
 | Level, pan, mute and solo a sound | set_sound_mix | part | Audio strips, nested groups and returns work in the Linux tests. Sends leave after mute. Delay compensation includes sends on acyclic routes. No feedback routing. |
 | Take solo off every strip | set_sound_mix, set_channel_mix | part | The engine follows the score's solo and solo-safe flags. The live input has not been checked with solo on hardware. |
 
@@ -100,7 +100,7 @@ sound libraries and about 2 % with its effects, against 13 % for both before
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Export the piece to a file, of one pass of the loop or many | export_audio | part | A worker renders frames, including the requested lead and tail. On macOS 27 its file had the same bits as a bounce alone while the piece played and was edited. The last limiter can take a lower ceiling. KKF does not expose the lift meter for whole-file auto gain. The app and Ports still have to run the job and write the file. |
+| Export the piece to a file, of one pass of the loop or many | export_audio | part | A worker renders frames, including the requested lead and tail. On macOS 27 its file had the same bits as a bounce alone while the piece played and was edited. The last limiter can take a lower ceiling. Whole-file auto gain still needs to use the new lift meter. |
 | See how far an export is, and how loud the file came out | get_state, export_audio | part | Progress and cancellation were checked with a worker on Linux and macOS 27. Not loudness. |
 
 ## Painting

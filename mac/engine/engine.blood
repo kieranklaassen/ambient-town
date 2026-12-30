@@ -147,7 +147,13 @@ pub fn Engine.levels(e: town.engine.Engine, mut into: Map<str, town.desk.Level>)
     for id in e.graph.meters.keys_view() {
         if e.graph.meters.get_cloned(id) is .Some(slot) {
             let pair = heard(slot, 0)
-            into.insert(id.clone(), town.desk.Level { left: std.f32.from_bits((pair & 0xFFFFFFFF).to_u32()), right: std.f32.from_bits((pair >> 32).to_u32()) })
+            let level = town.desk.Level { left: std.f32.from_bits((pair & 0xFFFFFFFF).to_u32()), right: std.f32.from_bits((pair >> 32).to_u32()) }
+            if id == "master" {
+                let value = heard(slot, 4)
+                level.rms = std.f32.from_bits((value & 0xFFFFFFFF).to_u32())
+                if value >> 32 != 0 { level.reduction_db = .Some(std.f32.from_bits(((value >> 32) - 1).to_u32())) }
+            }
+            into.insert(id.clone(), level)
         }
     }
 }
