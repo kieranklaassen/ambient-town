@@ -1,0 +1,133 @@
+namespace town.piece
+
+@derive(Eq)
+pub struct KnobLfo {
+    pub device: str, pub param: str, pub modulator: str, pub route: str
+    pub shape: str, pub rate_hz: f64, pub depth: f64
+}
+
+pub struct LfoPatch {
+    pub shape: Option<str> = .None, pub rate_hz: Option<f64> = .None, pub depth: Option<f64> = .None
+}
+
+/// The target identifies the knob even after its effect moves to another strip.
+priv fn placed(s: town.score.Score, r: town.score.Route) -> Option<KnobLfo> {
+    let .Device { device, param, .. } = r.target else { return .None }
+    let at = dynamic(s.modulators, r.source) catch { _ => return .None }
+    let m = s.modulators[at]
+    let depth = r.depth.abs()
+    let shape = match text(m, "kind") {
+        "random" => if marked(m, "smooth") { "drift" } else { "steps" }
+        "lfo" => {
+            depth *= figure(m, "depth", 1.0)
+            let wave = text(m, "shape")
+            if wave != "saw" { wave } else if r.depth < 0.0 { "rampDown" } else { "rampUp" }
+        }
+        _ => return .None
+    }
+    .Some(KnobLfo { device: device.clone(), param: param.clone(), modulator: r.source.clone(), route: r.id.clone(), shape, rate_hz: figure(m, "rateHz", 0.25), depth })
+}
+
+pub fn knob_lfo_of(s: town.score.Score, device: str, param: str) -> Option<KnobLfo> {
+    for r in s.routes {
+        if r.target is .Device { device: d, param: p, .. } && d == device && p == param && placed(s, r) is .Some(lfo) { return .Some(lfo) }
+    }
+    .None
+}
+
+pub fn knob_lfos(s: town.score.Score, device: Option<str>) -> Vec<KnobLfo> {
+    let out: Vec<KnobLfo> = []
+    for r in s.routes {
+        let .Device { device: d, param, .. } = r.target else { continue }
+        if device is .Some(id) && id != d { continue }
+        if out.find_index({ x => x.device == d && x.param == param }).is_some() { continue }
+        if placed(s, r) is .Some(lfo) { out.push(move lfo) }
+    }
+    out
+}
+
+priv fn shared_lfo(s: town.score.Score, lfo: KnobLfo) -> bool {
+    s.routes.find_index({ r => r.source == lfo.modulator && r.id != lfo.route }).is_some()
+}
+
+pub fn remove_knob_lfo(s: town.score.Score, device: str, param: str) -> town.score.Edit {
+    let .Some(lfo) = knob_lfo_of(s, device, param) else { return idle() }
+    let op: town.score.Operation = if shared_lfo(s, lfo) { .RemoveRoute { id: lfo.route.clone() } } else { .RemoveModulator { id: lfo.modulator.clone() } }
+    town.score.Edit { label: "Remove LFO", operations: [op] }
+}
+
+priv fn lfo_number(id: str) -> Option<u64> {
+    let suffix = std.text.strip_prefix(id, "knob-lfo-") catch { _ => return .None }
+    if suffix.is_empty() { return .None }
+    for i in 0..suffix.len() { if suffix.byte(i) < 48 || suffix.byte(i) > 57 { return .None } }
+    .Some(std.num.parse_u64(suffix) catch { _ => 0 })
+}
+
+/// Only a new LFO reclaims sources whose effects have been removed. Undo restores them.
+priv fn free_lfo(s: town.score.Score, reclaim: bool, mut ops: Vec<town.score.Operation>) -> u64 {
+    let taken: Set<u64> = Set.new()
+    let routed: Set<str> = Set.new()
+    for r in s.routes {
+        let _ = routed.insert(r.source.clone())
+        if lfo_number(r.id) is .Some(n) { let _ = taken.insert(n) }
+    }
+    for m in s.modulators {
+        let id = text(m, "id")
+        let .Some(n) = lfo_number(id) else { continue }
+        if reclaim && !routed.contains(id) { ops.push(.RemoveModulator { id }) } else { let _ = taken.insert(n) }
+    }
+    let n = 1u64
+    while taken.contains(n) { n += 1 }
+    n
+}
+
+pub fn set_knob_lfo(s: town.score.Score, device: str, param: str, patch: LfoPatch) -> town.score.Edit fails { Refused } {
+    let target = town.score.Target.Device { device: device.clone(), param: param.clone() }
+    target_exists(s, target)?
+    let present = knob_lfo_of(s, device, param)
+    let next = present ?? KnobLfo { device: device.clone(), param: param.clone(), modulator: "", route: "", shape: "sine", rate_hz: 0.25, depth: 0.15 }
+    let shape = patch.shape ?? next.shape
+    let rate = patch.rate_hz ?? next.rate_hz
+    let amount = patch.depth ?? next.depth
+    let hz = if rate.is_finite() { std.num.clamp(rate, 0.01, 20.0) } else { 0.25 }
+    let depth = if amount.is_finite() { std.num.clamp(amount, 0.0, 1.0) } else { 0.15 }
+    if shape == "rampDown" { depth = -depth }
+    let kind = match shape {
+        "steps" | "drift" => "random"
+        "rampUp" | "rampDown" | "sine" | "triangle" | "square" => "lfo"
+        _ => fail refused("Unknown LFO shape.")
+    }
+    let wave = if shape == "rampDown" || shape == "rampUp" { "saw" } else { shape.clone() }
+    let ops: Vec<town.score.Operation> = []
+    let settings: Map<str, std.json.Value> = Map.new()
+    let old = if present.is_some() { s.modulators[dynamic(s.modulators, next.modulator)?].clone() } else { std.json.Value.Null }
+    let shared = present.is_some() && shared_lfo(s, next)
+    let replace = shared || text(old, "kind") != kind
+    if replace || figure(old, "rateHz", 0.25) != hz { settings.insert("rateHz", json(hz)?) }
+    if kind == "random" {
+        if replace || marked(old, "smooth") != (shape == "drift") { settings.insert("smooth", json(shape == "drift")?) }
+    } else {
+        if replace || text(old, "shape") != wave { settings.insert("shape", json(wave)?) }
+        if replace || figure(old, "depth", 1.0) != 1.0 { settings.insert("depth", json(1.0f64)?) }
+    }
+    if replace {
+        let n = free_lfo(s, present.is_none(), mut ops)
+        if shared { ops.push(.RemoveRoute { id: next.route.clone() }) }
+        else if present.is_some() { ops.push(.RemoveModulator { id: next.modulator.clone() }) }
+        let fresh = shared || present.is_none()
+        let id = if fresh { "knob-lfo-$n" } else { next.modulator.clone() }
+        let route = if fresh { id.clone() } else { next.route.clone() }
+        settings.insert("id", json(id)?)
+        settings.insert("kind", json(kind)?)
+        if kind == "random" {
+            settings.insert("seed", if text(old, "kind") == "random" { field_of(old, "seed") } else { json(n)? })
+        } else { settings.insert("phase", json(0.0f64)?) }
+        ops.push(.AddModulator { modulator: value(move settings), index: .None })
+        ops.push(.AddRoute { route: town.score.Route { id: route, source: id, target, depth, polarity: "bipolar" }, index: .None })
+    } else {
+        if !settings.is_empty() { ops.push(.UpdateModulator { id: next.modulator.clone(), patch: value(move settings) }) }
+        let r = s.routes[index(s.routes.find_index({ x => x.id == next.route }), next.route)?]
+        if r.depth != depth || r.polarity != "bipolar" { ops.push(.UpdateRoute { id: r.id.clone(), depth: .Some(depth), polarity: .Some("bipolar") }) }
+    }
+    town.score.Edit { label: if present.is_none() { "Add LFO" } else { "Change LFO" }, operations: ops }
+}

@@ -208,7 +208,7 @@ priv fn pattern_hits(mut hits: Vec<Hit>, v: Variation, chord: bool, lowest: u32)
     }
 }
 
-priv fn draw_chord(hits: Vec<Hit>, v: Variation) -> i32 {
+fn draw_chord(hits: Vec<Hit>, v: Variation) -> i32 {
     if variation_draw(v.seed, [9]) >= 0.75 * v.chords { return 0 }
     let choices: Vec<(i32, f64)> = []
     let total = 0.0

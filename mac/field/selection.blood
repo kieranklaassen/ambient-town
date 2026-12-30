@@ -37,13 +37,17 @@ fn in_hand(group: Vec<town.piece.Stroke>) -> town.desk.Hand {
     .Clips { ids: stroke_ids(group) }
 }
 
-fn ask_merge(ids: Vec<str>, mut out: town.desk.Asks) -> u64 {
+fn stroke_args(ids: Vec<str>) -> std.json.Value {
     let args = std.json.object()
     let items = std.buf.new<std.json.Value>()
     for id in ids { items.push(.Str { value: id.clone() }) }
     args.push("strokeIds", .List { items: move items })
+    args.finish()
+}
+
+fn ask_merge(ids: Vec<str>, mut out: town.desk.Asks) -> u64 {
     let _ = out.ask(.Say { title: "Merge", text: "Merging ${ids.len()} strokes…" })
-    out.ask(.Have { part: .Takes, tool: "merge_strokes", with: args.finish() })
+    out.ask(.Have { part: .Takes, tool: "merge_strokes", with: stroke_args(ids) })
 }
 
 fn merge(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) {

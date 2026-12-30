@@ -229,7 +229,6 @@ fn key_picks(s: State, desk: town.desk.Town) -> Vec<Pick> {
     if desk.tab == .Perform { return deck_picks(s.deck, s.keys.menu.key) }
     let score = desk.piece.session.score
     let scale = key_of(score)
-    let piece_tuning = tunings_of(score).piece.tuning
     let explicit_root = piece_tuning_root_of(score)
     let picks: Vec<Pick> = []
     match s.keys.menu.key {
@@ -239,14 +238,7 @@ fn key_picks(s: State, desk: town.desk.Town) -> Vec<Pick> {
         "scale-name" => for sc in ALL_SCALES {
             menu_row(mut picks, sc.id(), sc.label(), scale.scale == sc, "Scale", SCALE_INFO, .SetScale { scale: sc })
         }
-        "scale-tuning" => for kind in ALL_TUNING_KINDS {
-            picks.push(Pick { id: kind.id(), label: kind.label(), on: false, info: info_of(kind.label(), "Heads one kind of tuning: ${kind.about()}."), msg: .None })
-            for t in kind.tunings() {
-                let loaded = t == piece_tuning
-                let text = "${t.label()}. ${t.about()} ${if loaded { "It is what the piece is in now." } else { "A click takes it for the piece." }}"
-                menu_row(mut picks, t.id(), t.label(), loaded, "Tuning", text, .SetTuning { tuning: t })
-            }
-        }
+        "tune-holder" | "tune-root" => tuning_options(s, desk, mut picks)
         "tuning-root" => {
             menu_row(mut picks, "key", "${note_name(scale.root)}, the key", explicit_root is .None, "Root", ROOT_INFO, .SetTuningRoot { root: .None })
             for root in 0i32..12i32 {
@@ -268,6 +260,8 @@ priv const SCALE_INFO: str = "Which notes belong to the key: the ones the scale 
 priv const ROOT_INFO: str = "The note the tuning is built on: the picture starts there, and chords near it are the purest. The key, on top, goes along with the key of the piece."
 
 pub fn menus(s: town.play.State, desk: town.desk.Town, mut v: ui.View<town.play.Msg>) {
+    if s.strokes.sheet != "" && desk.sheet == .None && s.strokes.number == desk.piece.number { stroke_sheet(s.strokes,desk,mut v); return }
+    if s.browser.open && desk.tab == .Keys && desk.sheet == .None { tuning_browser(s, desk, mut v) }
     let m = s.keys.menu
     if !m.walk.open || s.keys.menu_turn != desk.turns || desk.sheet != .None { return }
     if desk.tab != .Keys && desk.tab != .Perform { return }
@@ -344,7 +338,7 @@ priv fn draw_play(s: State, desk: town.desk.Town, l: town.pro.Look, mut v: ui.Vi
             v.row("tuning-row", ui.Box { h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                 v.text("tuning-label", "Tuning", v.style(l.words(l.muted, l.label_size)))
                 let tuning_info = "The piece is in ${tuning_name(piece_tuning, .Some(now_root))}. ${piece_tuning.about()} A press opens the list of tunings, where each can be heard before it is taken. What has a tuning of its own keeps it."
-                dropdown_cell(mut v, "scale-tuning", tuning_label, s.keys.menu, l, "Tuning", tuning_info)
+                small_button(mut v, "scale-tuning", tuning_label, l, "Tuning", tuning_info, .Tune(.Open("piece")))
                 if piece_tuning != .Equal {
                     let root_cell_label = match explicit_root {
                         .Some(r) => note_name(r)

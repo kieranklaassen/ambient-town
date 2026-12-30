@@ -161,7 +161,7 @@ fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_sc
     b.hidden_out_of_piece = 0
     b.counts = ScopeCounts {}
 
-    if !(b.source is .Factory) {
+    if !(b.source is .Factory || b.source is .Takes) {
         if reset_scroll { b.scroll_y = 0.0 }
         return
     }
@@ -333,7 +333,7 @@ fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_sc
     }
 
     // 6. Flatten into grouped sections (when not searching and not Recent) or flat rows.
-    let grouped = group_order.len() > 0 && !searching && !(b.scope is .Recent) && !(b.mode is .Effects && b.scope is .Starred)
+    let grouped = !(b.source is .Takes) && group_order.len() > 0 && !searching && !(b.scope is .Recent) && !(b.mode is .Effects && b.scope is .Starred)
     if grouped {
         let shown: Set<str> = Set.new()
         for i in 0..visible.len() {

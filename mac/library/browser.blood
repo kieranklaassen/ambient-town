@@ -70,7 +70,7 @@ pub fn draw(s: town.library.State, desk: town.desk.Town, mut v: ui.View<town.lib
                 }
             }
             match s.mode {
-                .Samples => draw_list(mut v, s.browser, s.preview, desk, l)
+                .Samples => if s.browser.source is .Takes { draw_list(mut v, s.takes, s.preview, desk, l) } else { draw_list(mut v, s.browser, s.preview, desk, l) }
                 .Presets => draw_list(mut v, s.presets, s.preview, desk, l)
                 .Chains => draw_list(mut v, s.chains, s.preview, desk, l)
                 .Effects => draw_list(mut v, s.effects, s.preview, desk, l)

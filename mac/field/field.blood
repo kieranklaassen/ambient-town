@@ -33,6 +33,7 @@ pub struct State {
     box_drag: Option<BoxDrag> = .None, part: Option<Span> = .None
     pending: Option<u64> = .None
     preview_request: Option<u64> = .None
+    play_request: Option<u64> = .None
     merging: Option<u64> = .None
     copied: Vec<town.piece.Stroke> = []
     copied_part: Option<Span> = .None
@@ -130,6 +131,7 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
     v.key(.Escape, plain, .Escape)
     v.key(.Char { ch: '0' }, plain, .Act(.Mute))
     v.key(.Char { ch: 'r' }, plain, .Act(.Reverse))
+    if desk.hand is .Clips { .. } { v.key(.Char { ch: 'v' }, plain, .Menu(.Pick { id: "vary_strokes", choice: false })) }
     v.key(.Left, plain, .Act(.Nudge(-1, 0)))
     v.key(.Right, plain, .Act(.Nudge(1, 0)))
     if s.part.is_some() {
@@ -340,6 +342,11 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
         }
         .Answer(answer) => {
             if scatter_answer(mut s, desk, answer, mut out) { return }
+            if s.play_request == .Some(answer.id) {
+                s.play_request = .None
+                if answer.outcome is .Refused { why } { let _ = out.ask(.Say { title: "Stroke", text: why.clone() }) }
+                return
+            }
             if s.preview_request == .Some(answer.id) {
                 s.preview_request = .None
                 if answer.outcome is .Refused { why } { let _ = out.ask(.Say { title: "Preview", text: why.clone() }) }

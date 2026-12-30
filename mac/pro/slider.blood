@@ -1,0 +1,108 @@
+namespace town.pro
+
+pub struct Slider {
+    pub label: str
+    pub value: f32
+    pub range: town.pro.Range
+    pub unit: str = ""
+    pub width: f32 = 240.0
+    pub inside: bool = false
+    pub bare: bool = false
+    pub off: bool = false
+    pub origin: Option<f32> = .None
+}
+
+priv fn reset_slider<Msg>(mut v: ui.View<Msg>, label: str, l: town.pro.Look, say: |move town.pro.Info| -> Msg, move msg: Msg) {
+    let over = v.is_hovered(v.scope_id().child("reset"))
+    let style = v.style(ui.Style { radius: l.radius, hover_bg: .Some(l.quiet_over), border_w: 1.0,
+        border: .Some(ui.Color.clear()), pressed_border: .Some(l.accent) })
+    v.row("reset", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style, align: .Center, justify: .Center }) { mut v =>
+        v.canvas("arrow", ui.Size { w: 12.0, h: 12.0 }) { mut c, _ =>
+            let pen = ui.canvas.StrokeStyle { ink: l.accent, width: 1.4, caps: ui.CAP_ROUND }
+            c.arc(ui.canvas.Pt.new(6.0, 6.0), 4.0, -2.6, 2.25, pen)
+            c.line(ui.canvas.Pt.new(2.0, 1.5), ui.canvas.Pt.new(2.0, 4.5), pen)
+            c.line(ui.canvas.Pt.new(2.0, 4.5), ui.canvas.Pt.new(5.0, 4.5), pen)
+        }
+    }
+    v.on_click(move msg)
+    v.describe(0u8, "Reset $label")
+    press_info(mut v, over, town.pro.Info { title: "Reset $label", text: "Put $label back at its usual value." }, say)
+}
+
+pub fn slider<Msg>(mut v: ui.View<Msg>, key: str, spec: town.pro.Slider, n: town.pro.Number, info: town.pro.Info,
+    l: town.pro.Look, say: |move town.pro.Info| -> Msg, send: |move town.pro.NumberEvent| -> Msg) {
+    let front = !spec.inside && !spec.bare && spec.label != ""
+    let width = std.f32.max(40.0, spec.width - (if front { 172.0 } else if spec.inside { 0.0 } else { 60.0 }))
+    let usual = spec.range.start == spec.value
+    let look = if usual { town.pro.Look { text: l.muted, accent: l.muted, ..l } } else { l }
+    let f = town.pro.Figure { value: spec.value, range: spec.range, unit: spec.unit.clone(), off: spec.off,
+        width: if front { 72.0 } else if spec.inside { 52.0 } else { 56.0 } }
+    v.stack(key, ui.Box { w: .Fixed(spec.width), h: .Fixed(l.row) }) { mut v =>
+        let edit = v.scope_id().child("words").child("input")
+        if spec.inside { slider_line(mut v, spec, width, f, edit, n, info, look, say, send) }
+        v.row("words", ui.Box { h: .Fixed(if spec.inside { 16.0 } else { l.row }), align: .Center, gap: l.gap }) { mut v =>
+            if front || spec.inside {
+                v.row("name", ui.Box { w: if front { .Fixed(92.0) } else { .Fill }, align: .Center, gap: l.gap,
+                    pad: ui.Insets { right: if front { l.gap } else { 0.0 }, left: if front { 0.0 } else { 1.0 } } }) { mut v =>
+                    let ink = if spec.off { l.off } else if spec.inside { look.text } else { l.muted }
+                    v.text_box("label", spec.label, if front { .Fill } else { .Hug }, .Hug, v.style(l.words(ink, l.label_size)))
+                    if !usual && !spec.off { reset_slider(mut v, spec.label, l, say, send(.Turn(.Reset))) }
+                }
+            }
+            if !front && !spec.inside { slider_line(mut v, spec, width, f, edit, n, info, look, say, send) }
+            number_box(mut v, f, n, false, if front { .Start } else { .End }, if spec.inside { 16.0 } else { 20.0 }, info, look, say, send,
+                if spec.inside { width - 6.0 } else { 0.0 })
+            if front { slider_line(mut v, spec, width, f, edit, n, info, look, say, send) }
+        }
+    }
+}
+
+priv fn slider_line<Msg>(mut v: ui.View<Msg>, spec: town.pro.Slider, width: f32, f: town.pro.Figure, edit: ui.Id,
+    n: town.pro.Number, info: town.pro.Info, l: town.pro.Look, say: |move town.pro.Info| -> Msg, send: |move town.pro.NumberEvent| -> Msg) {
+    let id = v.scope_id().child("line")
+    let over = v.is_hovered(id)
+    let held = n.grip.active() && !n.pull
+    let thumb = if spec.inside { 6.0 } else { 8.0 }
+    let length = width - thumb
+    let x = thumb * 0.5 + length * spec.range.place(spec.value)
+    let zero = spec.range.place(spec.origin ?? spec.range.zero())
+    let a = if zero == 0.0 { 0.0 } else { thumb * 0.5 + length * zero }
+    let y = if spec.inside { l.row - 4.0 } else { l.row * 0.5 }
+    let edge = if spec.off { l.line } else if held { l.accent } else if over { l.text } else { l.edge }
+    let style = v.style(ui.Style { radius: l.radius, border_w: 2.0, border: .Some(ui.Color.clear()),
+        pressed_border: .Some(if held { ui.Color.clear() } else { l.accent_fill }) })
+    v.stack("line", ui.Box { w: .Fixed(width), h: .Fixed(l.row), style }) { mut v =>
+        v.canvas("rail", ui.Size { w: width, h: l.row }) { mut c, _ =>
+            let left = ui.canvas.Pt.new(2.0, y)
+            let right = ui.canvas.Pt.new(width - 2.0, y)
+            c.line(left, right, ui.canvas.StrokeStyle { width: 4.0, ink: edge, caps: ui.CAP_ROUND })
+            c.line(left, right, ui.canvas.StrokeStyle { width: 2.0, ink: l.sunken, caps: ui.CAP_ROUND })
+            if a != x {
+                let inset = std.f32.clamp(x - a, -2.0, 2.0)
+                c.line(ui.canvas.Pt.new(a + inset, y), ui.canvas.Pt.new(x, y),
+                    ui.canvas.StrokeStyle { width: 4.0, ink: if spec.off { l.off } else { l.accent }, caps: ui.CAP_ROUND })
+            }
+        }
+        let h = if spec.inside { 8.0 } else { 16.0 }
+        v.col("place", ui.Box { pad: ui.Insets { left: x - thumb * 0.5, top: y - h * 0.5 } }) { mut v =>
+            v.rect("thumb", ui.Box { w: .Fixed(thumb), h: .Fixed(h), style: v.style(ui.Style {
+                bg: .Some(if spec.off { l.off } else { l.text }), radius: 2.0, border_w: if held { 1.0 } else { 0.0 }, border: .Some(l.accent)
+            }) })
+        }
+    }
+    if spec.off { v.describe(ui.DISABLED, spec.label); return }
+    v.describe(0u8, "${spec.label}: ${initial_text(f)}")
+    v.on_input { move e => match e.kind {
+        .Down { button: .Left, clicks } => {
+            if clicks >= 2 { return .Send(send(.Turn(.Reset))) }
+            let jump: Option<f32> = if (e.x - x).abs() > 8.0 { .Some((e.x - thumb * 0.5) / length) } else { .None }
+            .Send(send(.Press { x: e.x, y: e.y, pull: false, length, jump, drag_step: 0.0, shift: e.mods.shift, free: e.mods.cmd || e.mods.ctrl }))
+        }
+        .Move => if held { .Send(send(.Turn(.Drag { x: e.x, y: e.y, shift: n.grip.shift, free: n.grip.free }))) }
+            else if !over { .Send(say(info.clone())) } else { .Pass }
+        .Mods => if held { .Send(send(.Turn(.Mods { shift: e.mods.shift, free: e.mods.cmd || e.mods.ctrl }))) } else { .Pass }
+        .Up { button: .Left } => if held { .Send(send(.Turn(.Release))) } else { .Pass }
+        .Cancel => if held { .Send(send(.Turn(.Cancel))) } else { .Pass }
+        _ => number_keys(e, id, edit, f, n, info, send)
+    } }
+}

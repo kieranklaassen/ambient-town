@@ -1,0 +1,38 @@
+namespace town.piece
+
+test "a falling ramp changes to seeded drift and comes back in one step" {
+    let s = plain_score()
+    let h = History.new()
+    let add = set_knob_lfo(s, "reverb", "mix", LfoPatch { shape: .Some("rampDown"), rate_hz: .Some(32.0) })?
+    h.does(mut s, move add)?
+    assert s.routes[0].depth == -0.15 && text(s.modulators[0], "shape") == "saw"
+    assert knob_lfo_of(s, "reverb", "mix") == .Some(KnobLfo { device: "reverb", param: "mix", modulator: "knob-lfo-1", route: "knob-lfo-1", shape: "rampDown", depth: 0.15, rate_hz: 20.0 })
+    assert set_knob_lfo(s, "reverb", "mix", LfoPatch {})?.operations.is_empty()
+    let ramp = s.clone()
+    let change = set_knob_lfo(s, "reverb", "mix", LfoPatch { shape: .Some("drift") })?
+    h.does(mut s, move change)?
+    assert marked(s.modulators[0], "smooth") && number(s.modulators[0], "seed")? == 2.0
+    assert s.routes[0].depth == 0.15
+    h.undo(mut s)?
+    assert s == ramp
+}
+
+test "changing a shared wave gives just that knob its own source" {
+    let s = plain_score()
+    let h = History.new()
+    s.modulators.push(std.json.Value.parse(r#"{"id":"other","kind":"lfo","shape":"triangle","depth":0.5,"phase":0.1,"rateHz":1}"#)?)
+    for p in ["mix", "size"] {
+        s.routes.push(town.score.Route { id: p.clone(), source: "other", target: .Device { device: "reverb", param: p.clone() }, depth: 0.6, polarity: "bipolar" })
+    }
+    let before = s.clone()
+    let change = set_knob_lfo(s, "reverb", "mix", LfoPatch { rate_hz: .Some(3.0) })?
+    h.does(mut s, move change)?
+    let both = knob_lfos(s, .Some("reverb"))
+    assert both.len() == 2 && both[0].param == "size" && both[0].rate_hz == 1.0
+    assert both[1].rate_hz == 3.0 && both[1].depth == 0.3 && both[1].modulator != "other"
+    h.undo(mut s)?
+    assert s == before
+    let remove = remove_knob_lfo(s, "reverb", "mix")
+    h.does(mut s, move remove)?
+    assert knob_lfos(s, .None) == [both[0].clone()]
+}

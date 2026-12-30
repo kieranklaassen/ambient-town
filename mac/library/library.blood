@@ -227,6 +227,8 @@ pub struct State {
     pub mode: town.library.Mode = .Samples
     preview: Preview = Preview {}
     pub browser: BrowserState = BrowserState {}
+    pub takes: BrowserState = BrowserState { source: .Takes }
+    priv take_piece: u64 = 0
     pub presets: BrowserState = BrowserState { mode: .Presets }
     pub chains: BrowserState = BrowserState { mode: .Chains, scope: .InPiece }
     pub effects: BrowserState = BrowserState { mode: .Effects, scope: .InPiece }
@@ -335,6 +337,25 @@ priv fn find_source_url(sources: [town.score.Source], id: str) -> Option<str> {
     .None
 }
 
+priv fn lay_across(mut b: BrowserState, desk: town.desk.Town, mut out: town.desk.Asks) {
+    let .Some(ix) = b.picked else { return }
+    let .Some(index) = b.index else { return }
+    let source = source_for_entry(index.sounds[ix], desk.piece)
+    b.notice = index.sounds[ix].why_silent.clone() ?? ""
+    let args = std.json.object()
+    args.push("source", as_json(source))
+    let id = out.ask(.Have { part: .Field, tool: "lay_across", with: args.finish() })
+    b.loading = .Some((id, ix))
+}
+
+priv fn laid(mut b: BrowserState, answer: town.desk.Answer) -> bool {
+    let .Some((id, ix)) = b.loading else { return false }
+    if answer.id != id { return false }
+    b.loading = .None
+    if b.picked == .Some(ix) && answer.outcome is .Refused { why } { b.notice = why.clone() }
+    true
+}
+
 priv fn cue_url(desk: town.desk.Town, browser: BrowserState, id: str) -> Option<str> {
     for src in desk.piece.session.score.sources { if src.id == id { return .None } }
     if desk.brush is .Some(brush) && brush.id == id {
@@ -398,6 +419,8 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
         .Say(info) => { let _ = out.ask(.Say { title: move info.title, text: move info.text }) }
         .Begin => {
             s.ready = true
+            s.take_piece = desk.piece.number
+            refresh_takes(mut s.takes, desk)
             cmds.send(.ReadIndex)
             cmds.send(.ReadPatches)
             sync_sources(mut s, desk, bench, mut cmds)
@@ -423,20 +446,17 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
             }
         }
         .EndClick(n) => { if s.click == n { s.clicked = .None } }
+        .PickSource(src) => {
+            s.browser.source = src
+            s.browser.pack_menu_open = false
+            if src is .Takes { refresh_takes(mut s.takes, desk) }
+            else { rebuild_view(mut s.browser, desk, true) }
+        }
         .LoadPicked => {
             s.clicked = .None
             stop(mut s.preview, mut out)
             match s.mode {
-                .Samples => {
-                    let .Some(ix) = s.browser.picked else { return }
-                    let .Some(index) = s.browser.index else { return }
-                    let source = source_for_entry(index.sounds[ix], desk.piece)
-                    s.browser.notice = index.sounds[ix].why_silent.clone() ?? ""
-                    let args = std.json.object()
-                    args.push("source", as_json(source))
-                    let id = out.ask(.Have { part: .Field, tool: "lay_across", with: args.finish() })
-                    s.browser.loading = .Some((id, ix))
-                }
+                .Samples => if s.browser.source is .Takes { lay_across(mut s.takes, desk, mut out) } else { lay_across(mut s.browser, desk, mut out) }
                 .Presets => load_picked(mut s.presets, desk, s.devices, mut out)
                 .Chains => load_picked(mut s.chains, desk, s.devices, mut out)
                 .Effects => load_picked(mut s.effects, desk, s.devices, mut out)
@@ -482,6 +502,16 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
         }
         .Changed => {
             sync_sources(mut s, desk, bench, mut cmds)
+            // Two pieces can both have take:1 without sharing a recording.
+            if s.take_piece != desk.piece.number {
+                s.take_piece = desk.piece.number
+                s.takes = BrowserState { source: .Takes }
+                if s.preview.take.is_some() { stop(mut s.preview, mut out) }
+            }
+            refresh_takes(mut s.takes, desk)
+            if s.preview.take is .Some(url) && s.takes.index is .Some(idx) && idx.sounds.find_index({ e => e.url == url }).is_none() {
+                stop(mut s.preview, mut out)
+            }
             rebuild_view(mut s.browser, desk, false)
             if s.presets.instrument != keys_device(desk) { rebuild_view(mut s.presets, desk, false) }
             s.silent = silent_line(s, desk)
@@ -556,11 +586,7 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
             schedule_check(mut s, mut cmds)
         }
         .Answer(answer) => {
-            if s.browser.loading is .Some((id, ix)) && answer.id == id {
-                s.browser.loading = .None
-                if s.browser.picked == .Some(ix) && answer.outcome is .Refused { why } { s.browser.notice = why.clone() }
-                return
-            }
+            if laid(mut s.browser, answer) || laid(mut s.takes, answer) { return }
             if loaded(mut s.presets, desk, answer) || loaded(mut s.chains, desk, answer) || loaded(mut s.effects, desk, answer) { return }
             if s.brush_requests.remove(answer.id) is .Some(to) {
                 let _ = out.ask(.Reply { to, outcome: move answer.outcome })
@@ -573,6 +599,7 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
         .Do(errand) => {
             if errand.tool == "stop_audition" {
                 stop(mut s.preview, mut out, true)
+                let _ = out.ask(.Have { part: .Play, tool: "stop_audition", with: std.json.object().finish() })
                 let result = std.json.object()
                 result.push("stopped", as_json(true))
                 let _ = out.ask(.Reply { to: errand.id, outcome: .Told(result.finish()) })
@@ -581,14 +608,16 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
             if errand.tool == "audition_sound" || errand.tool == "play_sample" || errand.tool == "audition_patch" {
                 s.clicked = .None
                 s.preview.notice = ""
-                let queued = if errand.tool != "audition_patch" {
+                let queued = if errand.tool == "audition_sound" && asks_take(errand.with) {
+                    audition_errand(mut s.preview, s.takes, desk, bench, errand, mut out)
+                } else if errand.tool != "audition_patch" {
                     audition_errand(mut s.preview, s.browser, desk, bench, errand, mut out)
                 } else {
                     audition_errand(mut s.preview, s.presets, desk, bench, errand, mut out) || audition_errand(mut s.preview, s.chains, desk, bench, errand, mut out)
                 }
                 if queued { s.pending += 1; schedule_check(mut s, mut cmds) }
                 else {
-                    let why = if s.preview.notice.is_empty() { "That row is not in the factory list." } else { s.preview.notice.clone() }
+                    let why = if s.preview.notice.is_empty() { "That row is not in the list." } else { s.preview.notice.clone() }
                     let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why } })
                 }
                 return
@@ -609,10 +638,11 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
                 return
             }
             if errand.tool != "set_brush" {
-                let _ = out.ask(.Reply { to: errand.id, outcome: read_errand(s, desk.catalog, errand.tool, errand.with) })
+                let _ = out.ask(.Reply { to: errand.id, outcome: read_errand(s, desk, errand.tool, errand.with) })
                 return
             }
-            let refusal = prepare_brush(mut s.browser, desk, errand.with, mut out)
+            let refusal = if asks_take(errand.with) { prepare_brush(mut s.takes, desk, errand.with, mut out) }
+                else { prepare_brush(mut s.browser, desk, errand.with, mut out) }
             if refusal is .Some(why) {
                 let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why } })
             } else {
@@ -624,7 +654,8 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
         other => {
             if other is .Walk { .. } || other is .HearRow(_) || other is .ToggleHearBrush || other is .Expand(_) { s.clicked = .None }
             let queued = match s.mode {
-                .Samples => on_samples(mut s.browser, mut s.preview, desk, bench, move other, mut out, mut cmds)
+                .Samples => if s.browser.source is .Takes { on_samples(mut s.takes, mut s.preview, desk, bench, move other, mut out, mut cmds) }
+                    else { on_samples(mut s.browser, mut s.preview, desk, bench, move other, mut out, mut cmds) }
                 .Presets => on_samples(mut s.presets, mut s.preview, desk, bench, move other, mut out, mut cmds)
                 .Chains => on_samples(mut s.chains, mut s.preview, desk, bench, move other, mut out, mut cmds)
                 .Effects => on_samples(mut s.effects, mut s.preview, desk, bench, move other, mut out, mut cmds)

@@ -133,7 +133,7 @@ pub fn tab<Msg>(mut v: ui.View<Msg>, key: str, label: str, how: town.pro.Tab, in
     say: |move town.pro.Info| -> Msg, move msg: Msg) {
     let over = v.is_hovered(v.scope_id().child(key))
     let ink = if how.off { l.off } else if how.on || over || (how.bar && how.note != "") { l.text } else { l.muted }
-    let style = v.style(ui.Style { border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(l.accent) })
+    let style = v.style(ui.Style { border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(if how.on { l.text } else { l.accent }) })
     let height = if how.bar { l.bar } else { l.row }
     // The library divides what is left of its bar among the names, padding included.
     let pad = if !(how.width is .Hug) { 0.0 } else if how.bar { l.space + l.gap } else { l.space }
@@ -162,7 +162,7 @@ pub fn tick<Msg>(mut v: ui.View<Msg>, key: str, label: str, how: town.pro.Press,
     let over = v.is_hovered(v.scope_id().child(key))
     let style = v.style(ui.Style {
         bg: .Some(ui.Color.clear()), hover_bg: .Some(l.quiet_over), pressed_bg: .Some(l.press_over)
-        border: .Some(ui.Color.clear()), pressed_border: .Some(l.accent), border_w: 2.0, radius: l.radius
+        border: .Some(ui.Color.clear()), pressed_border: .Some(if how.on { l.text } else { l.accent }), border_w: 2.0, radius: l.radius
         pad: ui.Insets { left: 5.0, right: 7.0, top: 0.0, bottom: 0.0 }
     })
     v.row(key, ui.Box { w: if how.fill { .Fill } else { .Hug }, h: .Fixed { pt: l.row }, style, align: .Center, gap: 7.0 }) { mut v =>
