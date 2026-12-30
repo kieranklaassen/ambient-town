@@ -1,0 +1,102 @@
+namespace town.takes
+
+test "An SFZ opens only picked samples, inherits four scopes and moves inclusive ends with the recording" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("HOME", "/home")
+        std.sys.Fs.make_dir_all("/kit/maps")?
+        std.sys.Fs.make_dir_all("/kit/brass")?
+        std.sys.Fs.make_dir_all("/kit/wood")?
+        let source = "<control> default_path=..\\brass\\\n<global> lokey=48 volume=-1 cutoff=800\n<master> hikey=69 volume=-2\n<group> pitch_keycenter=C4 volume=-3\n<region> sample=bell.wav volume=-4 offset=1 end=4 loop_mode=loop_sustain loop_start=2 loop_end=3\n<region> sample=../../outside.wav\n<region> sample=bad.flac"
+        std.sys.Fs.write("/kit/maps/Chime.sfz", std.bytes.of_str(source))?
+        let sound = town.sound.Frames { rate: 24000.0, left: [0.0, 0.5, 1.0, 0.0, -1.0, 0.0], right: [] }
+        std.sys.Fs.write("/kit/brass/bell.wav", wav(sound, 1))?
+        std.sys.Fs.write("/outside.wav", wav(sound, 1))?
+        std.sys.Fs.write("/kit/wood/bell.wav", [0])?
+        std.sys.Fs.write("/kit/bad.flac", [0])?
+        let b = Bench.new()
+        defer b.release()
+        let r = rig()?
+        r.send(b, .OpenInstrument(["/kit/wood", "/kit/maps", "/kit/brass", "/kit/bad.flac"]))
+        r.drain(b)
+        let note = std.text.join(r.deck.files.note, "\n")
+        assert note.contains("Opened “Chime”: 1 key, 0.0 MB, in 1 zone.")
+        assert note.contains("cutoff (3 places)") && note.contains("outside.wav") && note.contains("could not be decoded") && note.contains("loops are not played yet")
+        let dir = "/home/Library/Application Support/Ambient Town"
+        let book = read_book(dir)?
+        let one = book.instruments[0]
+        let z = member(one, "zones").at(0)?
+        assert number(z, "rootKey") == .Some(60.0) && number(z, "loKey") == .Some(48.0) && number(z, "hiKey") == .Some(69.0)
+        assert number(z, "gainDb") == .Some(-4.0) && number(z, "start") == .Some(2.0) && number(z, "end") == .Some(10.0)
+        assert number(member(z, "loop"), "start") == .Some(4.0) && number(member(z, "loop"), "end") == .Some(8.0)
+        assert number(member(one, "sounds").at(0)?, "frames") == .Some(12.0)
+        r.instrument_order(b, "import_instrument", "{}")
+        assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && member(v, "said").len() == 5 && member(v, "waitsForLoadLess").as_bool() == .Some(false)
+        r.instrument_order(b, "import_instrument", r#"{"dismiss":true}"#)
+        assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && member(v, "said").len() == 0
+        r.instrument_order(b, "import_instrument", r#"{"loadLess":true}"#)
+        assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("No instrument is waiting")
+        r.send(b, .OpenInstrument(["/kit"]))
+        r.drain(b)
+        assert text(read_book(dir)?.instruments[1], "name") == "Chime 2"
+        r.instrument_order(b, "export_instrument", r#"{"instrument":"Chime","format":"sfz"}"#)
+        assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("Chime sfz.zip")
+    }
+}
+
+test "Only picked files can satisfy a path, and a longer matching tail beats the first basename" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/kit/A")?
+        std.sys.Fs.make_dir_all("/kit/B")?
+        std.sys.Fs.write("/kit/A/hit.wav", [1])?
+        std.sys.Fs.write("/kit/B/hit.wav", [2])?
+        std.sys.Fs.write("/private.wav", [3])?
+        let picked = Picked { first: "/kit/bell.sfz" }
+        collect_paths(mut picked, "/kit/A", 0)?
+        collect_paths(mut picked, "/kit/B", 0)?
+        assert locate(picked, "older/B/HIT.wav") == .Some("/kit/B/hit.wav")
+        assert locate(picked, "old/hit.wav") == .Some("/kit/A/hit.wav")
+        assert locate(picked, "../private.wav").is_none()
+    }
+}
+
+test "An unfinished XML attribute and an include cycle refuse rather than making a partial instrument" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/kit")?
+        std.sys.Fs.write("/kit/a.dspreset", std.bytes.of_str("<DecentSampler><groups><group><sample path=\"oops"))?
+        let broken = try { let _ = open_files(["/kit/a.dspreset"])?; false } catch { _ => true }
+        assert broken
+        std.sys.Fs.write("/kit/a.sfz", std.bytes.of_str("#include \"b.sfz\""))?
+        std.sys.Fs.write("/kit/b.sfz", std.bytes.of_str("#include \"b.sfz\""))?
+        let cycle = try { let _ = open_files(["/kit/a.sfz", "/kit/b.sfz"])?; false } catch { _ => true }
+        assert cycle
+    }
+}
+
+test "Load less stops after folding stereo when both round robins still fit" {
+    let p = sfz("<group> key=60 seq_length=2 <region> sample=a seq_position=1 <region> sample=b seq_position=2")?
+    let sizes: Map<str, Size> = Map.new()
+    for key in ["a", "b"] { sizes.insert(key.clone(), Size { frames: 8000000, channels: 2 }) }
+    let small = fit(p.zones, sizes, true)
+    assert small.steps == ["mono"] && small.names == ["a", "b"] && small.floats == 16000000 && small.reason == ""
+    sizes.insert("b", Size { frames: 8000001, channels: 2 })
+    let thinner = fit(p.zones, sizes, true)
+    assert thinner.steps == ["mono", "round-robin"] && thinner.names == ["a"] && thinner.zones[0].group == 0
+}
+
+test "Export writes the trimmed faded sound once and keeps the level on the zone" {
+    let raw = std.json.Value.parse(r#"{"kind":"instrument","id":"a","from":"imported","name":"Wood","take":3000000001,"createdAt":0,"sounds":[{"name":"a/chip.flac","channels":1,"start":0,"frames":18,"edit":{"start":1,"end":17,"fadeIn":2,"gainDb":-3}}],"zones":[{"sample":"a/chip.flac","rootKey":50}]}"#)?
+    let .Some(r) = recipe(raw) else { assert false; return }
+    let audio = town.sound.Frames { rate: 48000.0, left: [0.0, 1.0, 0.5, 0.5, -0.25, 0.25], right: [] }
+    for _ in 0..12 { audio.left.push(0.0) }
+    for kind in ["sfz", "dspreset"] {
+        let archive = instrument_zip(r, audio, kind)?
+        let options = zip.Options.default()
+        let data = zip.Archive.from_bytes_with(archive.bytes, options)?
+        let bytes = data.bytes("Wood/samples/chip.wav", options)?
+        assert std.bytes.load_u16_le(bytes, 34) == 16
+        assert read_sample(bytes) is .Some(a) && a.left.len() == 16 && a.left.slice(0, 5) == [0.0, 0.25, 0.5, -0.25, 0.25]
+        let body = std.text.from_utf8_lossy(data.bytes("Wood/Wood.$kind", options)?)
+        let parsed = if kind == "sfz" { sfz(body)? } else { dspreset(body)? }
+        assert parsed.zones[0].db == -3.0 && parsed.zones[0].sample == "samples/chip.wav"
+    }
+}

@@ -1,0 +1,145 @@
+namespace town.takes
+
+struct Files { note: Vec<str> = [], waiting: Option<Opened> = .None }
+
+priv fn few(names: Vec<str>, limit: u64) -> str {
+    if names.len() <= limit { return std.text.join(names, ", ") }
+    let first: Vec<str> = []
+    for i in 0..limit { first.push(names[i].clone()) }
+    let list = std.text.join(first, ", ")
+    "$list and ${names.len()-limit} more"
+}
+
+priv fn report(read: Opened, p: Fit) -> Vec<str> {
+    let lines: Vec<str> = []
+    if read.parsed.zones.is_empty() { lines.push("“${read.name}” has no zones that could be read, so there is nothing to play.") }
+    let features: Vec<str> = []
+    for k in read.parsed.unsupported.keys_view() {
+        let n = read.parsed.unsupported.get(k) catch { _ => 0 }
+        features.push(if n == 1 { "$k (1 place)" } else { "$k ($n places)" })
+    }
+    if !features.is_empty() { lines.push("The file asks for things that are not played here: ${few(features, 8)}. The rest of it plays.") }
+    for warning in read.parsed.warnings { lines.push(warning.clone()) }
+    for z in p.zones { if z.looping { lines.push("Loop points were kept, but loops are not played yet."); break } }
+    let n = read.absent.len()
+    if n > 0 {
+        let what = if n == 1 { "sample the file names was" } else { "samples the file names were" }
+        let whose = if n == 1 { "Its" } else { "Their" }
+        lines.push("$n $what not among the files that were picked: ${few(read.absent, 4)}. $whose zones are left out; pick the file together with its samples, or its whole folder.")
+    }
+    let m = read.unread.len()
+    if m > 0 {
+        let what = if m == 1 { "sample" } else { "samples" }
+        let whose = if m == 1 { "Its" } else { "Their" }
+        lines.push("$m $what could not be decoded: ${few(read.unread, 4)}. $whose zones are left out.")
+    }
+    if read.others > 0 {
+        let what = if read.others == 1 { "file was" } else { "files were" }
+        lines.push("${read.others} more instrument $what picked: the first by name was opened.")
+    }
+    if p.floats > 16000000 {
+        lines.push("It needs ${memory(p.floats.to_f64())} of sample memory and the Zone Sampler has 61.0 MB, so it was not loaded. Load less loads it thinned until it fits: stereo folded to mono, then one take of each round robin, then one velocity layer, then every other sampled key.")
+    } else if p.reason != "" { lines.push("It was not loaded: ${p.reason}.") }
+    else if !p.steps.is_empty() {
+        let words: Vec<str> = []
+        for step in p.steps {
+            words.push(match step {
+                "mono" => "stereo folded to mono", "round-robin" => "one take of each round robin kept"
+                "velocity" => "one velocity layer kept", _ => "every other sampled key left out"
+            })
+        }
+        let list = std.text.join(words, ", ")
+        lines.push("To fit 61.0 MB it was loaded with $list. The keys left out play the nearest one that is kept.")
+    }
+    lines
+}
+
+@derive(std.Json)
+priv struct Laid { name: str, start: u64, frames: u64, channels: u64 }
+
+fn finish_files(mut files: Files, move read: Opened, thin: bool, next: u64, mut imported: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env } fails { Problem } {
+    let p = fit(read.parsed.zones, read.sizes, thin)
+    files.note = report(read, p)
+    if p.reason != "" {
+        if p.floats > 16000000 { files.waiting = .Some(move read) }
+        return
+    }
+    let .Some(dir) = folder() else { fail Problem { why: "The instrument library could not be found on this Mac." } }
+    let book = read_book(dir)?
+    let taken: Map<str, bool> = Map.new()
+    let take = next
+    for old in book.instruments {
+        taken.insert(std.text.lower(text(old, "name")), true)
+        take = std.num.max(take, (number(old, "take") ?? 0.0).to_u64()+1)
+    }
+    let name = read.name.clone(); let suffix: u64 = 2
+    while taken.contains(std.text.lower(name)) { name = "${read.name} $suffix"; suffix += 1 }
+    let stereo = !p.mono && for key in p.names { if read.sizes.get_view(key) is .Some(s) && s.channels == 2 { break true } } else { false }
+    let audio = town.sound.Frames { rate: 48000.0, left: [], right: [] }
+    let sounds: Vec<Laid> = []
+    for key in p.names {
+        let .Some(a) = read.audio.remove(key) else { fail bad_file() }
+        let two = !a.right.is_empty()
+        sounds.push(Laid { name: key.clone(), start: audio.left.len(), frames: a.left.len(), channels: if two && stereo { 2 } else { 1 } })
+        if two && p.mono { for i in 0..a.left.len() { a.left[i] = ((a.left[i].to_f64()+a.right[i].to_f64())*0.5).to_f32() } }
+        if stereo { if two { audio.right.append_move(move a.right) } else { audio.right.append_move(a.left.clone()) } }
+        audio.left.append_move(move a.left)
+    }
+    let roots: Vec<f64> = []; let zones: Vec<std.json.Value> = []
+    for z in p.zones { if !roots.contains(z.root) { roots.push(z.root) }; zones.push(compact(z, false)) }
+    let uid = std.Uuid.v4() catch { _ => { fail Problem { why: "The Mac could not give the instrument a new name." } } }
+    let raw: Map<str, std.json.Value> = Map.new()
+    raw.insert("id", value(uid.text())); raw.insert("name", value(name)); raw.insert("take", value(take))
+    raw.insert("kind", value("instrument")); raw.insert("from", value("imported")); raw.insert("createdAt", value(std.time.wall_ns().to_u64()/1000000))
+    raw.insert("sounds", value(sounds)); raw.insert("zones", value(zones))
+    if read.parsed.attack is .Some(x) { raw.insert("attackSec", value(x)) }
+    if read.parsed.release is .Some(x) { raw.insert("releaseSec", value(x)) }
+    let item = value(raw)
+    if recipe(item).is_none() { fail bad_file() }
+    add_instrument(item, audio.rate, wav(audio, if stereo { 2 } else { 1 }))?
+    imported = take
+    let keys = if roots.len() == 1 { "key" } else { "keys" }; let what = if zones.len() == 1 { "zone" } else { "zones" }
+    let lines: Vec<str> = ["Opened “$name”: ${roots.len()} $keys, ${memory(p.floats.to_f64())}, in ${zones.len()} $what."]
+    lines.append_move(move files.note); files.note = move lines
+}
+
+priv fn export_file(args: std.json.Value) -> InstrumentZip needs { std.sys.Fs, std.sys.Env } fails { Problem } {
+    let .Some(dir) = folder() else { fail Problem { why: "The instrument library could not be found on this Mac." } }
+    let book = read_book(dir)?
+    let i = find(book, text(args, "instrument"))?
+    let .Some(r) = recipe(book.instruments[i]) else { fail bad_file() }
+    let format = text(args, "format")
+    if format != "sfz" && format != "dspreset" { fail Problem { why: "Choose sfz or dspreset." } }
+    let missing = Problem { why: "The recording that holds the sounds of “${r.name}” is not on this Mac, so there is nothing to write." }
+    if recording_rate(dir, book, r.id).is_none() { fail missing }
+    let .Some(a) = book.audio.get_view(r.id) else { fail missing }
+    let b = std.sys.Fs.read_regular_bounded_nofollow("$dir/${a.file}", 134217808) catch { _ => { fail missing } }
+    let .Some(audio) = read_sample(b.view_of()) else { fail missing }
+    instrument_zip(r, audio, format)?
+}
+
+fn file_job(mut f: Files, q: Request, next: u64, mut imported: u64) -> Response needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env } fails { Problem } {
+    let args = q.e.with
+    if q.e.tool == "export_instrument" {
+        let archive = export_file(args) catch { Problem { why } => { f.note = [why.clone()]; fail Problem { why } } }
+        let why = "This app cannot save ${archive.name} to Downloads yet."
+        f.note = [why.clone()]; fail Problem { why }
+    }
+    let out: Map<str, std.json.Value> = Map.new()
+    if member(args, "dismiss").as_bool() ?? false { f = Files {} }
+    else if member(args, "loadLess").as_bool() ?? false {
+        let .Some(read) = std.mem.replace(mut f.waiting, .None) else { fail Problem { why: "No instrument is waiting to be loaded thinned: the person opens one with Open files or Folder at the head of the list in Presets." } }
+        finish_files(mut f, move read, true, next, mut imported)?
+        if imported == 0 { fail Problem { why: std.text.join(f.note, " ") } }
+        let .Some(dir) = folder() else { fail bad_file() }
+        let book = read_book(dir)?
+        out.insert("said", value(f.note))
+        let answer = describe_book(dir, book, q.ref, move out)
+        let data = fields(answer)
+        let list = member(answer, "instruments")
+        if list.len() > 0 && list.at_view(list.len()-1) is .Some(last) { data.insert("opened", last.to_owned()) }
+        return Response { answer: value(data) }
+    }
+    out.insert("said", value(f.note)); out.insert("waitsForLoadLess", value(f.waiting.is_some()))
+    Response { answer: value(out) }
+}
