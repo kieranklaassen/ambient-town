@@ -50,12 +50,13 @@ fn perform(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: t
     let answer = std.json.object()
     match job.tool {
         "get_loop_offer" | "offer_loop" => {
+            let previous = s.offered.clone()
             if job.tool == "offer_loop" {
                 let .Some(id) = argument(args, "strokeId").as_str() else { return .Refused { why: "Give a strokeId." } }
                 s.offered = id
             }
-            let .Some(o) = standing(s, desk.piece.session.score) else { return .Told(.Null) }
-            return .Told(describe_offer(o, true))
+            let .Some(o) = standing(s, desk.piece.session.score) else { s.offered = previous; return .Told(.Null) }
+            return .Told(describe_offer(o))
         }
         "sketch_sound" | "list_sketches" | "drop_sketches" => {
             let value = sketch_tool(mut s, desk.piece.session.score, job) catch { e => return .Refused { why: if e is .DoesNotFit { why } { why.clone() } else { "Cannot draw that sketch." } } }
