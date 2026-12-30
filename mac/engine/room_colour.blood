@@ -4,89 +4,45 @@ struct Reflection { id: str, generation: u64, addr: u64 }
 
 @derive(Copy)
 struct Air {
-    active: u64, wait: u64 = 7200, time: u64 = 0, drain: u64 = 0
-    line: u64 = 0, phase: f64 = 0.0, first: f64 = 0.0, second: f64 = 0.0
-    curve: u64 = 0, push: f32 = 0.0, trim: f32 = 0.0, flush: u64 = 0
+    active: u64, wait: u64 = 7200, time: u64 = 0, drain: u64 = 0, flush: u64 = 0
+    push: Option<town.sound.Sound> = .None, drift: Option<town.sound.Sound> = .None
+    hz: f64 = 0.0, anchor: f32 = 0.0
 }
 
 /// A word between the banks and the colour tells the next builder a tail is done.
 fn ended(addr: u64) -> u64 { addr + 4 * std.mem.size_of<Bank>() }
 
-fn room_size(s: Space) -> u64 {
-    let bytes = ended(0) + 8 + std.mem.size_of<Air>()
-    if s.cents > 0.0 { bytes += 1024 * 8 }
-    if s.drive > 0.0 { bytes += (8193 + 128 + 2 * 3 * 128) * 4 }
-    bytes
+fn room_effect(folder: str, about: Option<town.sound.About>) -> Option<town.sound.Sound> needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    let .Some(a) = about else { return .None }
+    if a.library == "" || a.notes || a.keyed { return .None }
+    let s = town.sound.load("$folder/${a.library}", a.floats, RATE.to_f32()) catch { _ => { return .None } }
+    if s.on != 0 { s.release(); return .None }
+    .Some(s)
 }
 
-priv fn shape(x: f64) -> f64 {
-    let rest = std.f64.tanh(0.25)
-    (std.f64.tanh(x + 0.25) - rest) / (1.0 - rest * rest)
-}
-
-fn prepare_room(addr: u64, s: Space, active: u64) needs { std.Unsafe } {
-    let a = Air { active }
-    let p = ended(addr) + 8 + std.mem.size_of<Air>()
-    if s.cents > 0.0 {
-        let ratio = std.f64.pow(2.0, s.cents / 1200.0) - 1.0
-        a.phase = std.f64.TAU * s.hz / RATE
-        a.first = ratio * 0.7 / a.phase
-        a.second = ratio * 0.3 / (a.phase * 2.718)
-        a.line = p; p += 1024 * 8
+fn prepare_room(mut h: Heap, addr: u64, active: u64, folder: str, catalog: town.sound.Catalog) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    let space = h.space_room
+    let a = Air { active, hz: space.hz }
+    if space.drive > 0.0 && room_effect(folder, catalog.room_drive) is .Some(s) {
+        town.sound.Dsp.set(s.set, s.state, 0, space.drive.to_f32())
+        // Build the shaper's tables before publication. Its 128 frames belong
+        // to the room send, not to the latency of the track's direct path.
+        let p = town.sound.Library.zeroed(4, 4)
+        town.sound.Dsp.through(s.run, s.state, p, 1, p + 4, 1, p + 8, 1, p + 12, 1)
+        town.sound.Library.free(p)
+        h.sounds.insert("drive:$addr", s); a.push = .Some(s)
     }
-    if s.drive > 0.0 {
-        let push = std.f64.pow(10.0, s.drive / 20.0)
-        let rms = std.f64.pow(10.0, -18.0 / 20.0)
-        let sum = 0.0; let squares = 0.0
-        for i in 0..256u64 {
-            let y = shape(push * rms * std.f64.sqrt(2.0) * std.f64.sin(std.f64.TAU * (i.to_f64() + 0.5) / 256.0))
-            sum += y; squares += y * y
-        }
-        a.push = (push / 8.0).to_f32()
-        a.trim = (rms / std.f64.sqrt(squares / 256.0 - (sum / 256.0) * (sum / 256.0))).to_f32()
-        a.curve = p
-        for i in 0..8193u64 { write(p, i, shape(i.to_f64() / 512.0 - 8.0).to_f32()) }
-        // Web Audio's 2x shaper: the odd samples on either side use the
-        // same half-sample Blackman sinc. Each filter costs 64 frames.
-        for i in 0..128u64 {
-            let x = i.to_f64() + 0.5
-            let t = std.f64.TAU * x / 128.0
-            let z = std.f64.PI * (x - 64.0)
-            let w = 0.42 - 0.5 * std.f64.cos(t) + 0.08 * std.f64.cos(2.0 * t)
-            write(p, 8193 + i, (w * std.f64.sin(z) / z).to_f32())
-        }
+    if space.cents > 0.0 && room_effect(folder, catalog.room_drift) is .Some(s) {
+        town.sound.Dsp.set(s.set, s.state, 0, space.cents.to_f32())
+        town.sound.Dsp.set(s.set, s.state, 1, space.hz.to_f32())
+        h.sounds.insert("drift:$addr", s); a.drift = .Some(s)
     }
     std.ffi.MutPtr.from_raw<Air>(ended(addr) + 8).write(a)
 }
 
-priv fn shaped(p: u64, sample: f32) -> f32 needs { std.Unsafe } {
-    let x = (std.num.clamp(sample, -1.0, 1.0) + 1.0) * 4096.0
-    let i = std.num.min(x.to_u64(), 8191)
-    let y = read(p, i)
-    y + (read(p, i + 1) - y) * (x - i.to_f32())
-}
-
-@overflow(wrap)
-priv fn saturate(a: Air, input: u64, n: u64) needs { std.Unsafe } {
-    let kernel = a.curve + 8193 * 4
-    for side in 0..2u64 {
-        let source = kernel + (1 + side * 3) * 128 * 4
-        let even = source + 128 * 4; let odd = even + 128 * 4
-        for i in 0..n {
-            let j = (a.time + i) & 127
-            let k = side * BLOCK + i
-            write(source, j, read(input, k) * a.push)
-            let up: f32 = 0.0; let down: f32 = 0.0
-            for z in 0..64u64 {
-                let w = read(kernel, z)
-                let left = (j - z) & 127; let right = (j + z + 1) & 127
-                up += w * (read(source, left) + read(source, right))
-                down += w * (read(odd, (left - 1) & 127) + read(odd, (right - 1) & 127))
-            }
-            write(odd, j, shaped(a.curve, up))
-            write(even, j, shaped(a.curve, read(source, (j + 64) & 127)))
-            write(input, k, (down + read(even, (j + 64) & 127)) * 0.5 * a.trim)
-        }
+fn keep_colour(mut h: Heap, mut old: Heap, addr: u64) {
+    for key in ["drive:$addr", "drift:$addr"] {
+        if old.sounds.remove(key) is .Some(s) { h.sounds.insert(key.clone(), s) }
     }
 }
 
@@ -95,20 +51,16 @@ fn rest_drift(addr: u64, n: u64) needs { std.Unsafe } {
     let a = ptr.read(); a.time += n; ptr.write(a)
 }
 
-@overflow(wrap)
-priv fn wander(a: Air, wet: u64, out: u64, n: u64) needs { std.Unsafe } {
-    for i in 0..n {
-        let t = a.time + i
-        let phase = t.to_f64() * a.phase
-        let delay = 48.0 + a.first * (1.0 + std.f64.sin(phase)) + a.second * (1.0 + std.f64.sin(phase * 2.718))
-        let lag = delay.to_u64(); let part = (delay - lag.to_f64()).to_f32()
-        for side in 0..2u64 {
-            let j = i + side * BLOCK; let p = a.line + side * 4096
-            write(p, t & 1023, read(wet, j))
-            let x = read(p, (t - lag) & 1023); let y = read(p, (t - lag - 1) & 1023)
-            write(out, j, read(out, j) + (x + (y - x) * part))
-        }
-    }
+/// Anchor both oscillators to the room's clock, including time spent asleep.
+/// Alternate the anchor even when the phases happen to repeat after a rest.
+priv fn wander(mut a: Air, s: town.sound.Sound, wet: u64, result: u64, n: u64) needs { town.sound.Dsp } {
+    let first = a.time.to_f64() * a.hz / RATE
+    let second = first * 2.718
+    a.anchor = 1.0 - a.anchor
+    town.sound.Dsp.set(s.set, s.state, 2, (first - first.round()).to_f32())
+    town.sound.Dsp.set(s.set, s.state, 3, (second - second.round()).to_f32())
+    town.sound.Dsp.set(s.set, s.state, 4, a.anchor)
+    town.sound.Dsp.through(s.run, s.state, wet, n, wet + BLOCK * 4, n, result, n, result + BLOCK * 4, n)
 }
 
 /// Keep the room that actually sounded and any earlier tails across the
@@ -119,6 +71,7 @@ fn tails(mut h: Heap, mut old: Heap, id: str) -> u64 needs { std.Unsafe, town.so
         if r.id != id || r.generation == h.generation || heard(ended(r.addr), 0) != 0 { continue }
         let key = "banks:${r.generation}:$id"
         if old.states.remove(key) is .Some(p) { h.states.insert(key.clone(), p) }
+        keep_colour(mut h, mut old, r.addr)
         for j in 0..4u64 {
             for name in ["past:${j}:$key", "impulse:${r.generation}:$j"] {
                 if old.states.remove(name) is .Some(p) { h.states.insert(name.clone(), p) }
@@ -131,21 +84,31 @@ fn tails(mut h: Heap, mut old: Heap, id: str) -> u64 needs { std.Unsafe, town.so
     head
 }
 
-priv fn hear_room(addr: u64, input: u64, out: u64, n: u64) -> bool needs { std.Unsafe } {
+priv fn hear_room(addr: u64, input: u64, out: u64, n: u64) -> bool needs { std.Unsafe, town.sound.Dsp } {
     let ptr = std.ffi.MutPtr.from_raw<Air>(ended(addr) + 8)
     let a = ptr.read()
-    if a.curve != 0 {
+    // Alternate the two scratch pairs. KKF never writes into its own input.
+    let source = input; let spare = input + BLOCK * 8
+    if a.push is .Some(s) {
         for i in 0..n {
             if read(input, i) != 0.0 || read(input, BLOCK + i) != 0.0 { a.flush = 256 + n; break }
         }
-        if a.flush > 0 { saturate(a, input, n); a.flush -= std.num.min(n, a.flush) }
+        if a.flush > 0 {
+            town.sound.Dsp.through(s.run, s.state, input, n, input + BLOCK * 4, n, spare, n, spare + BLOCK * 4, n)
+            source = spare; spare = input
+            a.flush -= std.num.min(n, a.flush)
+        }
     }
-    let wet = if a.line == 0 { out } else { input + BLOCK * 8 }
-    if a.line != 0 { for i in 0..n { write(wet, i, 0.0); write(wet, BLOCK + i, 0.0) } }
-    let ringing = reflect(addr, input, wet, n)
-    if a.line != 0 {
+    let wet = if a.drift is .None { out } else { spare }
+    if a.drift is .Some { for i in 0..n { write(wet, i, 0.0); write(wet, BLOCK + i, 0.0) } }
+    let ringing = reflect(addr, source, wet, n)
+    if a.drift is .Some(s) {
         if ringing { a.drain = 1024 + n }
-        if a.drain > 0 { wander(a, wet, out, n); a.drain -= std.num.min(a.drain, n) }
+        if a.drain > 0 {
+            wander(mut a, s, wet, source, n)
+            add_input(out, source, n)
+            a.drain -= std.num.min(a.drain, n)
+        }
     }
     a.time += n; ptr.write(a)
     ringing || a.drain > 0 || a.flush > 0
@@ -153,7 +116,7 @@ priv fn hear_room(addr: u64, input: u64, out: u64, n: u64) -> bool needs { std.U
 
 /// A drag starts a new room only after 150 ms at the same setting. Up to
 /// that sample the old room gets the sends, then it gets silence.
-fn rooms(row: Strip, input: u64, n: u64) -> bool needs { std.Unsafe } {
+fn rooms(row: Strip, input: u64, n: u64) -> bool needs { std.Unsafe, town.sound.Dsp } {
     let ptr = std.ffi.MutPtr.from_raw<Air>(ended(row.room) + 8)
     let a = ptr.read()
     let prior = word(a.active, 0)

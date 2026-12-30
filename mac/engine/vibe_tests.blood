@@ -26,12 +26,14 @@ test "vibe clean and zero keep the stock bits, missing Patina leaves the changed
         }
         s.meta = .Some(std.json.Value.parse(r#"{"vibe":{"id":"tape"}}"#)?)
         let missing = e.silent(s)
-        assert missing.len() == 1 && missing[0] == "patina"
+        assert missing.len() == 3 && missing[0] == "room-drive" && missing[1] == "room-drift" && missing[2] == "patina"
+        let dry = piece(0, false, false); dry.meta = s.meta.clone()
+        assert e.silent(dry).len() == 1 && e.silent(dry)[0] == "patina"
         e.show(s, town.sound.Catalog { sounds: [] }); assert e.graph.delay == 0
         let tape = e.bounce(s, [], 0.0, 0.07, town.desk.Pass {}, Map.new())
         assert tape.left[640] == stock.left[640] && tape.left[2500] != stock.left[2500]
         s.meta = .Some(std.json.Value.parse(r#"{"vibe":{"id":"fog","amount":1}}"#)?)
-        assert e.silent(s).is_empty()
+        assert e.silent(s).len() == 1 && e.silent(s)[0] == "room-drift"
         let fog = e.bounce(s, [], 0.0, 0.07, town.desk.Pass {}, Map.new())
         // Even before drift, Fog has a 1920-frame predelay, not the stock 960.
         assert std.f32.abs(fog.left[1740] - 0.5) < 1e-6 && fog.left[3000] != fog.right[3000]
@@ -39,25 +41,65 @@ test "vibe clean and zero keep the stock bits, missing Patina leaves the changed
     } }
 }
 
-test "vibe driven sends have two 64-frame filters, and drift reads between samples on both sides" {
-    provide { std.Unsafe } { provide { town.sound.Library } {
-        let (s, _) = profile(town.score.Vibe { id: "tape" })
-        let addr = town.sound.Library.zeroed(1, room_size(s))
-        prepare_room(addr, s, 0)
+test "vibe compiled drive peaks 128 frames late and drift picks up the room clock after an hour asleep" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+        let folder = std.sys.Env.var("TOWN_VIBE") ?? ""
+        if folder == "" { return }
+        let catalog = std.json.decode_bytes<town.sound.Catalog>(std.sys.Fs.read("$folder/catalog.json")?)?
+        let h = Heap.new(); defer h.release()
+        let (s, _) = profile(town.score.Vibe { id: "tape" }); h.space_room = s
+        let addr = h.space(1, ended(0) + 8 + std.mem.size_of<Air>())
+        prepare_room(mut h, addr, 0, folder, catalog)
         let a = std.ffi.MutPtr.from_raw<Air>(ended(addr) + 8).read()
-        let p = town.sound.Library.zeroed(BLOCK, 16)
+        let .Some(push) = a.push else { assert false; return }
+        let .Some(drift) = a.drift else { assert false; return }
+        let p = h.space(BLOCK, 16); let q = p + BLOCK * 8
         write(p, 0, 0.125)
-        saturate(a, p, BLOCK)
+        town.sound.Dsp.through(push.run, push.state, p, BLOCK, p + BLOCK * 4, BLOCK, q, BLOCK, q + BLOCK * 4, BLOCK)
         let peak: f32 = 0.0
-        for i in 0..BLOCK { peak = std.f32.max(peak, std.f32.abs(read(p, i))); write(p, i, 0.0) }
-        a.time = BLOCK; saturate(a, p, BLOCK)
-        assert read(p, 0) > 0.1 && read(p, 0) > peak && read(p, BLOCK) == 0.0
-        // At phase zero, the delay is the one millisecond floor plus both depths.
-        a.time = 0; a.first = 2.25; a.second = 0.5
-        write(a.line, 1024 - 51, 1.0); write(a.line + 4096, 1024 - 50, 1.0)
-        wander(a, p, p + BLOCK * 8, 1)
-        assert read(p, 2 * BLOCK) == 0.75 && read(p, 3 * BLOCK) == 0.25
-        town.sound.Library.free(p); town.sound.Library.free(addr)
+        for i in 0..BLOCK { peak = std.f32.max(peak, std.f32.abs(read(q, i))) }
+        write(p, 0, 0.0)
+        town.sound.Dsp.through(push.run, push.state, p, BLOCK, p + BLOCK * 4, BLOCK, q, BLOCK, q + BLOCK * 4, BLOCK)
+        assert read(q, 0) > 0.1 && read(q, 0) > peak && read(q, BLOCK) == 0.0
+        // The two sines at 6.3 cents and 0.45 Hz put the read point
+        // 98.512 frames back at frame 98, 106.036 at the later frame 106.
+        write(p, 0, 1.0); write(p, BLOCK, -1.0)
+        wander(mut a, drift, p, q, BLOCK)
+        assert std.f32.abs(read(q, 98) - 0.488193) < 0.0001 && std.f32.abs(read(q, BLOCK + 99) + 0.515453) < 0.0001
+        a.time = 172800579
+        wander(mut a, drift, p, q, BLOCK)
+        assert std.f32.abs(read(q, 106) - 0.964111) < 0.0001 && std.f32.abs(read(q, BLOCK + 107) + 0.038920) < 0.0001
+    } }
+}
+
+test "vibe room keeps both sounds through edits and a ringing tail, and reports a broken library independently" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+        let folder = std.sys.Env.var("TOWN_VIBE") ?? ""
+        if folder == "" { return }
+        let catalog = std.json.decode_bytes<town.sound.Catalog>(std.sys.Fs.read("$folder/catalog.json")?)?
+        let e = Engine.offline(folder, catalog); e.give("tone", held(480, 0.5))
+        let s = piece(0, false, true)
+        s.meta = .Some(std.json.Value.parse(r#"{"vibe":{"id":"tape"}}"#)?)
+        e.show(s, catalog); e.play(0.0)
+        assert e.silent(s).is_empty() && e.graph.delay == 271
+        let addr = e.graph.rooms[0].addr
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        for _ in 0..16 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        e.show(s, catalog)
+        assert e.graph.rooms[0].addr == addr && e.graph.sounds.contains("drive:$addr") && e.graph.sounds.contains("drift:$addr")
+        let .Some(entry) = catalog.room_drive else { assert false; return }
+        let broken = entry.clone(); broken.library = "does-not-exist.dylib"; catalog.room_drive = .Some(broken)
+        e.show(s, catalog)
+        let missing = e.silent(s)
+        assert missing.len() == 1 && missing[0] == "room-drive"
+        let fresh = e.graph.rooms[0].addr
+        assert fresh != addr && !e.graph.sounds.contains("drive:$fresh") && e.graph.sounds.contains("drift:$fresh")
+        for _ in 0..60 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        e.show(s, catalog)
+        assert e.graph.sounds.contains("drive:$addr") && e.graph.sounds.contains("drift:$addr")
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        assert read(p, 100).is_finite() && read(p, 100) != 0.0
+        town.sound.Library.free(p); e.finish()
     } }
 }
 

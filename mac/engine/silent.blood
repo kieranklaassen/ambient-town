@@ -9,6 +9,8 @@ priv fn check_device(e: Engine, mut ids: Vec<str>, d: town.score.Device) {
 /// the running instrument's state to check a library.
 pub fn Engine.silent(e: Engine, score: town.score.Score) -> Vec<str> needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     let ids: Vec<str> = []
+    let (space, medium) = profile(town.score.vibe(score))
+    let checked_room = false
     for track in score.tracks {
         if track is .Instrument { id, device, .. } {
             let ready = id == "synth" && device.device_id == "zone-sampler" && e.graph.bank is .Some(b) && instrument_id(score) == .Some(b.id.clone())
@@ -17,7 +19,17 @@ pub fn Engine.silent(e: Engine, score: town.score.Score) -> Vec<str> needs { tow
         match track {
             .Instrument { strip, .. } => { for d in strip.inserts { check_device(e, mut ids, d) } }
             .Live { strip, .. } => { for d in strip.inserts { check_device(e, mut ids, d) } }
-            .Audio { strip, .. } => { for d in strip.inserts { check_device(e, mut ids, d) } }
+            .Audio { strip, clips, .. } => {
+                if !checked_room && (space.drive > 0.0 || space.cents > 0.0) {
+                    for clip in clips {
+                        if (clip.space_db ?? -60.0) <= -60.0 { continue }
+                        if space.drive > 0.0 { ids.push("room-drive") }
+                        if space.cents > 0.0 { ids.push("room-drift") }
+                        checked_room = true; break
+                    }
+                }
+                for d in strip.inserts { check_device(e, mut ids, d) }
+            }
         }
     }
     for g in score.groups { for d in g.strip.inserts { check_device(e, mut ids, d) } }
@@ -25,7 +37,6 @@ pub fn Engine.silent(e: Engine, score: town.score.Score) -> Vec<str> needs { tow
         check_device(e, mut ids, r.device)
         for d in r.strip.inserts { check_device(e, mut ids, d) }
     }
-    let (_, medium) = profile(town.score.vibe(score))
     if medium is .Some { ids.push("patina") }
     for d in score.master.inserts { check_device(e, mut ids, d) }
     for hand in e.graph.hands { check_device(e, mut ids, hand.device) }
@@ -34,7 +45,10 @@ pub fn Engine.silent(e: Engine, score: town.score.Score) -> Vec<str> needs { tow
     for id in move ids {
         if seen.contains(id) { continue }
         seen.insert(id.clone(), true)
-        if !id.starts_with("native:") && e.catalog.find(id) is .Some(a) && a.library != "" {
+        if id == "room-drive" || id == "room-drift" {
+            let loaded = if id == "room-drive" { room_effect(e.folder, e.catalog.room_drive) } else { room_effect(e.folder, e.catalog.room_drift) }
+            if loaded is .Some(s) { s.release(); continue }
+        } else if !id.starts_with("native:") && e.catalog.find(id) is .Some(a) && a.library != "" {
             try {
                 let sound = town.sound.load("${e.folder}/${a.library}", a.floats, RATE.to_f32())?
                 sound.release()

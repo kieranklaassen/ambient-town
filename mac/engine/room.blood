@@ -121,7 +121,7 @@ struct Bank {
 }
 
 /// The first hop fits inside the predelay. The longer tail starts one large hop later.
-fn room(mut h: Heap, mut old: Heap, id: str, track: u64) -> u64 needs { town.sound.Library, std.Unsafe } {
+fn room(mut h: Heap, mut old: Heap, id: str, track: u64, folder: str, catalog: town.sound.Catalog) -> u64 needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     let active = h.keep(mut old, "room:$id", 8)
     let key = "banks:${h.generation}:$id"
     let shared = "impulse:${h.generation}"
@@ -129,9 +129,10 @@ fn room(mut h: Heap, mut old: Heap, id: str, track: u64) -> u64 needs { town.sou
     let length = frame(s.decay) + frame(s.lead)
     let exists = old.states.contains(key)
     let fresh = !old.states.contains("${shared}:0") && !h.states.contains("${shared}:0")
-    let addr = h.keep(mut old, key, room_size(s))
+    let addr = h.keep(mut old, key, ended(0) + 8 + std.mem.size_of<Air>())
     h.rooms.push(Reflection { id: id.clone(), generation: h.generation, addr })
-    if !exists { prepare_room(addr, s, active) }
+    if exists { keep_colour(mut h, mut old, addr) }
+    else { prepare_room(mut h, addr, active, folder, catalog) }
     for side in 0..2u64 {
         let data = if fresh { town.sound.Library.zeroed(length, 4) } else { 0 }
         if fresh { impulse(data, side, s) }
