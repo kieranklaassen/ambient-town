@@ -1,0 +1,363 @@
+/// Searching, grouping, labels and the small sound index sent from the worker to the window.
+namespace town.library
+
+/// A half-open UTF-8 byte range in a row's name matched by a search query.
+@derive(Copy, Eq)
+pub struct MatchRange {
+    pub start: u64
+    pub end: u64
+}
+
+/// One factory sound in the browser's index, keeping only what listing, searching and painting need.
+@derive(Eq)
+pub struct SoundEntry {
+    pub id: str
+    pub number: u64
+    pub sample_id: str
+    pub url: str
+    pub name: str
+    pub kind: str
+    pub family: Option<str>
+    pub group: str
+    pub description: str
+    pub pack: Option<str>
+    pub pack_name: str
+    pub duration_sec: f64
+    pub bpm: Option<f64>
+    pub loops: bool
+    pub why_silent: Option<str>
+    pub name_lower: str
+    pub name_words: str
+    pub more_lower: str
+}
+
+/// One sound pack in the browser's index.
+@derive(Eq)
+pub struct PackEntry {
+    pub id: str
+    pub name: str
+    pub description: str
+    pub sounds: u64
+}
+
+/// The small index built once by `work` and sent to the window.
+@derive(Eq)
+pub struct Index {
+    pub sounds: Vec<town.library.SoundEntry>
+    pub packs: Vec<town.library.PackEntry>
+    pub bank_count: u64
+}
+
+priv fn is_ascii_space(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 11u8 || b == 12u8
+}
+
+/// The words of a query in lower case; an empty or whitespace-only query gives none.
+pub fn query_words(query: str) -> Vec<str> {
+    let lower = query.lower()
+    let n = lower.len()
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < n {
+        while i < n && is_ascii_space(std.text.byte(lower, i)) { i += 1 }
+        if i >= n { break }
+        let start = i
+        while i < n && !is_ascii_space(std.text.byte(lower, i)) { i += 1 }
+        out.push(lower[start..i].clone())
+    }
+    out
+}
+
+priv fn join_words(words: [str]) -> str {
+    if words.is_empty() { return "" }
+    let out = words[0].clone()
+    for i in 1..words.len() {
+        out.push(" ")
+        out.push(words[i])
+    }
+    out
+}
+
+/// Where the query's words are found in `text`, in order and without overlaps (matching `pick-search.ts`).
+pub fn match_ranges(text: str, query: str) -> Vec<town.library.MatchRange> {
+    let words = town.library.query_words(query)
+    if words.is_empty() || text.is_empty() { return [] }
+    let lower = text.lower()
+    if lower.len() != text.len() { return [] }
+    let found: Vec<town.library.MatchRange> = []
+    for i in 0..words.len() {
+        let word = words[i]
+        let at_res: Result<u64, std.NotFound> = try std.text.find(lower, word)
+        let .Ok(at) = at_res else { continue }
+        let end = at + word.len()
+        found.push(town.library.MatchRange { start: at, end })
+    }
+    if found.is_empty() { return [] }
+    found.sort_by({ a, b =>
+        if a.start < b.start { std.Ordering.Less }
+        else if a.start > b.start { std.Ordering.Greater }
+        else { std.Ordering.Equal }
+    })
+    let merged: Vec<town.library.MatchRange> = []
+    for i in 0..found.len() {
+        let r = found[i]
+        if !merged.is_empty() && r.start <= merged[merged.len() - 1].end {
+            let last = merged.len() - 1
+            if r.end > merged[last].end { merged[last].end = r.end }
+        } else {
+            merged.push(r)
+        }
+    }
+    merged
+}
+
+@derive(Copy)
+priv struct SearchHit {
+    score: u8
+    inexact: u8
+    scattered: u8
+    nested: u8
+    order: u64
+    entry_ix: u64
+}
+
+priv fn score_entry(name_lower: str, more_lower: str, words: [str]) -> Option<u8> {
+    if words.is_empty() { return .Some(0u8) }
+    let in_name = true
+    for i in 0..words.len() {
+        let w = words[i]
+        if name_lower.contains(w) { continue }
+        if !more_lower.contains(w) { return .None }
+        in_name = false
+    }
+    if !in_name { return .Some(2u8) }
+    if name_lower.starts_with(words[0]) { .Some(0u8) } else { .Some(1u8) }
+}
+
+/// Filters and ranks `indices` into `entries` using `pick-search.ts`'s exact rules:
+/// score (prefix name, in name, in more), exact name match, phrase in more, nested, then original order.
+pub fn search_sound_indices(entries: [town.library.SoundEntry], indices: [u64], query: str) -> Vec<u64> {
+    let words = town.library.query_words(query)
+    if words.is_empty() {
+        let copy: Vec<u64> = Vec.with_capacity(indices.len())
+        for i in 0..indices.len() { copy.push(indices[i]) }
+        return copy
+    }
+    let whole = join_words(words)
+    let multi = words.len() > 1
+    let hits: Vec<SearchHit> = []
+    for order in 0..indices.len() {
+        let ix = indices[order]
+        let e = entries[ix]
+        let .Some(sc) = score_entry(e.name_lower, e.more_lower, words) else { continue }
+        let inexact: u8 = if e.name_words == whole { 0u8 } else { 1u8 }
+        let scattered: u8 = if multi && e.more_lower.contains(whole) { 0u8 } else { 1u8 }
+        hits.push(SearchHit { score: sc, inexact, scattered, nested: 0u8, order, entry_ix: ix })
+    }
+    hits.sort_by({ a, b =>
+        if a.score != b.score { return if a.score < b.score { std.Ordering.Less } else { std.Ordering.Greater } }
+        if a.inexact != b.inexact { return if a.inexact < b.inexact { std.Ordering.Less } else { std.Ordering.Greater } }
+        if a.scattered != b.scattered { return if a.scattered < b.scattered { std.Ordering.Less } else { std.Ordering.Greater } }
+        if a.nested != b.nested { return if a.nested < b.nested { std.Ordering.Less } else { std.Ordering.Greater } }
+        if a.order < b.order { std.Ordering.Less }
+        else if a.order > b.order { std.Ordering.Greater }
+        else { std.Ordering.Equal }
+    })
+    let out: Vec<u64> = Vec.with_capacity(hits.len())
+    for i in 0..hits.len() { out.push(hits[i].entry_ix) }
+    out
+}
+
+/// Display label for a sound kind, matching `SOUND_KIND_LABELS` in live-mix.
+pub fn sound_kind_label(kind: str) -> str {
+    match kind {
+        "texture" => "Texture"
+        "pad" => "Pad"
+        "drone" => "Drone"
+        "oneshot" => "One-shot"
+        "melodic" => "Melodic"
+        "beat" => "Beat loop"
+        _ => kind.clone()
+    }
+}
+
+/// Display label for a sound family, matching `SOUND_FAMILY_LABELS` in `families.ts`.
+pub fn sound_family_label(family: str) -> str {
+    match family {
+        "bass" => "Bass"
+        "drums" => "Drums"
+        "glitch" => "Glitch"
+        _ => family.clone()
+    }
+}
+
+/// Display label for a Samples group (`SoundFamily` or `SoundKind`).
+pub fn sound_group_label(group: str) -> str {
+    match group {
+        "bass" => "Bass"
+        "drums" => "Drums"
+        "glitch" => "Glitch"
+        _ => town.library.sound_kind_label(group)
+    }
+}
+
+/// Info sentence for a Samples group header, matching `SOUND_FAMILY_INFO` and `sample-browser.tsx`.
+pub fn sound_group_info(group: str) -> str {
+    match group {
+        "bass" => "The factory sounds played on a bass, all of them low: single notes, held tones and bass lines. A line keeps time with the piece."
+        "drums" => "The factory sounds played on the Drum Kit and the Club Kit: loops of kick, snare, hats, toms, brushes and hand drums, fills, and single hits. A loop or a fill keeps time with the piece; a fill ends, and a single hit is played as it is."
+        "glitch" => "The factory sounds played on the Glitch Kit: loops of clicks, pops, static and small digital faults. Each keeps time with the piece."
+        _ => {
+            let label = town.library.sound_group_label(group)
+            "The factory sounds of one kind: $label."
+        }
+    }
+}
+
+/// Seconds formatted as `m:ss`, matching `formatLength` in `sample-browser.tsx`.
+pub fn format_length(sec: f64) -> str {
+    let whole_f = std.f64.max(0.0, std.f64.floor(sec + 0.5))
+    let whole = whole_f.to_u64()
+    let mins = whole / 60
+    let secs = whole % 60
+    if secs < 10 { "$mins:0$secs" } else { "$mins:$secs" }
+}
+
+/// Whether `device_id` belongs to the Bass instrument family from `families.ts` (`familiesOf(PRESETS)` + `FILED_BY_HAND`).
+priv fn is_bass_instrument(device_id: str) -> bool {
+    match device_id {
+        "acid-bass" | "double-bass" | "fm-bass" | "ladder-bass"
+        | "step-line" | "string-bass" | "sub-bass" | "three-waves" => true
+        _ => false
+    }
+}
+
+/// The highest MIDI note of a sound filed under the Bass family (E3 = 52), matching `families.ts`.
+priv const BASS_TOP_NOTE: f64 = 52.0
+
+/// The family (`bass`, `drums`, `glitch`) of a factory sound, matching `familyOfSound` in `families.ts`.
+pub fn family_of_sound(sound: town.library.FactorySound) -> Option<str> {
+    let inst_id = match sound.patch.instrument {
+        .Some(dev) => dev.device_id.clone()
+        .None => ""
+    }
+    if sound.kit == .Some(true) {
+        return .Some(if inst_id == "glitch-kit" { "glitch" } else { "drums" })
+    }
+    if sound.source.is_some() || sound.phrase.notes.is_empty() { return .None }
+    if inst_id.is_empty() || !is_bass_instrument(inst_id) { return .None }
+    for i in 0..sound.phrase.notes.len() {
+        if sound.phrase.notes[i].note > BASS_TOP_NOTE { return .None }
+    }
+    .Some("bass")
+}
+
+priv fn join_more_lower(kind_label: str, fam_label: str, desc: str, pack_name: str) -> str {
+    let sep = " ".clone()
+    std.text.push_byte(mut sep, 0u8)
+    sep.push(" ")
+    let raw = kind_label.clone()
+    raw.push(sep)
+    raw.push(fam_label)
+    raw.push(sep)
+    raw.push(desc)
+    raw.push(sep)
+    raw.push(pack_name)
+    raw.lower()
+}
+
+/// Builds the browser's small index from decoded factory sounds, packs and a KKF catalog.
+pub fn build_index(
+    sounds: [town.library.FactorySound],
+    packs: [town.library.FactoryPack],
+    catalog: town.sound.Catalog,
+) -> town.library.Index {
+    let sound_packs: Vec<town.library.PackEntry> = []
+    let pack_names: Map<str, str> = Map.new()
+    for i in 0..packs.len() {
+        let p = packs[i]
+        if p.sounds > 0 {
+            let _ = pack_names.insert(p.id.clone(), p.name.clone())
+            sound_packs.push(town.library.PackEntry {
+                id: p.id.clone()
+                name: p.name.clone()
+                description: p.description.clone()
+                sounds: p.sounds
+            })
+        }
+    }
+    let out: Vec<town.library.SoundEntry> = Vec.with_capacity(sounds.len())
+    let bank_count: u64 = 0
+    for i in 0..sounds.len() {
+        let s = sounds[i]
+        if s.pack.is_none() { bank_count += 1 }
+        let fam = town.library.family_of_sound(s)
+        let group = match fam {
+            .Some(f) => f.clone()
+            .None => s.kind.clone()
+        }
+        let pack_name = match s.pack {
+            .Some(pid) => match pack_names.get_view_str(pid) {
+                .Some(n) => n.to_owned()
+                .None => ""
+            }
+            .None => ""
+        }
+        let kind_label = town.library.sound_kind_label(s.kind)
+        let fam_label = match fam {
+            .Some(f) => town.library.sound_family_label(f)
+            .None => ""
+        }
+        let name_lower = s.name.lower()
+        let name_words = join_words(town.library.query_words(s.name))
+        let more_lower = join_more_lower(kind_label, fam_label, s.description, pack_name)
+        let why_silent = cannot_make(s, catalog)
+        let sample_id = "${1_000_000_000u64 + s.number}"
+        let url = "factory:${s.id}"
+        out.push(town.library.SoundEntry {
+            id: s.id.clone()
+            number: s.number
+            sample_id
+            url
+            name: s.name.clone()
+            kind: s.kind.clone()
+            family: move fam
+            group
+            description: s.description.clone()
+            pack: s.pack.clone()
+            pack_name
+            duration_sec: s.duration_sec
+            bpm: s.bpm
+            loops: s.loop_crossfade_sec.is_some()
+            why_silent
+            name_lower
+            name_words
+            more_lower
+        })
+    }
+    town.library.Index { sounds: move out, packs: move sound_packs, bank_count }
+}
+
+priv fn missing(device: PatchDevice, catalog: town.sound.Catalog, role: str) -> Option<str> {
+    if device.bypass { return .None }
+    let .Some(about) = catalog.find(device.device_id) else { return .Some("The Mac app does not have this $role yet.") }
+    if about.library.is_empty() { return .Some("The Mac app does not have the $role ${about.name} yet.") }
+    if !about.samples.is_empty() { return .Some("The Mac cannot load the recordings for ${about.name} yet.") }
+    if device.preset is .Some(name) {
+        for p in about.presets { if p.name == name { return .None } }
+        return .Some("${about.name} has no preset called $name.")
+    }
+    .None
+}
+
+priv fn cannot_make(s: FactorySound, catalog: town.sound.Catalog) -> Option<str> {
+    let check = try validate_recipe_tuning(s, "equal")
+    if check is .Err(err) { return .Some(err.message()) }
+    if s.patch.instrument is .Some(inst) {
+        if missing(inst, catalog, "instrument") is .Some(why) { return .Some(move why) }
+    }
+    for effect in s.patch.effects {
+        if missing(effect, catalog, "effect") is .Some(why) { return .Some(move why) }
+    }
+    .None
+}

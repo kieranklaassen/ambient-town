@@ -1,0 +1,218 @@
+namespace town.piece
+
+/// The order of the mix decides which child of a split gets the automation.
+priv struct Seats {
+    order: Vec<str> = []
+    owners: Set<str> = Set.new()
+    buses: Map<str, str> = Map.new()
+}
+
+priv fn seat(mut seats: Seats, owner: str) {
+    if seats.owners.contains(owner) { return }
+    seats.owners.insert(owner.clone())
+    seats.order.push(owner.clone())
+}
+
+/// Opening also recognises older brush names. New desk edits follow the page's numbered sounds.
+priv fn desk_sound(id: str, opening: bool) -> Option<str> {
+    let .Some(sound) = brush(id) else { return .None }
+    if !opening {
+        let number = std.num.parse_i64(sound) catch { _ => return .None }
+        if "$number" != sound { return .None }
+    }
+    .Some(sound)
+}
+
+/// A bus speaks for the mix only while its namesake feeds it, even if that track is silent.
+priv fn desk_seats(s: town.score.Score, opening: bool) -> Seats {
+    let seats = Seats {}
+    let channels: Set<str> = Set.new()
+    for t in s.tracks {
+        let id = track_id(t)
+        if id == "synth" || id == "input" { seat(mut seats, id) }
+        if t is .Audio { destination: .Group { id: bus, .. }, .. } && bus.starts_with("channel-") && desk_sound(id, opening) is .Some(sound) && bus == "channel-$sound" {
+            if opening || s.groups.find_index({ g => g.id == bus }).is_some() { channels.insert(bus.clone()) }
+        }
+    }
+    for t in s.tracks {
+        let .Audio { id, destination, clips, .. } = t else { continue }
+        if desk_sound(id, opening).is_none() { continue }
+        let owner = id.clone()
+        if destination is .Group { id: bus, .. } && channels.contains(bus) {
+            owner = bus.clone()
+            seats.buses.insert(id.clone(), bus.clone())
+        }
+        if clips.find_index({ c => !marked(entry(c.meta, "paint"), "gone") }).is_some() { seat(mut seats, owner) }
+    }
+    seat(mut seats, "master")
+    seats
+}
+
+/// Every desk insert, including strays. Only one under its owner's name counts as laid there.
+priv struct Laid {
+    devices: Vec<town.score.Device> = []
+    at: Map<str, u64> = Map.new()
+}
+
+priv fn collect_strips(mut laid: Laid, owner: str, inserts: Vec<town.score.Device>) {
+    for d in inserts {
+        if !d.id.starts_with("desk:") { continue }
+        if d.id == "desk:$owner" { laid.at.insert(owner.clone(), laid.devices.len()) }
+        laid.devices.push(d.clone())
+    }
+}
+
+priv fn every_laid(s: town.score.Score) -> Laid {
+    let laid = Laid {}
+    collect_strips(mut laid, "master", s.master.inserts)
+    for t in s.tracks {
+        match t {
+            .Audio { id, strip, .. } | .Live { id, strip, .. } | .Instrument { id, strip, .. } => collect_strips(mut laid, id, strip.inserts)
+        }
+    }
+    for g in s.groups { collect_strips(mut laid, g.id, g.strip.inserts) }
+    for r in s.returns { collect_strips(mut laid, r.id, r.strip.inserts) }
+    laid
+}
+
+priv struct DeskBefore {
+    seats: Seats, laid: Laid
+    lanes: Vec<town.score.Lane> = [], routes: Vec<town.score.Route> = []
+}
+
+/// Keep only what a channel can take with it. Most pieces need no snapshot at all.
+priv fn desk_before(s: town.score.Score) -> Option<DeskBefore> {
+    let laid = every_laid(s)
+    if laid.devices.is_empty() { return .None }
+    let before = DeskBefore { seats: desk_seats(s, false), laid }
+    for lane in s.lanes {
+        if lane.target is .Device { device, .. } && device.starts_with("desk:") { before.lanes.push(lane.clone()) }
+    }
+    for route in s.routes {
+        if route.target is .Device { device, .. } && device.starts_with("desk:") { before.routes.push(route.clone()) }
+    }
+    .Some(before)
+}
+
+priv fn desk_knobs(d: town.score.Device) -> Map<str, f64> {
+    let p: Map<str, f64> = Map.new()
+    let low = if d.device_id == "broadcast-desk" { -100.0 } else { 0.0 }
+    let span = if d.device_id == "broadcast-desk" { 60.0 } else { 1.0 }
+    let hiss = std.num.clamp(((d.params.get_cloned("hiss") ?? low) - low) / span, 0.0, 1.0)
+    p.insert("amount", std.num.clamp(d.params.get_cloned("amount") ?? 1.0, 0.0, 2.0))
+    p.insert("hiss", low + hiss * span)
+    p
+}
+
+/// Even a channel taken off the desk counts when numbering the tracks, then the groups.
+priv fn strip_numbers(order: Vec<str>, seats: Seats, laid: Laid) -> Map<str, f64> {
+    let numbers: Map<str, f64> = Map.new()
+    let used: Set<u64> = Set.new()
+    for owner in seats.order {
+        if owner == "master" { continue }
+        let .Some(i) = laid.at.get_cloned(owner) else { continue }
+        let .Some(n) = laid.devices[i].params.get_cloned("strip") else { continue }
+        numbers.insert(owner.clone(), n)
+        if n >= 1.0 && n <= 32.0 && n == n.floor() { used.insert(n.to_u64()) }
+    }
+    let next = 1u64
+    for owner in order {
+        if !seats.owners.contains(owner) || numbers.contains(owner) { continue }
+        while next <= 32 && used.contains(next) { next += 1 }
+        numbers.insert(owner.clone(), ((next - 1) % 32 + 1).to_f64())
+        next += 1
+    }
+    numbers
+}
+
+priv fn moved_automation(mut ops: Vec<town.score.Operation>, before: DeskBefore, source: str, id: str) {
+    for lane in before.lanes {
+        if lane.target is .Device { device, param, extra } && device == source {
+            let next = lane.clone()
+            next.target = .Device { device: id.clone(), param: param.clone(), extra: extra.clone() }
+            ops.push(.AddLane { lane: next, index: .None })
+        }
+    }
+    for route in before.routes {
+        if route.target is .Device { device, param, extra } && device == source {
+            let next = route.clone()
+            next.target = .Device { device: id.clone(), param: param.clone(), extra: extra.clone() }
+            ops.push(.AddRoute { route: next, index: .None })
+        }
+    }
+}
+
+priv fn follow_desk(before: DeskBefore, s: town.score.Score) -> Vec<town.score.Operation> {
+    let ops: Vec<town.score.Operation> = []
+    let seats = desk_seats(s, false)
+    let laid = every_laid(s)
+    let staying: Set<str> = Set.new()
+    for d in laid.devices {
+        let owner = std.text.strip_prefix(d.id, "desk:") catch { _ => continue }
+        if seats.owners.contains(owner) { staying.insert(d.id.clone()) }
+        else { ops.push(.RemoveDevice { id: d.id.clone() }) }
+    }
+    let at = before.laid.at.get_cloned("master") ?? (before.laid.devices.len() - 1)
+    let desk = before.laid.devices[at].device_id.clone()
+    let known: Vec<str> = ["iron-desk", "valve-desk", "punch-desk", "glue-desk", "broadcast-desk", "cassette-desk", "club-mixer"]
+    if !known.contains(desk) { return ops }
+    let came: Map<str, str> = Map.new()
+    for owner in seats.order {
+        if before.seats.owners.contains(owner) || laid.at.contains(owner) { continue }
+        let sound = std.text.strip_prefix(owner, "channel-") catch { _ => "" }
+        let track = if sound != "" { "brush-$sound" } else { owner.clone() }
+        let source = before.seats.buses.get_cloned(track) ?? track.clone()
+        if before.seats.owners.contains(source) && !before.laid.at.contains(source) { continue }
+        came.insert(owner.clone(), source)
+    }
+    if came.is_empty() { return ops }
+    // Master is always a seat, so its sum never comes in through a channel edit.
+    let order = owners(s)
+    let numbers = strip_numbers(order, seats, laid)
+    let knobs = desk_knobs(before.laid.devices[at])
+    let numbered: Set<str> = Set.new()
+    let from: Map<str, str> = Map.new()
+    for owner in order {
+        let .Some(source) = came.get_cloned(owner) else { continue }
+        let d = town.score.Device { id: "desk:$owner", device_id: desk.clone(), params: knobs.clone() }
+        let number = numbers.get_cloned(owner) ?? 1.0
+        if before.seats.owners.contains(source) && before.laid.at.get_cloned(source) is .Some(i) {
+            let old = before.laid.devices[i]
+            if !staying.contains(old.id) { from.insert(owner.clone(), old.id.clone()) }
+            if old.device_id == desk {
+                d.bypass = old.bypass
+                d.extra = old.extra.clone()
+                for key in old.params.keys_view() {
+                    if key == "place" || key == "strip" { continue }
+                    if old.params.get_cloned(key) is .Some(v) { d.params.insert(key.clone(), v) }
+                }
+                if !staying.contains(old.id) && !numbered.contains(old.id) { number = old.params.get_cloned("strip") ?? number }
+                numbered.insert(old.id.clone())
+            }
+        }
+        d.params.insert("strip", number)
+        d.params.insert("place", if owner.starts_with("channel-") { 1.0 } else { 0.0 })
+        ops.push(.AddDevice { owner: owner.clone(), device: d, index: .None })
+    }
+    let taken: Set<str> = Set.new()
+    for owner in seats.order {
+        if from.get_cloned(owner) is .Some(source) && !taken.contains(source) {
+            taken.insert(source.clone())
+            moved_automation(mut ops, before, source, "desk:$owner")
+        }
+    }
+    ops
+}
+
+/// A failed follow must also turn back the edit that brought the channel in.
+priv fn desk_frame(mut s: town.score.Score, operations: Vec<town.score.Operation>) -> Vec<Change> fails { Refused } {
+    if operations.is_empty() { return [] }
+    let before = desk_before(s)
+    let changes = frame(mut s, operations)?
+    if before is .Some(desk) {
+        let follow = follow_desk(desk, s)
+        let extra = frame(mut s, follow) catch { e => { turn(mut s, mut changes)?; fail e } }
+        changes.append_move(move extra)
+    }
+    changes
+}

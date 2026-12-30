@@ -14,15 +14,19 @@ fn tempo(score: town.score.Score) -> f64 {
 
 fn length(score: town.score.Score) -> f64 { score.transport.brace.length_sec ?? (3840.0 / tempo(score)) }
 
-fn count(score: town.score.Score) -> u64 {
-    let n: u64 = 0
-    for track in score.tracks {
-        if track is .Audio { id, clips, .. } && id.starts_with("brush-") {
-            for clip in clips { if !flag(paint(clip), "gone") { n += 1 } }
-        }
-    }
-    n
+fn count(score: town.score.Score) -> u64 { town.piece.strokes(score).len() }
+
+fn bar_beats(score: town.score.Score) -> f64 {
+    let time = field(score.meta ?? .Null, "time")
+    let beats = number(time, "beats", 4.0)
+    let unit = number(time, "unit", 4.0)
+    if beats.floor() != beats || beats < 1.0 || beats > 32.0 || !(unit == 2.0 || unit == 4.0 || unit == 8.0 || unit == 16.0) { return 4.0 }
+    let bar = beats * 4.0 / unit
+    if bar < 1.0 || bar > 16.0 { return 4.0 }
+    bar
 }
+
+fn bars(score: town.score.Score) -> f64 { (length(score) * tempo(score) / (60.0 * bar_beats(score))).round() }
 
 fn transport(desk: town.desk.Town, more: str) -> str {
     let score = desk.piece.session.score
@@ -30,23 +34,63 @@ fn transport(desk: town.desk.Town, more: str) -> str {
     let bpm = tempo(score)
     let sec = length(score)
     let at = (desk.at * 100.0).round() / 100.0
-    "{\"state\":\"$state\",\"positionSec\":$at,\"loop\":${score.transport.brace.enabled},\"bpm\":$bpm,\"bars\":${(sec * bpm / 240.0).round()},\"loopLengthSec\":$sec,\"beatSec\":${60.0 / bpm}$more}"
+    "{\"state\":\"$state\",\"positionSec\":$at,\"loop\":${score.transport.brace.enabled},\"bpm\":$bpm,\"bars\":${bars(score)},\"loopLengthSec\":$sec,\"beatSec\":${60.0 / bpm}$more}"
 }
 
-fn prepare(c: Call, desk: town.desk.Town) -> Option<town.desk.Ask> fails { Refusal } {
+fn prepare(mut c: Call, desk: town.desk.Town, serial: u64, mut offers: Offers) -> Option<town.desk.Ask> fails { Refusal } {
     let score = desk.piece.session.score
+    offers.sync(desk)
+    c.waiting = offers.waiting.len()
+    if c.name == "list_proposals" && c.waiting > 0 && number(c.args, "waitSec", 0.0) > 0.0 {
+        if offers.waits.len() >= 32 { fail Refusal { why: "The app cannot wait for more proposals now." } }
+        // Another call can arrive before the app hands back the errand.
+        let ids: Vec<str> = []
+        for p in offers.waiting { ids.push(p.stroke.id.clone()) }
+        offers.waits.push(Wait { to: serial, ids })
+        return .Some(.Have { part: .Agent, tool: c.name.clone(), with: c.args.clone() })
+    }
+    if std.text.split(ARRANGEMENT, " ").contains(c.name) {
+        let edit = arrangement(mut c, score, serial, mut offers) catch {
+            town.piece.Refused.DoesNotFit { why } => fail Refusal { why }
+            _ => fail Refusal { why: MISSING }
+        }
+        if edit.operations.is_empty() { return .None }
+        return .Some(.Edit(move edit))
+    }
     let ops: Vec<town.score.Operation> = []
     let label = match c.name {
         "get_state" | "get_mix" | "list_strokes" | "list_sounds" | "get_sound" => return .None
+        "set_agent_key" | "set_agent_model" | "set_outside_agent" => return .Some(.Have { part: .Agent, tool: c.name.clone(), with: c.args.clone() })
         "set_theme" => return .Some(.Dress(scheme(text(c.args, "theme"))?))
         "new_session" => return .Some(.New)
-        // Save writes the file, not the browser's recovery copy (save_now).
+        "save_now" => fail Refusal { why: "The Mac app has no browser recovery copy. Use save_session_file to save to a file." }
+        "ask_app_permission" => fail Refusal { why: "The Mac app cannot check or request microphone and folder permissions here yet." }
+        "set_app_update" => fail Refusal { why: "This copy of the Mac app has no updater. Nothing was changed." }
+        "get_performance" => fail Refusal { why: "The Mac app does not report the audio load or memory use yet." }
+        "render_audio_preview" => fail Refusal { why: "The Mac app cannot render an excerpt for a preview yet." }
+        "set_tape_speed" => {
+            if !(desk.takes.recording is .Off) { fail Refusal { why: "The tape stays at its own speed while a take is being recorded and until that take has played through once. Stop the recording, or ask again when the loop has come round." } }
+            fail Refusal { why: "The Mac audio engine cannot change tape speed yet." }
+        }
+        "set_start" => {
+            if flag(c.args, "plain") && (flag(c.args, "another") || c.args.get_view("space") is .Some || c.args.get_view("size") is .Some) { fail Refusal { why: "Give plain, or another with space and size: not both." } }
+            fail Refusal { why: "The Mac app cannot read or draw a piece's starting space, key and seed yet." }
+        }
+        "set_vibe" => {
+            if c.args.get_view("id") is .None && c.args.get_view("amount") is .None { fail Refusal { why: "Give id, amount or both." } }
+            fail Refusal { why: "The Mac app cannot set the room and medium of a vibe yet." }
+        }
+        "open_session_file" => {
+            if c.args.get_view("path") is .Some { fail Refusal { why: "The app opens a file you pick, or one you had open before. This Mac app has no recent files list yet. Leave out path to open the picker." } }
+            return .Some(.Open { path: .None })
+        }
         "save_session_file" => {
-            if desk.file is .None || flag(c.args, "saveAs") || c.args.get_view("account") is .Some { fail Refusal { why: MISSING } }
+            if flag(c.args, "account") { fail Refusal { why: "The Mac app cannot save a file to the account too yet." } }
+            if flag(c.args, "saveAs") { return .Some(.SaveAs { path: .None }) }
             return .Some(.Save)
         }
         "undo" | "redo" => {
-            if number(c.args, "steps", 1.0) != 1.0 { fail Refusal { why: "The new Mac app can only ask for one step at a time." } }
+            c.before = tempo(score)
             if c.name == "undo" { return .Some(.Undo) }
             return .Some(.Redo)
         }
@@ -62,13 +106,13 @@ fn prepare(c: Call, desk: town.desk.Town) -> Option<town.desk.Ask> fails { Refus
             return .Some(.Play)
         }
         "set_loop" => {
+            if score.transport.brace.enabled == flag(c.args, "enabled") { return .None }
             let sec: std.FieldPatch<f64> = if score.transport.brace.length_sec is .Some(value) { .Set { value } } else { .Clear }
             ops.push(.SetLoop { enabled: .Some(flag(c.args, "enabled")), length_sec: sec })
             "Loop"
         }
         "set_sound_mix" | "set_channel_mix" | "set_control" => mix_edit(c, score, mut ops)?
         _ => {
-            if std.text.split(WAITING, " ").contains(c.name) { fail Refusal { why: "This tool is waiting for the part that edits strokes." } }
             for (part, names) in errands() {
                 if std.text.split(names, " ").contains(c.name) {
                     return .Some(.Have { part, tool: c.name.clone(), with: c.args.clone() })
@@ -81,12 +125,27 @@ fn prepare(c: Call, desk: town.desk.Town) -> Option<town.desk.Ask> fails { Refus
     .Some(.Edit(town.score.Edit { operations: move ops, label }))
 }
 
+/// The desk names the next step, not how many remain. Ask again only after a success.
+fn Call.again(mut c: Call, desk: town.desk.Town, mut out: town.desk.Asks) -> bool {
+    if c.steps >= (field(c.args, "steps").as_u64() ?? 1) { return false }
+    if c.name == "undo" && desk.undo.is_some() { c.ask = out.ask(.Undo) }
+    else if c.name == "redo" && desk.redo.is_some() { c.ask = out.ask(.Redo) }
+    else { return false }
+    c.steps += 1
+    true
+}
+
+fn refused_call(c: Call, why: str) -> str {
+    if why.is_empty() && (c.name == "open_session_file" || c.name == "save_session_file") { return outcome(r#"{"cancelled":true}"#, false) }
+    outcome(why, true)
+}
+
 fn result(c: Call, desk: town.desk.Town) -> str {
     let score = desk.piece.session.score
     let body = match c.name {
         "get_state" => {
             let rows = sounds(score, .Null, false)
-            "{\"transport\":${transport(desk, "")},\"timeline\":{\"strokes\":${count(score)},\"fieldRows\":24,\"sounds\":${array(rows)}},\"session\":{\"name\":${quote(score.name)}}}"
+            "{\"transport\":${transport(desk, "")},\"timeline\":{\"strokes\":${count(score)},\"proposals\":${c.waiting},\"canUndo\":${desk.undo.is_some()},\"canRedo\":${desk.redo.is_some()},\"fieldRows\":24,\"sounds\":${array(rows)}},\"session\":{\"name\":${quote(score.name)},\"unsavedChanges\":${desk.unsaved}}}"
         }
         "list_sounds" | "get_sound" => {
             if flag(c.args, "analyze") { return outcome(MISSING, true) }
@@ -102,13 +161,24 @@ fn result(c: Call, desk: town.desk.Town) -> str {
             for i in offset..rows.len() { if page.len() >= limit { break }; page.push(rows[i].clone()) }
             "{\"total\":${rows.len()},\"offset\":$offset,\"sounds\":${array(page)}}"
         }
-        "undo" => "{\"undone\":1,\"strokes\":${count(score)}}"
-        "redo" => "{\"redone\":1,\"strokes\":${count(score)}}"
+        "undo" | "redo" => {
+            let bpm = tempo(score)
+            let changed = if bpm == c.before { "" } else { ",\"bpm\":$bpm,\"loopLengthSec\":${(length(score)*10000.0).round()/10000.0},\"beatSec\":${(600000.0/bpm).round()/10000.0}" }
+            "{\"${c.name}ne\":${c.steps},\"strokes\":${count(score)},\"canUndo\":${desk.undo.is_some()},\"canRedo\":${desk.redo.is_some()}$changed}"
+        }
+        "open_session_file" | "save_session_file" => {
+            let more = if c.name == "open_session_file" { ",\"strokes\":${count(score)},\"sounds\":${sounds(score, .Null, false).len()}" } else { "" }
+            "{\"name\":${quote(desk.piece.session.name)},\"file\":${std.json.encode(desk.file)}$more}"
+        }
+        "list_proposals" | "propose_strokes" => c.body.clone()
+        "resolve_proposals" => if c.body.is_empty() { stroke_result(c, desk) } else { c.body.clone() }
+        "set_depth" | "set_age" | "set_seed" => stroke_result(c, desk)
         "new_session" => "{\"name\":${quote(score.name)}}"
         "set_theme" => "{\"theme\":${field(c.args, "theme").encode()}}"
         "set_transport" | "seek" | "set_loop" => transport(desk, "")
         "get_mix" | "set_sound_mix" | "set_channel_mix" | "set_control" => mix_result(c, score)
-        "list_strokes" => stroke_result(c, score)
+        "set_tempo" | "set_length" => transport(desk, ",\"strokes\":${count(score)}")
+        "list_strokes" | "add_strokes" | "update_strokes" | "remove_strokes" | "clear_strokes" | "duplicate_strokes" | "split_strokes" => stroke_result(c, desk)
         _ => "Done."
     }
     outcome(body, false)
@@ -116,6 +186,7 @@ fn result(c: Call, desk: town.desk.Town) -> str {
 
 fn sounds(score: town.score.Score, args: std.json.Value, detail: bool) -> Vec<str> {
     let rows: Vec<str> = []
+    let all = town.piece.strokes(score)
     for source in score.sources {
         let id = std.text.parse_i64(source.id) catch { _ => continue }
         if (field(args, "soundId").as_i64() ?? id) != id { continue }
@@ -124,11 +195,7 @@ fn sounds(score: town.score.Score, args: std.json.Value, detail: bool) -> Vec<st
         if !std.text.lower(name).contains(std.text.lower(text(args, "query"))) { continue }
         if !field(args, "kind").is_null() && field(args, "kind") != kind { continue }
         let strokes: u64 = 0
-        for tr in score.tracks {
-            if tr is .Audio { id: owner, clips, .. } && owner == "brush-$id" {
-                for clip in clips { if !flag(paint(clip), "gone") { strokes += 1 } }
-            }
-        }
+        for stroke in all { if stroke.source == source.id { strokes += 1 } }
         if field(args, "onTimeline").as_bool() is .Some(on) && on != (strokes > 0) { continue }
         let more = if detail { ",\"kind\":${kind.encode()},\"durationSec\":${std.json.encode(source.duration_sec)}" } else { "" }
         rows.push("{\"soundId\":$id,\"name\":${quote(name)},\"strokes\":$strokes$more}")

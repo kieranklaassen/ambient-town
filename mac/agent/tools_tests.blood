@@ -11,7 +11,7 @@ priv fn message(id: u64, name: str, args: str) -> std.json.Value {
 
 test "every tool has one home or a named refusal" {
     let tools = json(TOOLS)
-    let names = std.text.split("find_tools get_guide get_notes set_outside_agent get_mix get_sound get_state list_sounds list_strokes new_session redo save_session_file seek set_channel_mix set_control set_loop set_sound_mix set_theme set_transport undo $WAITING $UNBUILT", " ")
+    let names = std.text.split("find_tools get_guide get_notes set_outside_agent get_mix get_sound get_state list_sounds list_strokes new_session open_session_file redo save_session_file seek set_channel_mix set_control set_loop set_sound_mix set_theme set_transport undo $SETTINGS $ARRANGEMENT $UNBUILT", " ")
     for (part, group) in errands() {
         assert !(part is .App) && !(part is .Agent)
         for name in std.text.split(group, " ") { names.push(name.clone()) }
@@ -34,9 +34,9 @@ test "an errand keeps its arguments and the three kinds of answer" {
         for i in 0..3u64 { s.receive(desk, message(i + 1, "map_voice", args), mut out, 0) }
         assert out.all.len() == 3 && s.wire.output.is_empty()
         assert out.all[0].ask is .Have { part: .Takes, tool: "map_voice", with } && with == json(args)
-        s.answered(desk, town.desk.Answer { id: 43, outcome: .Told(json(r#"{"level":1}"#)) })
-        s.answered(desk, town.desk.Answer { id: 41, outcome: .Refused { why: "No input." } })
-        s.answered(desk, town.desk.Answer { id: 42, outcome: .Done })
+        s.answered(desk, town.desk.Answer { id: 43, outcome: .Told(json(r#"{"level":1}"#)) }, mut out)
+        s.answered(desk, town.desk.Answer { id: 41, outcome: .Refused { why: "No input." } }, mut out)
+        s.answered(desk, town.desk.Answer { id: 42, outcome: .Done }, mut out)
         let replies = std.text.split(s.wire.output.to_str()?, "\n")
         assert number(json(replies[0]), "call", 0.0) == 3.0 && replies[0].contains("level")
         assert flag(field(json(replies[1]), "result"), "isError") && replies[1].contains("No input.")
@@ -88,37 +88,59 @@ priv fn edit(desk: town.desk.Town, name: str, args: str) -> Vec<town.score.Opera
     []
 }
 
-priv fn paint_args(name: str, args: str) -> Call { Call { id: 1, until: 100, name: name.clone(), args: json(args) } }
-
-test "the requested paint is read but never sent as an incomplete edit" {
+test "a call is one reversible step and answers with the strokes Piece kept" {
     provide { std.sys.Host } {
         let desk = sample()?
         let id = "region-02ca864c-071c-4826-959b-a10bcac83c14"
-        let ids = "[${quote(id)}]"
-        let score = desk.piece.session.score
-        let add = paint_args("add_strokes", r#"{"strokes":[{"soundId":1000000101,"startSec":4},{"soundId":1000000101,"startSec":0,"durationSec":4,"fadeInSec":1,"muted":true}]}"#)
-        let added = requested(mut add, score, 1)?
-        assert added.len() == 2
-        assert added[0].start_sec == 4.0 && added[0].duration_sec == 16.0 && added[0].source_id == "1000000101"
-        assert flag(paint(added[1]), "mute") && number(paint(added[1]), "fadeIn", 0.0) == 1.0
-        let change = paint_args("update_strokes", "{\"updates\":[{\"strokeId\":${quote(id)},\"gainDb\":-6,\"row\":9}]}")
-        let updated = requested(mut change, score, 2)?
-        assert updated.len() == 1 && number(paint(updated[0]), "gain", 0.0) == -6.0
-        let copy = paint_args("duplicate_strokes", "{\"strokeIds\":$ids,\"shiftSec\":4,\"shiftRows\":-2}")
-        let copied = requested(mut copy, score, 3)?
-        assert copied.len() == 1 && copied[0].start_sec == 4.0 && copied[0].id != id && number(paint(copied[0]), "row", 0.0) == 16.0
-        let cut = paint_args("split_strokes", "{\"strokeIds\":$ids,\"atSec\":4}")
-        let split = requested(mut cut, score, 4)?
-        assert split.len() == 2 && split[0].duration_sec == 4.0 && split[1].offset_sec == 4.0 && split[1].duration_sec == 12.0
-        let remove = paint_args("remove_strokes", "{\"strokeIds\":$ids}")
-        let clear = paint_args("clear_strokes", "{}")
-        assert requested(mut remove, score, 5)?.is_empty() && remove.ids == [id]
-        assert requested(mut clear, score, 6)?.is_empty() && clear.ids.len() == count(score)
-        let out = town.desk.Asks.new(.Agent, 1)
-        for name in std.text.split(WAITING, " ") {
+        let painted = ""
+        for name in ["add_strokes", "duplicate_strokes", "update_strokes", "split_strokes", "remove_strokes", "clear_strokes"] {
+            let args = match name {
+                "add_strokes" => r#"{"strokes":[{"soundId":1000000101,"startSec":4,"durationSec":24,"automation":[[0,0],[1,1]]}]}"#
+                "update_strokes" => "{\"updates\":[{\"strokeId\":\"$id\",\"gainDb\":-6},{\"strokeId\":\"$painted\",\"muted\":true}]}"
+                "split_strokes" => "{\"strokeIds\":[\"$painted\"],\"atSec\":10}"
+                "clear_strokes" => "{}"
+                _ => "{\"strokeIds\":[\"$painted\"]}"
+            }
+            assert validate(json(TOOLS), name, json(args)) == ""
+            let before = desk.piece.session.score.clone()
             let s = State {}
-            s.receive(desk, message(1, name, "{}"), mut out, 0)
-            assert out.all.is_empty() && s.wire.output.to_str()?.contains("waiting for the part that edits strokes")
+            let out = town.desk.Asks.new(.Agent, 1)
+            s.receive(desk, message(1, name, args), mut out, 0)
+            assert out.all.len() == 1 && s.wire.output.is_empty()
+            let h = town.piece.History.new()
+            if out.all[0].ask is .Edit(e) { h.does(mut desk.piece.session.score, e.clone())? }
+            assert h.back.len() == 1 && desk.piece.session.score != before
+            s.answered(desk, town.desk.Answer { id: 1, outcome: .Done }, mut out)
+            let reply = std.json.Value.parse_bytes(s.wire.output)?.get("result")?
+            let body = json(text(reply.get("content")?.at(0)?, "text"))
+            match name {
+                "add_strokes" => {
+                    let x = body.get("painted")?.at(0)?
+                    painted = text(x, "strokeId")
+                    assert flag(x, "repeats") && field(x, "automation").len() == 2
+                }
+                "duplicate_strokes" => {
+                    let x = body.get("copies")?.at(0)?
+                    assert number(x, "startSec", -1.0) == 0.0 && text(x, "strokeId") != painted
+                }
+                "update_strokes" => {
+                    let rows = body.get("strokes")?
+                    assert number(rows.at(0)?, "gainDb", 0.0) == -6.0 && flag(rows.at(1)?, "muted")
+                    let again = State {}
+                    again.receive(desk, message(2, name, args), mut out, 0)
+                    assert out.all.len() == 1 && again.wire.output.to_str()?.contains("gainDb")
+                }
+                "split_strokes" => {
+                    let parts = body.get("split")?.at(0)?.get("pieces")?
+                    assert number(parts.at(0)?, "durationSec", 0.0) == 6.0
+                    assert number(parts.at(1)?, "phaseSec", 0.0) == 6.0 && flag(parts.at(1)?, "repeats")
+                }
+                "remove_strokes" => assert number(body, "removed", 0.0) == 1.0
+                _ => assert count(desk.piece.session.score) == 0 && number(body, "removed", 0.0).to_u64() == count(before)
+            }
+            h.undo(mut desk.piece.session.score)?
+            assert desk.piece.session.score == before
+            h.redo(mut desk.piece.session.score)?
         }
     }
 }
@@ -138,6 +160,15 @@ test "one mix call is one edit, on the strip named by the piece" {
         assert master.len() == 1 && master[0] == town.score.Operation.SetStrip { owner: "master", param: "level", value: 1.2 }
         let clips = edit(desk, "set_control", r#"{"controlId":"clips.level","value":0.25}"#)
         assert clips.len() == 1 && clips[0] == town.score.Operation.SetStrip { owner: "clips", param: "level", value: 0.25 }
+        let off = edit(desk, "set_loop", r#"{"enabled":false}"#)
+        for ops in [mix, keys, master, clips, off] {
+            let score = desk.piece.session.score.clone()
+            let h = town.piece.History.new()
+            h.does(mut score, town.score.Edit { label: "One call", operations: ops.clone() })?
+            assert h.back.len() == 1 && score != desk.piece.session.score
+            h.undo(mut score)?
+            assert score == desk.piece.session.score
+        }
     }
 }
 
@@ -151,8 +182,8 @@ test "an answer goes to the right caller, with the refusal or the new position" 
         assert out.all.len() == 2 && out.all[0].ask is .Undo && out.all[1].ask is .Seek { sec } && sec == 12.5
         assert s.wire.output.is_empty()
         desk.at = 8.0
-        s.answered(desk, town.desk.Answer { id: 43, outcome: .Done })
-        s.answered(desk, town.desk.Answer { id: 42, outcome: .Refused { why: "The new app cannot do this yet." } })
+        s.answered(desk, town.desk.Answer { id: 43, outcome: .Done }, mut out)
+        s.answered(desk, town.desk.Answer { id: 42, outcome: .Refused { why: "The new app cannot do this yet." } }, mut out)
         let replies = std.text.split(s.wire.output.to_str()?, "\n")
         assert number(json(replies[0]), "call", 0.0) == 18.0 && replies[0].contains("positionSec\\\":8")
         assert number(json(replies[1]), "call", 0.0) == 17.0 && replies[1].contains("The new app cannot do this yet.") && flag(field(json(replies[1]), "result"), "isError")
@@ -178,7 +209,7 @@ test "the window answers from the open piece, or says it cannot do the work" {
         let s = State {}
         s.receive(desk, message(2, "save_now", "{}"), mut out, 0)
         assert out.all.is_empty() && flag(json(s.wire.output.to_str()?).get("result")?, "isError")
-        assert s.wire.output.to_str()?.contains(MISSING)
+        assert s.wire.output.to_str()?.contains("recovery copy")
     }
 }
 
@@ -197,4 +228,142 @@ test "the transport and the theme each take one ask" {
         s.receive(desk, message(5, "new_session", "{}"), mut out, 0)
         assert out.all.len() == 5 && out.all[3].ask is .Dress(.Mist) && out.all[4].ask is .New
     }
+}
+
+priv fn read_answer(mut s: State) -> std.json.Value {
+    let reply = field(json(s.wire.output.to_str() ?? ""), "result")
+    s.wire.output.clear()
+    json(content_of(reply.encode()))
+}
+
+test "proposals only touch the piece when kept and keep their ids through one edit" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        let before = desk.piece.session.score.clone()
+        let s = State {}
+        let out = town.desk.Asks.new(.Agent, 12)
+        let args = r#"{"note":"swell","strokes":[{"soundId":1000000101,"startSec":4},{"soundId":1000000101,"startSec":4,"note":"  echo  ","reversed":true}]}"#
+        s.receive(desk, message(1, "propose_strokes", args), mut out, 0)
+        let pair = read_answer(mut s).get("proposed")?
+        let a = pair.at(0)?
+        let b = pair.at(1)?
+        assert text(a, "note") == "swell" && text(b, "note") == "echo" && field(a, "row") != field(b, "row")
+        assert out.all.is_empty() && desk.piece.session.score == before
+        s.receive(desk, message(2, "resolve_proposals", r#"{"answer":"keep"}"#), mut out, 0)
+        assert out.all.len() == 1 && s.wire.output.is_empty()
+        s.answered(desk, town.desk.Answer { id: 12, outcome: .Refused { why: "Not yet." } }, mut out)
+        assert s.wire.output.to_str()?.contains("Not yet.")
+        s.wire.output.clear()
+        s.receive(desk, message(3, "list_proposals", "{}"), mut out, 0)
+        assert read_answer(mut s).get("waiting")? == pair
+        s.receive(desk, message(4, "resolve_proposals", r#"{"answer":"keep"}"#), mut out, 0)
+        let h = town.piece.History.new()
+        if out.all[1].ask is .Edit(e) { h.does(mut desk.piece.session.score, e.clone())? }
+        assert h.back.len() == 1 && count(desk.piece.session.score) == count(before) + 2
+        s.answered(desk, town.desk.Answer { id: 13, outcome: .Done }, mut out)
+        let kept = read_answer(mut s).get("kept")?
+        assert text(kept.at(0)?, "strokeId") == text(a, "proposalId") && text(kept.at(1)?, "strokeId") == text(b, "proposalId") && flag(kept.at(1)?, "reversed")
+        h.undo(mut desk.piece.session.score)?
+        assert desk.piece.session.score == before
+        s.receive(desk, message(5, "list_proposals", "{}"), mut out, 0)
+        let list = read_answer(mut s)
+        assert list.get("waiting")?.len() == 0 && list.get("answered")?.len() == 2
+    }
+}
+
+test "a proposal beyond a shorter end can be dropped but not kept" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        let s = State {}
+        let out = town.desk.Asks.new(.Agent, 1)
+        s.receive(desk, message(1, "propose_strokes", r#"{"strokes":[{"soundId":1000000101,"startSec":20}]}"#), mut out, 0)
+        let id = text(read_answer(mut s).get("proposed")?.at(0)?, "proposalId")
+        let h = town.piece.History.new()
+        let shorten = town.piece.bars(desk.piece.session.score, .None, 8)?
+        h.does(mut desk.piece.session.score, move shorten)?
+        let short = desk.piece.session.score.clone()
+        s.receive(desk, message(2, "resolve_proposals", "{\"answer\":\"keep\",\"proposalIds\":[\"$id\"]}"), mut out, 0)
+        assert s.wire.output.to_str()?.contains("past the end") && flag(json(s.wire.output.to_str()?).get("result")?, "isError")
+        s.wire.output.clear()
+        s.receive(desk, message(3, "resolve_proposals", r#"{"answer":"drop"}"#), mut out, 0)
+        assert read_answer(mut s) == json(r#"{"dropped":1,"waiting":0}"#)
+        assert out.all.is_empty() && desk.piece.session.score == short
+    }
+}
+
+test "depth, age and seed read back the edit and repeating it makes no step" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        let cases: Vec<(str, str, str, f64)> = [("set_depth", r#"{"amount":0.25}"#, "depth", 0.25), ("set_age", r#"{"rows":2}"#, "ageRows", 2.0), ("set_seed", r#"{"seed":4242}"#, "seed", 4242.0)]
+        for (name, args, key, value) in cases {
+            let s = State {}
+            let out = town.desk.Asks.new(.Agent, 1)
+            let h = town.piece.History.new()
+            let before = desk.piece.session.score.clone()
+            s.receive(desk, message(1, name, args), mut out, 0)
+            assert out.all.len() == 1 && s.wire.output.is_empty()
+            if out.all[0].ask is .Edit(e) { h.does(mut desk.piece.session.score, e.clone())? }
+            s.answered(desk, town.desk.Answer { id: 1, outcome: .Done }, mut out)
+            assert number(read_answer(mut s), key, -1.0) == value
+            s.receive(desk, message(2, name, args), mut out, 0)
+            assert out.all.len() == 1 && number(read_answer(mut s), key, -1.0) == value
+            h.undo(mut desk.piece.session.score)?
+            assert before == desk.piece.session.score
+        }
+    }
+}
+
+test "only the person picks a file and closing the picker cancels" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        let s = State {}
+        let out = town.desk.Asks.new(.Agent, 1)
+        s.receive(desk, message(1, "open_session_file", r#"{"path":"/not/recent.ambient"}"#), mut out, 0)
+        assert out.all.is_empty() && s.wire.output.to_str()?.contains("recent files")
+        s.wire.output.clear()
+        s.receive(desk, message(2, "open_session_file", "{}"), mut out, 0)
+        s.receive(desk, message(3, "save_session_file", r#"{"saveAs":true}"#), mut out, 0)
+        assert out.all[0].ask is .Open { path: .None } && out.all[1].ask is .SaveAs { path: .None }
+        s.answered(desk, town.desk.Answer { id: 1, outcome: .Refused { why: "" } }, mut out)
+        assert flag(read_answer(mut s), "cancelled")
+    }
+}
+
+test "undo asks one at a time and stops at the end of the history" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        let s = State {}
+        let out = town.desk.Asks.new(.Agent, 1)
+        s.receive(desk, message(1, "undo", r#"{"steps":3}"#), mut out, 0)
+        assert out.all.len() == 1 && out.all[0].ask is .Undo
+        desk.undo = .Some("Paint")
+        desk.redo = .Some("Seed")
+        s.answered(desk, town.desk.Answer { id: 1, outcome: .Done }, mut out)
+        assert out.all.len() == 2 && out.all[1].ask is .Undo && s.wire.output.is_empty()
+        desk.undo = .None
+        s.answered(desk, town.desk.Answer { id: 2, outcome: .Done }, mut out)
+        let body = read_answer(mut s)
+        assert out.all.len() == 2 && number(body, "undone", 0.0) == 2.0 && !flag(body, "canUndo") && flag(body, "canRedo")
+    }
+}
+
+test "list waits only for proposals already there when called" {
+    provide { std.Unsafe } { provide { System, std.os.Libc, std.sys.SystemFs, std.sys.Clock.Live } {
+        let desk = sample()?
+        let s = State {}
+        let out = town.desk.Asks.new(.Agent, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        let args = r#"{"strokes":[{"soundId":1000000101,"startSec":4}]}"#
+        s.receive(desk, message(1, "propose_strokes", args), mut out, 0)
+        let id = text(read_answer(mut s).get("proposed")?.at(0)?, "proposalId")
+        s.receive(desk, message(2, "list_proposals", r#"{"waitSec":30}"#), mut out, 0)
+        assert out.all[0].ask is .Have { part: .Agent, tool: "list_proposals", .. } && s.wire.output.is_empty()
+        s.receive(desk, message(3, "propose_strokes", args), mut out, 0)
+        on(mut s, desk, .Do(town.desk.Errand { id: 1, tool: "list_proposals", with: json(r#"{"waitSec":30}"#) }), mut out, mut cmds)
+        assert out.all.len() == 1
+        s.receive(desk, message(4, "resolve_proposals", "{\"answer\":\"drop\",\"proposalIds\":[\"$id\"]}"), mut out, 0)
+        assert out.all.len() == 2 && out.all[1].ask is .Reply { to: 1, outcome: .Told(body) } && text(body, "waited") == "every proposal was answered" && field(body, "waiting").len() == 1
+        on(mut s, desk, .WaitEnded(1), mut out, mut cmds)
+        assert out.all.len() == 2
+    } }
 }

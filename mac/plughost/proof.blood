@@ -23,7 +23,7 @@ priv fn wav(p: u64, path: std.ffi.CStr) -> bool needs { Files, std.Unsafe } {
 
 priv fn in_gap(frame: u64) -> bool { frame % 6000 >= 480 }
 
-priv fn dry(frame: u64) -> f32 {
+fn dry(frame: u64) -> f32 {
     if in_gap(frame) { return 0.0 }
     ((frame % 97).to_f32() - 48.0) / 192.0
 }

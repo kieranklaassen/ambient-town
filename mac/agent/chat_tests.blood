@@ -1,0 +1,261 @@
+namespace town.agent
+
+const FAKE: str = "sk-ant-made-up-test-1234"
+const LOCAL: str = "http://127.0.0.1:4545/v1/messages"
+
+priv fn scripted(status: u16, body: str) -> town.net.Script {
+    let bytes: Vec<u8> = []
+    bytes.push_str(body)
+    .Answer(town.net.Answer { status, body: move bytes, headers: [town.net.Header { name: "Retry-After", value: "2" }] })
+}
+
+test "only an API key for Anthropic is used and only a hint leaves the worker" {
+    provide { ui.desktop.CredentialHost.Memory } {
+        let a = Access {}
+        assert a.given("look", "") && a.key.is_empty()
+        for k in ["sk-ant-oat1234567", "sk-ant-ort1234567", "sk-ant-admin1234567", "bad"] {
+            assert !a.given("give", k)
+            a.try_key(k, "", false, "environment")
+        }
+        a.try_key(FAKE, "https://api.anthropic.com.invalid", false, "environment")
+        assert a.key.is_empty() && a.passed == ["login", "admin", "gateway"]
+        assert a.given("give", FAKE)
+        let b = Access { automatic: false }
+        assert b.given("look", "") && b.source == "given" && b.key == FAKE
+        assert !b.report().contains(FAKE) && text(json(b.report()), "hint") == "…1234"
+        assert b.given("forget", "") && b.key.is_empty()
+        assert a.given("look", "") && a.key.is_empty()
+        assert validate(json(TOOLS), "set_agent_key", json(r#"{"key":"anything"}"#)) != ""
+    }
+}
+
+test "automatic and model choices preserve a legacy key without using it" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, ui.desktop.CredentialHost.Memory } {
+        let dir = "../.amp/in/orb-backup/chat-${secret()}"
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        let fixed = std.sys.EnvMap.from_in(.Exact, [("AMBIENT_LIVE_HOME", dir.clone()), ("ANTHROPIC_API_KEY", FAKE.clone()), ("AMBIENT_LIVE_AGENT_MODEL", "claude-other")])?
+        provide { std.sys.Env.Fixed(move fixed) } {
+            let a = Access { automatic: false }
+            assert a.save(dir, json(r#"{"key":"sk-ant-old-test-9876"}"#))
+            assert a.change("look", .Null, "").is_empty() && a.key.is_empty() && a.model() == "claude-other"
+            assert a.change("set_agent_key", json(r#"{"automatic":true}"#), "").is_empty()
+            assert a.key == FAKE && a.source == "environment"
+            assert a.change("set_agent_model", json(r#"{"model":"claude-haiku-4-5"}"#), "").is_empty()
+            assert a.model() == "claude-haiku-4-5" && text(json(a.models()), "modelFrom") == "chosen"
+            assert a.change("set_agent_model", json(r#"{"model":"bogus"}"#), "").contains("Nothing was changed")
+            assert text(preferences(dir), "key") == "sk-ant-old-test-9876" && !preferences(dir).encode().contains(FAKE)
+        }
+    }
+}
+
+test "only a loopback stand-in can replace the provider" {
+    assert endpoint("http://127.0.0.1:4545") == LOCAL
+    assert endpoint("http://localhost:1234") == "http://localhost:1234/v1/messages"
+    for bad in ["", "https://localhost:1", "http://localhost:0", "http://localhost:65536", "http://localhost:1@elsewhere", "http://127.0.0.1:45/path", "http://localhost.evil:123", "https://elsewhere"] {
+        assert endpoint(bad) == "https://api.anthropic.com/v1/messages"
+    }
+}
+
+test "no key sends nothing, and failures give only safe words and release the request" {
+    provide { std.sys.Clock.Fixed, town.net.Test } {
+        assert date_delay("Thu, 01 Jan 1970 00:00:03 GMT") == 3000.0
+        let a = Access {}
+        let none = Turn.new(a, LOCAL, "[]", json("[]"), 0)
+        assert none.look(0).contains("no API key") && town.net.TestControl.sent().is_empty()
+        a.try_key(FAKE, "", false, "given")
+        for (status, words) in [(401u16, "did not accept"), (403u16, "not allowed"), (404u16, "no model"), (429u16, "holding requests"), (529u16, "could not answer"), (200u16, "no message")] {
+            let t = Turn.new(a, LOCAL, "[]", json("[]"), 0)
+            town.net.TestControl.push(scripted(status, FAKE))
+            let reply = t.look(0)
+            if status == 429 || status == 529 {
+                assert reply.is_empty() && t.look(1_999_999_999).is_empty()
+                town.net.TestControl.push(scripted(status, FAKE))
+                reply = t.look(2_000_000_000)
+            }
+            assert reply.contains(words) && !reply.contains(FAKE) && town.net.TestControl.active() == 0
+        }
+        let reasons: Vec<town.net.Reason> = [.NotReachable, .TimedOut, .CertificateRefused, .RedirectRefused]
+        for reason in reasons {
+            let t = Turn.new(a, LOCAL, "[]", json("[]"), 0)
+            town.net.TestControl.push(.Fail(reason)); town.net.TestControl.push(.Fail(reason))
+            assert t.look(0).is_empty() && t.look(500_000_000).contains(UNREACHABLE)
+            assert town.net.TestControl.active() == 0
+        }
+        let t = Turn.new(a, LOCAL, "[]", json("[]"), 0)
+        town.net.TestControl.push(.Hold {})
+        assert t.look(0).is_empty()
+        t.cancel()
+        assert town.net.TestControl.cancelled().len() == 1 && town.net.TestControl.active() == 0
+        let timeout = Turn.new(a, LOCAL, "[]", json("[]"), 0)
+        town.net.TestControl.push(.Hold {})
+        assert timeout.look(0).is_empty() && timeout.look(600_000_000_000).contains(UNREACHABLE)
+        assert town.net.TestControl.active() == 0
+    }
+}
+
+test "a bad request falls back without thinking and a short answer runs no half call" {
+    provide { std.sys.Clock.Fixed, town.net.Test } {
+        let a = Access { key: FAKE.clone() }
+        let tools = window_tools(json(TOOLS))
+        assert tools.len() < 70_000 && json(tools).len() == 36
+        let messages = json(r#"[{"role":"assistant","content":[{"type":"thinking","signature":"sig"},{"type":"text","text":"hi"}]},{"role":"user","content":"more"}]"#)
+        let t = Turn.new(a, LOCAL, tools, move messages, 0)
+        town.net.TestControl.push(scripted(400, "bad"))
+        town.net.TestControl.push(scripted(200, r#"{"stop_reason":"max_tokens","content":[{"type":"text","text":"sk-ant-made-up-test-1234"},{"type":"tool_use","name":"undo"}]}"#))
+        assert t.look(0).is_empty()
+        let reply = t.look(1)
+        assert flag(json(reply), "cut") && !reply.contains("undo") && !reply.contains(FAKE) && reply.contains("[key]")
+        let sent = town.net.TestControl.sent()
+        assert sent.len() == 2 && sent[0].timeout.ns == 600_000_000_000
+        for req in sent {
+            assert req.url == LOCAL && req.header("x-api-key") == .Some(FAKE.clone())
+            for h in req.headers { if h.name != "x-api-key" { assert !h.value.contains(FAKE) } }
+            assert !req.body.to_str()?.contains(FAKE)
+        }
+        let first = json(sent[0].body.to_str()?)
+        assert text(field(first, "thinking"), "type") == "adaptive" && text(first, "fallbacks") == "default"
+        assert sent[0].header("anthropic-beta") is .Some && field(first, "messages").encode().contains("signature")
+        assert sent[1].header("anthropic-beta") is .None && !field(json(sent[1].body.to_str()?), "messages").encode().contains("signature")
+        assert field(json(sent[1].body.to_str()?), "thinking").is_null()
+        town.net.TestControl.push(scripted(200, r#"{"stop_reason":"refusal","content":[]}"#))
+        let no = Turn.new(a, LOCAL, tools, json("[]"), 0)
+        assert no.look(0).contains("declined")
+    }
+}
+
+test "a replacement key continues the talk, runs calls in order and never appears in the pane" {
+    provide { std.sys.SystemFs, std.sys.Clock.Fixed, town.net.Test, ui.desktop.CredentialHost.Memory } {
+        let document = town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
+        let desk = town.desk.Town { piece: document, catalog: town.sound.Catalog { sounds: [] }, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
+        let out = town.desk.Asks.new(.Agent, 12)
+        let c = Chat { draft: "Play it.", open: true }
+        let a = Access {}
+        assert a.given("give", "sk-ant-not-the-right-one")
+        c.send(desk)
+        town.net.TestControl.push(scripted(401, "no"))
+        let denied = Turn.new(a, LOCAL, "[]", json(array(c.history)), 0)
+        c.hear(1, json(denied.look(0)), desk, mut out)
+        assert c.status.contains("did not accept") && out.all.is_empty()
+        assert a.given("give", FAKE)
+        c.key_status = json(a.report())
+        c.draft = "Try again."
+        c.send(desk)
+        let tools = window_tools(json(TOOLS))
+        let first = Turn.new(a, LOCAL, tools, json(array(c.history)), 1)
+        town.net.TestControl.push(scripted(200, r#"{"content":[{"type":"thinking","signature":"keep this"},{"type":"tool_use","name":"use_tool","id":"a","input":{"name":"seek","positionSec":12}},{"type":"tool_use","name":"use_tool","id":"b","input":{"name":"seek","arguments":{"positionSec":3}}},{"type":"tool_use","name":"undo","id":"c","input":{}}]}"#))
+        c.hear(2, json(first.look(1)), desk, mut out)
+        assert out.all.len() == 1 && out.all[0].ask is .Seek { sec } && sec == 3.0
+        c.answer(town.desk.Answer { id: 12, outcome: .Done }, desk, mut out)
+        assert out.all.len() == 2 && out.all[1].ask is .Undo && c.active == 0
+        c.answer(town.desk.Answer { id: 13, outcome: .Refused { why: "Nothing left." } }, desk, mut out)
+        assert c.active == 3
+        let second = Turn.new(a, LOCAL, tools, json(array(c.history)), 2)
+        town.net.TestControl.push(scripted(200, r#"{"content":[{"type":"text","text":"Done sk-ant-made-up-test-1234\nThe first call failed.\nThe second moved the playhead.\nThe third could not undo.\nThe piece is still the same.\nWhat would you like to hear?"}]}"#))
+        c.hear(3, json(second.look(2)), desk, mut out)
+        assert !c.busy() && c.turns[3].starts_with("Done [key]")
+        assert c.turns[2] == "seek · failed\nseek · done\nundo · failed"
+        let sent = town.net.TestControl.sent()
+        assert sent.len() == 3 && sent[2].header("x-api-key") == .Some(FAKE.clone())
+        let history = field(json(sent[2].body.to_str()?), "messages")
+        assert text(history.at(0)?, "content").contains("Play it.\n\n<session>")
+        assert history.at(2)?.encode().contains("keep this")
+        let results = field(history.at(3)?, "content")
+        assert results.len() == 3 && text(results.at(0)?, "content").contains("beside")
+        assert text(results.at(1)?, "tool_use_id") == "b" && text(results.at(2)?, "content").contains("Nothing left.")
+        assert !array(c.history).contains(FAKE) && !c.wire.output.to_str()?.contains(FAKE) && !c.key_status.encode().contains(FAKE)
+        let s = State { chat: c.clone() }
+        let scene = ui.Scene.open<Msg>(256, 304.0, 390.0)
+        let shell = ui.Window.headless(.Dark)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, { state, mut v => draw(state, desk, mut v) })
+        let drawn = scene.slab.v.decl.bytes.to_str()?
+        assert drawn.contains("Done [key]") && !drawn.contains(FAKE)
+        let pane = ui.key("talk")
+        let messages = pane.child("messages-${c.serial}-${c.turns.len()}")
+        let .Some(visible) = scene.rect_of(messages) else { assert false; return }
+        let .Some(answer) = scene.rect_of(messages.child("turn-3")) else { assert false; return }
+        assert answer.y == visible.y && answer.y + answer.h <= visible.y + visible.h
+        assert visible.h > 220.0 && scene.rect_of(pane.child("settings")) is .None
+        assert scene.rect_of(pane.child("draft")) is .Some(draft) && draft.y >= visible.y + visible.h
+        c.draft = "Once more."
+        c.send(desk)
+        c.hear(4, json(r#"{"content":[{"type":"tool_use","name":"undo","id":"d","input":{}},{"type":"tool_use","name":"undo","id":"e","input":{}}]}"#), desk, mut out)
+        c.halt(false)
+        c.answer(town.desk.Answer { id: 14, outcome: .Done }, desk, mut out)
+        assert !c.busy() && out.all.len() == 3 && array(c.history).contains("Not run")
+        c.draft = "Last."
+        c.send(desk)
+        c.halt(true)
+        c.hear(5, json(r#"{"content":[{"type":"tool_use","name":"undo","id":"f","input":{}}]}"#), desk, mut out)
+        assert c.history.is_empty() && c.turns.is_empty() && out.all.len() == 3
+    }
+}
+
+test "key settings replace the talk and leave the draft and status in place on return" {
+    provide { std.Unsafe } { provide { System, std.os.Libc, std.sys.SystemFs, std.sys.Clock.Fixed } {
+        let desk = sample()?
+        let s = State { chat: Chat { open: true, draft: "Keep this", status: "Stopped." }, connect: json(r#"{"claudeCode":"claude mcp add --scope user ambient-live -- /Applications/town-stdio","codex":"codex mcp add ambient-live -- /Applications/town-stdio"}"#) }
+        let out = town.desk.Asks.new(.Agent, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        let pane = ui.key("talk")
+        let scene = ui.Scene.open<Msg>(256, 304.0, 390.0)
+        let shell = ui.Window.headless(.Dark)
+        for settings in [false, true, false] {
+            if settings != s.showing_settings { on(mut s, desk, .Settings, mut out, mut cmds) }
+            scene.invalidate()
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, { state, mut v => draw(state, desk, mut v) })
+            let words = scene.slab.v.decl.bytes.to_str()?
+            if settings {
+                assert words.contains("Claude Code") && words.contains("Codex") && words.contains("Paste API key")
+                assert scene.rect_of(pane.child("draft")) is .None
+                for key in ["claudeCode", "codex"] {
+                    let id = pane.child("settings").child(key)
+                    let .Some(r) = scene.rect_of(id) else { assert false; return }
+                    let x = r.x + 10.0
+                    let y = r.y + r.h / 2.0
+                    let events: Vec<ui.Input> = [.Down { x, y }, .Up { x, y }, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }, .Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } }]
+                    for event in events {
+                        scene.input_with(mut s, event, { state, mut v => draw(state, desk, mut v) }, { mut _, move _, move sink => sink })
+                    }
+                    assert scene.focused() == id && scene.clipboard == text(s.connect, key)
+                }
+            } else {
+                assert words.contains("No API key") && words.contains("Add API key") && words.contains("Keep this")
+                assert scene.rect_of(pane.child("status")) is .Some(status) && scene.rect_of(pane.child("draft")) is .Some(draft) && status.y + status.h <= draft.y
+                assert scene.rect_of(pane.child("actions")) is .Some(actions) && actions.y + actions.h <= 390.0
+            }
+        }
+    } }
+}
+
+test "the private socket takes a paste, answers an errand and cancels on close" {
+    let env = std.sys.EnvMap.from_in(.Exact, [("TOWN_ANTHROPIC", "http://127.0.0.1:4545"), ("ANTHROPIC_BASE_URL", "https://other.invalid"), ("ANTHROPIC_CUSTOM_HEADERS", "x-api-key: other")])?
+    provide { std.Unsafe } { provide { System, std.os.Libc, std.sys.SystemFs, std.sys.Env.Fixed(move env), std.sys.Clock.Fixed, town.net.Test, ui.desktop.CredentialHost.Memory } {
+        let ends = Ends {}
+        assert System.pair(1, 1, 0, mut ends) == 0
+        let s = State { chat: Chat { wire: Wire { raw: ends.window } } }
+        defer { if s.chat.wire.raw >= 0 { close(ends.window) } }
+        s.chat.give(FAKE)
+        assert s.chat.wire.output.is_empty() && s.wire.output.is_empty()
+        s.chat.setting(66, "set_agent_key", json("{}"))
+        s.chat.wire.output.push_str("{\"turn\":7,\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}]}\n")
+        assert s.chat.wire.flush() && s.chat.wire.output.is_empty()
+        assert System.finish(ends.window, 1) == 0
+        town.net.TestControl.push(.Hold {})
+        model_worker(ends.worker)
+        let sent = town.net.TestControl.sent()
+        assert sent.len() == 1 && sent[0].url == LOCAL && sent[0].header("x-api-key") == .Some(FAKE.clone())
+        assert town.net.TestControl.active() == 0 && town.net.TestControl.cancelled().len() == 1
+        let document = town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
+        let desk = town.desk.Town { piece: document, catalog: town.sound.Catalog { sounds: [] }, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
+        let out = town.desk.Asks.new(.Agent, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        for _ in 0..8 {
+            s.chat.ticking = false
+            s.chat.poll(desk, mut out, mut cmds)
+            if s.chat.settings.is_empty() { break }
+        }
+        assert out.all.len() == 1 && s.chat.settings.is_empty() && !s.chat.ticking
+        assert out.all[0].ask is .Reply { to: 66, outcome: .Told(report) } && text(report, "hint") == "…1234" && !report.encode().contains(FAKE)
+        assert s.wire.output.is_empty() && !s.chat.key_status.encode().contains(FAKE)
+    } }
+}

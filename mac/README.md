@@ -104,3 +104,5 @@ anything but a text field gives the focus back to that column (`astray` in
   refuses. Point `BLOOD_CC` at a small Clang wrapper that leaves out
   `-I/usr/include/harfbuzz`, or run the tests on a Mac.
 - After a change to a `package.blood`, run `blood pkg lock`.
+- A worker may reach only services marked `shareable`, and `std.sys.Env` is not
+  one. `blood check` and `blood test` let it pass, and only a build refuses it.

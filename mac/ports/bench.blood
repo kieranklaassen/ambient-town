@@ -111,6 +111,10 @@ priv fn save(folder: str, sound: town.sound.Frames, format: str) -> Option<Vec<F
     }
 }
 
+fn Settings.rise(s: Settings, length: f64) -> f64 {
+    if s.shape != "loop" && s.fade_in == "whole" { std.f64.min(length, s.fade_in_sec) } else { 0.0 }
+}
+
 pub fn finish(job: Job) -> Export needs { std.sys.Fs, std.sys.Clock } {
     defer discard_render(job.path)
     let .Some(sound) = read_render(job.path) else { return .Failed("The rendered WAV could not be read.") }
@@ -127,7 +131,7 @@ pub fn finish(job: Job) -> Export needs { std.sys.Fs, std.sys.Clock } {
         "fade-out" => fade_out(mut sound, end, settings.fade_sec)
         _ => trim_to_sound(mut sound)
     }
-    let fade_in_sec = if settings.shape != "loop" && settings.fade_in == "whole" { std.f64.min(job.length, settings.fade_in_sec) } else { 0.0 }
+    let fade_in_sec = settings.rise(job.length)
     if fade_in_sec > 0.0 { fade_into(mut sound, fade_in_sec) }
     let level = measure(sound)
     if sound.left.is_empty() || (settings.shape != "one-shot" && level.peak <= SILENCE_FLOOR) {

@@ -1,0 +1,82 @@
+namespace town.visuals
+
+test "a look and its stars travel together and a damaged file is never replaced" {
+    provide { std.sys.Host } {
+        let (_,nonce) = std.sys.Fs.temp_seed("looks")
+        let dir = "${std.sys.temp_dir()}/town-looks-$nonce"
+        let shelf = read_shelf(dir)
+        let picks = shelf.picks.clone()
+        let look = std.json.Value.parse(r#"{"variation":1,"size":[0.25,"energy"],"world":{"own":[0.2]}}"#)?
+        let x = remember(mut picks,"dusk","Night",look,true)
+        star(mut picks,"visual:mirror",true)
+        assert keep(mut shelf,move picks)
+        let read = read_shelf(dir)
+        assert read.ready && read.picks.library.looks.len() == 1
+        assert read.picks.library.looks[0].look == x.look
+        assert read.picks.stars[0] == "visual-look:${x.id}" && read.picks.stars[1] == "visual:mirror"
+        let file = std.json.Value.parse(std.sys.Fs.read_text(read.path)?)?
+        assert file.get("ambient-live.visual-looks")?.get("version")?.as_u64() == .Some(1)
+        assert file.get("ambient-live.starred")?.len() == 2
+        std.sys.Fs.write_atomic(read.path,"{")?
+        assert !keep(mut shelf,read.picks.clone())
+        let damaged = read_shelf(dir)
+        assert !keep(mut damaged,read.picks.clone())
+        assert std.sys.Fs.read_text(read.path)? == "{"
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "an agent's edit waits for its own answer and carries the refusal back" {
+    provide { std.sys.Host } {
+        let desk = town.desk.Town { piece: town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?, catalog: town.sound.Catalog { sounds: [] }, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
+        let b = Browser { book: std.json.decode<Book>(STYLES)? }
+        b.presets = read_presets(b.book)
+        let out = town.desk.Asks.new(.Visuals,7)
+        let strength: f32 = 0.7
+        let args = std.json.Value.parse(r#"{"kind":"dusk","preset":"ridges-folded-in-haze","row":2,"startBeat":0,"knobs":[{"knob":"level","value":0.25}]}"#)?
+        handle(mut b,mut strength,desk,.Do(town.desk.Errand { id: 52, tool: "add_visual", with: move args }),mut out)
+        assert out.all.len() == 1 && out.all[0].ask is .Edit(_)
+        if out.all[0].ask is .Edit(edit) {
+            assert edit.operations[0] is .SetMeta { .. }
+            if edit.operations[0] is .SetMeta { patch } {
+                let v = patch.get("visuals")?.get("list")?.at(0)?
+                assert town.paint.text(v,"preset") == "ridges-folded-in-haze"
+                assert town.paint.number(v,"lane",0.0) == 1.0 && town.paint.number(v,"beat",1.0) == 0.0
+                let plain = dress(b.book,v,"none",.Null)
+                assert town.paint.member(plain,"preset").is_null()
+                assert town.paint.number(plain.get("knobs")?.get("level")?,"value",0.0) == 0.25
+            }
+        }
+        answered(mut b,town.desk.Answer { id: 6, outcome: .Done },mut out)
+        assert out.all.len() == 1
+        answered(mut b,town.desk.Answer { id: 7, outcome: .Refused { why: "No edit" } },mut out)
+        assert out.all.len() == 2 && out.all[1].ask is .Reply { to: 52, outcome: .Refused { why: "No edit" } }
+        answered(mut b,town.desk.Answer { id: 7, outcome: .Done },mut out)
+        assert out.all.len() == 2
+    }
+}
+
+test "a chance look can be saved, used by value, and deleted without changing the visual" {
+    provide { std.sys.Host } {
+        let desk = town.desk.Town { piece: town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?, catalog: town.sound.Catalog { sounds: [] }, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
+        let (_,nonce) = std.sys.Fs.temp_seed("looks")
+        let dir = "${std.sys.temp_dir()}/town-looks-$nonce"
+        let b = Browser { book: std.json.decode<Book>(STYLES)?, shelf: read_shelf(dir) }
+        let x = chance(mut b,"",0)
+        assert draws(x.kind) && paints(b.book,x.kind)
+        let saved = run(mut b,desk,.Null,"save_visual_look",std.json.Value.parse(r#"{"look":"made-1","name":" Cold   light ","star":true}"#)?)
+        assert saved.why == "" && saved.edit.is_null() && town.paint.text(saved.tell,"name") == "Cold light"
+        let id = town.paint.text(saved.tell,"look")
+        assert starred(b,"visual-look:$id")
+        let args = town.paint.put(.Null,"look",word(id))
+        let added = run(mut b,desk,.Null,"add_visual",town.paint.put(args,"kind",word(x.kind)))
+        let deleted = run(mut b,desk,.Null,"delete_visual_look",args)
+        assert deleted.why == "" && !starred(b,"visual-look:$id") && read_shelf(dir).picks.library.looks.is_empty()
+        let v = added.edit.get("list")?.at(0)?
+        assert town.paint.text(v,"called") == "Cold light" && v.get("knobs")?.get("size")?.get("value")? == x.look.get("size")?
+        let turned = town.paint.turned(v,"size",0.91,"pad")
+        let next = randomized(b,turned,x.look)
+        assert next.get("knobs")?.get("size")? == turned.get("knobs")?.get("size")?
+        std.sys.Fs.remove_tree(dir)?
+    }
+}

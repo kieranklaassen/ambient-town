@@ -73,10 +73,10 @@ priv fn same_levels(a: Vec<town.score.Breakpoint>, b: Vec<town.score.Breakpoint>
     true
 }
 
-priv fn add_audio(mut ops: Vec<town.score.Operation>, mut known: Map<str, bool>, durations: Map<str, f64>, s: Stroke, audio: AudioIds) fails { Refused } {
+priv fn add_audio(mut ops: Vec<town.score.Operation>, mut known: Map<str, bool>, durations: Map<str, f64>, s: Stroke, audio: town.score.AudioIds) fails { Refused } {
     for id in audio.ids {
         if known.contains(id) { continue }
-        let url = if audio.urls.get_view(id) is .Some(u) { u.to_owned() } else { audio_url(s, id) }
+        let url = if audio.urls.get_view(id) is .Some(u) { u.to_owned() } else { town.score.audio_url(s.source, s.url, id) }
         if url == "" { fail refused("There is no address for sound $id.") }
         known.insert(id.clone(), true)
         let duration_sec = if s.source_duration_sec.is_some() { s.source_duration_sec } else { durations.get_cloned(s.source) }
@@ -159,7 +159,7 @@ priv fn write_strokes(score: town.score.Score, next: Vec<Stroke>, sources: [town
         }
         if !ops.is_empty() { lane_lengths(mut ops, score, order, every_of(score), field_sec(score)) }
     }
-    let sounds: Vec<AudioIds> = []
+    let sounds: Vec<town.score.AudioIds> = []
     for s in next {
         let a = audio_for(s)?
         if commit { add_audio(mut ops, mut known, durations, s, a)? }

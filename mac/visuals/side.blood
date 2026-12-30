@@ -13,10 +13,15 @@ priv fn button(mut v: ui.View<Msg>, key: str, name: str, on: bool, move msg: Msg
     v.button_box(key,name,.Fill,.Fixed { pt: l.row },v.style(style),move msg)
 }
 
-priv fn dial(mut v: ui.View<Msg>, b: Browser, key: str, label: str, value: f32) {
-    let now = if b.turning == key && key != "strength" { b.now } else { value }
-    let percent = std.f32.round(now*100.0).to_u64()
-    town.pro.knob(mut v,key,label,"$percent%",now,town.pro.Look.own()) { event => Msg.Dial(key.clone(),event) }
+priv fn dial(mut v: ui.View<Msg>, b: Browser, key: str, label: str, value: f32, compact: bool = false) {
+    let now = if b.grip.holding(key) && key != "strength" { b.now } else { value }
+    let spec = town.pro.Knob {
+        label: label.clone(), value: std.f32.round(now*100.0), unit: "%"
+        size: if compact { 28.0 } else { 40.0 }, hide_label: compact, hide_value: compact
+    }
+    town.pro.knob(mut v,key,spec,b.grip,town.pro.Info { title: label.clone(), text: "" },town.pro.Look.own(),
+        { move _ => Msg.Dial(key.clone(),.Hover { ring: false }) },
+        { event => Msg.Dial(key.clone(),event) })
 }
 
 priv fn choose(mut v: ui.View<Msg>, b: Browser, key: str, choices: [Label], id: str, first: str) {
@@ -39,21 +44,92 @@ priv fn variations(mut v: ui.View<Msg>, style: Style, picked: u64) {
     }
 }
 
+priv fn star_button(mut v: ui.View<Msg>, b: Browser, key: str) {
+    let on = starred(b,key)
+    let args = town.paint.put(town.paint.put(.Null,"key",word(key)),"on",.Bool { value: !on })
+    button(mut v,"star-$key",if on { "★ Starred" } else { "☆ Star" },on,.Action("set_starred",move args))
+}
+
+priv fn wear(mut v: ui.View<Msg>, kind: str, key: str, id: str, picked: u64) {
+    let args = town.paint.put(.Null,key,word(id))
+    if picked == 0 {
+        if draws(kind) { button(mut v,"add-$key-$id","Add",true,.Action("add_visual",town.paint.put(args,"kind",word(kind)))) }
+    } else {
+        button(mut v,"use-$key-$id",if id == "none" { "No preset" } else { "Use" },false,.Action("update_visual",town.paint.put(args,"visual",.from_u64(picked))))
+    }
+}
+
+priv fn preset_row(mut v: ui.View<Msg>, b: Browser, p: Preset, picked: u64) {
+    let key = "visual-preset:${p.kind}/${p.id}"
+    v.col(key,ui.Box { gap: 2.0 }) { mut v =>
+        words(mut v,"${p.name} · Not drawn yet")
+        words(mut v,p.what)
+        v.row("actions",ui.Box { gap: 3.0 }) { mut v =>
+            star_button(mut v,b,key)
+            wear(mut v,p.kind,"preset",p.id,picked)
+        }
+    }
+}
+
+priv fn looks(mut v: ui.View<Msg>, b: Browser, entries: [Made], kind: str, picked: u64, saved: bool) {
+    let heading = false
+    let query = b.search.lower().split(" ")
+    for i in 0..entries.len() {
+        let x: view Made = entries[entries.len()-1-i]
+        let key = "visual-look:${x.id}"
+        if picked > 0 { if kind != x.kind { continue } }
+        else {
+            if b.only_stars && !starred(b,key) { continue }
+            if !contains_all("${x.kind} ${x.name}".lower(),query) { continue }
+        }
+        if !heading { words(mut v,if saved { "Yours" } else { "Just made" }); heading = true }
+        words(mut v,"${x.name} · ${style_name(b.book,x.kind)}")
+        if !saved { words(mut v,look_words(x.look)) }
+        if !draws(x.kind) || town.paint.member(x.look,"world").len() != 0 { words(mut v,"Not drawn yet") }
+        v.row(key,ui.Box { gap: 3.0 }) { mut v =>
+            wear(mut v,x.kind,"look",x.id,picked)
+            let args = town.paint.put(.Null,"look",word(x.id))
+            if saved {
+                star_button(mut v,b,key)
+                button(mut v,"delete","Delete",false,.Action("delete_visual_look",move args))
+            } else { button(mut v,"save","Save",false,.Action("save_visual_look",move args)) }
+        }
+    }
+}
+
 priv fn styles(mut v: ui.View<Msg>, b: Browser, count: u64) {
     let l = town.pro.Look.own()
     let field = l.words(l.text,l.text_size)
     field.bg = .Some(l.sunken)
     v.field("search","Search visuals",b.search,ui.FieldSpec { style: v.style(field), h: .Fixed { pt: l.row } }) { move query => Msg.Search(move query) }
     choose(mut v,b,"group",b.book.groups,b.group,"All groups")
+    v.row("find",ui.Box { gap: 3.0 }) { mut v =>
+        button(mut v,"stars","Starred",b.only_stars,.Stars)
+        button(mut v,"any","By chance · Any style",false,.Chance(""))
+    }
     let query = b.search.lower().split(" ")
-    let found = false
+    let before = v.node_count()
+    looks(mut v,b,b.fresh,"",0,false)
+    looks(mut v,b,b.shelf.picks.library.looks,"",0,true)
+    if b.only_stars || b.search.trim() != "" {
+        let hits: u64 = 0
+        for p in b.presets {
+            if b.only_stars && !starred(b,"visual-preset:${p.kind}/${p.id}") { continue }
+            if !contains_all(p.search,query) { continue }
+            if hits == 0 { words(mut v,"Presets") }
+            if hits == 40 { words(mut v,"More than 40 presets. Try another word."); break }
+            words(mut v,style_name(b.book,p.kind))
+            preset_row(mut v,b,p,0); hits += 1
+        }
+    }
     for group in b.book.groups {
         if b.group != "" && group.id != b.group { continue }
         let heading = false
         for style in b.book.styles {
             if style.group != group.id { continue }
             if b.search != "" && !matches(style,query) { continue }
-            if !heading { words(mut v,group.name); heading = true; found = true }
+            if b.only_stars && !starred(b,"visual:${style.id}") { continue }
+            if !heading { words(mut v,group.name); heading = true }
             let picked = b.style == style.id
             let name = if draws(style.id) { style.name.clone() } else { "${style.name} · Not drawn yet" }
             button(mut v,style.id,name,picked,.Style(style.id.clone()))
@@ -61,13 +137,21 @@ priv fn styles(mut v: ui.View<Msg>, b: Browser, count: u64) {
                 words(mut v,style.what)
                 if style.follows != "" { words(mut v,style.follows) }
                 variations(mut v,style,b.variation)
+                star_button(mut v,b,"visual:${style.id}")
                 if !draws(style.id) { words(mut v,"The Mac app cannot draw this yet.") }
                 else if count == 24 { words(mut v,"A piece holds 24 visuals.") }
                 else { button(mut v,"add","Add",true,.Add) }
+                if style.group != "bends" {
+                    button(mut v,"chance","By chance",false,.Chance(style.id.clone()))
+                    v.col("presets-${style.id}",ui.Box { gap: 4.0 }) { mut v =>
+                        words(mut v,"Presets")
+                        for p in b.presets { if p.kind == style.id { preset_row(mut v,b,p,0) } }
+                    }
+                }
             }
         }
     }
-    if !found { words(mut v,"No visuals found.") }
+    if before == v.node_count() { words(mut v,"No visuals found.") }
 }
 
 priv fn piece(mut v: ui.View<Msg>, b: Browser, desk: town.desk.Town, set: std.json.Value, list: std.json.Value) {
@@ -107,12 +191,43 @@ priv fn piece(mut v: ui.View<Msg>, b: Browser, desk: town.desk.Town, set: std.js
     for style in b.book.styles {
         if style.id == kind { variations(mut v,style,town.paint.number(item,"variation",0.0).to_u64()); break }
     }
-    words(mut v,"Knobs                 Moved by")
+    if paints(b.book,kind) {
+        let id = town.paint.text(item,"preset")
+        let name = town.paint.text(item,"called")
+        if name == "" { for p in b.presets { if p.kind == kind && p.id == id { name = p.name.clone() } } }
+        if name == "" { name = "Preset" }
+        if id != "" || town.paint.member(item,"world").len() != 0 { words(mut v,"Preset worlds are not drawn yet.") }
+        let args = town.paint.put(.Null,"visual",.from_u64(picked+1))
+        v.row("dress",ui.Box { gap: 3.0 }) { mut v =>
+            button(mut v,"presets","$name ▾",b.menu == "preset",.Menu("preset"))
+            button(mut v,"chance","By chance",false,.Action("randomize_visual",args.clone()))
+        }
+        if b.menu == "preset" {
+            wear(mut v,kind,"preset","none",picked+1)
+            looks(mut v,b,b.shelf.picks.library.looks,kind,picked+1,true)
+            looks(mut v,b,b.fresh,kind,picked+1,false)
+            for p in b.presets { if p.kind == kind { preset_row(mut v,b,p,picked+1) } }
+        }
+        let l = town.pro.Look.own()
+        v.row("save",ui.Box { gap: 3.0 }) { mut v =>
+            v.field("name","Look name",b.title,ui.FieldSpec { style: v.style(l.words(l.text,l.text_size)), h: .Fixed { pt: l.row } }) { move title => Msg.Title(move title) }
+            button(mut v,"save","Save",false,.Action("save_visual_look",town.paint.put(args,"name",word(b.title))))
+        }
+    }
+    words(mut v,"Knobs                         Moved by")
+    let l = town.pro.Look.own()
     for spec in knobs(b.book,kind) {
         let (value,source) = settings(item,spec)
-        v.row(spec.id,ui.Box { gap: 6.0 }) { mut v =>
-            dial(mut v,b,spec.id,spec.name,value.to_f32())
-            v.col("by",ui.Box { gap: 2.0 }) { mut v => choose(mut v,b,spec.id,b.book.sources,source,"Nothing") }
+        v.row(spec.id,ui.Box { min_h: 38.0, gap: 8.0, align: .Center }) { mut v =>
+            v.col("knob",ui.Box { w: .Fixed { pt: 30.0 }, align: .Center }) { mut v =>
+                dial(mut v,b,spec.id,spec.name,value.to_f32(),true)
+            }
+            v.col("name",ui.Box { w: .Fill }) { mut v =>
+                let now = if b.grip.holding(spec.id) { b.now } else { value.to_f32() }
+                v.text("label",spec.name,v.style(l.words(l.text,l.label_size)))
+                v.text("at","${std.f32.round(now*100.0).to_u64()} %",v.style(l.words(l.muted,l.hint_size)))
+            }
+            v.col("by",ui.Box { w: .Fixed { pt: 112.0 }, gap: 2.0 }) { mut v => choose(mut v,b,spec.id,b.book.sources,source,"Nothing") }
         }
     }
 }
@@ -120,6 +235,7 @@ priv fn piece(mut v: ui.View<Msg>, b: Browser, desk: town.desk.Town, set: std.js
 priv fn effect(mut v: ui.View<Msg>, desk: town.desk.Town, pedals: std.json.Value, channel: str, device: town.score.Device) {
     let name = device.device_id.clone()
     if desk.catalog.find(device.device_id) is .Some(about) { name = about.name.clone() }
+    if name == device.device_id || name == "" { name = device_name(device.device_id) }
     for i in 0..pedals.len() {
         if pedals.at_view(i) is .Some(p) {
             if town.paint.text(p,"device") == device.id { name.push(" · on the picture"); break }
@@ -152,7 +268,7 @@ pub fn side(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
     let l = town.pro.Look.own()
     let set = visuals(desk)
     let list = town.paint.member(set,"list")
-    v.col("visuals",ui.Box { w: .Fixed { pt: 284.0 }, h: .Fill, gap: l.gap, pad: ui.Insets.all(l.space), style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
+    v.col("visuals",ui.Box { w: .Fixed { pt: 280.0 }, h: .Fill, gap: l.gap, pad: ui.Insets.all(l.space), style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
         dial(mut v,b,"strength","Strength",s.strength)
         v.row("tabs",ui.Box { gap: 3.0 }) { mut v =>
             for tab in ["In piece","Styles","Pedals"] { button(mut v,tab,tab,b.tab == tab,.Tab(tab.clone())) }

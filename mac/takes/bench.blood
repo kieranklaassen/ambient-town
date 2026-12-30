@@ -21,14 +21,19 @@ pub fn Bench.release(move b: Bench) {
 }
 
 enum Action {
+    Note(Vec<str>)
+    Rendered(town.sound.Frames)
     Sync
     Repatch
-    Audio(town.desk.Heard)
+    Audio(Vec<town.desk.Heard>)
     Press { id: u64, at: Option<f64>, from: str }
     Report(u64)
 }
 
 struct Job {
+    dir: Option<str>
+    files: Option<Vec<str>> = .None, next: u64 = 0
+    part: Option<Part> = .None, instrument: Option<Request> = .None
     number: u64, bpm: f64, brace: Brace, playhead: f64
     source: str, recording: Option<u64>, input: bool, tap: town.desk.From, action: Action
 }
@@ -36,12 +41,18 @@ struct Job {
 struct Batch { press: u64, keeping: bool, items: Vec<Ready> }
 
 struct Update {
+    merged: Option<Ready> = .None
+    merge_failed: bool = false
+    imported: u64 = 0
+    response: Option<Response> = .None, problem: Option<str> = .None, warning: Option<str> = .None
     number: u64, ghosts: Option<Vec<Ghost>> = .None, batches: Vec<Batch> = []
     finished: bool = false
     report: Option<u64> = .None, fault: Option<(Option<u64>, str)> = .None
 }
 
 struct Deck {
+    files: Files = Files {}
+    wav: Vec<u8> = []
     number: u64, recorder: Recorder = Recorder {}, recording: Option<u64> = .None
     layer: Option<Ghost> = .None, shown: Option<u64> = .None
     grew: Option<u64> = .None, held: Vec<Ghost> = [], under: Vec<Ghost> = []
@@ -49,7 +60,7 @@ struct Deck {
     cuts: Vec<Phrase> = [], input_cuts: Vec<Phrase> = []
 }
 
-pub fn work(b: Bench) needs { std.sys.Clock, std.sys.Random } {
+pub fn work(b: Bench) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
     let d = Deck { number: 0 }
     loop {
         let job = b.jobs.recv() catch { _ => { return } }
@@ -78,7 +89,7 @@ fn channel(from: town.desk.From) -> str {
 priv fn ghosts(d: Deck, playhead: f64) -> Vec<Ghost> {
     let out: Vec<Ghost> = []
     for w in d.windows {
-        let sections = w.sections([], playhead)
+        let sections = w.sections(w.played, playhead)
         for s in sections {
             let cut = division(w, s)
             let newest = s.first == sections[sections.len() - 1].first
@@ -93,7 +104,7 @@ priv fn ghosts(d: Deck, playhead: f64) -> Vec<Ghost> {
     out
 }
 
-priv fn press(mut d: Deck, id: u64, at: Option<f64>, from: str, playhead: f64, mut result: Update) {
+priv fn press_keep(mut d: Deck, id: u64, at: Option<f64>, from: str, playhead: f64, mut result: Update) {
     let only: Option<u64> = .None
     let chosen = ""
     d.under.clear()
@@ -117,16 +128,14 @@ priv fn press(mut d: Deck, id: u64, at: Option<f64>, from: str, playhead: f64, m
     }
     d.waiting = .Some(id)
     for w in mut d.windows {
-        if chosen == "" || chosen == channel(w.from) { w.press([], playhead, only) }
+        if chosen == "" || chosen == channel(w.from) { w.press(w.played.clone(), playhead, only) }
     }
 }
 
 priv fn collect(mut d: Deck, id: u64, mut result: Update) needs { std.sys.Clock, std.sys.Random } {
     let more = false
     for w in mut d.windows {
-        // Keys' Played notes and expression belong here and at press/sections
-        // once the engine can hand them over on this same capture clock.
-        let .Some(cuts) = w.collect([]) else { more = true; continue }
+        let .Some(cuts) = w.collect(w.played.clone()) else { more = true; continue }
         if mic(w) { d.input_cuts.append_move(move cuts) } else { d.cuts.append_move(move cuts) }
     }
     if more { return }
@@ -142,9 +151,39 @@ priv fn collect(mut d: Deck, id: u64, mut result: Update) needs { std.sys.Clock,
     }
 }
 
-priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.sys.Random } {
+priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
     if d.number != j.number { d = Deck { number: j.number } }
     let result = Update { number: j.number }
+    if j.part is .Some(p) {
+        d.wav.append_move(move p.bytes)
+        if p.last is .Some((raw, rate)) {
+            if p.save is .Some(name) {
+                if read_sample(d.wav) is .Some(audio) {
+                    let sample = Sample { name: name.clone(), raw: .Null, start: 0.0, frames: audio.left.len().to_f64(), channels: if audio.right.is_empty() { 1 } else { 2 }, edit: Change {} }
+                    result.response = .Some(saving(InstrumentZip { name: "$name.wav", bytes: pcm16(audio, sample), report: [] }))
+                } else { result.problem = .Some("The audio of \"$name\" could not be read.") }
+            } else if j.dir is .Some(dir) {
+                add_instrument(dir, raw, rate, d.wav) catch { Problem { why } => result.warning = .Some(why) }
+            } else { result.warning = .Some("The instrument's recording could not be saved on this Mac.") }
+            d.wav = []
+        }
+    }
+    if j.files is .Some(paths) {
+        d.files = Files {}
+        try {
+            d.files.waiting = .Some(open_files(paths)?)
+            finish_files(mut d.files, j.dir, false, j.next, mut result.imported)?
+        } catch { Problem { why } => d.files.note = [why] }
+        result.warning = .Some(std.text.join(d.files.note, "\n"))
+    }
+    if j.instrument is .Some(q) {
+        result.response = try {
+            let reply = if q.e.tool == "import_instrument" || q.e.tool == "export_instrument" {
+                file_job(mut d.files, j.dir, q, j.next, mut result.imported)?
+            } else { instrument_job(j.dir, q)? }
+            Option<Response>.Some(move reply)
+        } catch { Problem { why } => { result.problem = .Some(why); .None } }
+    }
     let show = true
     let refresh = true
     if d.recording != j.recording || j.action is .Repatch {
@@ -170,23 +209,33 @@ priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.s
     d.windows = move windows
     match move j.action {
         .Sync | .Repatch => {}
+        .Note(lines) => d.files.note = move lines
+        .Rendered(audio) => {
+            let uid = std.Uuid.v4() catch { _ => { result.merge_failed = true; return result } }
+            let encoded = encode(audio)
+            result.merged = .Some(Ready { phrase: Phrase { audio, label: "Merged", spans: [], notes: [] }, uid: uid.text(), created_at: std.time.wall_ns().to_u64()/1000000, colour: 0, encoded: .Some(move encoded) })
+        }
         .Report(id) => result.report = .Some(id)
-        .Press { id, at, from } => press(mut d, id, at, from, j.playhead, mut result)
-        .Audio(b) => {
-            let end = b.first + b.frames.left.len()
-            let rate = b.frames.rate
+        .Press { id, at, from } => press_keep(mut d, id, at, from, j.playhead, mut result)
+        .Audio(blocks) => {
             refresh = false
-            if b.from == j.tap && j.recording is .Some(id) {
-                show = d.grew.is_none() || end < (d.grew ?? 0) || end >= (d.grew ?? 0) + 2048
-                if show { d.grew = .Some(end) }
-                grow(mut d, b, j.brace, j.bpm)
-                if d.recorder.hear(move b, j.bpm, j.brace) is .Some(p) { bake(mut result, id, false, [move p]) }
-            } else {
-                let interval = (rate * 0.12).round().to_u64()
-                refresh = d.shown.is_none() || end < (d.shown ?? 0) || end >= (d.shown ?? 0) + interval
-                if refresh { d.shown = .Some(end) }
-                show = refresh && j.recording.is_none()
-                for w in mut d.windows { if w.from == b.from { w.hear(move b); break } }
+            show = false
+            for b in move blocks {
+                let end = b.first + b.frames.left.len()
+                let rate = b.frames.rate
+                if b.from == j.tap && j.recording is .Some(id) {
+                    if d.grew.is_none() || end < (d.grew ?? 0) || end >= (d.grew ?? 0) + 2048 { d.grew = .Some(end); show = true }
+                    grow(mut d, b, j.brace, j.bpm)
+                    if d.recorder.hear(move b, j.bpm, j.brace) is .Some(p) { bake(mut result, id, false, [move p]) }
+                } else {
+                    let interval = (rate * 0.12).round().to_u64()
+                    if d.shown.is_none() || end < (d.shown ?? 0) || end >= (d.shown ?? 0) + interval {
+                        d.shown = .Some(end)
+                        refresh = true
+                        if j.recording.is_none() { show = true }
+                    }
+                    for w in mut d.windows { if w.from == b.from { w.hear(move b); break } }
+                }
             }
         }
     }

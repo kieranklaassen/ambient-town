@@ -1,5 +1,36 @@
 namespace town.field
 
+fn argument(v: std.json.Value, key: str) -> std.json.Value { v.get(key) catch { _ => .Null } }
+
+fn only(v: std.json.Value, allowed: [str]) fails { town.piece.Refused } {
+    let .Object { keys, .. } = v else { fail .DoesNotFit { why: "Give an object of arguments." } }
+    for i in 0..keys.len() {
+        let known = false
+        for name in allowed { if keys[i] == name { known = true; break } }
+        if !known { fail .DoesNotFit { why: "The field does not support ${keys[i]} here yet." } }
+        let value = argument(v, keys[i])
+        let valid = match keys[i] {
+            "snap" | "triplets" | "click" | "all" | "whole" => value.as_bool().is_some()
+            "marker" => value.as_u64() is .Some(n) && n > 0
+            "soundId" => value.as_i64().is_some()
+            "strokeIds" => value is .List { .. }
+            "name" | "by" | "grid" | "signature" => value.as_str().is_some()
+            _ => value.as_f64() is .Some(n) && n >= 0.0
+        }
+        if !valid { fail .DoesNotFit { why: "Give a valid value for ${keys[i]}." } }
+    }
+}
+
+fn number(n: f64) -> std.json.Value { std.json.Value.from_f64(n) }
+fn hundredths(n: f64) -> f64 { std.f64.round(n * 100.0) / 100.0 }
+
+fn depth_of(desk: town.desk.Town) -> f64 {
+    let .Some(meta) = desk.piece.session.score.meta else { return 1.0 }
+    let .Some(depth) = meta.get_view("depth") else { return 1.0 }
+    let .Some(amount) = depth.get_view("amount") else { return 1.0 }
+    std.num.clamp(amount.as_f64() ?? 1.0, 0.0, 1.0)
+}
+
 fn selection(mut answer: std.json.ObjectBuilder, hand: town.desk.Hand) {
     let last: std.json.Value = .Null
     if hand is .Clips { ids, .. } {
@@ -10,55 +41,6 @@ fn selection(mut answer: std.json.ObjectBuilder, hand: town.desk.Hand) {
     answer.push("selectedStrokeId", last)
 }
 
-fn list_strokes(mut answer: std.json.ObjectBuilder, desk: town.desk.Town, args: std.json.Value) {
-    let score = desk.piece.session.score
-    let length = score.transport.brace.length_sec ?? 32.0
-    let step = beat(score)
-    answer.push("loopLengthSec", number(length)); answer.push("snapSec", number(step))
-    answer.push("bpm", number(60.0 / step)); answer.push("bars", number(length / step / meter(score).bar))
-    answer.push("fieldRows", number(24.0)); answer.push("depth", number(depth_of(desk)))
-    answer.push("seed", number(score.transport.seed ?? 0.0))
-    let meta = score.meta ?? .Null
-    let age = meta.get("age") catch { _ => .Null }
-    answer.push("ageRows", age.get("rows") catch { _ => number(0.0) })
-    selection(mut answer, desk.hand)
-    let items = std.buf.new<std.json.Value>()
-    for track in score.tracks {
-        let .Audio { id, name: fallback, clips, .. } = track else { continue }
-        let .Some(key) = brush_id(id) else { continue }
-        if args.get_view("soundId") is .Some(filter) { if filter.as_f64() != .Some(key.to_f64()) { continue } }
-        let name = brush_name(score, "$key", fallback)
-        for c in clips {
-            let end = c.start_sec + c.duration_sec
-            if args.get_view("fromSec") is .Some(a) { if end <= (a.as_f64() ?? 0.0) { continue } }
-            if args.get_view("toSec") is .Some(b) { if c.start_sec >= (b.as_f64() ?? length) { continue } }
-            let o = std.json.object()
-            o.push("strokeId", .Str { value: c.id.clone() }); o.push("soundId", std.json.Value.from_i64(key)); o.push("name", .Str { value: name.clone() })
-            o.push("startSec", number(c.start_sec)); o.push("durationSec", number(c.duration_sec)); o.push("endSec", number(end))
-            o.push("row", number(paint(c, "row") ?? 0.0)); o.push("rows", number(paint(c, "rows") ?? 2.0))
-            if c.offset_sec > 0.0 { o.push("offsetSec", number(c.offset_sec)) }
-            if c.looped ?? false { o.push("repeats", .Bool { value: true }) }
-            if c.muted ?? false { o.push("muted", .Bool { value: true }) }
-            if c.reversed ?? false { o.push("reversed", .Bool { value: true }) }
-            if paint(c, "gain") is .Some(gain) { o.push("gainDb", number(gain)) }
-            if c.chance is .Some(chance) { if chance < 1.0 { o.push("chance", number(chance)) } }
-            if paint(c, "fadeIn") is .Some(sec) { o.push("fadeInSec", number(sec)) }
-            if paint(c, "fadeOut") is .Some(sec) { o.push("fadeOutSec", number(sec)) }
-            if c.lowpass_hz is .Some(hz) {
-                let place = std.json.object()
-                let gain = (paint(c, "gain") ?? 0.0) + 6.0 * std.f64.log2((paint(c, "rows") ?? 2.0) / 2.0)
-                place.push("levelDb", number(hundredths(c.gain_db - gain)))
-                place.push("pan", number(c.pan ?? 0.0)); place.push("lowpassHz", number(hz))
-                if c.space_db is .Some(db) { place.push("roomSendDb", number(db)) }
-                o.push("place", place.finish())
-            }
-            items.push(o.finish())
-        }
-    }
-    answer.push("total", std.json.Value.from_u64(items.len()))
-    answer.push("strokes", .List { items: move items })
-}
-
 fn perform(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: town.desk.Asks) -> town.desk.Outcome {
     let args = job.with
     let answer = std.json.object()
@@ -66,11 +48,11 @@ fn perform(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: t
         "go_to_marker" => return go_marker(mut s, desk, args, mut out)
         "set_paint_tool" => {
             if args.get_view("pencil") is .Some(_) { return .Refused { why: "Pen controls are not built yet." } }
-            let .Some(tool) = args.get_view("tool") else { return .Refused { why: "Give a tool." } }
-            let name = tool.as_str() ?? ""
-            if name != "select" && name != "paint" { return .Refused { why: "That tool is not built yet." } }
-            s.painting = name == "paint"
-            answer.push("tool", tool.clone())
+            let .Some(value) = args.get_view("tool") else { return .Refused { why: "Give a tool." } }
+            let name = value.as_str() ?? ""
+            if name != "select" && name != "paint" && name != "erase" { return .Refused { why: "That tool is not built yet." } }
+            tool(mut s, name)
+            answer.push("tool", value.clone())
         }
         "set_timeline_view" => {
             if args.get_view("zoom") is .Some(n) {
@@ -85,17 +67,15 @@ fn perform(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: t
             let hand: town.desk.Hand = .Nothing
             if !value.is_null() {
                 let add = (args.get("add") catch { _ => .Null }).as_bool() ?? false
-                for track in desk.piece.session.score.tracks {
-                    let .Audio { id, clips, .. } = track else { continue }
-                    if brush_id(id) is .None { continue }
-                    for c in clips { if c.id == (value.as_str() ?? "") { hand = pick(desk.hand, id, c.id, add, false) } }
+                for c in town.piece.strokes(desk.piece.session.score) {
+                    if c.id == (value.as_str() ?? "") { hand = pick(desk.hand, c.id, add, false) }
                 }
                 if hand is .Nothing { return .Refused { why: "There is no such stroke. Call list_strokes for the ids there are." } }
             }
             selection(mut answer, hand)
+            s.piece_row = false
             let _ = out.ask(.Take(move hand))
         }
-        "list_strokes" => list_strokes(mut answer, desk, args)
         _ => return .Refused { why: "${job.tool} is not built yet." }
     }
     .Told(answer.finish())

@@ -10,29 +10,38 @@ fn clock(sec: f32, step: f32) -> str {
     "$time.${ticks / 10 % 10}${ticks % 10}"
 }
 
-fn rulers(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town) {
+fn depth_mark(i: u64, amount: f64) -> str {
+    let tenths = (30.0 * i.to_f64() * amount - 0.5).ceil().to_u64()
+    if tenths == 0 { return "0" }
+    if tenths % 10 == 0 { return "−${tenths / 10}" }
+    "−${tenths / 10}.${tenths % 10}"
+}
+
+fn rulers(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town, mark: str) {
+    let amount = depth_of(desk)
+    let marks = if amount == 0.0 { 1u64 } else { 5u64 }
     let hint = l.words(l.muted, l.hint_size)
     let line = l.panel.mix_srgb(l.text, 0.13)
     rect(mut v, 39.0, 0.0, 1.0, p.h + 40.0, line, 0.0)
     rect(mut v, 0.0, 19.0, p.w + 40.0, 1.0, line, 0.0)
     rect(mut v, 0.0, 39.0, p.w + 40.0, 1.0, line, 0.0)
-    for i in 0u64..5 { rect(mut v, 0.0, 40.0 + p.y(1.0 + i.to_f32() * 5.5), 5.0, 1.0, l.edge, 0.0) }
+    for i in 0u64..marks { rect(mut v, 0.0, 40.0 + p.y(1.0 + i.to_f32() * 5.5), 5.0, 1.0, l.edge, 0.0) }
     words(mut v, "depth", 5.0, 3.0, "Depth", hint)
     v.stack("markers", placed(40.0, 20.0)) { mut v =>
-        v.stack("lane", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v => lane(mut v, p, l, desk.piece.session.score) }
+        v.stack("lane", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v => lane(mut v, p, l, desk.piece.session.score, mark) }
     }
-    v.stack("flag", placed(6.0, 25.0)) { mut v => icon(mut v, "flag", l.muted) }
-    for i in 0u64..5 {
+    v.stack("flag", placed(5.0, 24.0)) { mut v => icon(mut v, if on_marker(desk) { "remove" } else { "flag" }, l.muted) }
+    for i in 0u64..marks {
         let y = 40.0 + p.y(1.0 + i.to_f32() * 5.5)
         if y >= p.h + 40.0 { break }
-        words(mut v, "db$i", 5.0, y + 1.0, if i == 0 { "0" } else { "−${3 * i}" }, hint)
+        words(mut v, "db$i", 5.0, y + 1.0, depth_mark(i, amount), hint)
     }
     v.stack("pan", ui.Box { h: .Fill }) { mut v =>
         let n = std.f32.ceil(p.h / 2.0).to_u64()
         for i in 0u64..n {
             let y = i.to_f32() * 2.0
-            let a = weave(y, p.row)
-            let b = weave(y + 2.0, p.row)
+            let a = weave(y, p.row, amount.to_f32())
+            let b = weave(y + 2.0, p.row, amount.to_f32())
             band(mut v, a - 0.5, y + 40.0, a + 0.5, y + 40.0, b - 0.5, y + 42.0, b + 0.5, y + 42.0, l.muted, l.muted)
         }
     }
@@ -51,11 +60,6 @@ fn ticks(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town) {
     let first = std.f32.ceil(p.sec(0.0) / minor).to_u64()
     let end = std.f32.ceil(p.sec(p.w) / minor).to_u64()
     // paint_rect only attaches before the group's first child, including text.
-    for i in first..end {
-        let x = p.x(i.to_f32() * minor)
-        if i % every == 0 { rect(mut v, x, 0.0, 1.0, 19.0, l.edge.with_alpha(0.65), 0.0) }
-        else { rect(mut v, x, 15.0, 1.0, 4.0, l.edge.with_alpha(0.45), 0.0) }
-    }
     let brace = desk.piece.session.score.transport.brace
     let part = brace_part(score)
     let ink = if brace.enabled && part is .None { l.accent } else { l.edge }
@@ -66,10 +70,16 @@ fn ticks(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town) {
         let end_x = std.num.min(p.w, p.x(b))
         let tint = if brace.enabled { l.accent } else { l.edge }
         if end_x > left {
-            rect(mut v, left, 0.0, end_x - left, 19.0, tint.with_alpha(if brace.enabled { 0.16 } else { 0.08 }), 0.0)
+            rect(mut v, left, 0.0, end_x - left, 19.0, if brace.enabled { l.accent_soft } else { l.text.with_alpha(0.08) }, 0.0)
+            if brace.enabled { rect(mut v, left, 0.0, end_x - left, 2.0, tint, 0.0) }
             if p.x(a) >= 0.0 { rect(mut v, left, 0.0, 2.0, 19.0, tint, 0.0) }
             if p.x(b) <= p.w { rect(mut v, end_x - 2.0, 0.0, 2.0, 19.0, tint, 0.0) }
         }
+    }
+    for i in first..end {
+        let x = p.x(i.to_f32() * minor)
+        if i % every == 0 { rect(mut v, x, 2.0, 1.0, 17.0, l.edge.with_alpha(0.65), 0.0) }
+        else { rect(mut v, x, 15.0, 1.0, 4.0, l.edge.with_alpha(0.45), 0.0) }
     }
     if p.scroll == 0.0 { rect(mut v, 0.0, 0.0, 2.0, 19.0, ink, 0.0) }
     if right <= p.w { rect(mut v, right - 4.0, 0.0, 4.0, 20.0, ink, 0.0) }
@@ -88,9 +98,9 @@ fn ticks(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town) {
     }
 }
 
-fn weave(y: f32, row: f32) -> f32 {
+fn weave(y: f32, row: f32, amount: f32) -> f32 {
     let down = std.num.max(0.0f32, y / row - 1.0)
-    31.0 + 7.0 * 0.7 * std.f32.sqrt(ui.clamp01(down / 22.0)) * std.f32.sin(6.2831853 * down / 8.0)
+    31.0 + 7.0 * 0.7 * std.f32.sqrt(ui.clamp01(down / 22.0) * amount) * std.f32.sin(6.2831853 * down / 8.0)
 }
 
 /// Two triangles share a diagonal. Leave only the outer edges soft on Metal.
@@ -103,12 +113,12 @@ fn wash(mut v: ui.View<Msg>, w: f32, top: f32, bottom: f32, a: ui.Color, b: ui.C
     band(mut v, 0.0, top, w, top, 0.0, bottom, w, bottom, a, b)
 }
 
-fn grid(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, score: town.score.Score) {
+fn grid(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, score: town.score.Score, mark: str, setting: Grid) {
     let h = p.y(24.0)
     let line = l.field.mix_srgb(l.line, 0.5)
     for m in markers(score) {
         let x = std.f32.round(p.x(m.sec.to_f32()))
-        if x >= 0.0 && x < p.w { rect(mut v, x, 0.0, 1.0, h, l.muted.with_alpha(0.25), 0.0) }
+        if x >= 0.0 && x < p.w { rect(mut v, x, 0.0, 1.0, h, if mark == m.id { l.accent.with_alpha(0.6) } else { l.muted.with_alpha(0.25) }, 0.0) }
     }
     for i in 0u64..24 {
         let y = p.y(i.to_f32())
@@ -118,7 +128,7 @@ fn grid(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, score: town.score.Score)
     let m = meter(score)
     if m.bpm {
         let quarter = beat(score)
-        let step = line_beats(m, p.second.to_f64() * quarter)
+        let step = line_beats(m, p.second.to_f64() * quarter, setting.beats(m))
         let lines = snap_grid(m, step, 1.0)
         let (at, _) = lines.around(p.sec(0.0).to_f64() / quarter)
         let end = p.sec(p.w).to_f64() / quarter

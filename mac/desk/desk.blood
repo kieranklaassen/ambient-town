@@ -3,7 +3,7 @@ namespace town.desk
 
 /// What is in hand: what the panels along the bottom show and what a key acts on.
 @derive(Eq)
-pub enum Hand { Nothing, Strip { owner: str }, Clips { track: str, ids: Vec<str> }, Device { id: str } }
+pub enum Hand { Nothing, Strip { owner: str }, Clips { ids: Vec<str> }, Device { id: str } }
 
 pub enum Playing { Stopped, Playing }
 
@@ -47,10 +47,20 @@ pub struct Town {
     /// The file the piece is on, if it is on one.
     pub file: Option<str> = .None
     pub unsaved: bool = false
+    /// Rises with each change to the piece, also with an undo.
+    pub edits: u64 = 0
     /// What Undo would take back and Redo would do again, by name.
     pub undo: Option<str> = .None
     pub redo: Option<str> = .None
     pub keys: town.desk.Keys = town.desk.Keys {}
+    /// Whether something other than the window itself has the focus, such as a text field. While it is true a part binds no key that a text field uses: letters, arrows, and Command with C, X, V and Z. `v.key` would take it from the field.
+    pub typing: bool = false
+    /// Rises when the window changes size or is no longer the one in front. A menu keeps the number it opened at, and is shut once this is another.
+    pub turns: u64 = 0
+    /// The strokes agents suggest. `agent` says so with `Ask.Proposals`.
+    pub proposals: Vec<town.desk.Proposal> = []
+    /// The ids of the devices in the piece that make no sound in this app.
+    pub silent: Vec<str> = []
     /// How much of the time it has the audio thread uses, where 1 is all of it. None until the engine measures it.
     pub load: Option<f64> = .None
 }
@@ -94,8 +104,11 @@ pub enum Sheet {
 @derive(Copy, Eq)
 pub enum Scheme { Graphite, Water, Dusk, Night, Paper, Sand, Groovebox, Chalk, Mist }
 
+/// An instrument that hands play beside the piece's own. `id` stands where a track's id does in `NoteOn`. It keeps its notes when only the settings of its device change.
+pub struct Voice { pub id: str, pub device: town.score.Device }
+
 /// What a performance lays over the piece. Nothing of it is saved with the piece.
-pub struct Perform { pub scene: Option<str> = .None, pub levels: Map<str, f64>, pub energy: f64 = 1.0, pub space: f64 = 0.5, pub tone: f64 = 0.5 }
+pub struct Perform { pub scene: Option<str> = .None, pub levels: Map<str, f64>, pub energy: f64 = 1.0, pub space: f64 = 0.5, pub tone: f64 = 0.5, pub voices: Vec<town.desk.Voice> = [] }
 
 /// A note that sounds. `id` is the hand's or the finger's, so that two notes on one key stay apart, and `hz` is what the tuning made of the key.
 @derive(Copy)
@@ -104,6 +117,17 @@ pub struct Note { pub id: u32, pub hz: f32, pub force: f32 }
 /// Where recorded sound comes from. `Input` is the live input through its strip and `DryInput` is it as it came in. `Keys` is what hands play, and `Painted` is the piece without that.
 @derive(Eq)
 pub enum From { Input, DryInput, Keys, Painted, Strip { owner: str }, Master }
+
+/// A stroke an agent suggests. It is not in the piece until it is kept. `id` is the stroke's id once kept. Times are in seconds, and `phase` is only there on a stroke that repeats.
+@derive(Eq)
+pub struct Proposal {
+    pub id: str, pub source: town.score.Source, pub variant: Option<str> = .None
+    pub at: f64, pub sec: f64, pub row: u64, pub rows: u64
+    pub offset: f64 = 0.0, pub phase: Option<f64> = .None
+    pub fade_in: f64 = 0.0, pub fade_out: f64 = 0.0
+    pub gain_db: f64 = 0.0, pub reversed: bool = false
+    pub note: str, pub by: str
+}
 
 /// A key that went down or came up. `at` counts frames as `Heard.first` does.
 @derive(Copy, Eq)
@@ -204,6 +228,8 @@ pub enum Ask {
     Keys(town.desk.Keys)
     /// What `takes` wants to hear from now on, in place of what it heard before. It comes as `Heard`, also while the piece stands still.
     Listen { from: Vec<town.desk.From> }
+    /// The names of the available inputs, even when the Mac found none.
+    InputDevices(Vec<str>)
     /// Opens the input `slot`, 0 or 1, on a device by CoreAudio's name for it, or closes it when none is named.
     Input { slot: u32, device: Option<str>, channels: town.desk.Channels }
     /// How loud an input is, from 0 to 2, and whether the piece makes room for it.
@@ -216,11 +242,17 @@ pub enum Ask {
     Store { take: std.json.Value, file: str, wav: Vec<u8>, source: str, frames: town.sound.Frames, prepare: Vec<town.score.Operation> }
     /// Takes a take out of the piece for good: its entry, its WAV, and with `remove` its source, track and lane. Refused while a stroke still plays it.
     Forget { source: str, remove: Vec<town.score.Operation> }
+    /// Puts the recipe of a made instrument in the piece, in place of the one with its `id`, and does `edit` with it. Undo takes back the edit and leaves the recipe.
+    Made { instrument: std.json.Value, edit: Option<town.score.Edit> }
     /// Writes a file where the person chooses, such as a take or an instrument. `name` is what the Mac's window suggests.
     SaveFile { name: str, bytes: Vec<u8> }
+    /// Lets the person pick files, or folders too, and answers with their paths as `Picked`. `extensions` are without a dot, and none allows every file.
+    Pick { extensions: Vec<str>, folders: bool }
     /// `library` works these out, for every source of the piece.
     Shape { source: str, shape: town.desk.Shape }
     Brush(Option<town.score.Source>), Carry(Option<town.desk.Carried>)
+    /// `agent` says which strokes are suggested now.
+    Proposals(Vec<town.desk.Proposal>)
     /// `takes` says what the others may see of it.
     Takes(town.desk.Takes)
     /// Has another part do something that only its own state knows, such as `record` of `takes`. The answer comes when that part is done.
@@ -231,8 +263,8 @@ pub enum Ask {
     MidiIn { port: str, bytes: Vec<u8> }, MidiOut { port: str, bytes: Vec<u8> }
     /// A port was unplugged. `play` lets go of all it held.
     MidiGone { port: str }
-    /// Plays a stretch into the source `source`: these strokes alone, or everything when none is named.
-    Render { source: str, clips: Vec<str>, from: f64, to: f64 }
+    /// Plays a stretch without the room hearing it, these strokes alone or everything when none is named, and answers with the sound as `Rendered`.
+    Render { clips: Vec<str>, from: f64, to: f64 }
     /// Everything, into a WAV of 32-bit floats on disk. The answer comes when the file is whole.
     Bounce { path: str, from: f64, to: f64, pass: town.desk.Pass }
     /// Calls off the bounce that runs.
@@ -246,9 +278,9 @@ pub enum Ask {
     Say { title: str, text: str }
 }
 
-/// What became of an ask. Every ask gets one. `Told` is done too, with what the agent's tool gives back, and `Rendered` with the sound a `Render` made.
+/// What became of an ask. Every ask gets one. `Told` is done too, with what the agent's tool gives back, `Rendered` with the sound a `Render` made, and `Picked` with what the person picked.
 @derive(Eq)
-pub enum Outcome { Done, Told(std.json.Value), Rendered(town.sound.Frames), Refused { why: str } }
+pub enum Outcome { Done, Told(std.json.Value), Rendered(town.sound.Frames), Picked(Vec<str>), Refused { why: str } }
 
 @derive(Eq)
 pub struct Answer { pub id: u64, pub outcome: town.desk.Outcome }

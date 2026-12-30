@@ -1,0 +1,179 @@
+/// One message to Anthropic. Only this worker builds the headers or sees the raw reply.
+namespace town.agent
+
+const PREAMBLE: str = "You are the agent inside Ambient Town, an ambient-music workstation.\n\nYou act only through the tools you are given. Each one does exactly what the person can do in the app themselves, and they see its effect live as it happens. Nothing you do is hidden, and everything on the timeline can be undone.\n\nThe guide follows this. Each message from the person ends with the session as it stood when they sent it, in a <session> block; it is the app's report, not their words. A message written in one of the app's own fields, such as Make in the browser, also carries a <from-the-page> block before that: the app saying what the field is for. That is not their words either; do what it asks with them. Prefer doing to describing: when the person asks for something, make it. Use the ids that tool results give you and never invent one. Ask before you clear the field or delete anything the person made.\n\nWhen you have acted, say in a sentence or two what you made or changed and where the person finds it. Write plain sentences: the window shows your words as typed, so use no markdown, headings or lists.\n"
+const DIRECT: str = "get_state find_tools list_sounds get_sound list_strokes get_mix listen get_channel list_devices get_device list_patches get_patch create_sound update_sound generate_sound save_preset save_chain measure_patch add_strokes update_strokes remove_strokes propose_strokes list_proposals set_sound_mix add_effect update_effect remove_effect load_preset load_chain set_instrument set_instrument_params set_transport set_tempo set_length undo"
+const USE: str = r#"{"name":"use_tool","description":"Runs a tool of the app that is not in your own list: one the guide names, or one find_tools found. It does exactly what that tool does and answers with that tool's answer; the person sees it happen like any other. Read the tool's arguments with find_tools first, unless you have them from earlier in this conversation. Arguments that do not fit are refused, with what the tool takes.","input_schema":{"type":"object","properties":{"name":{"type":"string","description":"The tool to run, by its name as the guide and find_tools give it: set_vibe."},"arguments":{"type":"object","description":"The arguments for that tool, as its own JSON Schema asks. Leave out for a tool that takes none."}},"required":["name"],"additionalProperties":false}}"#
+const UNREACHABLE: str = "Anthropic could not be reached. Check the connection and try again."
+
+fn window_tools(tools: std.json.Value) -> str {
+    let rows: Vec<str> = []
+    if tools is .List { items } {
+        for name in std.text.split(DIRECT, " ") {
+            for i in 0..items.len() {
+                if text(items[i], "name") != name { continue }
+                rows.push("{\"name\":\"$name\",\"description\":${field(items[i], "description").encode()},\"input_schema\":${field(items[i], "inputSchema").encode()}}")
+                break
+            }
+        }
+    }
+    rows.push(USE.clone())
+    array(rows)
+}
+
+fn endpoint(base: str) -> str {
+    for prefix in ["http://127.0.0.1:", "http://localhost:"] {
+        if !base.starts_with(prefix) { continue }
+        let digits = base[prefix.len()..base.len()]
+        if digits.is_empty() || digits.len() > 5 { break }
+        for i in 0..digits.len() { if digits.byte(i) < 48 || digits.byte(i) > 57 { return "https://api.anthropic.com/v1/messages" } }
+        let port = std.text.parse_u64(digits) ?? 0
+        if port > 0 && port <= 65535 { return "$base/v1/messages" }
+    }
+    "https://api.anthropic.com/v1/messages"
+}
+
+fn plain_messages(messages: std.json.Value) -> str {
+    let rows: Vec<str> = []
+    if messages is .List { items } {
+        for i in 0..items.len() {
+            let msg = items[i]
+            if text(msg, "role") != "assistant" { rows.push(msg.encode()); continue }
+            let keep: Vec<str> = []
+            if field(msg, "content") is .List { items: blocks } {
+                for j in 0..blocks.len() {
+                    let kind = text(blocks[j], "type")
+                    if kind != "thinking" && kind != "redacted_thinking" { keep.push(blocks[j].encode()) }
+                }
+            }
+            if !keep.is_empty() { rows.push("{\"role\":\"assistant\",\"content\":${array(keep)}}") }
+        }
+    }
+    array(rows)
+}
+
+struct Turn {
+    key: str
+    model: str
+    url: str
+    tools: str
+    messages: std.json.Value
+    current: bool
+    request: u64 = 0
+    retry: bool = false
+    after: u64 = 0
+    until: u64
+}
+
+fn Turn.new(a: Access, url: str, tools: str, move messages: std.json.Value, now: u64) -> Turn {
+    let model = a.model()
+    let current = model.starts_with(SONNET) || model.starts_with("claude-opus-5-5") || model.starts_with("claude-fable-5-1")
+    Turn { key: a.key.clone(), model, url: url.clone(), tools: tools.clone(), messages: move messages, current, until: now + town.net.MAX_TIMEOUT_NS }
+}
+
+fn Turn.send(mut t: Turn, now: u64) needs { town.net.Net } {
+    let headers: Vec<town.net.Header> = [
+        town.net.Header { name: "x-api-key", value: t.key.clone() },
+        town.net.Header { name: "anthropic-version", value: "2023-06-01" },
+        town.net.Header { name: "x-stainless-retry-count", value: if t.retry { "1" } else { "0" } },
+        town.net.Header { name: "x-stainless-timeout", value: "600" },
+        town.net.Header { name: "content-type", value: "application/json" },
+        town.net.Header { name: "accept", value: "application/json" }
+    ]
+    let extra = ""
+    if t.current {
+        headers.push(town.net.Header { name: "anthropic-beta", value: "thinking-binding-controls-2026-08-01,server-side-fallback-2026-07-01" })
+        extra = r#", "thinking":{"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}},"output_config":{"effort":"medium"},"fallbacks":"default""#
+    }
+    let messages = std.text.replace(if t.current { t.messages.encode() } else { plain_messages(t.messages) }, t.key, "[key]")
+    let cache = r#""cache_control":{"type":"ephemeral"}"#
+    let system = "[{\"type\":\"text\",\"text\":${quote(PREAMBLE)}},{\"type\":\"text\",\"text\":${quote(GUIDE)},$cache}]"
+    let body: Vec<u8> = []
+    body.push_str("{\"model\":${quote(t.model)},\"max_tokens\":16000,\"system\":$system,\"tools\":${t.tools},\"messages\":$messages,$cache$extra}")
+    t.request = town.net.Net.send(town.net.Request { method: "POST", url: t.url.clone(), headers: move headers, body: move body, timeout: std.time.Duration { ns: (t.until - now).to_i64() } })
+}
+
+fn Turn.cancel(mut t: Turn) needs { town.net.Net } {
+    if t.request == 0 { return }
+    town.net.Net.cancel(t.request)
+    town.net.Net.forget(t.request)
+    t.request = 0
+}
+
+fn failure(why: str) -> str { "{\"why\":${quote(why)}}" }
+
+fn refused(status: u16, model: str) -> str {
+    match status {
+        401 => "Anthropic did not accept the API key. It may have been revoked: look in the Claude Console, or give the app another key in Settings.",
+        403 => "This API key is not allowed to ask $model. Pick another model under Agent key in Settings, or look at the key in the Claude Console.",
+        404 => "Anthropic has no model called $model for this key. Pick another under Agent key in Settings.",
+        429 => "Anthropic is holding requests on this key back for the moment. Wait a little and try again.",
+        _ => "The model provider could not answer: HTTP $status."
+    }
+}
+
+/// Retry-After may be an HTTP date instead of seconds, for example Thu, 01 Jan 1970 00:00:03 GMT.
+fn date_delay(s: str) -> f64 needs { std.sys.Clock } {
+    let parts = std.text.split(s, " ")
+    if parts.len() != 6 || parts[5] != "GMT" { return 0.0 }
+    let months = std.text.split("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec", " ")
+    for i in 0..months.len() {
+        if parts[2] != months[i] { continue }
+        let month = if i < 9 { "0${i + 1}" } else { "${i + 1}" }
+        let date = std.time.parse_rfc3339("${parts[3]}-$month-${parts[1]}T${parts[4]}Z") catch { _ => return 0.0 }
+        return (date.ns.to_f64() - std.sys.Clock.wall().ns.to_f64()) / 1000000.0
+    }
+    0.0
+}
+
+fn backoff(now: u64) -> u64 { 500_000_000 - now % 125_000_000 }
+
+fn delay(a: town.net.Answer, now: u64) -> u64 needs { std.sys.Clock } {
+    let ms = std.num.parse_f64(a.header("retry-after-ms") ?? "") ?? 0.0
+    if ms == 0.0 && a.header("retry-after") is .Some(value) {
+        ms = (std.num.parse_f64(value) ?? (date_delay(value) / 1000.0)) * 1000.0
+    }
+    if ms > 0.0 && ms <= 2147483647.0 { return (ms * 1000000.0).to_u64() }
+    backoff(now)
+}
+
+/// An empty string means the request or its one retry is still under way.
+fn Turn.look(mut t: Turn, now: u64) -> str needs { town.net.Net, std.sys.Clock } {
+    if t.key.is_empty() { return failure("The agent has no API key.") }
+    if now >= t.until { t.cancel(); return failure(UNREACHABLE) }
+    if now < t.after { return "" }
+    if t.request == 0 { t.send(now) }
+    let state = town.net.Net.look(t.request)
+    if state is .Pending { return "" }
+    town.net.Net.forget(t.request)
+    t.request = 0
+    let .Answered(a) = move state else {
+        if t.retry { return failure(UNREACHABLE) }
+        t.retry = true; t.after = now + backoff(now); return ""
+    }
+    let status = a.status
+    if status < 200 || status >= 300 {
+        let again = match a.header("x-should-retry") ?? "" {
+            "true" => true, "false" => false, _ => status == 408 || status == 409 || status == 429 || status >= 500
+        }
+        if again && !t.retry { t.retry = true; t.after = now + delay(a, now); return "" }
+        if status == 400 && t.current { t.current = false; t.retry = false; return "" }
+        return failure(refused(status, t.model))
+    }
+    let answer = std.json.Value.parse_bytes(a.body.view_of()) ?? .Null
+    let reason = text(answer, "stop_reason")
+    if reason == "refusal" { return failure("The model declined to answer this. Say it another way, or start a new conversation.") }
+    let .List { items } = field(answer, "content") else { return failure("The model provider could not answer: no message.") }
+    let blocks: Vec<str> = []
+    for i in 0..items.len() {
+        if text(items[i], "type") == "tool_use" {
+            if reason == "max_tokens" { continue }
+            if text(items[i], "id").is_empty() || text(items[i], "name").is_empty() || !field(items[i], "input").is_object() {
+                return failure("The model provider could not answer: incomplete tool call.")
+            }
+        }
+        blocks.push(items[i].encode())
+    }
+    let cut = reason == "max_tokens"
+    std.text.replace("{\"cut\":$cut,\"content\":${array(blocks)}}", t.key, "[key]")
+}

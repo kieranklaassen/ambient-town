@@ -1,0 +1,186 @@
+/// The window keeps the conversation, not the model worker. A turn ends before its tools start.
+namespace town.agent
+
+struct Chat {
+    offers: Offers = Offers {}
+    wire: Wire = Wire {}
+    open: bool = false
+    draft: str = ""
+    /// Each message reads downwards, followed by its tools in the order they ran.
+    turns: Vec<str> = []
+    status: str = ""
+    key_status: std.json.Value = .Null
+    settings: Vec<u64> = []
+    ticking: bool = false
+    history: Vec<str> = []
+    serial: u64 = 0
+    active: u64 = 0
+    rounds: u64 = 0
+    calls: Vec<std.json.Value> = []
+    results: Vec<str> = []
+    waiting: Option<Call> = .None
+}
+
+fn Chat.busy(c: Chat) -> bool { c.active != 0 || !c.calls.is_empty() }
+
+fn content_of(reply: str) -> str {
+    let first = field(json(reply), "content").at(0) ?? .Null
+    text(first, "text")
+}
+
+fn Chat.send(mut c: Chat, desk: town.desk.Town) {
+    if c.busy() { return }
+    let words = std.text.trim(c.draft)
+    if words.is_empty() { return }
+    c.offers.sync(desk)
+    let state = content_of(result(Call { id: 0, until: 0, name: "get_state", args: .Null, waiting: c.offers.waiting.len() }, desk))
+    let safe = std.text.replace(state, "<", "\\u003c")
+    let message = quote("$words\n\n<session>\n$safe\n</session>")
+    c.history.push("{\"role\":\"user\",\"content\":$message}")
+    c.turns.push("You: $words")
+    c.draft = ""
+    c.rounds = 0
+    c.request()
+}
+
+fn Chat.request(mut c: Chat) {
+    if c.rounds >= 40 { c.status = "The agent was still working after many steps and was paused. Say “carry on” to let it continue."; return }
+    while c.history.len() > 160 || array(c.history).len() > 600_000 {
+        let next: u64 = 0
+        for i in 1..c.history.len() {
+            if c.history[i].starts_with("{\"role\":\"user\",\"content\":\"") { next = i; break }
+        }
+        if next == 0 { break }
+        for _ in 0..next { let _ = try c.history.remove(0) }
+    }
+    c.rounds += 1
+    c.serial += 1
+    c.active = c.serial
+    c.status = "Thinking…"
+    c.wire.output.push_str("{\"turn\":${c.active},\"messages\":${array(c.history)}}\n")
+}
+
+fn Chat.hear(mut c: Chat, id: u64, reply: std.json.Value, desk: town.desk.Town, mut out: town.desk.Asks) {
+    if id == 0 || c.active != id { return }
+    c.active = 0
+    c.status = text(reply, "why")
+    if !c.status.is_empty() { return }
+    let blocks = field(reply, "content")
+    if flag(reply, "cut") { c.status = "The answer was cut off at the model’s length limit." }
+    if blocks.len() != 0 { c.history.push("{\"role\":\"assistant\",\"content\":${blocks.encode()}}") }
+    if blocks is .List { items } {
+        let words: Vec<str> = []
+        for i in 0..items.len() {
+            match text(items[i], "type") {
+                "text" => words.push(text(items[i], "text"))
+                "tool_use" => c.calls.push(items[i].clone())
+                _ => {}
+            }
+        }
+        if !words.is_empty() || !c.calls.is_empty() { c.turns.push(std.text.join(words, "\n")) }
+    }
+    if !c.calls.is_empty() { c.run(mut out, desk) }
+}
+
+fn window_call(block: std.json.Value, tools: std.json.Value) -> Call fails { Refusal } {
+    let name = text(block, "name")
+    let args = field(block, "input")
+    if name == "use_tool" {
+        name = std.text.trim(text(args, "name"))
+        if name.is_empty() { fail Refusal { why: "use_tool takes the name of the tool to run, and its arguments: {\"name\": \"set_vibe\", \"arguments\": {}}." } }
+        if args is .Object { keys, .. } {
+            for i in 0..keys.len() {
+                let key = keys[i]
+                if key != "name" && key != "arguments" { fail Refusal { why: "use_tool takes the tool's own arguments under \"arguments\", and was given ${quote(key)} beside it. Nothing was run." } }
+                for j in 0..i { if keys[j] == key { fail Refusal { why: "use_tool.$key was given twice." } } }
+            }
+        }
+        if field(args, "arguments").as_str() is .Some(encoded) {
+            args = json(encoded)
+        } else {
+            let why = wrong(field(json(USE), "input_schema"), args, "use_tool")
+            if !why.is_empty() { fail Refusal { why } }
+            args = arguments(args)
+        }
+    } else if !std.text.split(DIRECT, " ").contains(name) { fail Refusal { why: "Use use_tool to call that tool." } }
+    let why = validate(tools, name, args)
+    if !why.is_empty() && text(block, "name") == "use_tool" && tools is .List { items } {
+        for i in 0..items.len() {
+            if text(items[i], "name") == name { fail Refusal { why: "$why $name takes: ${field(items[i], "inputSchema").encode()}" } }
+        }
+    }
+    if !why.is_empty() { fail Refusal { why } }
+    Call { id: 0, until: 0, name, args }
+}
+
+fn Chat.record(mut c: Chat, reply: str) {
+    let block = c.calls.remove(0) catch { _ => return }
+    let failed = flag(json(reply), "isError")
+    let name = if text(block, "name") == "use_tool" { text(field(block, "input"), "name") } else { text(block, "name") }
+    let last = c.turns.len() - 1
+    if !c.turns[last].is_empty() { c.turns[last].push("\n") }
+    c.turns[last].push(if failed { "$name · failed" } else { "$name · done" })
+    let body = content_of(reply)
+    if failed { body = "{\"error\":${quote(body)}}" }
+    else if json(body).is_null() && body != "null" { body = quote(body) }
+    if body.len() > 48_000 {
+        let end: u64 = 48_000
+        while body.byte(end) >= 128 && body.byte(end) < 192 { end -= 1 }
+        body = "${body[0..end]}\n[The result was cut here: it was ${body.len()} bytes. Ask for less at a time: filter, or name what you need.]"
+    }
+    c.results.push("{\"type\":\"tool_result\",\"tool_use_id\":${field(block, "id").encode()},\"content\":${quote(body)}}")
+    if c.calls.is_empty() {
+        c.history.push("{\"role\":\"user\",\"content\":${array(c.results)}}")
+        c.results.clear()
+    }
+}
+
+fn Chat.run(mut c: Chat, mut out: town.desk.Asks, desk: town.desk.Town) {
+    let tools = json(TOOLS)
+    while !c.calls.is_empty() {
+        let call = window_call(c.calls[0], tools) catch { Refusal { why } => { c.record(outcome(why, true)); continue } }
+        match call.name {
+            "get_guide" => { c.record(outcome("{\"guide\":${quote(GUIDE)}}", false)); continue }
+            "get_notes" => { c.record(notes(call.args)); continue }
+            "find_tools" => { c.record(Search.build(tools).find(tools, call.args)); continue }
+            _ => {}
+        }
+        let ask = prepare(mut call, desk, out.next, mut c.offers) catch { Refusal { why } => { c.record(outcome(why, true)); continue } }
+        if move ask is .Some(what) {
+            c.status = call.name.clone()
+            call.ask = out.ask(move what)
+            c.waiting = .Some(move call)
+            return
+        }
+        c.record(result(call, desk))
+        c.offers.wake(desk, mut out, .None)
+    }
+    c.request()
+}
+
+fn Chat.answer(mut c: Chat, answer: town.desk.Answer, desk: town.desk.Town, mut out: town.desk.Asks) {
+    let .Some(call) = c.waiting.clone() else { return }
+    if call.ask != answer.id { return }
+    c.offers.finish(answer, desk)
+    if answer.outcome is .Done && call.again(desk, mut out) { c.waiting = .Some(move call); return }
+    call.waiting = c.offers.waiting.len()
+    let reply = match answer.outcome {
+        .Done => result(call, desk),
+        .Told(what) => outcome(what.encode(), false),
+        .Rendered(_) | .Picked(_) => result(call, desk),
+        .Refused { why } => refused_call(call, why)
+    }
+    c.waiting = .None
+    c.record(reply)
+    c.run(mut out, desk)
+}
+
+fn Chat.halt(mut c: Chat, fresh: bool) {
+    if c.active != 0 { c.wire.output.push_str("{\"stop\":true}\n") }
+    c.active = 0
+    if c.waiting is .Some { c.record(outcome("The person pressed Stop while this ran. It may still take effect.", true)) }
+    c.waiting = .None
+    while !c.calls.is_empty() { c.record(outcome("Not run: the person pressed Stop.", true)) }
+    c.status = "Stopped."
+    if fresh { c.history.clear(); c.turns.clear(); c.status = ""; c.draft = "" }
+}

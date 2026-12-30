@@ -1,0 +1,168 @@
+namespace town.cloud
+
+fn end_open(mut s: State, eid: Option<u64>, move result: Result<std.json.Value, str>, mut out: town.desk.Asks) {
+    s.open_pipe = .None
+    s.awaiting_replace = .None
+    s.busy = .Idle
+    match move result {
+        .Ok(value) => if eid is .Some(id) { tell_errand(mut out, id, move value) }
+        .Err(why) => {
+            s.error = .Some(why.clone())
+            if eid is .Some(id) { refuse_errand(mut out, id, why) }
+        }
+    }
+}
+
+priv const UNREADABLE: str = "This saved session could not be read."
+
+fn poll_open_pipe(mut s: State, desk: town.desk.Town, bench: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net } {
+    let .Some(active) = s.open_pipe else { return }
+    let id = match active.stage {
+        .FetchingPiece { req_id } | .FetchingTake { req_id, .. } | .FetchingFile { req_id, .. } => req_id
+        _ => return
+    }
+    let status = town.net.Net.look(id)
+    if status is .Pending { .. } { return }
+    town.net.Net.forget(id)
+    let .Some(pipe) = std.mem.replace(mut s.open_pipe, .None) else { return }
+    let eid = pipe.errand_id
+    if pipe.era != s.account_era {
+        end_open(mut s, eid, .Err(ERRAND_SIGNED_OUT), mut out)
+        return
+    }
+    let ans = match move status {
+        .Answered(a) => move a
+        .Failed(reason) => {
+            end_open(mut s, eid, .Err(net_failure_message(s.server ?? DEFAULT_SERVER, reason, false)), mut out)
+            return
+        }
+        _ => { end_open(mut s, eid, .Err(UNREADABLE), mut out); return }
+    }
+    let missing = ans.status == 404u16 && !(pipe.stage is .FetchingPiece { .. })
+    if !missing && (ans.status < 200u16 || ans.status >= 300u16) {
+        let why = refusal_message(parse_refusal(s.server ?? DEFAULT_SERVER, ans))
+        end_open(mut s, eid, .Err(why.clone()), mut out)
+        if ans.status == 401u16 { force_sign_out(mut s, bench, mut out, mut cmds, .Some(why)) }
+        return
+    }
+    if pipe.stage is .FetchingPiece { .. } {
+        let seq = take_seq(mut s)
+        let _ = bench.jobs.send(.DecodeOpened { seq, id: pipe.id, shared_by: pipe.shared_by.clone(), raw_body: move ans.body })
+        pipe.stage = .Decoding { bench_seq: seq }
+        s.open_pipe = .Some(move pipe)
+        return
+    }
+    let .Some(dec) = pipe.decoded else { end_open(mut s, eid, .Err(UNREADABLE), mut out); return }
+    match pipe.stage {
+        .FetchingTake { index, .. } => {
+            let (uid, name) = dec.take_refs[index]
+            if missing {
+                pipe.silent.push(SilentSound { name: name.clone(), why: "This take is no longer in the account." })
+            } else { pipe.fetched_takes.push((uid.clone(), move ans.body)) }
+            fetch_next(mut s, move pipe, index + 1u64, 0u64, bench, mut out)
+        }
+        .FetchingFile { index, .. } => {
+            let (uid, name, path, _) = dec.file_refs[index]
+            if missing {
+                pipe.silent.push(SilentSound { name: name.clone(), why: "This sound file is no longer in the account." })
+            } else { pipe.fetched_files.push((uid.clone(), path.clone(), move ans.body)) }
+            let count = dec.take_refs.len()
+            fetch_next(mut s, move pipe, count, index + 1u64, bench, mut out)
+        }
+        _ => end_open(mut s, eid, .Err(UNREADABLE), mut out)
+    }
+}
+
+fn on_opened_decoded(mut s: State, desk: town.desk.Town, seq: u64, move outcome: Result<DecodedPiece, str>, bench: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net } {
+    if !(s.open_pipe is .Some(p) && p.stage is .Decoding { bench_seq } && bench_seq == seq) { return }
+    let .Some(pipe) = std.mem.replace(mut s.open_pipe, .None) else { return }
+    match move outcome {
+        .Err(why) => end_open(mut s, pipe.errand_id, .Err(why), mut out)
+        .Ok(decoded) => {
+            pipe.decoded = .Some(move decoded)
+            fetch_next(mut s, move pipe, 0u64, 0u64, bench, mut out)
+        }
+    }
+}
+
+priv fn fetch_next(mut s: State, move pipe: OpenPipe, ti: u64, fi: u64, bench: Bench, mut out: town.desk.Asks) needs { town.net.Net } {
+    let .Some(dec) = std.mem.replace(mut pipe.decoded, .None) else {
+        end_open(mut s, pipe.errand_id, .Err(UNREADABLE), mut out)
+        return
+    }
+    let take = ti < dec.take_refs.len()
+    if !take && fi >= dec.file_refs.len() {
+        let seq = take_seq(mut s)
+        let _ = bench.jobs.send(.AssembleOpened {
+            seq, decoded: move dec, fetched_takes: std.mem.replace(mut pipe.fetched_takes, []),
+            fetched_files: std.mem.replace(mut pipe.fetched_files, []), silent: std.mem.replace(mut pipe.silent, []),
+            doc_number: pipe.start_doc_number + 1u64
+        })
+        pipe.stage = .Assembling { bench_seq: seq }
+        s.open_pipe = .Some(move pipe)
+        return
+    }
+    let prefix = audio_prefix(.Some(pipe.id), pipe.shared_by, false)
+    let path = if take { "$prefix/takes/${dec.take_refs[ti].0}" } else { "$prefix/sound_files/${dec.file_refs[fi].0}" }
+    match piece_request(s, "GET", path, .None, [], AUDIO_TIMEOUT) {
+        .Err(why) => end_open(mut s, pipe.errand_id, .Err(why), mut out)
+        .Ok(req_id) => {
+            pipe.decoded = .Some(move dec)
+            pipe.stage = if take { .FetchingTake { req_id, index: ti } } else { .FetchingFile { req_id, index: fi } }
+            s.open_pipe = .Some(move pipe)
+        }
+    }
+}
+
+fn on_opened_assembled(
+    mut s: State, desk: town.desk.Town, seq: u64, move doc: town.score.Document, move score_hash: str,
+    id: i64, move name: str, move updated_at: str, revision: Option<i64>, move shared_by: Option<str>,
+    move silent: Vec<SilentSound>, mut out: town.desk.Asks,
+) {
+    if !(s.open_pipe is .Some(p) && p.stage is .Assembling { bench_seq } && bench_seq == seq) { return }
+    let .Some(pipe) = std.mem.replace(mut s.open_pipe, .None) else { return }
+    if pipe.era != s.account_era || desk.piece.number != pipe.start_doc_number || edit_mark(desk) != pipe.mark {
+        end_open(mut s, pipe.errand_id, .Err("The piece or account changed while this session was opening."), mut out)
+        return
+    }
+    let score = doc.session.score.clone()
+    let ask_id = out.ask(.Replace(move doc))
+    s.awaiting_replace = .Some(PendingReplace {
+        ask_id, era: pipe.era, id, name, updated_at, revision, shared_by, score_hash, score, silent,
+        errand_id: pipe.errand_id, from_settle_theirs: pipe.from_settle_theirs, start_doc_number: pipe.start_doc_number
+    })
+}
+
+fn handle_answer(mut s: State, desk: town.desk.Town, move ans: town.desk.Answer, bench: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    if !(s.awaiting_replace is .Some(r) && ans.id == r.ask_id) { return }
+    let .Some(rep) = std.mem.replace(mut s.awaiting_replace, .None) else { return }
+    if ans.outcome is .Refused { why } {
+        end_open(mut s, rep.errand_id, .Err(why.clone()), mut out)
+        return
+    }
+    if rep.era != s.account_era || desk.piece.number != rep.start_doc_number + 1u64 {
+        end_open(mut s, rep.errand_id, .Err("The piece or account changed while this session was opening."), mut out)
+        return
+    }
+    let link = SessionLink {
+        id: .Some(rep.id), name: rep.name.clone(), revision: rep.revision, account: account_id(s),
+        shared_by: rep.shared_by.clone(), score_hash: rep.score_hash.clone()
+    }
+    if rep.from_settle_theirs {
+        clear_replaced(mut s, "", .Some(rep.start_doc_number), link.account, bench)
+    }
+    s.link = .Some(link.clone())
+    s.link_doc_number = desk.piece.number
+    s.link_mark = edit_mark(desk)
+    s.piece_name_input = rep.name.clone()
+    s.silent = rep.silent.clone()
+    s.newer = .None
+    s.ended = .None
+    s.error = .None
+    s.notice = unread_sounds_note(rep.silent)
+    let _ = bench.jobs.send(.SaveLink { dir: s.kept_dir.clone(), link: .Some(link) })
+    let reply = if rep.from_settle_theirs { describe_settled_json("theirs", rep.score) } else {
+        describe_opened_json(rep.id, rep.name, rep.updated_at, rep.score, rep.shared_by, rep.silent)
+    }
+    end_open(mut s, rep.errand_id, .Ok(move reply), mut out)
+}

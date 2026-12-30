@@ -12,11 +12,11 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Change the colour scheme | set_theme | no |  |
 | Change how the effects and instruments are drawn: studio (3D, photographed from above) or flat | set_plate_look | no |  |
 | Resize the browser, the bottom bar and the docked agent pane | set_layout | no |  |
-| Switch the bottom bar between the chain and the mix | set_layout | part | The row of tabs turns Mix, Sound, Keys, Mic and Perform (checked on macOS 27). Mix and Sound still show the names of the tracks and nothing else. |
-| Jump to the mixer along the bottom, and put it away again | set_layout | part | The Mix cell of the status bar does it. The mixer itself is not drawn yet, and the key M does nothing. |
-| Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | set_layout, find_tools | part | Only the tabs, the status bar and the view itself have entries. A long text is cut off at the foot, where today's scrolls. The key ? does nothing. |
+| Switch the bottom bar between the chain and the mix | set_layout | part | Mix draws the strips. Sound still shows only track names. The mixer was checked on macOS 27. |
+| Jump to the mixer along the bottom, and put it away again | set_layout | part | The Mix cell of the status bar and M do it (checked on macOS 27). Not in focus mode, which is not there yet. |
+| Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | set_layout, find_tools | part | Mix, the tabs, status bar and info view have entries. Long text scrolls. ? shows and hides it (checked on macOS 27). |
 | Show the browser and put it away; on a narrow screen it is a drawer over the field | set_layout | no |  |
-| Fold the bottom bar down to one row, and open it again | set_layout | part | Folds Mix and Sound. Keys, Mic and Perform stay open, since the app draws them whether the bar is folded or not. |
+| Fold the bottom bar down to one row, and open it again | set_layout | part | Folds every tab. |
 | Fold Randomize at the head of a sound's chain to a spine, and open it again | set_layout | no |  |
 | Draw the whole page larger on a touch screen, for a finger | set_layout | no |  |
 | Go full screen, and back to the window | set_layout | no |  |
@@ -37,19 +37,19 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Read the mixer and the output meter | get_mix | no |  |
+| Read the mixer and the output meter | get_mix | part | The strips show left and right peaks. Town has no RMS or limiter reduction. No get_mix yet. |
 | Read what an effect's display shows while the sound plays: a compressor's gain reduction, where an LFO stands, what a tracker follows | listen, get_mix | no |  |
-| Level, pan, mute and solo a sound | set_sound_mix | no |  |
-| Mute and solo the keys and the mic | set_channel_mix | no |  |
-| Reset the highest peak a strip holds, or every strip's | reset_peaks, get_mix | no |  |
+| Level, pan, mute and solo a sound | set_sound_mix | part | In Mix, including sounds sharing a strip. No tool yet. |
+| Mute and solo the keys and the mic | set_channel_mix | part | In Mix. No tool yet. |
+| Reset the highest peak a strip holds, or every strip's | reset_peaks, get_mix | part | Press the peak, the meter or Reset peaks, or call reset_peaks. No get_mix yet. |
 | Merge two channels of the mix into one | merge_channels, get_mix | no |  |
 | Split a merged sound off its channel again | split_channel, get_mix | no |  |
 | Put the mix on a desk or take it off, turn how much of the desk there is and its hiss, and hold it against the desk before | set_desk, get_mix | no |  |
 | Take one channel off the desk of the mix, and put it back | set_desk, remove_effect, get_channel | no |  |
-| Take solo off every strip | set_sound_mix, set_channel_mix | no |  |
-| Switch a strip's ambient EQ and compressor, and the master's limiter, on and off | set_strip_tools | no |  |
-| Set the Master's reverb (its mix, decay, damping and pre-delay) and gain | set_control | no |  |
-| Level and pan of the Keys, of all strokes together and of the Mic | set_control | no |  |
+| Take solo off every strip | set_sound_mix, set_channel_mix | part | Clear in Mix. No tools yet. |
+| Switch a strip's ambient EQ and compressor, and the master's limiter, on and off | set_strip_tools | part | In Mix. No tool yet. |
+| Set the Master's reverb (its mix, decay, damping and pre-delay) and gain | set_control | part | Gain in Mix. No reverb controls or tool yet. |
+| Level and pan of the Keys, of all strokes together and of the Mic | set_control | part | Keys and Mic in Mix. No all-strokes controls or tool yet. |
 
 ## Instrument and effects
 

@@ -1,0 +1,185 @@
+namespace town.ports
+
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct AudioDevice {
+    pub device_id: str, pub name: str, pub channels: u32
+    pub min_frames: u32 = 0, pub max_frames: u32 = 0, pub nominal_rate: f64 = 0.0
+    pub bluetooth: bool = false, pub system: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Permission { Unknown, Granted, Denied, Unavailable }
+
+// The power switch belongs to this run, not to the file.
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+pub struct AudioChoices {
+    pub first: str = "default", pub channels: str = "stereo"
+    pub record_with_effects: bool = true, pub layer_fade_db: f64 = 0.0
+    pub second_on: bool = false, pub second: str = "any", pub second_channels: str = "stereo"
+    pub level: f64 = 1.0, pub voice_over: bool = false
+    pub output: str = "system", pub buffer: str = "min"
+    pub first_name: Option<str> = .None, pub second_name: Option<str> = .None, pub output_name: Option<str> = .None
+}
+
+pub struct Audio {
+    pub inputs: Vec<AudioDevice> = [], pub outputs: Vec<AudioDevice> = []
+    pub choices: AudioChoices = AudioChoices {}
+    pub permission: Permission = .Unknown, pub requested: bool = false
+    pub asking: bool = false, pub watch_error: bool = false
+    sent_inputs: bool = false
+    serial: u64 = 0, reading: bool = false, again: bool = false
+    pending: Option<u64> = .None
+    first: Option<str> = .None, second: Option<str> = .None
+    held: str = ""
+    output: Option<str> = .None, buffer: str = ""
+    modes: [town.desk.Channels; 2] = [.Stereo { first: 0 }, .Stereo { first: 0 }]
+    gain: f64 = 1.0, over: bool = false
+}
+
+fn listed(devices: [AudioDevice], uid: str) -> Option<AudioDevice> {
+    for d in devices { if d.device_id == uid { return .Some(d.clone()) } }
+    .None
+}
+
+// A missing name from CoreAudio is not a rename. Keep the last one for this UID.
+priv fn remembered(devices: [AudioDevice], uid: str, previous: Option<str>) -> Option<str> {
+    if listed(devices, uid) is .Some(d) && d.name != "" && d.name != uid { return .Some(d.name.clone()) }
+    previous.clone()
+}
+
+fn AudioChoices.names(mut c: AudioChoices, inputs: [AudioDevice], outputs: [AudioDevice]) {
+    c.first_name = remembered(inputs, c.first, c.first_name)
+    c.second_name = remembered(inputs, c.second, c.second_name)
+    c.output_name = remembered(outputs, c.output, c.output_name)
+}
+
+fn system_device(devices: [AudioDevice]) -> Option<AudioDevice> {
+    for d in devices { if d.system { return .Some(d.clone()) } }
+    .None
+}
+
+fn Audio.primary(a: Audio, choice: str) -> Option<AudioDevice> {
+    if choice == "default" { return system_device(a.inputs) }
+    listed(a.inputs, choice)
+}
+
+fn Audio.other(a: Audio, first: str) -> Option<AudioDevice> {
+    if a.choices.second == "any" && a.held != first && listed(a.inputs, a.held) is .Some(d) { return .Some(d.clone()) }
+    for d in a.inputs {
+        if d.device_id != first && (a.choices.second == "any" || d.device_id == a.choices.second) { return .Some(d.clone()) }
+    }
+    .None
+}
+
+fn Audio.speakers(a: Audio) -> Option<AudioDevice> {
+    if a.choices.output != "system" && listed(a.outputs, a.choices.output) is .Some(d) { return .Some(d.clone()) }
+    system_device(a.outputs)
+}
+
+fn frames(buffer: str) -> Option<u32> {
+    match buffer { "256" => .Some(256), "512" => .Some(512), "1024" => .Some(1024), "2048" => .Some(2048), _ => .None }
+}
+
+priv fn channels(mode: str, count: u32) -> town.desk.Channels {
+    if count == 1 || mode == "left" { return .One { index: 0 } }
+    if mode == "right" { return .One { index: 1 } }
+    if mode == "mono" { return .Mono { first: 0 } }
+    .Stereo { first: 0 }
+}
+
+// Compare with the asks already sent, not the engine's answers: opening is asynchronous.
+fn Audio.route(mut a: Audio, mut out: town.desk.Asks) {
+    let c = a.choices
+    let output: Option<str> = .None
+    if a.speakers() is .Some(d) { output = .Some(d.device_id.clone()) }
+    if output != a.output || a.buffer != c.buffer {
+        let _ = out.ask(.Output { device: output.clone(), frames: frames(c.buffer) })
+        a.output = move output
+        a.buffer = c.buffer.clone()
+    }
+    let first: Option<str> = .None
+    let second: Option<str> = .None
+    let modes = a.modes
+    // "Any" keeps its choice even while the power is off, but not across launches.
+    let primary = a.primary(c.first)
+    let other = a.other(if primary is .Some(d) { d.device_id.clone() } else { c.first.clone() })
+    if c.second == "any" && other is .Some(d) { a.held = d.device_id.clone() }
+    if a.requested && a.permission == .Granted && primary is .Some(d) {
+        first = .Some(d.device_id.clone())
+        modes[0] = channels(c.channels, d.channels)
+        if c.second_on && other is .Some(next) {
+            second = .Some(next.device_id.clone())
+            modes[1] = channels(c.second_channels, next.channels)
+        }
+    }
+    // During a swap the old second may be the new first. Release it first.
+    if a.second is .Some(_) && a.second != second {
+        let _ = out.ask(.Input { slot: 1, device: .None, channels: a.modes[1] })
+    }
+    if a.first != first || a.modes[0] != modes[0] {
+        let _ = out.ask(.Input { slot: 0, device: first.clone(), channels: modes[0] })
+    }
+    let opening = second is .Some(_) && (second != a.second || modes[1] != a.modes[1])
+    if opening { let _ = out.ask(.Input { slot: 1, device: second.clone(), channels: modes[1] }) }
+    if opening || a.gain != c.level || a.over != c.voice_over {
+        let _ = out.ask(.Blend { slot: 1, gain: c.level, over: c.voice_over })
+    }
+    a.first = move first
+    a.second = move second
+    a.modes = modes
+    a.gain = c.level
+    a.over = c.voice_over
+}
+
+fn permission_error(p: Permission) -> Option<str> {
+    if p == .Denied { return .Some("Allow this app under System Settings, Privacy & Security, Microphone, then switch the live input on again.") }
+    if p == .Unavailable { return .Some("The app could not ask macOS for the microphone.") }
+    .None
+}
+
+@derive(std.Json)
+pub struct DeviceList {
+    pub serial: u64, pub inputs: Vec<AudioDevice>, pub outputs: Vec<AudioDevice>, pub failed: bool = false
+}
+
+/// True asks the reader for one list. Many wakes during a read need only one more.
+pub fn Audio.request_list(mut a: Audio) -> bool {
+    if a.reading { a.again = true; return false }
+    a.reading = true
+    a.serial += 1
+    true
+}
+
+pub fn Audio.receive_list(mut a: Audio, move list: DeviceList, permission: Permission, desk: town.desk.Town, mut out: town.desk.Asks) -> bool {
+    if !a.reading || list.serial != a.serial { return false }
+    a.reading = false
+    a.watch_error = list.failed
+    a.refresh(move list.inputs, move list.outputs, permission, desk, mut out)
+    if !a.again { return false }
+    a.again = false
+    a.request_list()
+}
+
+/// A wake carries no choice. Use the current one even if the person changed it in the prompt.
+pub fn Audio.refresh(mut a: Audio, move inputs: Vec<AudioDevice>, move outputs: Vec<AudioDevice>, permission: Permission, desk: town.desk.Town, mut out: town.desk.Asks) {
+    let changed = !a.sent_inputs || inputs.len() != a.inputs.len()
+    for i in 0..inputs.len() {
+        if changed || inputs[i].name != a.inputs[i].name { changed = true; break }
+    }
+    a.inputs = move inputs
+    a.outputs = move outputs
+    a.choices.names(a.inputs, a.outputs)
+    a.permission = permission
+    if permission != .Unknown { a.asking = false }
+    if permission_error(permission) is .Some(_) { a.requested = false }
+    a.route(mut out)
+    if changed {
+        let names: Vec<str> = []
+        for d in a.inputs { names.push(d.name.clone()) }
+        let _ = out.ask(.InputDevices(move names))
+        a.sent_inputs = true
+    }
+    if !a.asking && a.pending.take() is .Some(to) {
+        let _ = out.ask(.Reply { to, outcome: if permission_error(permission) is .Some(why) { .Refused { why: why.clone() } } else { .Told(a.describe_input(desk)) } })
+    }
+}

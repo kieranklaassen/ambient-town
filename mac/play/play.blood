@@ -21,10 +21,14 @@ pub enum Msg {
     PointerKeyUp { index: u64 }
     /// Octave shift from Z/X or the keyboard's `-`/`+` buttons.
     OctaveStep { delta: i32 }
-    /// Play block toggles and inline pickers.
+    /// Play block toggles and pickers.
     ToggleLatch
     ToggleScaleLock
     ToggleComputerKeys
+    ToggleKeyboard
+    Chord(town.play.ChordAction)
+    ChordTick(u64)
+    LeaveMap
     ToggleMenu { menu: town.play.KeysMenu }
     SetKeyRoot { root: i32 }
     SetScale { scale: town.play.ScaleId }
@@ -38,9 +42,12 @@ pub struct State {
     pub ready: bool = false
     pub router: town.play.NoteRouter = town.play.NoteRouter.new()
     pub keys: town.play.KeysState = town.play.KeysState {}
-    /// Current tuned bend in semitones and press per active voice, paired for `Ask.Bend`.
-    bend_semitones: Map<u32, f64> = Map.new()
-    voice_press: Map<u32, f64> = Map.new()
+    pub keyboard: bool = false
+    pub player: town.play.ChordPlayer = town.play.ChordPlayer {}
+    pub chords: town.play.ChordLoop = town.play.ChordLoop {}
+    pub mapping: town.desk.Mapping = .Off
+    /// The axes sent so far, with the tuned bend rather than the router's raw one.
+    sent: town.play.FingerVoices = town.play.FingerVoices.new()
 }
 
 /// Draws the tabs `Keys` and `Perform` and the sheet `Mapping`.
@@ -52,7 +59,7 @@ pub fn draw(s: town.play.State, desk: town.desk.Town, mut v: ui.View<town.play.M
     }
 }
 
-priv fn sync_router(mut s: town.play.State, desk: town.desk.Town) {
+fn sync_router(mut s: town.play.State, desk: town.desk.Town) {
     let score = desk.piece.session.score
     let inst = instrument_id_of(score)
     let scale = key_of(score)
@@ -63,7 +70,7 @@ priv fn sync_router(mut s: town.play.State, desk: town.desk.Town) {
     s.router.tuning = keys_tuning(
         inst,
         town.play.KeyTuning { tuning: as_keys.tuning, root: as_keys.root, chord_root: .None },
-        .None,
+        s.player.chord_root(),
     )
     s.router.instrument = .Some(inst)
 }
@@ -79,8 +86,7 @@ pub fn emit_sounds(
     for sound in move sounds {
         match sound {
             .On { id, hz: freq, gain, share } => {
-                let _ = s.bend_semitones.shift_remove(id)
-                let _ = s.voice_press.shift_remove(id)
+                let _ = s.sent.end(id)
                 let force = match gain {
                     .Some(g) => g
                     .None => kg * share
@@ -91,28 +97,19 @@ pub fn emit_sounds(
                 })
             }
             .Off { id } => {
-                let _ = s.bend_semitones.shift_remove(id)
-                let _ = s.voice_press.shift_remove(id)
+                let _ = s.sent.end(id)
                 let _ = out.ask(.NoteOff { track: SYNTH_TRACK, id })
             }
             .Finger { id, axis, value } => {
                 let base_pitch = s.router.pitch_started(id) ?? id.to_f64()
-                match axis {
-                    .Bend => {
-                        let _ = s.bend_semitones.insert(id, value)
-                        let bent_hz = hz(base_pitch + value).to_f32()
-                        let press = (s.voice_press.get_cloned(id) ?? 0.0).to_f32()
-                        let _ = out.ask(.Bend { track: SYNTH_TRACK, id, hz: bent_hz, press })
-                    }
-                    .Press => {
-                        let _ = s.voice_press.insert(id, value)
-                        let bend = s.bend_semitones.get_cloned(id) ?? 0.0
-                        let bent_hz = hz(base_pitch + bend).to_f32()
-                        let _ = out.ask(.Bend { track: SYNTH_TRACK, id, hz: bent_hz, press: value.to_f32() })
-                    }
-                    // `town.desk.Ask.Bend` carries `hz` and `press`, not `slide` yet.
-                    .Slide => {}
-                }
+                s.sent.moved(id, axis, value)
+                let hand = s.sent.hand_of(id) ?? town.play.Hand {}
+                let _ = out.ask(.Bend {
+                    track: SYNTH_TRACK, id,
+                    hz: hz(base_pitch + (hand.bend ?? 0.0)).to_f32()
+                    press: (hand.press ?? 0.0).to_f32()
+                    slide: (hand.slide ?? 0.0).to_f32()
+                })
             }
         }
     }
@@ -130,18 +127,82 @@ priv fn release_all_computer_keys(mut s: town.play.State, desk: town.desk.Town, 
     emit_sounds(mut s, desk, move sounds, mut out)
 }
 
+priv fn keys_status(s: town.play.State) -> town.desk.Keys {
+    town.desk.Keys { computer: s.keys.computer_keys, map: s.mapping }
+}
+
+fn set_keys(mut s: town.play.State, desk: town.desk.Town, next: town.desk.Keys, mut out: town.desk.Asks) {
+    if keys_status(s) == next { return }
+    if s.keys.computer_keys && !next.computer { release_all_computer_keys(mut s, desk, mut out) }
+    s.keys.computer_keys = next.computer
+    s.mapping = next.map
+    let _ = out.ask(.Keys(next))
+}
+
+priv fn key_errand(mut s: town.play.State, desk: town.desk.Town, errand: town.desk.Errand, mut out: town.desk.Asks) -> town.desk.Outcome {
+    let next = keys_status(s)
+    if errand.tool == "set_computer_keys" {
+        let .Object { keys, values } = errand.with else { return .Refused { why: "Give on as true or false." } }
+        if keys.len() != 1 || keys[0] != "on" { return .Refused { why: "Give only on, as true or false." } }
+        let .Some(enabled) = values[0].as_bool() else { return .Refused { why: "Give on as true or false." } }
+        next.computer = enabled
+    } else if errand.tool == "set_map_mode" {
+        if errand.with.get_view("pick") is .Some(_) {
+            return .Refused { why: "The new app cannot pick a control yet." }
+        }
+        let .Object { keys, values } = errand.with else { return .Refused { why: "Give mode as key, midi or off." } }
+        if keys.len() != 1 || keys[0] != "mode" { return .Refused { why: "Give only mode, as key, midi or off." } }
+        next.map = match values[0].as_str() {
+            .Some("key") => .Key
+            .Some("midi") => .Midi
+            .Some("off") => .Off
+            _ => return .Refused { why: "Give mode as key, midi or off." }
+        }
+    } else {
+        return .Refused { why: "The new app cannot do this yet." }
+    }
+    set_keys(mut s, desk, next, mut out)
+    .Done
+}
+
 pub fn on(
     mut s: town.play.State,
     desk: town.desk.Town,
     move msg: town.play.Msg,
     mut out: town.desk.Asks,
-    mut _cmds: ui.Cmds<town.play.Msg>,
-) needs { std.sys.Fs, std.sys.Env } {
+    mut cmds: ui.Cmds<town.play.Msg>,
+) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    // The 5 ms request wakes the player; a frame can deliver it much later.
+    s.chords.clock_ns = std.sys.Clock.now()
+    change_field(mut s, desk, mut out, mut cmds)
+    if s.router.instrument != .Some(instrument_id_of(desk.piece.session.score)) {
+        sync_router(mut s, desk)
+        let sounds: Vec<Sound> = []
+        s.router.hand_over(mut sounds)
+        emit_sounds(mut s, desk, move sounds, mut out)
+    }
     match move msg {
-        .Begin => s.ready = true
+        .Begin => {
+            if s.ready { return }
+            s.ready = true
+            let _ = out.ask(.Keys(keys_status(s)))
+        }
         .Answer(_) => {}
+        .ToggleKeyboard => s.keyboard = !s.keyboard
+        .Chord(action) => {
+            s.keys.menu = .None
+            chord_action(mut s, desk, action, mut out, mut cmds)
+        }
+        .ChordTick(id) => {
+            if !s.player.playing || id != s.chords.timer { return }
+            tick_chords(mut s, desk, chords_of(desk.piece.session.score), mut out, mut cmds)
+        }
         .Do(errand) => {
-            let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } })
+            let outcome = match errand.tool {
+                "get_chords" | "set_chords" | "swap_chord" | "generate_chords" | "set_play_tools" => playing_errand(mut s, desk, errand, mut out, mut cmds)
+                _ => key_errand(mut s, desk, errand, mut out)
+            }
+            let _ = out.ask(.Reply { to: errand.id, outcome: move outcome })
         }
         .Midi { .. } | .MidiGone { .. } => {}
         .ComputerKeyDown { letter } => {
@@ -196,10 +257,14 @@ pub fn on(
             sync_router(mut s, desk)
         }
         .ToggleComputerKeys => {
-            s.keys.computer_keys = !s.keys.computer_keys
-            if !s.keys.computer_keys {
-                release_all_computer_keys(mut s, desk, mut out)
-            }
+            let next = keys_status(s)
+            next.computer = !next.computer
+            set_keys(mut s, desk, next, mut out)
+        }
+        .LeaveMap => {
+            let next = keys_status(s)
+            next.map = .Off
+            set_keys(mut s, desk, next, mut out)
         }
         .ToggleMenu { menu } => {
             s.keys.menu = if s.keys.menu == menu { .None } else { menu }
@@ -243,5 +308,8 @@ pub fn on(
 
 /// Hears the keys of the whole window, unless a text field has them. It answers at once: `.Pass` leaves the key to the shortcuts.
 pub fn hears(s: town.play.State, desk: town.desk.Town, move event: ui.InputEvent) -> ui.Reply<town.play.Msg> {
+    if s.mapping != .Off && desk.sheet == .None && event.kind is .Key { key: .Escape, .. } {
+        return .Send(.LeaveMap)
+    }
     hears_keys(s, desk, move event)
 }

@@ -1,0 +1,180 @@
+namespace town.pro.choice_tests
+
+@derive(Eq)
+priv enum Msg { Say(town.pro.Info), Menu(town.pro.MenuEvent), Pick(u64, Option<ui.Id>), Hit(str) }
+
+priv struct State {
+    menu: town.pro.Menu = town.pro.Menu {}
+    title: str = ""
+    speed: u64 = 0
+    focus: Option<ui.Id> = .None
+    picks: u64 = 0
+    hits: Vec<str> = []
+}
+
+priv fn info(title: str) -> town.pro.Info { town.pro.Info { title: title.clone(), text: "Test control." } }
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+        v.col("buttons", ui.Box { h: .Fill }) { mut v =>
+            for key in ["key", "off"] {
+                town.pro.dropdown(mut v, key, "C", town.pro.Dropdown { off: key == "off" }, s.menu, info("Key"), l,
+                    { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) })
+            }
+            let parts: [town.pro.Segment; 3] = [
+                town.pro.Segment { label: "Off", info: info("Off"), neutral: true },
+                town.pro.Segment { label: "Slow", info: info("Slow"), off: true },
+                town.pro.Segment { label: "Fast", info: info("Fast") }
+            ]
+            town.pro.choice(mut v, "speed", parts, town.pro.Choice { selected: s.speed }, l,
+                { move i => Msg.Say(move i) }, { i, id => Msg.Pick(i, id) })
+            town.pro.tab(mut v, "mix", "Mix", town.pro.Tab { on: true, bar: true, note: "3" }, info("Mix"), l,
+                { move i => Msg.Say(move i) }, .Hit("Mix"))
+            town.pro.joined(mut v, "group", l) { mut v =>
+                for name in ["Undo", "Redo", "Clear"] {
+                    town.pro.joined_button(mut v, name, name, town.pro.Press { off: name == "Clear" }, info(name), l,
+                        { move i => Msg.Say(move i) }, .Hit(name.clone()))
+                }
+            }
+            for name in ["Off", "Fits"] {
+                town.pro.tick(mut v, name, name, town.pro.Press { on: true, off: name == "Off" }, info(name), l,
+                    { move i => Msg.Say(move i) }, .Hit(name.clone()))
+            }
+            town.pro.joined(mut v, "tools", l, true) { mut v =>
+                for name in ["Paint", "Select"] {
+                    town.pro.joined_button(mut v, name, name, town.pro.Press { on: name == "Paint" }, info(name), l,
+                        { move i => Msg.Say(move i) }, .Hit(name.clone()))
+                }
+            }
+        }
+        town.pro.menu(mut v, "key", s.menu, "Key", l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
+            rows.option("C", "C", true, info("C"))
+            rows.option("D", "D", false, info("D"), true)
+            rows.option("E", "E", false, info("E"))
+        }
+    }
+}
+
+priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Say(i) => s.title = move i.title
+        .Pick(i, focus) => {
+            s.speed = i
+            s.picks += 1
+            s.focus = focus
+            if focus is .Some(id) { cmds.focus(id) }
+        }
+        .Hit(name) => s.hits.push(move name)
+        .Menu(e) => {
+            s.menu.take(e)
+            if e is .Pick { id, .. } { s.hits.push(id.clone()) }
+        }
+    }
+    cmds
+}
+
+priv fn step(mut w: ui.Scene<Msg>, mut s: State, mut sh: ui.FakeShell, input: ui.Input) {
+    w.input_with(mut s, input, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+}
+
+test "dropdown skips unavailable options and closes on a keyboard or pointer pick" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(128, 500.0, 300.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    step(mut w, mut s, mut sh, .Key { key: .Tab })
+    assert s.title == "Key"
+    step(mut w, mut s, mut sh, .Key { key: .Space })
+    assert s.menu.walk.open && s.menu.y == 24.0
+    step(mut w, mut s, mut sh, .Key { key: .Down })
+    step(mut w, mut s, mut sh, .Key { key: .Down })
+    step(mut w, mut s, mut sh, .Key { key: .Enter })
+    assert !s.menu.walk.open && s.hits.len() == 1 && s.hits[0] == "E"
+    step(mut w, mut s, mut sh, .Down { x: 15.0, y: 12.0 })
+    step(mut w, mut s, mut sh, .Up { x: 15.0, y: 12.0 })
+    assert s.menu.walk.open
+    step(mut w, mut s, mut sh, .Down { x: 30.0, y: 42.0 })
+    step(mut w, mut s, mut sh, .Up { x: 30.0, y: 42.0 })
+    assert !s.menu.walk.open && s.hits.len() == 2 && s.hits[1] == "C"
+}
+
+test "a segment click leaves no ring and only navigation requests focus" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(128, 500.0, 300.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let part = ui.key("root").child("buttons").child("speed").child("part")
+    let .Some(fast) = w.rect_of(part.index(2).child("action")) else { assert false; return }
+    let x = fast.x + fast.w / 2.0
+    let y = fast.y + fast.h / 2.0
+    step(mut w, mut s, mut sh, .Down { x, y })
+    step(mut w, mut s, mut sh, .Up { x, y })
+    assert s.speed == 2 && s.picks == 1 && s.focus == .None && !w.focus_visible()
+    step(mut w, mut s, mut sh, .Key { key: .Left })
+    assert s.focus == .Some(part.index(0).child("action")) && w.focus_visible()
+    step(mut w, mut s, mut sh, .Key { key: .Enter })
+    assert s.picks == 3 && s.focus == .None
+    step(mut w, mut s, mut sh, .Key { key: .Space })
+    assert s.picks == 4 && s.focus == .None
+}
+
+test "the arrows move selection and focus together and wrap past a disabled value" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(128, 500.0, 300.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let part = ui.key("root").child("buttons").child("speed").child("part")
+    step(mut w, mut s, mut sh, .Key { key: .Tab })
+    step(mut w, mut s, mut sh, .Key { key: .Tab })
+    assert w.focused() == part.index(0).child("action") && s.title == "Off"
+    for k in [ui.KeyIn.Right, .Left, .Down, .Home, .End, .Up] {
+        step(mut w, mut s, mut sh, .Key { key: k })
+        let expected = if k is .Right || k is .Down || k is .End { 2u64 } else { 0u64 }
+        assert s.speed == expected && w.focused() == part.index(expected).child("action")
+        assert w.focus_visible()
+        assert s.title == if expected == 2 { "Fast" } else { "Off" }
+    }
+    step(mut w, mut s, mut sh, .Key { key: .Left })
+    assert s.speed == 2
+    step(mut w, mut s, mut sh, .Key { key: .Right })
+    assert s.speed == 0
+}
+
+test "tabs, individual joined actions and the tick each have their own info and one press" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(128, 500.0, 300.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let root = ui.key("root").child("buttons")
+    let .Some(group) = w.rect_of(root.child("group")) else { assert false; return }
+    let .Some(undo) = w.rect_of(root.child("group").child("Undo")) else { assert false; return }
+    let .Some(tools) = w.rect_of(root.child("tools")) else { assert false; return }
+    let .Some(paint) = w.rect_of(root.child("tools").child("Paint")) else { assert false; return }
+    assert group.h == 24.0 && undo.h == 22.0 && undo.y == group.y + 1.0
+    assert tools.h == 28.0 && paint.h == 26.0 && paint.y == tools.y + 1.0
+    let .Some(note) = w.rect_of(root.child("mix").child("words").child("note")) else { assert false; return }
+    let x = note.x + 1.0
+    let y = note.y + 1.0
+    step(mut w, mut s, mut sh, .Move { x, y })
+    assert s.title == "Mix"
+    step(mut w, mut s, mut sh, .Down { x, y })
+    step(mut w, mut s, mut sh, .Up { x, y })
+    assert s.hits.len() == 1 && s.hits[0] == "Mix"
+    for name in ["Undo", "Redo", "Fits"] {
+        step(mut w, mut s, mut sh, .Key { key: .Tab })
+        assert s.title == name && w.focus_visible()
+        step(mut w, mut s, mut sh, .Key { key: .Space })
+        assert s.hits[s.hits.len() - 1] == name
+    }
+    assert s.hits.len() == 4
+    let .Some(box) = w.rect_of(root.child("Fits").child("box")) else { assert false; return }
+    step(mut w, mut s, mut sh, .Down { x: box.x + 7.0, y: box.y + 7.0 })
+    step(mut w, mut s, mut sh, .Up { x: box.x + 7.0, y: box.y + 7.0 })
+    assert s.hits.len() == 5 && s.hits[4] == "Fits"
+}

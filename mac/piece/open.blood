@@ -1,0 +1,183 @@
+namespace town.piece
+
+/// Amend a freshly read score before playing it or recording any history.
+pub fn opening(score: town.score.Score) -> Vec<town.score.Operation> fails { Refused } {
+    if score.groups.find_index({ g => g.id == "clips" }).is_none() { fail refused("This score has no clips group.") }
+    let s = score.clone()
+    let ops: Vec<town.score.Operation> = []
+    let next = current_settings(s)?
+    let bpm = bpm_of(s)
+    if s.tempo.len() != 1 || s.tempo[0].bpm != bpm { next.push(.SetTempo { segments: [town.score.Tempo { at_sec: 0.0, bpm }] }) }
+    set_seconds(mut next, s, field_sec(s))
+    amend_opening(mut s, mut ops, move next)?
+    let mix: Vec<town.score.Operation> = []
+    mix_upgrades(mut mix, s)
+    amend_opening(mut s, mut ops, move mix)?
+    let desk: Vec<town.score.Operation> = []
+    renamed_strips(mut desk, s)?
+    tidy(mut desk, s)
+    amend_opening(mut s, mut ops, move desk)?
+    let derived = settle(s)?
+    amend_opening(mut s, mut ops, move derived)?
+    // The engine repairs stray buses only after the desk has found its channels.
+    let later = upgrades(s)?
+    if !later.is_empty() {
+        amend_opening(mut s, mut ops, move later)?
+        ops.append_move(settle(s)?)
+    }
+    ops
+}
+
+priv fn amend_opening(mut s: town.score.Score, mut ops: Vec<town.score.Operation>, move next: Vec<town.score.Operation>) fails { Refused } {
+    let _ = frame(mut s, next)?
+    ops.append_move(move next)
+}
+
+priv fn available(s: town.score.Score, kind: str) -> str {
+    let kept = field_of(entry(s.meta, "kept"), "params")
+    let pedals = field_of(entry(s.meta, "visuals"), "pedals")
+    let n = 1u64
+    loop {
+        let id = "$kind-$n"
+        n += 1
+        if locate(s, id).is_some() || kept.get_view(id).is_some() { continue }
+        let taken = false
+        if pedals is .List { items } {
+            for i in 0..items.len() { if text(items.get(i), "device") == id { taken = true; break } }
+        }
+        if !taken { return id }
+    }
+}
+
+/// The old reverb played in front of the master's chain, just after the desk sum.
+priv fn carry_plate(mut ops: Vec<town.score.Operation>, s: town.score.Score) {
+    let old = entry(s.meta, "reverb")
+    let mix = std.num.clamp(figure(old, "mix", 0.35), 0.0, 1.0)
+    if mix == 0.0 { return }
+    if old.is_null() && s.master.inserts.find_index({ d => d.id == "reverb" && (d.device_id == "plate-reverb" || d.device_id == "dattorro") }).is_some() { return }
+    let id = if locate(s, "reverb").is_none() { "reverb" } else { available(s, "plate-reverb") }
+    let params: Map<str, f64> = Map.new()
+    params.insert("mix", mix)
+    params.insert("decay", std.num.clamp(figure(old, "decay", 0.7), 0.0, 0.99))
+    params.insert("damping", std.num.clamp(figure(old, "damping", 0.3), 0.0, 0.99))
+    params.insert("predelayMs", std.num.clamp(figure(old, "predelayMs", 20.0), 0.0, 250.0))
+    let at = if !s.master.inserts.is_empty() && s.master.inserts[0].id.starts_with("desk:") { 1u64 } else { 0u64 }
+    ops.push(.AddDevice { owner: "master", index: .Some(at), device: town.score.Device { id, device_id: "plate-reverb", params } })
+    ops.push(setting(s, "reverb", "mix", std.json.Value.from_u64(0)))
+}
+
+priv fn mix_upgrades(mut ops: Vec<town.score.Operation>, s: town.score.Score) {
+    if s.tracks.find_index({ t => track_id(t) == "input" }).is_none() {
+        let at = if s.tracks.find_index({ t => track_id(t) == "synth" }) is .Some(i) { i + 1 } else { 0u64 }
+        ops.push(.AddTrack { index: .Some(at), track: .Live { id: "input", name: "Live input", destination: .Master,
+            strip: town.score.Strip { inserts: [], sends: [] } } })
+    }
+    if entry(s.meta, "mix").is_null() {
+        if s.master.level != 0.8 { ops.push(.SetStrip { owner: "master", param: "level", value: 0.8 }) }
+        ops.push(setting(s, "mix", "held", .Bool { value: true }))
+    }
+    carry_plate(mut ops, s)
+}
+
+priv fn upgrades(s: town.score.Score) -> Vec<town.score.Operation> fails { Refused } {
+    let ops: Vec<town.score.Operation> = []
+    if s.tracks.find_index({ t => track_id(t) == "synth" }).is_none() {
+        let device = town.score.Device { id: available(s, "sine"), device_id: "sine", params: Map.new() }
+        ops.push(.AddTrack { index: .Some(0), track: .Instrument { id: "synth", name: "Instrument", destination: .Master,
+            strip: town.score.Strip { inserts: [], sends: [] }, device } })
+    }
+    if s.transport.seed.is_none() { ops.push(.SetSeed { seed: 1.0 }) }
+    if entry(s.meta, "masterLimiter").is_null() {
+        if s.master.inserts.find_index({ d => d.device_id == "ambient-limiter" }).is_none() {
+            let params: Map<str, f64> = Map.new()
+            params.insert("ceiling", -1.0); params.insert("gain", 0.0); params.insert("release", 1.5); params.insert("ride", 1.0)
+            let device = town.score.Device { id: available(s, "ambient-limiter"), device_id: "ambient-limiter", params }
+            ops.push(.AddDevice { owner: "master", device, index: .None })
+        }
+        ops.push(setting(s, "masterLimiter", "given", .Bool { value: true }))
+    }
+    stray_buses(mut ops, s)
+    ops
+}
+
+priv fn renamed(t: town.score.Target, group: town.score.Group, name: str) -> Option<town.score.Target> {
+    match t {
+        .Strip { owner, param, extra } => if owner == group.id { .Some(.Strip { owner: name.clone(), param: param.clone(), extra: extra.clone() }) } else { .None }
+        .Device { device, .. } => if group.strip.inserts.find_index({ d => d.id == device }).is_some() { .Some(t.clone()) } else { .None }
+    }
+}
+
+/// A merged channel that lost its namesake takes the name of the first sound still feeding it.
+priv fn stray_buses(mut ops: Vec<town.score.Operation>, s: town.score.Score) {
+    let names: Set<str> = Set.new()
+    for g in s.groups { names.insert(g.id.clone()) }
+    for g in s.groups {
+        let suffix = std.text.strip_prefix(g.id, "channel-") catch { _ => continue }
+        let number = std.num.parse_i64(suffix) catch { _ => continue }
+        if "$number" != suffix { continue }
+        let fed: Vec<str> = []
+        for t in s.tracks {
+            if t is .Audio { id, destination: .Group { id: bus, .. }, .. } && bus == g.id && brush(id).is_some() { fed.push(id.clone()) }
+        }
+        if fed.contains("brush-$suffix") { continue }
+        ops.push(.RemoveGroup { id: g.id.clone() })
+        if fed.is_empty() { continue }
+        let name = "channel-${brush(fed[0]) ?? ""}"
+        if names.contains(name) { continue }
+        names.insert(name.clone())
+        let group = g.clone()
+        group.id = name.clone()
+        ops.push(.AddGroup { group, index: .None })
+        for id in fed { ops.push(.RouteStrip { id: id.clone(), destination: .Group { id: name.clone() } }) }
+        for l in s.lanes {
+            if renamed(l.target, g, name) is .Some(t) { let lane = l.clone(); lane.target = t; ops.push(.AddLane { lane, index: .None }) }
+        }
+        for r in s.routes {
+            if renamed(r.target, g, name) is .Some(t) { let route = r.clone(); route.target = t; ops.push(.AddRoute { route, index: .None }) }
+        }
+    }
+}
+
+priv fn renamed_strips(mut ops: Vec<town.score.Operation>, s: town.score.Score) fails { Refused } {
+    let seats = desk_seats(s, true)
+    let ids = owners(s)
+    ids.push("master")
+    for owner in ids {
+        let chain = if owner == "master" { s.master.inserts.clone() } else { strip(s, owner)?.inserts }
+        let name = "desk:$owner"
+        for i in 0..chain.len() {
+            if !chain[i].id.starts_with("desk:") || chain[i].id == name { continue }
+            ops.push(.RemoveDevice { id: chain[i].id.clone() })
+            if !seats.owners.contains(owner) || chain.find_index({ d => d.id == name }).is_some() { continue }
+            let device = chain[i].clone()
+            device.id = name.clone()
+            ops.push(.AddDevice { owner: owner.clone(), device, index: .Some(i) })
+        }
+    }
+}
+
+/// Sweep clips that aged away before the save. Older mutes belong in paint as well.
+priv fn tidy(mut ops: Vec<town.score.Operation>, s: town.score.Score) {
+    let beats = beats_of(s)
+    let count = beats.len()
+    let mutes: Vec<town.score.Operation> = []
+    for t in s.tracks {
+        let .Audio { id, clips, .. } = t else { continue }
+        if brush(id).is_none() { continue }
+        for c in clips {
+            let p = entry(c.meta, "paint")
+            if marked(p, "gone") {
+                ops.push(.RemoveClip { track: id.clone(), id: c.id.clone() })
+                let _ = beats.shift_remove(c.id)
+            } else if c.muted == .Some(true) && !marked(p, "mute") {
+                let paint = fields(p)
+                paint.insert("mute", .Bool { value: true })
+                let m = fields(c.meta ?? .Null)
+                m.insert("paint", value(move paint))
+                mutes.push(.UpdateClip { track: id.clone(), id: c.id.clone(), patch: member("meta", value(move m)) })
+            }
+        }
+    }
+    if beats.len() != count { ops.push(.SetMeta { patch: member("beats", value(move beats)) }) }
+    ops.append_move(move mutes)
+}

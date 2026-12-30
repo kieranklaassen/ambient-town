@@ -1,0 +1,95 @@
+namespace town.engine
+
+layer Blocked: Driver needs { std.Unsafe } {
+    let defaults: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn resolve(node: u64) -> u32 {
+        if node != 0 { return if word(node, 2) == 14 { 0 } else { word(node, 2).to_u32() } }
+        // Start, fallback from a named device, follow two changes, unplug.
+        match defaults.fetch_add(1, .Relaxed) { 2 => 2, 3 => 5, _ => 1 }
+    }
+    fn alive(id: u32) -> bool { id != 5 }
+    fn prepare(clock: u64, id: u32, frames: u32) -> u64 {
+        if id == 1 && heard(clock, QUIT) == 0 {
+            tell(clock, RESULT, 1 << 32)
+            while heard(clock, QUIT) == 0 {}
+        } else if id == 1 || id == 2 || id == 5 { assert frames == 128 }
+        if id == 4 { assert frames == 2048 }
+        id.to_u64()
+    }
+    fn stop(_unit: u64) -> bool { true }
+    fn start(unit: u64) -> bool { unit != 3 }
+    fn close(_unit: u64) {}
+    fn measure(id: u32) -> town.desk.Output { town.desk.Output { frames: id * 128, latency_sec: 0.01 } }
+}
+
+test "a blocked device leaves the window free and the last request wins, even across a refusal or removal" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.tasks.PoolTasks } {
+        let e = Engine.offline("", town.sound.Catalog { sounds: [] })
+        let clock = e.clock
+        e.last_order = clock + QUEUE * 8; e.speakers = true
+        scope {
+            let worker = fork {
+                provide { Blocked } {
+                    let s = Speaker {}
+                    let head = clock + QUEUE * 8
+                    check_output(mut s, clock, mut head)
+                    check_output(mut s, clock, mut head)
+                    assert s.id == 4 && word(clock, PROBLEM) == 3
+                    while heard(head, 0) == 0 {}
+                    check_output(mut s, clock, mut head)
+                    assert s.id == 4 && word(clock, PROBLEM) == 1
+                    while heard(head, 0) == 0 {}
+                    check_output(mut s, clock, mut head)
+                    assert s.id == 5
+                    check_output(mut s, clock, mut head)
+                    assert s.id == 1 && s.follows && word(clock, PROBLEM) == 1
+                    check_output(mut s, clock, mut head)
+                    assert s.id == 2 && s.follows && word(clock, PROBLEM) == 3
+                    check_output(mut s, clock, mut head)
+                    assert s.id == 5 && s.follows && word(clock, PROBLEM) == 3
+                    check_output(mut s, clock, mut head)
+                    assert s.id == 1 && s.follows && word(clock, PROBLEM) == 0
+                    while heard(head, 0) == 0 {}
+                    check_output(mut s, clock, mut head)
+                    assert s.id == 1 && s.wanted == 512 && word(clock, PROBLEM) == 1
+                    town.sound.Library.free(head)
+                }
+            }
+            while e.output_state().frames == 0 {}
+            e.show(piece(0, false, false), town.sound.Catalog { sounds: [] })
+            e.give("tone", held(480, 0.5)); e.play(0.005)
+            let _ = e.output(.Some("ab"), .None)
+            let _ = e.output(.Some("last"), .Some(4096))
+            tell(clock, QUIT, 1)
+            while heard(clock, PROBLEM) != 3 {}
+            let _ = e.output(.Some("bad"), .None)
+            while heard(clock, PROBLEM) != 1 {}
+            assert e.output_state().frames == 512 && e.output_error() is .Some
+            let _ = e.output(.Some("later"), .Some(128))
+            while heard(clock, PROBLEM) != 0 {}
+            let _ = e.output(.Some("no.such.device"), .Some(512))
+            std.tasks.Task.join_ok(move worker)
+        }
+        assert e.output_state().frames == 128 && e.output_state().latency_sec == 0.01
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        live(clock, p, p + BLOCK * 4, BLOCK)
+        assert frame(e.at()) == 368 && read(p, 127) > 0.0
+        town.sound.Library.free(p); e.speakers = false; e.finish()
+    } }
+}
+
+test "a 2048 frame device callback advances the 48 kHz piece once and measures its load" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        e.show(piece(0, false, false), town.sound.Catalog { sounds: [] })
+        let io = town.sound.Library.zeroed(5, 8)
+        let p = town.sound.Library.zeroed(2048, 8)
+        put(io, 0, 2); put(io, 2, p); put(io, 4, p + 8192)
+        assert e.load() is .None
+        e.play(0.0)
+        assert render(e.clock, 0, 0, 0, 2048, io) == 0
+        assert frame(e.at()) == 128 && e.pass() == 4 && read(p, 4095) == 0.5
+        assert (e.load() ?? 0.0) > 0.0
+        town.sound.Library.free(p); town.sound.Library.free(io); e.finish()
+    } }
+}

@@ -1,0 +1,189 @@
+/// Make the WGSL files from the pinned Live Mix checkout. Not part of the app.
+namespace town.convert
+
+struct Problem { why: str }
+
+fn run(program: str, args: [str]) needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    for arg in args { cmd.args.push(arg.clone()) }
+    cmd.stdout = .Capture; cmd.stderr = .Capture
+    let _ = std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { output } => fail Problem { why: "$program: ${output.stderr}${output.stdout}" }
+        _ => ?
+    }
+}
+
+// Keep the order in common and footer. It determines every offset in U.
+fn lift(text: str, mut fields: str) -> str {
+    let body = ""
+    for line in text.split("\n") {
+        if line.starts_with("uniform ") {
+            if !line.starts_with("uniform sampler2D ") {
+                let rest = line.strip_prefix("uniform ") catch { _ => continue }
+                let field = rest.split_once(";") catch { _ => continue }
+                fields.push("${field.before};\n")
+            }
+        } else if !line.starts_with("#version") && !line.starts_with("precision") && !line.starts_with("out vec4") && !line.starts_with("#line") {
+            body.push(line)
+        }
+        body.push("\n")
+    }
+    body
+}
+
+fn header(fields: str) -> str {
+    let s = "#version 450\nlayout(location=0) out vec4 fragColor;\nlayout(std430,set=0,binding=0) readonly buffer U {\n"
+    s.push(fields)
+    s.push(r#"};
+layout(set=0,binding=1) uniform texture2D uMapT; layout(set=0,binding=2) uniform sampler uMapS;
+#define outerProduct(a,b) outerOf(a,b)
+mat2 outerOf(vec2 a,vec2 b){return mat2(a*b.x,a*b.y);}
+mat3 outerOf(vec3 a,vec3 b){return mat3(a*b.x,a*b.y,a*b.z);}
+#define uMap sampler2D(uMapT,uMapS)
+#define gl_FragCoord vec4(gl_FragCoord.x, uRes.y - gl_FragCoord.y, gl_FragCoord.zw)
+#define dFdy(x) (-dFdy(x))
+"#)
+    s
+}
+
+fn loosen(id: str, source: str) -> str {
+    match id {
+        "crystal-hall" | "folded-stone" | "one-sided-road" | "pecking-hens" | "spinning-tops" | "urchins" => {}
+        _ => return source.clone()
+    }
+    let body = ""
+    for line in source.split("\n") {
+        // Keep literal integer array bounds. Other 'constants' can depend on uniforms.
+        let literal = false
+        if line.starts_with("const int ") {
+            let bits = line.split(" ")
+            if bits.len() >= 5 && bits[3] == "=" && bits[4].ends_with(";") {
+                literal = true
+                for i in 0..(bits[4].len()-1) { if !std.text.is_ascii_digit(bits[4].byte(i)) { literal = false } }
+            }
+        }
+        if !literal && line.starts_with("const ") { body.push(line[6..line.len()]) }
+        else if id == "spinning-tops" { body.push(line.replace("[LD_N]","[10]")) }
+        else { body.push(line) }
+        body.push("\n")
+    }
+    body
+}
+
+fn word(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' }
+
+// Naga repeats the source-language signature in function names. Shorten it
+// once per overload, and change only whole words, never a prefix of a name.
+fn shorten(body: str, tables: Map<str,str>) -> str {
+    let names: Map<str,str> = Map.new()
+    let used: Map<str,bool> = Map.new()
+    let out = ""
+    let i: u64 = 0
+    let start: u64 = 0
+    while i < body.len() {
+        if !word(body.byte(i)) { i += 1; continue }
+        let a = i
+        while i < body.len() && word(body.byte(i)) { i += 1 }
+        let token: view str = body[a..i]
+        let next = ""
+        if token == "unnamed" { next = "given" }
+        else if tables.get_view(token) is .Some(table) { next = table.to_owned() }
+        else if token.contains("_u0028_") {
+            if names.get_view(token) is .Some(name) { next = name.to_owned() }
+            else {
+                let pair = token.split_once("_u0028_") catch { _ => continue }
+                next = "${pair.before}_f"
+                while used.contains(next) { next.push("f") }
+                used.insert(next.clone(),true); names.insert(token.to_owned(),next.clone())
+            }
+        } else { continue }
+        out.push(body[start..a]); out.push(next); start = i
+    }
+    out.push(body[start..body.len()]); out
+}
+
+// Local tables can be copied for every lookup. Lift and share equal ones.
+// Packed sand is the exception: Naga cannot read it back with those lifted.
+fn tidy(id: str, text: str) -> str fails { Problem } {
+    let order: Vec<str> = []
+    let types: Map<str,str> = Map.new()
+    let values: Map<str,str> = Map.new()
+    let body = ""
+    for raw in text.split("\n") {
+        let offset: u64 = 0
+        while offset < raw.len() && raw.byte(offset) == ' ' { offset += 1 }
+        let line = raw[offset..raw.len()]
+        if line == "" { continue }
+        if id != "packed-sand" && line.starts_with("var indexable") && line.contains(": array<") {
+            let pair = line.split_once(": ") catch { _ => fail Problem { why: line.clone() } }
+            let name = pair.before.strip_prefix("var ") catch { _ => fail Problem { why: line.clone() } }
+            let ty = pair.after.strip_suffix(";") catch { _ => fail Problem { why: line.clone() } }
+            order.push(name.clone()); types.insert(move name,move ty); continue
+        }
+        if id != "packed-sand" && line.starts_with("indexable") && line.contains(" = array<") {
+            let pair = line.split_once(" = ") catch { _ => fail Problem { why: line.clone() } }
+            if values.contains(pair.before) { fail Problem { why: "Repeated table in $id: ${pair.before}" } }
+            values.insert(pair.before.clone(),pair.after.clone()); continue
+        }
+        body.push(line); body.push("\n")
+    }
+    let head = ""
+    let seen: Map<str,str> = Map.new()
+    let tables: Map<str,str> = Map.new()
+    for name in order {
+        let ty = types.get(name) catch { _ => fail Problem { why: name.clone() } }
+        let value = values.get(name) catch { _ => fail Problem { why: "Missing table in $id: $name" } }
+        let key = seen.get(value) catch { _ => "" }
+        if key == "" {
+            key = "table_${seen.len()}"
+            head.push("const $key: $ty = $value\n")
+            seen.insert(move value,key.clone())
+        }
+        tables.insert(name.clone(),move key)
+    }
+    head.push(shorten(body,tables)); head
+}
+
+fn convert(root: str, out: str, work: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError, std.Malformed } {
+    let dir = "$root/src/visuals"
+    let fields = ""
+    let common = lift(std.sys.Fs.read_text("$dir/common.glsl")?,mut fields)
+    let footer = lift(std.sys.Fs.read_text("$dir/footer.glsl")?,mut fields)
+    let head = header(fields)
+    std.sys.Fs.make_dir_all(out)?
+    let count: u64 = 0
+    for file in std.sys.Fs.list("$dir/shaders")? {
+        let id = file.name.strip_suffix(".glsl") catch { _ => continue }
+        let source = loosen(id,std.sys.Fs.read_text("$dir/shaders/${file.name}")?)
+        let p = "$work/$id"
+        std.sys.Fs.write_atomic("$p.frag","$head$common\n$source\n$footer")?
+        run("glslangValidator",["-V","$p.frag","-o","$p.spv"])?
+        // The optimizer makes a variable which Naga refuses in Strung form.
+        if id != "strung-form" {
+            run("spirv-opt",["--eliminate-local-single-block","--eliminate-local-single-store","--ssa-rewrite","--eliminate-dead-code-aggressive","--simplify-instructions","--redundancy-elimination","--eliminate-dead-functions","--eliminate-dead-const","$p.spv","-o","$p.spv"])?
+        }
+        run("naga",["$p.spv","$p.wgsl"])?
+        let result = tidy(id,std.sys.Fs.read_text("$p.wgsl")?)?
+        std.sys.Fs.write_atomic("$out/$id.wgsl",result)?
+        count += 1
+    }
+    std.sys.Stdio.eprintln("Wrote $count styles to $out")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 2 { std.sys.Stdio.eprintln("Give the live-mix checkout and an output folder."); return 2 }
+        let (_,nonce) = std.sys.Fs.temp_seed("convert")
+        let work = "${std.sys.temp_dir()}/visuals-$nonce"
+        std.sys.Fs.make_dir_all(work) catch { _ => return 1 }
+        let status: u8 = 0
+        convert(args[0],args[1],work) catch {
+            Problem { why } => { std.sys.Stdio.eprintln(why); status = 1 }
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Check the folders and the three tools on PATH."); status = 1 }
+            _ => { std.sys.Stdio.eprintln("Not UTF-8."); status = 1 }
+        }
+        std.sys.Fs.remove_tree(work) catch { _ => return 1 }
+        status
+    }
+}

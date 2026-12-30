@@ -1,0 +1,99 @@
+namespace town.takes
+
+priv struct Panel { r: Rig, messages: Vec<Msg> = [] }
+
+priv fn paint_panel(p: Panel, mut v: ui.View<Msg>) { draw(p.r.state, p.r.desk, mut v) }
+
+priv fn panel_message(mut p: Panel, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    p.messages.push(move msg)
+    cmds
+}
+
+test "Every Mic press asks the corresponding errand and gives hover info" {
+    let b = Bench.new(); defer b.release()
+    let p = Panel { r: rig()? }
+    p.r.desk.tab = .Mic; p.r.desk.input_devices = .Some(["Studio"])
+    p.r.send(b, .Begin)
+    let w = ui.Scene.open<Msg>(256, 1000.0, 240.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(p, mut sh, ui.OutlineText {}, paint_panel)
+    for (row, key, tool, arg, expected) in [
+        ("source", "record", "set_recording", "recording", value(true)),
+        ("source", "device", "set_input_source", "deviceId", value("Studio")),
+        ("channels", "mono", "set_input_source", "channels", value("mono")),
+        ("channels", "left", "set_input_source", "channels", value("left")),
+        ("channels", "right", "set_input_source", "channels", value("right")),
+        ("channels", "stereo", "set_input_source", "channels", value("stereo")),
+        ("channels", "wet", "set_input_source", "recordWithEffects", value(true)),
+        ("channels", "dry", "set_input_source", "recordWithEffects", value(false)),
+        ("layers", "0", "set_input_source", "layerFadeDb", value(0.0f64)),
+        ("layers", "1.5", "set_input_source", "layerFadeDb", value(1.5f64)),
+        ("layers", "3", "set_input_source", "layerFadeDb", value(3.0f64)),
+        ("layers", "6", "set_input_source", "layerFadeDb", value(6.0f64)),
+        ("keep", "played", "set_keep_source", "from", value("played")),
+        ("keep", "keys", "set_keep_source", "from", value("keys")),
+        ("keep", "input", "set_keep_source", "from", value("input")),
+        ("keep", "strokes", "set_keep_source", "from", value("strokes")),
+        ("keep", "mix", "set_keep_source", "from", value("mix")),
+        ("keep", "press", "keep_played", "", std.json.Value.Null)
+    ] {
+        let id = ui.key("mic").child(row).child(key)
+        let .Some(ix) = w.slab.shown.find(id) else { assert false; return }
+        let rect = w.slab.shown.presented[ix]
+        let x = rect.x + rect.w*0.5; let y = rect.y + rect.h*0.5
+        w.input_with(mut p, .Move { x, y }, paint_panel, panel_message)
+        w.input_with(mut p, .Down { x, y }, paint_panel, panel_message)
+        w.input_with(mut p, .Up { x, y }, paint_panel, panel_message)
+        let _ = w.step_with(p, mut sh, ui.OutlineText {}, paint_panel)
+        p.r.out.all.clear()
+        while p.messages.try_remove(0) is .Some(m) { p.r.send(b, move m) }
+        let info = false; let sent = false
+        for request in p.r.out.all {
+            if request.ask is .Say { title, text } && title != "" && text != "" { info = true }
+            if request.ask is .Have { part: .Takes, tool: name, with } && name == tool && member(with, arg) == expected { sent = true }
+        }
+        assert info && sent
+    }
+}
+
+test "An unknown list is distinct from no devices, and a bad name changes nothing" {
+    let b = Bench.new(); defer b.release()
+    let r = rig()?
+    r.send(b, .Begin); r.out.all.clear()
+    r.send(b, order(1, "get_live_input", "{}"))
+    assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && member(v, "devices").is_null()
+    r.desk.input_devices = .Some([])
+    r.send(b, order(2, "set_input_source", r#"{"deviceId":"Studio","channels":"left"}"#))
+    assert r.out.all[1].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("no input device") && r.state.input.mode == "stereo"
+    r.desk.input_devices = .Some(["Studio"])
+    r.send(b, order(3, "set_input_source", r#"{"deviceId":"Studio"}"#))
+    assert r.out.all[2].ask is .Reply { outcome: .Told(v), .. } && member(v, "devices").at_view(0) is .Some(d) && text(d, "name") == "Studio" && text(d, "deviceId") == "Studio"
+}
+
+test "Keep matches note offs across blocks, clips a held note and loses stale keys after a clock gap" {
+    provide { std.sys.Host } {
+        let b = Bench.new(); defer b.release()
+        let r = rig()?
+        r.desk.at = 4.0
+        r.send(b, .Begin)
+        let lost = heard(.Keys, 0, .None, 1, 100, 0.5)
+        lost.notes = [town.desk.Pressed { id: 8, at: 0, hz: 110.0, force: 0.5, down: true }]
+        r.send(b, .Heard([move lost]))
+        let first = heard(.Keys, 1000, .None, 1, 200, 0.5)
+        first.notes = [town.desk.Pressed { id: 1, at: 1010, hz: 440.0, force: 0.75, down: true }]
+        r.send(b, .Heard([move first]))
+        let second = heard(.Keys, 1200, .None, 1, 300, 0.5)
+        second.notes = [town.desk.Pressed { id: 2, at: 1220, hz: 220.0, force: 0.25, down: true }, town.desk.Pressed { id: 1, at: 1310, hz: 0.0, force: 0.0, down: false }]
+        r.send(b, .Heard([move second])); r.drain(b)
+        assert r.state.shown.ghosts[0].notes.len() == 2 && r.state.shown.ghosts[0].notes[0].sec == 0.3
+        assert r.state.shown.ghosts[0].notes[0].at == 4.01
+        r.send(b, order(1, "keep_played", "{}")); r.drain(b)
+        r.out.all.clear()
+        r.send(b, .Heard([heard(.Keys, 1500, .None, 1, 400, 0.0)])); r.drain(b)
+        let .Store { take, .. } = r.out.all[0].ask else { assert false; return }
+        let notes = member(take, "notes")
+        assert notes.len() == 2 && number(notes.at(0)?, "note") == .Some(69.0) && number(notes.at(0)?, "gain") == .Some(0.75)
+        assert number(notes.at(1)?, "note") == .Some(57.0) && number(notes.at(1)?, "atSec") == .Some(0.22) && number(notes.at(1)?, "durSec") == .Some(0.33)
+    }
+}

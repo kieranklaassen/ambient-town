@@ -1,0 +1,307 @@
+namespace town.play
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+priv struct ExpectedDriftRandomCase {
+    seed: f64
+    round: i64
+    draws: Vec<f64>
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+priv struct ExpectedRandomFile {
+    drift: Vec<ExpectedDriftRandomCase>
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+priv struct ExpectedChordSetup {
+    feel: i32
+    colours: Vec<i32>
+    rhythm: i32
+    length: i32
+    octave: i32
+    degrees: Vec<i32>
+    @std.Json(omit_empty) drift: Option<bool> = .None
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+priv struct ExpectedScaleLock {
+    root: i32
+    scale: str
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+priv struct ExpectedChordParameters {
+    enabled: i32
+    root: i32
+    scale: i32
+    style: i32
+    degree1: i32
+    degree2: i32
+    degree3: i32
+    degree4: i32
+    color: i32
+    chord_color1: i32
+    chord_color2: i32
+    chord_color3: i32
+    chord_color4: i32
+    octave: i32
+    rhythm: i32
+    bars: i32
+    width: i32
+    gate: i32
+    swing: i32
+    strum: i32
+    humanize: i32
+    velocity: i32
+    voice_leading: i32
+    preview: i32
+    tempo: i32
+    preview_gain: i32
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+priv struct ExpectedChordName {
+    label: str
+    detail: str
+    keys: Vec<i32>
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+priv struct ExpectedChordChoice {
+    degree: i32
+    label: str
+    numeral: str
+    notes: str
+    shared: Option<i32>
+    current: bool
+    used: bool
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+priv struct ExpectedChordCase {
+    setup: ExpectedChordSetup
+    lock: ExpectedScaleLock
+    seed: u32
+    slot: u64
+    hold: Option<u64>
+    key: str
+    parameters: ExpectedChordParameters
+    names: Vec<ExpectedChordName>
+    palette: Vec<ExpectedChordChoice>
+    generated: Vec<Vec<i32>>
+    drift: Vec<Vec<i32>>
+    nudged: Vec<Vec<i32>>
+}
+
+priv fn read_expected_file(name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { std.sys.Fs.read("play/expected/${name}")? } catch {
+        std.sys.IoError { .. } => std.sys.Fs.read("expected/${name}")?
+    }
+}
+
+priv fn to_chord_setup(e: ExpectedChordSetup) -> town.play.ChordSetup {
+    town.play.ChordSetup {
+        feel: e.feel
+        colours: [e.colours[0], e.colours[1], e.colours[2], e.colours[3]]
+        rhythm: e.rhythm
+        length: e.length
+        octave: e.octave
+        degrees: [e.degrees[0], e.degrees[1], e.degrees[2], e.degrees[3]]
+        drift: e.drift ?? false
+    }
+}
+
+priv fn to_scale_lock(e: ExpectedScaleLock) -> town.play.ScaleLock {
+    let .Some(sc) = town.play.ScaleId.from_id(e.scale) else {
+        assert false
+        return DEFAULT_SCALE_LOCK
+    }
+    town.play.ScaleLock { root: e.root, scale: sc }
+}
+
+priv fn assert_params_eq(got: town.play.ChordParameters, want: ExpectedChordParameters) {
+    assert got.enabled == want.enabled
+    assert got.root == want.root
+    assert got.scale == want.scale
+    assert got.style == want.style
+    assert got.degree1 == want.degree1
+    assert got.degree2 == want.degree2
+    assert got.degree3 == want.degree3
+    assert got.degree4 == want.degree4
+    assert got.color == want.color
+    assert got.chord_color1 == want.chord_color1
+    assert got.chord_color2 == want.chord_color2
+    assert got.chord_color3 == want.chord_color3
+    assert got.chord_color4 == want.chord_color4
+    assert got.octave == want.octave
+    assert got.rhythm == want.rhythm
+    assert got.bars == want.bars
+    assert got.width == want.width
+    assert got.gate == want.gate
+    assert got.swing == want.swing
+    assert got.strum == want.strum
+    assert got.humanize == want.humanize
+    assert got.velocity == want.velocity
+    assert got.voice_leading == want.voice_leading
+    assert got.preview == want.preview
+    assert got.tempo == want.tempo
+    assert got.preview_gain == want.preview_gain
+}
+
+test "drift_random matches expected/random.json exactly" {
+    provide { std.sys.Host } {
+        let bytes = read_expected_file("random.json")?
+        let file = std.json.decode_bytes<ExpectedRandomFile>(bytes)?
+        assert file.drift.len() == 9
+        for c in file.drift {
+            let rng = drift_random(c.seed, c.round)
+            for want in c.draws {
+                let got = rng.next()
+                assert got == want
+            }
+        }
+    }
+}
+
+test "all 60 chord setups match expected/chords.json exactly" {
+    provide { std.sys.Host } {
+        let bytes = read_expected_file("chords.json")?
+        let cases = std.json.decode_bytes<Vec<ExpectedChordCase>>(bytes)?
+        assert cases.len() == 60
+        for c in cases {
+            let setup = to_chord_setup(c.setup)
+            let lock = to_scale_lock(c.lock)
+            assert chord_key_name(lock) == c.key
+
+            let params = chord_parameters(setup, lock, c.hold)
+            assert_params_eq(params, c.parameters)
+
+            let names = chord_names(setup, lock, c.hold)
+            assert names.len() == 4
+            for i in 0u64..4u64 {
+                assert names[i].label == c.names[i].label
+                assert names[i].detail == c.names[i].detail
+                assert names[i].keys == c.names[i].keys
+            }
+
+            let palette = chord_palette(setup, lock, c.slot, .None)
+            assert palette.len() == 7
+            for i in 0u64..7u64 {
+                assert palette[i].degree == c.palette[i].degree
+                assert palette[i].label == c.palette[i].label
+                assert palette[i].numeral == c.palette[i].numeral
+                assert palette[i].notes == c.palette[i].notes
+                assert palette[i].shared == c.palette[i].shared
+                assert palette[i].current == c.palette[i].current
+                assert palette[i].used == c.palette[i].used
+            }
+
+            // generated: replace = None, Some(0), Some(1), Some(2), Some(3), each with fresh LCG from seed.
+            assert c.generated.len() == 5
+            let replaces: [Option<u64>; 5] = [.None, .Some(0u64), .Some(1u64), .Some(2u64), .Some(3u64)]
+            for r_ix in 0u64..5u64 {
+                let rng = town.play.RandomSource.lcg(c.seed)
+                let gen = generate_chords(setup, lock, replaces[r_ix], mut rng)
+                for j in 0u64..4u64 {
+                    assert gen[j] == c.generated[r_ix][j]
+                }
+            }
+
+            // drift: rounds 0..7 with seed.
+            assert c.drift.len() == 8
+            let drifter = town.play.ChordDrift.new(setup, lock, c.seed.to_f64())
+            for r in 0u64..8u64 {
+                let d = drifter.at(r.to_i64())
+                for j in 0u64..4u64 {
+                    assert d.degrees[j] == c.drift[r][j]
+                }
+            }
+
+            // nudged: slot by -1 and by +1.
+            assert c.nudged.len() == 2
+            let down = nudge_chord(setup, c.slot, -1)
+            let up = nudge_chord(setup, c.slot, 1)
+            for j in 0u64..4u64 {
+                assert down.degrees[j] == c.nudged[0][j]
+                assert up.degrees[j] == c.nudged[1][j]
+            }
+        }
+    }
+}
+
+test "chords feel words, json roundtrip, and meta edit" {
+    let feels = all_chord_feels()
+    assert feels.len() == 3
+    assert feels[0].label == "House"
+    assert feels[1].label == "Open"
+    assert feels[2].label == "Steps"
+
+    // with_feel resets rhythm to feel's default and maps unsupported colours to first offered.
+    let s1 = town.play.ChordSetup { feel: 1, colours: [4, 2, 1, 3], rhythm: 2, length: 2, octave: 3, degrees: [0, 2, 5, 3], drift: false }
+    let to_steps = with_feel(s1, 2)
+    assert to_steps.feel == 2
+    assert to_steps.rhythm == 0
+    assert to_steps.colours == [0, 2, 0, 3]
+
+    // JSON omits drift when false and writes true when true.
+    let j_off = chords_to_json(DEFAULT_CHORDS)
+    assert j_off.get_view("drift") is .None
+    assert chords_from_json(.Some(j_off)) == DEFAULT_CHORDS
+
+    let s_drift = town.play.ChordSetup { drift: true, ..DEFAULT_CHORDS }
+    let j_on = chords_to_json(s_drift)
+    assert j_on.get_view("drift") is .Some(_)
+    assert chords_from_json(.Some(j_on)) == s_drift
+
+    // Unknown or out-of-range values fall back to defaults.
+    assert chords_from_json(.None) == DEFAULT_CHORDS
+    let bad = std.json.object()
+    bad.push("feel", std.json.Value.from_i64(99))
+    bad.push("octave", std.json.Value.from_i64(99))
+    let bad_v = bad.finish()
+    let parsed = chords_from_json(.Some(bad_v))
+    assert parsed.feel == DEFAULT_CHORDS.feel
+    assert parsed.octave == DEFAULT_CHORDS.octave
+
+    // meta edit preserves unknown entries and returns None when unchanged.
+    let score = town.score.Score {
+        id: "test"
+        name: "Test"
+        transport: town.score.Transport { brace: town.score.Loop { enabled: true, length_sec: .Some(32.0) }, quantize: .Str { value: "none" } }
+        tempo: [town.score.Tempo { at_sec: 0.0, bpm: 120.0 }]
+        master: town.score.Master { level: 1.0, inserts: [] }
+        sources: []
+        tracks: []
+        element_tracks: []
+        groups: []
+        returns: []
+        lanes: []
+        modulators: []
+        routes: []
+        scenes: []
+        slots: []
+        meta: meta_with_patch(.None, {
+            let o = std.json.object()
+            o.push("extra", std.json.Value.Str { value: "kept" })
+            o.finish()
+        })
+    }
+    assert set_chords_edit(score, DEFAULT_CHORDS, "Swap chord") is .None
+    let next = with_chord(DEFAULT_CHORDS, 0u64, 4)
+    let .Some(edit) = set_chords_edit(score, next, "Swap chord") else { assert false; return }
+    assert edit.label == "Swap chord"
+    assert edit.operations.len() == 1
+    match edit.operations[0] {
+        .SetMeta { patch } => {
+            let merged = meta_with_patch(score.meta, patch)
+            let .Some(m) = merged else { assert false; return }
+            if m.get_view("extra") is .Some(ev) {
+                assert ev.as_str() == .Some("kept")
+            } else {
+                assert false
+            }
+            assert chords_from_json(m.get_view(CHORDS_META)) == next
+        }
+        _ => assert false
+    }
+}

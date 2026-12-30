@@ -10,6 +10,8 @@ pub struct Job {
     pub shift: i64
     pub bpm: Option<f64>
     pub tuning: str
+    pub take: Option<Result<Vec<u8>, town.library.RenderError>> = .None
+    pub preview: Option<u64> = .None
 }
 
 /// Rendered audio and visual shape returned for one source.
@@ -30,6 +32,7 @@ pub struct Rendered {
     pub tuning: str
     pub has_bpm: bool
     pub moves_with_key: bool
+    pub preview: Option<u64> = .None
     pub outcome: Result<town.library.Ready, town.library.RenderError>
 }
 
@@ -37,6 +40,7 @@ pub struct Rendered {
 pub struct Bench {
     pub jobs: std.sync.Channel<town.library.Job>
     pub results: std.sync.Channel<town.library.Rendered>
+    pub index: std.sync.Channel<Result<Index, RenderError>>
     pub sounds: str
     pub bank: str
 }
@@ -45,6 +49,7 @@ pub fn Bench.new(sounds: str, bank: str) -> town.library.Bench {
     town.library.Bench {
         jobs: std.sync.Channel.unbounded<town.library.Job>()
         results: std.sync.Channel.unbounded<town.library.Rendered>()
+        index: std.sync.Channel.unbounded<Result<Index, RenderError>>()
         sounds: sounds.clone()
         bank: bank.clone()
     }
@@ -62,9 +67,10 @@ pub fn Bench.close(b: town.library.Bench) {
     let _ = b.jobs.drain(mut dropped)
 }
 
-/// Frees both channel handles after `work` has been joined.
+/// Frees the channel handles after `work` has been joined.
 pub fn Bench.release(move b: town.library.Bench) {
-    let town.library.Bench { jobs, results, sounds: _, bank: _ } = move b
+    let town.library.Bench { jobs, results, index, sounds: _, bank: _ } = move b
+    std.sync.Channel.release(move index)
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move results)
 }
@@ -78,21 +84,27 @@ priv fn run_job(
     let has_bpm = false
     let moves_with_key = false
     let outcome: Result<town.library.Ready, town.library.RenderError> = try {
-        let id = parse_factory_url(job.url)?
-        let sounds = match bank {
-            .Ok(m) => m
-            .Err(e) => fail e.clone()
+        let frames = match job.take {
+            .Some(.Err(e)) => fail e.clone()
+            .Some(.Ok(bytes)) => read_take(bytes, job.url)?
+            .None => {
+                let id = parse_factory_url(job.url)?
+                let sounds = match bank {
+                    .Ok(m) => m
+                    .Err(e) => fail e.clone()
+                }
+                let .Some(recipe_view) = sounds.get_view_str(id) else { fail town.library.RenderError.NoSuchSound { url: job.url.clone() } }
+                let recipe = recipe_view.to_owned()
+                has_bpm = recipe.bpm.is_some()
+                moves_with_key = sound_moves_with_key(recipe)
+                validate_recipe_tuning(recipe, job.tuning)?
+                let cat = match catalog {
+                    .Ok(c) => c
+                    .Err(e) => fail e.clone()
+                }
+                render_recipe_with(recipe, job.shift, job.bpm, cat, sounds_dir, job.url)?
+            }
         }
-        let .Some(recipe_view) = sounds.get_view_str(id) else { fail town.library.RenderError.NoSuchSound { url: job.url.clone() } }
-        let recipe = recipe_view.to_owned()
-        has_bpm = recipe.bpm.is_some()
-        moves_with_key = sound_moves_with_key(recipe)
-        validate_recipe_tuning(recipe, job.tuning)?
-        let cat = match catalog {
-            .Ok(c) => c
-            .Err(e) => fail e.clone()
-        }
-        let frames = render_recipe_with(recipe, job.shift, job.bpm, cat, sounds_dir, job.url)?
         let shape = town.library.describe_audio(frames)
         town.library.Ready { frames: move frames, shape: move shape }
     }
@@ -103,6 +115,7 @@ priv fn run_job(
         shift: job.shift
         bpm: job.bpm
         tuning: job.tuning.clone()
+        preview: job.preview
         has_bpm
         moves_with_key
         outcome: move outcome
@@ -111,8 +124,21 @@ priv fn run_job(
 
 /// Reads the bank and catalog once and renders jobs from `bench.jobs` until that channel closes.
 pub fn work(bench: town.library.Bench) needs { std.sys.Fs, town.sound.Library, town.sound.Dsp, std.Unsafe } {
-    let bank = try load_bank_sounds(bench.bank)
     let catalog = try load_catalog(bench.sounds)
+    let bank: Result<Map<str, FactorySound>, RenderError> = match try read_bank(bench.bank) {
+        .Ok((sounds, packs)) => {
+            let index = match catalog {
+                .Ok(cat) => build_index(sounds, packs, cat)
+                .Err(_) => build_index(sounds, packs, town.sound.Catalog { sounds: [] })
+            }
+            let _ = bench.index.send(.Ok(move index))
+            .Ok(by_id(move sounds))
+        }
+        .Err(err) => {
+            let _ = bench.index.send(.Err(err.clone()))
+            .Err(move err)
+        }
+    }
     loop {
         let job = bench.jobs.recv() catch { std.sync.ChannelClosed {} => break }
         let rendered = run_job(job, bank, catalog, bench.sounds)
@@ -132,6 +158,17 @@ pub enum Msg {
     Changed
     /// Looks for finished renders while jobs are in flight.
     Check
+    PickMode(town.library.Mode)
+    PickVisuals
+    Say(town.pro.Info)
+    PointRow { info: town.pro.Info, view_h: f32 }
+    ReadIndex
+    Query(str), ClearQuery, PickSource(SourceTab), TogglePackMenu, PickPack(str)
+    PickScope(Scope), PickKind(Option<str>), MoreKinds, ToggleFold(str), ToggleStar(str)
+    PickRow(u64), HearRow(u64), StopPreview, PlayOnClick, Volume(f64)
+    DragRow { entry_ix: u64, ev: ui.DragEvent }, ClearCarry
+    Scroll { dy: f32, view_h: f32 }, Walk { down: bool, view_h: f32 }, IntoList { list_id: ui.Id }
+    ListFocused(bool), ToggleHearBrush
 }
 
 @derive(Eq)
@@ -156,10 +193,14 @@ priv struct Flight {
 
 pub struct State {
     pub ready: bool = false
+    pub mode: town.library.Mode = .Samples
+    pub browser: BrowserState = BrowserState {}
+    pub silent: str = ""
     /// Last render failure reason by source id, so a row can show it.
     pub failed: Map<str, str> = Map.new()
     priv done: Map<str, DoneRender> = Map.new()
     priv in_flight: Map<str, Flight> = Map.new()
+    priv brush_requests: Map<u64, u64> = Map.new()
     priv pending: u64 = 0
     priv checking: bool = false
 }
@@ -167,9 +208,6 @@ pub struct State {
 pub fn State.new() -> town.library.State {
     town.library.State {}
 }
-
-/// Draws the browser, 280 points wide. It draws nothing until this part is built.
-pub fn draw(_s: town.library.State, _desk: town.desk.Town, mut _v: ui.View<town.library.Msg>) {}
 
 priv fn normalized_bpm(piece: town.score.Document) -> Option<f64> {
     match piece_bpm(piece) {
@@ -187,7 +225,9 @@ priv fn done_matches(d: DoneRender, piece_num: u64, url: str, shift: i64, bpm: O
 
 priv fn prune_missing(mut s: town.library.State, sources: [town.score.Source]) {
     let keep: Set<str> = Set.new()
-    for i in 0..sources.len() { let _ = keep.insert(sources[i].id.clone()) }
+    for i in 0..sources.len() {
+        if sources[i].url.is_some() { let _ = keep.insert(sources[i].id.clone()) }
+    }
     let drop_done: Vec<str> = []
     for k in s.done.keys_view() { if !keep.contains(k) { drop_done.push(k.clone()) } }
     for k in move drop_done { let _ = s.done.remove(k) }
@@ -209,16 +249,20 @@ priv fn schedule_check(mut s: town.library.State, mut cmds: ui.Cmds<town.library
 priv fn sync_sources(mut s: town.library.State, desk: town.desk.Town, bench: town.library.Bench, mut cmds: ui.Cmds<town.library.Msg>) {
     let piece = desk.piece
     let piece_num = piece.number
-    let shift = piece_transpose(piece)
-    let bpm = normalized_bpm(piece)
+    let key = piece_transpose(piece)
+    let tempo = normalized_bpm(piece)
     prune_missing(mut s, piece.session.score.sources)
 
     for i in 0..piece.session.score.sources.len() {
         let src = piece.session.score.sources[i]
         let .Some(url) = src.url else { continue }
-        let tuning = piece_source_tuning(piece, src.id)
+        let recorded = url.starts_with("take:")
+        let shift = if recorded { 0i64 } else { key }
+        let bpm = if recorded { Option<f64>.None } else { tempo }
+        let tuning = if recorded { "" } else { piece_source_tuning(piece, src.id) }
         if s.done.get_view_str(src.id) is .Some(d) {
             if done_matches(d, piece_num, url, shift, bpm, tuning) { continue }
+            if d.piece != piece_num || d.url != url { let _ = s.failed.remove(src.id) }
         }
         let flight = Flight { piece: piece_num, url: url.clone(), shift, bpm, tuning: tuning.clone() }
         if s.in_flight.get_view_str(src.id) is .Some(f) {
@@ -231,6 +275,7 @@ priv fn sync_sources(mut s: town.library.State, desk: town.desk.Town, bench: tow
             shift
             bpm
             tuning
+            take: if recorded { .Some(try take_asset(piece, url)) } else { .None }
         }
         if bench.jobs.try_send(move job).is_ok() {
             let _ = s.in_flight.insert(src.id.clone(), move flight)
@@ -249,12 +294,32 @@ priv fn find_source_url(sources: [town.score.Source], id: str) -> Option<str> {
 
 pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.Bench, move msg: town.library.Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<town.library.Msg>) needs { std.sys.Fs, std.sys.Env } {
     match move msg {
+        .PickMode(mode) => {
+            s.mode = mode
+            if desk.side is .Visuals { let _ = out.ask(.Side(.Library)) }
+        }
+        .PickVisuals => { let _ = out.ask(.Side(.Visuals)) }
+        .Say(info) => { let _ = out.ask(.Say { title: move info.title, text: move info.text }) }
         .Begin => {
             s.ready = true
+            cmds.send(.ReadIndex)
             sync_sources(mut s, desk, bench, mut cmds)
+        }
+        .ReadIndex => {
+            match bench.index.try_recv() {
+                .Ok(.Ok(index)) => {
+                    s.browser.index = .Some(move index)
+                    rebuild_view(mut s.browser, desk, true)
+                    s.silent = silent_line(s, desk)
+                }
+                .Ok(.Err(err)) => s.browser.load_error = .Some(err.message())
+                .Err(_) => cmds.after(std.time.millis(16), .ReadIndex)
+            }
         }
         .Changed => {
             sync_sources(mut s, desk, bench, mut cmds)
+            rebuild_view(mut s.browser, desk, false)
+            s.silent = silent_line(s, desk)
         }
         .Check => {
             s.checking = false
@@ -269,6 +334,10 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
                     .Err(_) => break
                 }
                 if s.pending > 0 { s.pending -= 1 }
+                if res.preview.is_some() {
+                    finish_preview(mut s.browser, desk, move res, mut out)
+                    continue
+                }
                 let clear_flight = match s.in_flight.get_view_str(res.source) {
                     .Some(f) => f.piece == res.piece && f.url == res.url && f.shift == res.shift && f.bpm == res.bpm && f.tuning == res.tuning
                     .None => false
@@ -278,7 +347,7 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
                 if res.piece != piece_num { continue }
                 let .Some(cur_url) = find_source_url(piece.session.score.sources, res.source) else { continue }
                 if cur_url != res.url { continue }
-                let cur_tuning = piece_source_tuning(piece, res.source)
+                let cur_tuning = if cur_url.starts_with("take:") { "" } else { piece_source_tuning(piece, res.source) }
                 if res.tuning != cur_tuning || (res.moves_with_key && res.shift != cur_shift) || (res.has_bpm && res.bpm != cur_bpm) {
                     need_resync = true
                     continue
@@ -306,9 +375,29 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
                 }
             }
             if need_resync { sync_sources(mut s, desk, bench, mut cmds) }
+            s.silent = silent_line(s, desk)
             schedule_check(mut s, mut cmds)
         }
-        .Answer(_) => {}
-        .Do(errand) => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } }) }
+        .Answer(answer) => {
+            if s.brush_requests.remove(answer.id) is .Some(to) {
+                let _ = out.ask(.Reply { to, outcome: move answer.outcome })
+            } else { preview_answer(mut s.browser, answer) }
+        }
+        .Do(errand) => {
+            let refusal: Option<str> = if errand.tool == "set_brush" { prepare_brush(mut s.browser, desk, errand.with, mut out) }
+                else { .Some("The new app cannot do this yet.") }
+            if refusal is .Some(why) {
+                let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why } })
+            } else {
+                let id = out.ask(.Have { part: .Field, tool: "set_brush", with: move errand.with })
+                let _ = s.brush_requests.insert(id, errand.id)
+            }
+        }
+        other => {
+            if on_samples(mut s.browser, desk, bench, move other, mut out, mut cmds) {
+                s.pending += 1
+                schedule_check(mut s, mut cmds)
+            }
+        }
     }
 }

@@ -1,0 +1,192 @@
+namespace town.pro.menu_tests
+
+@derive(Eq)
+priv enum Msg { Menu(town.pro.MenuEvent), Say(town.pro.Info), Behind }
+
+priv struct State {
+    menu: town.pro.Menu = town.pro.Menu {}
+    picks: Vec<str> = []
+    behind: u32 = 0u32
+    history: i32 = 0i32
+    title: str = ""
+}
+
+priv fn info(title: str) -> town.pro.Info { town.pro.Info { title: title.clone(), text: "A menu test." } }
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    v.stack("window", ui.Box { h: .Fill }) { mut v =>
+        v.col("town", ui.Box { h: .Fill }) { mut v =>
+            town.pro.menu_button(mut v, "actions", "Actions", s.menu, info("Actions"), l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) })
+            v.button("below", "Below", .Behind)
+            v.key(.Delete, ui.Mods {}, .Behind)
+        }
+        v.on_input { move e => if e.kind is .Key { .. } || e.kind is .Text { .. } { .Send(Msg.Behind) } else { .Pass } }
+        town.pro.menu(mut v, "actions", s.menu, "Actions", l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
+            rows.item("copy", "Copy", info("Copy"), "⌘C")
+            rows.item("merge", "Merge", info("Merge"), "", true)
+            rows.group(true)
+            rows.note("Look", info("Look"))
+            rows.choice("flat", "Flat", false, info("Flat"))
+            rows.item("last", "Last", info("Last"))
+        }
+    }
+}
+
+priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Menu(e) => {
+            s.menu.take(e)
+            match move e {
+                .Walk { info, .. } => s.title = move info.title
+                .Pick { id, choice: _ } => s.picks.push(move id)
+                .Undo => s.history -= 1i32
+                .Redo => s.history += 1i32
+                _ => {}
+            }
+        }
+        .Say(i) => s.title = move i.title
+        .Behind => s.behind += 1u32
+    }
+    cmds
+}
+
+priv fn step(mut w: ui.Scene<Msg>, mut s: State, mut sh: ui.FakeShell, input: ui.Input) {
+    w.input_with(mut s, input, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+}
+
+test "a menu takes the window keys, skips off rows and notes, wraps and keeps only choices open" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(128, 500.0, 300.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    step(mut w, mut s, mut sh, .Down { x: 10.0, y: 10.0 })
+    step(mut w, mut s, mut sh, .Up { x: 10.0, y: 10.0 })
+    assert s.menu.walk.open && s.menu.y == 24.0 && s.menu.walk.highlighted == .None
+    step(mut w, mut s, mut sh, .Focus { id: ui.key("window").child("town") })
+    step(mut w, mut s, mut sh, .Key { key: .Space })
+    step(mut w, mut s, mut sh, .Key { key: .Delete })
+    step(mut w, mut s, mut sh, .Key { key: .Char { ch: 'a' } })
+    assert s.behind == 0u32 && s.picks.is_empty()
+    step(mut w, mut s, mut sh, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
+    assert s.history == -1i32
+    step(mut w, mut s, mut sh, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true, shift: true } })
+    assert s.history == 0i32
+    step(mut w, mut s, mut sh, .Key { key: .Down })
+    assert s.title == "Copy"
+    step(mut w, mut s, mut sh, .Key { key: .Right })
+    assert s.title == "Flat"
+    step(mut w, mut s, mut sh, .Key { key: .Space })
+    assert s.menu.walk.open && s.picks.len() == 1u64 && s.picks[0u64] == "flat"
+    step(mut w, mut s, mut sh, .Key { key: .End })
+    assert s.title == "Last"
+    step(mut w, mut s, mut sh, .Key { key: .Down })
+    assert s.title == "Copy"
+    step(mut w, mut s, mut sh, .Key { key: .Up })
+    assert s.title == "Last"
+    step(mut w, mut s, mut sh, .Key { key: .Home })
+    assert s.title == "Copy"
+    step(mut w, mut s, mut sh, .Key { key: .Enter })
+    assert !s.menu.walk.open && s.picks.len() == 2u64 && s.picks[1u64] == "copy"
+    assert s.behind == 0u32
+}
+
+test "Escape and an outside press dismiss without activating anything underneath" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(128, 500.0, 300.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    s.menu.take(.Open { key: "actions", x: 490.0, y: 290.0 })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let panel = ui.key("window").child("actions").child("place").child("panel")
+    let .Some(r) = w.rect_of(panel) else { assert false; return }
+    assert r.x == 216.0 && r.w == 280.0 && r.y + r.h == 296.0
+    step(mut w, mut s, mut sh, .Key { key: .Down })
+    step(mut w, mut s, mut sh, .Key { key: .Escape })
+    assert !s.menu.walk.open && s.picks.is_empty()
+    s.menu.take(.Open { key: "actions", x: 200.0, y: 70.0 })
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    step(mut w, mut s, mut sh, .Down { x: 10.0, y: 35.0 })
+    assert !s.menu.walk.open
+    step(mut w, mut s, mut sh, .Up { x: 10.0, y: 35.0 })
+    assert s.behind == 0u32 && s.picks.is_empty()
+    step(mut w, mut s, mut sh, .Down { x: 10.0, y: 35.0 })
+    step(mut w, mut s, mut sh, .Up { x: 10.0, y: 35.0 })
+    assert s.behind == 1u32
+}
+
+test "a press inside the menu sends one row action and closes" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(128, 500.0, 300.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    s.menu.take(.Open { key: "actions", x: 150.0, y: 50.0 })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    step(mut w, mut s, mut sh, .Move { x: 170.0, y: 68.0 })
+    assert s.title == "Copy"
+    step(mut w, mut s, mut sh, .Down { x: 170.0, y: 68.0 })
+    step(mut w, mut s, mut sh, .Up { x: 170.0, y: 68.0 })
+    assert !s.menu.walk.open && s.picks.len() == 1u64 && s.picks[0u64] == "copy"
+}
+
+test "a tall menu moves just enough for the marked row and still scrolls by hand" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(128, 500.0, 120.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    s.menu.take(.Open { key: "actions", x: 100.0, y: 50.0 })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    // The list runs from 10 to 110. Five rows and a rule take 133 points.
+    let row = ui.key("window").child("actions").child("place").child("panel").child("rows").child("row")
+    step(mut w, mut s, mut sh, .Key { key: .End })
+    let .Some(last) = w.rect_of(row.index(5)) else { assert false; return }
+    assert s.title == "Last" && last.y == 86.0 && last.h == 24.0
+    assert w.rect_of(row.index(0)) == .None
+    step(mut w, mut s, mut sh, .Key { key: .Down })
+    let .Some(first) = w.rect_of(row.index(0)) else { assert false; return }
+    assert s.title == "Copy" && first.y == 10.0
+    step(mut w, mut s, mut sh, .Key { key: .Up })
+    assert s.title == "Last" && w.rect_of(row.index(5)) == .Some(last)
+    step(mut w, mut s, mut sh, .Key { key: .Home })
+    assert s.title == "Copy" && w.rect_of(row.index(0)) == .Some(first)
+    step(mut w, mut s, mut sh, .Key { key: .Down })
+    let .Some(flat) = w.rect_of(row.index(4)) else { assert false; return }
+    assert s.title == "Flat" && s.menu.offset == 9.0 && flat.y == 86.0
+    step(mut w, mut s, mut sh, .Key { key: .Down })
+    assert s.title == "Last" && s.menu.offset == 33.0 && w.rect_of(row.index(5)) == .Some(last)
+    step(mut w, mut s, mut sh, .Key { key: .Up })
+    assert s.title == "Flat" && s.menu.offset == 33.0
+    step(mut w, mut s, mut sh, .Key { key: .Down })
+    step(mut w, mut s, mut sh, .Wheel { x: 130.0, y: 95.0, dy: -6.0 })
+    let .Some(part) = w.rect_of(row.index(5)) else { assert false; return }
+    assert part.y == 92.0
+    step(mut w, mut s, mut sh, .Key { key: .Enter })
+    step(mut w, mut s, mut sh, .Down { x: 130.0, y: 113.0 })
+    step(mut w, mut s, mut sh, .Up { x: 130.0, y: 113.0 })
+    assert s.menu.walk.open && s.picks.is_empty()
+    step(mut w, mut s, mut sh, .Wheel { x: 130.0, y: 95.0, dy: 20.0, precise: true })
+    assert w.rect_of(row.index(5)) == .Some(last)
+    step(mut w, mut s, mut sh, .Pan { x: 130.0, y: 30.0, dy: -40.0 })
+    assert w.rect_of(row.index(0)) == .Some(first)
+    step(mut w, mut s, mut sh, .Key { key: .Space })
+    assert s.menu.walk.open && s.picks.is_empty()
+}
+
+test "another menu replaces this one; window blur and resize dismiss it" {
+    let m = town.pro.Menu {}
+    let window = ui.WindowInfo { w: 500.0, h: 300.0, focused: true }
+    m.take(.Window(window))
+    m.take(.Open { key: "first", x: 1.0, y: 2.0 })
+    m.take(.Walk { index: 2u32, info: info("Third"), offset: 24.0 })
+    m.take(.Open { key: "next", x: 20.0, y: 30.0 })
+    assert m.key == "next" && m.walk.open && m.walk.highlighted == .None && m.offset == 0.0
+    m.take(.Window(ui.WindowInfo { focused: false, ..window }))
+    assert !m.walk.open
+    m.take(.Window(window))
+    m.take(.Open { key: "first", x: 10.0, y: 20.0 })
+    m.take(.Window(ui.WindowInfo { w: 400.0, ..window }))
+    assert !m.walk.open
+}

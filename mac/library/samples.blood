@@ -1,0 +1,739 @@
+namespace town.library
+
+// The app still refuses Hear. Leave preview controls out until it can play.
+priv const PREVIEW: bool = false
+
+priv fn kind_color(group: str, scheme: town.desk.Scheme, l: town.pro.Look) -> ui.Color {
+    let share: f32 = match scheme {
+        .Graphite | .Water => 0.80
+        .Dusk | .Night => 0.62
+        .Paper => 0.12
+        .Sand | .Mist => 0.42
+        .Groovebox => 0.28
+        .Chalk => 0.48
+    }
+    let ink = l.text
+    match group {
+        "drone" => ui.Color.mix_srgb(ink, l.clip[1], share)
+        "pad" => ui.Color.mix_srgb(ink, l.clip[3], share)
+        "texture" => ui.Color.mix_srgb(ink, l.clip[5], share)
+        "oneshot" => ui.Color.mix_srgb(ink, l.clip[4], share)
+        "melodic" => ui.Color.mix_srgb(ink, l.clip[0], share)
+        "beat" => ui.Color.mix_srgb(ink, l.clip[2], share)
+        "bass" => l.clip[7]
+        "drums" => ui.Color.mix_srgb(l.accent, l.danger, 0.75)
+        "glitch" => l.clip[6]
+        _ => l.muted
+    }
+}
+priv fn info_of(title: str, text: str) -> town.pro.Info {
+    town.pro.Info { title: title.clone(), text: text.clone() }
+}
+
+priv fn source_info(src: town.library.SourceTab) -> town.pro.Info {
+    match src {
+        .Factory => info_of("Factory", "Lists the sounds that ship with the app, under their kind, with the basses, the drums and the glitches each in a group of their own: the factory bank and, where there are packs, a hundred more to each pack. Each is rendered in the page the first time it is used.")
+        .Made => info_of("Made", "Lists the sounds made in the app, kept in this browser: the ones the agent made, from New sound or its own pane, and the ones generated with Make a new sound. They are painted with, played and deleted like any other.")
+        .Library => info_of("Library", "Lists the samples of your library, kept in your account: the same list on the website and in the desktop app, read again when the window comes back to the front. The plus beside the search uploads an audio file.")
+        .Local => info_of("Local", "Lists the audio files of folders on this computer as a tree, read where they are and not uploaded: WAV, AIFF, MP3, M4A, FLAC, Ogg, Opus and CAF.")
+        .Takes => info_of("Takes", "Lists what you recorded from the live input, newest last, kept in this browser. A take is painted with like any sample and can be saved as a WAV file.")
+    }
+}
+
+priv fn scope_state_info(on: bool, count: u64, dead: bool) -> str {
+    let rows = count_of(count, "row", "rows")
+    if on { "It is on: the list shows its $rows. One of them is on at a time." }
+    else if dead { "Nothing is behind it now, so it cannot be picked." }
+    else { "It holds $rows for what is typed. One of them is on at a time." }
+}
+
+priv fn scope_info(sc: town.library.Scope, on: bool, count: u64, dead: bool) -> town.pro.Info {
+    let state = scope_state_info(on, count, dead)
+    match sc {
+        .All => info_of("All", "Every sample in this list. $state")
+        .InPiece => info_of("In piece", "The samples with a stroke in the piece that is open. $state")
+        .Recent => info_of("Recent", "The samples picked to paint with lately, newest first. $state")
+        .Starred => info_of("Starred", "The samples you gave a star. $state")
+    }
+}
+
+priv fn kind_chip_info(label: str, on: bool, count: u64) -> town.pro.Info {
+    let rows = count_of(count, "row", "rows")
+    let text = if on {
+        "Showing only $label ($rows). Another press shows every kind again."
+    } else if count == 0 {
+        "No $label rows match what is typed under the scope that is on."
+    } else {
+        "Narrows the list to $label ($rows). Another press shows every kind again."
+    }
+    info_of(label, text)
+}
+
+priv fn pack_bar_info(idx: town.library.Index, choice: str) -> town.pro.Info {
+    let total = idx.sounds.len()
+    if choice == "factory" {
+        return info_of("Pack", "The list holds the ${idx.bank_count} sounds of the factory bank alone, which are made ready when the page starts. All packs adds the packs, a hundred sounds each.")
+    }
+    for i in 0..idx.packs.len() {
+        let p = idx.packs[i]
+        if p.id == choice {
+            return info_of("Pack", "The list holds the ${p.sounds} sounds of ${p.name}: ${p.description} All packs shows every factory sound again.")
+        }
+    }
+    let n = idx.packs.len()
+    let n_words = if n == 1 { "one pack has" } else { "$n packs have" }
+    info_of("Pack", "Which factory sounds the list holds. A pack is a hundred sounds played on its own presets, so they share one idea of sound; $n_words sounds. All packs shows them with the factory bank, $total in all. A pack's sound is rendered the first time it is played or painted with, and kept.")
+}
+
+// --- Vector icons (ui.canvas) matching browser.css and browser-list.tsx ---
+
+priv fn draw_magnifier(mut v: ui.View<town.library.Msg>, key: str, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 12.0, h: 12.0 }) { mut c =>
+        let st = ui.canvas.StrokeStyle { width: 1.3, ink, caps: ui.CAP_ROUND }
+        c.arc(ui.canvas.Pt.new(5.2, 5.2), 3.6, 0.0, 6.2832, st)
+        c.line(ui.canvas.Pt.new(7.9, 7.9), ui.canvas.Pt.new(10.8, 10.8), st)
+    }
+}
+
+priv fn draw_cross(mut v: ui.View<town.library.Msg>, key: str, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 10.0, h: 10.0 }) { mut c =>
+        let st = ui.canvas.StrokeStyle { width: 1.3, ink, caps: ui.CAP_ROUND }
+        c.line(ui.canvas.Pt.new(2.0, 2.0), ui.canvas.Pt.new(8.0, 8.0), st)
+        c.line(ui.canvas.Pt.new(8.0, 2.0), ui.canvas.Pt.new(2.0, 8.0), st)
+    }
+}
+
+priv fn draw_chevron(mut v: ui.View<town.library.Msg>, key: str, open: bool, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 8.0, h: 8.0 }) { mut c =>
+        let st = ui.canvas.StrokeStyle { width: 1.2, ink, caps: ui.CAP_ROUND }
+        if open {
+            c.line(ui.canvas.Pt.new(1.2, 2.6), ui.canvas.Pt.new(4.0, 5.4), st)
+            c.line(ui.canvas.Pt.new(4.0, 5.4), ui.canvas.Pt.new(6.8, 2.6), st)
+        } else {
+            c.line(ui.canvas.Pt.new(2.6, 1.2), ui.canvas.Pt.new(5.4, 4.0), st)
+            c.line(ui.canvas.Pt.new(5.4, 4.0), ui.canvas.Pt.new(2.6, 6.8), st)
+        }
+    }
+}
+
+priv fn draw_clock(mut v: ui.View<town.library.Msg>, key: str, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 14.0, h: 14.0 }) { mut c =>
+        let st = ui.canvas.StrokeStyle { width: 1.2, ink, caps: ui.CAP_ROUND }
+        c.arc(ui.canvas.Pt.new(7.0, 7.0), 4.8, 0.0, 6.2832, st)
+        c.line(ui.canvas.Pt.new(7.0, 4.2), ui.canvas.Pt.new(7.0, 7.0), st)
+        c.line(ui.canvas.Pt.new(7.0, 7.0), ui.canvas.Pt.new(9.0, 8.3), st)
+    }
+}
+
+priv fn draw_star(mut v: ui.View<town.library.Msg>, key: str, filled: bool, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 12.0, h: 12.0 }) { mut c =>
+        let p0 = ui.canvas.Pt.new(6.0, 1.2)
+        let p1 = ui.canvas.Pt.new(7.4, 4.3)
+        let p2 = ui.canvas.Pt.new(10.8, 4.7)
+        let p3 = ui.canvas.Pt.new(8.2, 7.0)
+        let p4 = ui.canvas.Pt.new(8.9, 10.4)
+        let p5 = ui.canvas.Pt.new(6.0, 8.7)
+        let p6 = ui.canvas.Pt.new(3.1, 10.4)
+        let p7 = ui.canvas.Pt.new(3.8, 7.0)
+        let p8 = ui.canvas.Pt.new(1.2, 4.7)
+        let p9 = ui.canvas.Pt.new(4.6, 4.3)
+        if filled {
+            let ctr = ui.canvas.Pt.new(6.0, 6.2)
+            c.tri_solid(ctr, p0, p1, ink, 0u32)
+            c.tri_solid(ctr, p1, p2, ink, 0u32)
+            c.tri_solid(ctr, p2, p3, ink, 0u32)
+            c.tri_solid(ctr, p3, p4, ink, 0u32)
+            c.tri_solid(ctr, p4, p5, ink, 0u32)
+            c.tri_solid(ctr, p5, p6, ink, 0u32)
+            c.tri_solid(ctr, p6, p7, ink, 0u32)
+            c.tri_solid(ctr, p7, p8, ink, 0u32)
+            c.tri_solid(ctr, p8, p9, ink, 0u32)
+            c.tri_solid(ctr, p9, p0, ink, 0u32)
+        } else {
+            let st = ui.canvas.StrokeStyle { width: 1.0, ink, caps: ui.CAP_ROUND }
+            c.line(p0, p1, st)
+            c.line(p1, p2, st)
+            c.line(p2, p3, st)
+            c.line(p3, p4, st)
+            c.line(p4, p5, st)
+            c.line(p5, p6, st)
+            c.line(p6, p7, st)
+            c.line(p7, p8, st)
+            c.line(p8, p9, st)
+            c.line(p9, p0, st)
+        }
+    }
+}
+
+priv fn draw_play_mark(mut v: ui.View<town.library.Msg>, key: str, playing: bool, badge: Option<ui.Color>, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 18.0, h: 18.0 }) { mut c =>
+        if badge is .Some(bg) {
+            c.arc(ui.canvas.Pt.new(9.0, 9.0), 4.2, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 8.4, ink: bg })
+        }
+        if playing {
+            let a = ui.canvas.Pt.new(5.5, 5.5)
+            let b = ui.canvas.Pt.new(12.5, 5.5)
+            let d = ui.canvas.Pt.new(12.5, 12.5)
+            let e = ui.canvas.Pt.new(5.5, 12.5)
+            c.tri_solid(a, b, d, ink, 0u32)
+            c.tri_solid(a, d, e, ink, 0u32)
+        } else {
+            c.tri_solid(ui.canvas.Pt.new(6.2, 4.8), ui.canvas.Pt.new(13.2, 9.0), ui.canvas.Pt.new(6.2, 13.2), ink, 0u32)
+        }
+    }
+}
+
+priv fn draw_dot(mut v: ui.View<town.library.Msg>, key: str, fill: ui.Color, ring: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 8.0, h: 8.0 }) { mut c =>
+        c.arc(ui.canvas.Pt.new(4.0, 4.0), 2.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 4.0, ink: fill })
+        c.arc(ui.canvas.Pt.new(4.0, 4.0), 3.5, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.0, ink: ring })
+    }
+}
+
+priv fn draw_three_dots(mut v: ui.View<town.library.Msg>, key: str, ink: ui.Color) {
+    v.canvas_static(key, ui.Size { w: 16.0, h: 10.0 }) { mut c =>
+        let st = ui.canvas.StrokeStyle { width: 2.2, ink }
+        c.arc(ui.canvas.Pt.new(3.0, 5.0), 0.7, 0.0, 6.2832, st)
+        c.arc(ui.canvas.Pt.new(8.0, 5.0), 0.7, 0.0, 6.2832, st)
+        c.arc(ui.canvas.Pt.new(13.0, 5.0), 0.7, 0.0, 6.2832, st)
+    }
+}
+
+priv fn attach_say(mut v: ui.View<town.library.Msg>, node_id: ui.Id, info: town.pro.Info) {
+    let was_hovered = v.is_hovered(node_id)
+    v.on_input { move e =>
+        match e.kind {
+            .Move => if !was_hovered { .Send(.Say(info.clone())) } else { .Pass }
+            .Focus => .Send(.Say(info.clone()))
+            _ => .Pass
+        }
+    }
+}
+
+priv fn draw_search_row(mut v: ui.View<town.library.Msg>, b: town.library.BrowserState, l: town.pro.Look, list_id: ui.Id) {
+    let typed = !b.query.is_empty()
+    let count = count_of(b.active_total, "sample", "samples")
+    let placeholder = if b.active_total == 0 { "Search samples" } else { "Search $count" }
+    let box_st = v.style(ui.Style {
+        bg: .Some(l.field)
+        border_w: 1.0
+        border: .Some(l.line)
+        hover_border: .Some(l.edge)
+        pressed_border: .Some(l.accent)
+        radius: l.radius
+        pad: ui.Insets.xy(8.0, 0.0)
+    })
+    v.row("search-row", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center, style: box_st }) { mut v =>
+        draw_magnifier(mut v, "glass", if typed { l.text } else { l.muted })
+        let field_st = v.style(ui.Style {
+            font: l.font(l.text_size)
+            color: .Some(l.text)
+            bg: .Some(ui.Color.clear())
+            pad: ui.Insets.zero()
+        })
+        v.field("search", placeholder, b.query, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 24.0 }, style: field_st }) { move q => .Query(move q) }
+        let was_hovered = v.is_hovered(v.scope_id().child("search"))
+        v.on_input { move e =>
+            match e.kind {
+                .Key { key: .Escape, .. } => if typed { .Send(.ClearQuery) } else { .Pass }
+                .Key { key: .Enter, .. } | .Key { key: .Down, .. } => .Send(.IntoList { list_id })
+                .Focus | .Move => if e.kind is .Focus || !was_hovered {
+                    .Send(.Say(info_of("Search", "Finds samples in this list by a word of their name, their kind or what they are made of; a factory bass, drum loop or glitch loop by Bass, Drums or Glitch too. Folded groups open while something is typed.")))
+                } else { .Pass }
+                _ => .Pass
+            }
+        }
+        if typed {
+            let tally_st = v.style(ui.Style {
+                font: ui.Font.aligned(l.hint_size * 13.0, town.pro.MONO, .Right)
+                color: .Some(l.muted)
+            })
+            v.text("tally", "${b.visible_count} of ${b.active_total}", tally_st)
+            let clear_id = v.scope_id().child("clear")
+            let clear_st = v.style(ui.Style {
+                bg: .Some(ui.Color.clear())
+                hover_bg: .Some(l.quiet_over)
+                radius: l.radius
+            })
+            v.row("clear", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: clear_st }) { mut v =>
+                draw_cross(mut v, "x", l.muted)
+            }
+            v.on_click(.ClearQuery)
+            attach_say(mut v, clear_id, info_of("Clear search", "Empties the search, so the list shows everything again."))
+        }
+    }
+}
+
+priv fn draw_source_btn(mut v: ui.View<town.library.Msg>, key: str, label: str, src: town.library.SourceTab, active: bool, l: town.pro.Look) {
+    let clear = ui.Color.clear()
+    let bg = if active { l.accent_soft } else { clear }
+    let hover_bg = if active { l.accent_soft } else { l.quiet_over }
+    let fg = if active { l.on_soft } else { l.text }
+    let btn_st = v.style(ui.Style {
+        font: l.font(l.text_size, if active { .Medium } else { .Regular }, .Center)
+        bg: .Some(bg)
+        hover_bg: .Some(hover_bg)
+        pressed_bg: .Some(hover_bg)
+        color: .Some(fg)
+        hover_color: .Some(fg)
+        pressed_color: .Some(fg)
+        radius: 2.0
+        pad: ui.Insets.xy(2.0, 0.0)
+    })
+    let id = v.scope_id().child(key)
+    let width = match src { .Factory => 58.0f32, .Made => 48.0f32, .Library => 56.0f32, .Local => 46.0f32, .Takes => 45.0f32 }
+    v.button_box(key, label, .Fixed { pt: width }, .Fill, btn_st, .PickSource(src))
+    attach_say(mut v, id, source_info(src))
+}
+
+priv fn draw_source_row(mut v: ui.View<town.library.Msg>, b: town.library.BrowserState, l: town.pro.Look) {
+    let st = v.style(ui.Style {
+        bg: .Some(l.press)
+        radius: l.radius
+        pad: ui.Insets.all(1.0)
+    })
+    v.row("sources", ui.Box { w: .Fill, h: .Fixed { pt: l.row }, style: st }) { mut v =>
+        draw_source_btn(mut v, "src-factory", "Factory", .Factory, b.source is .Factory, l)
+        draw_source_btn(mut v, "src-made", "Made", .Made, b.source is .Made, l)
+        draw_source_btn(mut v, "src-library", "Library", .Library, b.source is .Library, l)
+        draw_source_btn(mut v, "src-local", "Local", .Local, b.source is .Local, l)
+        draw_source_btn(mut v, "src-takes", "Takes", .Takes, b.source is .Takes, l)
+    }
+}
+
+priv fn current_pack_label(idx: town.library.Index, choice: str) -> str {
+    if choice == "all" { return "All packs" }
+    if choice == "factory" { return "Factory" }
+    for i in 0..idx.packs.len() {
+        if idx.packs[i].id == choice { return idx.packs[i].name.clone() }
+    }
+    "All packs"
+}
+
+priv fn draw_pack_option(mut v: ui.View<town.library.Msg>, id: str, name: str, count_s: str, selected: bool, l: town.pro.Look) {
+    let bg = if selected { l.accent_soft } else { ui.Color.clear() }
+    let fg = if selected { l.on_soft } else { l.text }
+    let row_st = v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(if selected { l.accent_soft } else { l.quiet_over })
+        radius: 2.0
+        pad: ui.Insets.xy(8.0, 0.0)
+    })
+    v.row("opt-$id", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, gap: 6.0, align: .Center, style: row_st }) { mut v =>
+        v.text_box("nm", name, .Fill, .Hug, v.style(ui.Style { font: l.font(l.label_size, if selected { .Medium } else { .Regular }), color: .Some(fg) }))
+        v.text("ct", count_s, v.style(ui.Style { font: ui.Font.aligned(l.hint_size * 13.0, town.pro.MONO, .Right), color: .Some(if selected { l.on_soft } else { l.muted }) }))
+    }
+    v.on_click(.PickPack(id.clone()))
+    attach_say(mut v, v.scope_id().child("opt-$id"), info_of(name, "Shows the $count_s sounds of $name."))
+}
+
+priv fn draw_kind_chip(mut v: ui.View<town.library.Msg>, chip: town.library.KindChip, on: bool, scheme: town.desk.Scheme, l: town.pro.Look) {
+    let dead = !on && chip.count == 0
+    let hue = kind_color(chip.key, scheme, l)
+    let bg = if on { l.accent_fill } else { l.press }
+    let fg = if on { l.on_accent } else if dead { l.muted } else { l.text }
+    let ring = if on { l.on_accent } else { ui.Color.mix_srgb(l.text, hue, 0.45) }
+    let chip_id = v.scope_id().child("chip-${chip.key}")
+    let chip_st = v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(if on { l.accent_fill } else if dead { l.press } else { l.press_over })
+        radius: 11.0
+        pad: ui.Insets { left: 7.0, top: 0.0, right: 8.0, bottom: 0.0 }
+    })
+    v.row("chip-${chip.key}", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, gap: 5.0, align: .Center, style: chip_st }) { mut v =>
+        draw_dot(mut v, "dot", hue, ring)
+        v.text("lbl", chip.label, v.style(ui.Style { font: l.font(l.label_size, if on { .Medium } else { .Regular }), color: .Some(fg) }))
+    }
+    if !dead || on {
+        let next: Option<str> = if on { .None } else { .Some(chip.key.clone()) }
+        v.on_click(.PickKind(move next))
+    }
+    attach_say(mut v, chip_id, kind_chip_info(chip.label, on, chip.count))
+}
+
+priv fn draw_group_row(mut v: ui.View<town.library.Msg>, key: str, group_key: str, label: str, count: u64, open: bool, l: town.pro.Look) {
+    let st = v.style(ui.Style {
+        bg: .Some(l.panel)
+        hover_bg: .Some(l.quiet_over)
+        pad: ui.Insets { left: 15.0, top: 0.0, right: 32.0, bottom: 0.0 }
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, gap: 8.0, align: .Center, style: st }) { mut v =>
+        draw_chevron(mut v, "chev", open, l.muted)
+        v.text_box("lbl", label, .Fill, .Hug, v.style(ui.Style { font: l.font(l.label_size), color: .Some(l.muted) }))
+        v.text("ct", "$count", v.style(ui.Style { font: ui.Font.aligned(l.hint_size * 13.0, town.pro.MONO, .Right), color: .Some(l.muted) }))
+    }
+    v.on_click(.ToggleFold(group_key.clone()))
+}
+
+priv fn draw_matched_name(
+    mut v: ui.View<town.library.Msg>,
+    name: str,
+    query: str,
+    normal_st: ui.StyleId,
+    match_st: ui.StyleId,
+) {
+    if query.is_empty() {
+        v.text_box("nm", name, .Fill, .Hug, normal_st)
+        return
+    }
+    let ranges = town.library.match_ranges(name, query)
+    if ranges.is_empty() {
+        v.text_box("nm", name, .Fill, .Hug, normal_st)
+        return
+    }
+    v.row("nm", ui.Box { w: .Fill, h: .Hug, gap: 0.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        let at: u64 = 0
+        for i in 0..ranges.len() {
+            let r = ranges[i]
+            if r.start > at {
+                v.text("p$i", name[at..r.start], normal_st)
+            }
+            v.text("m$i", name[r.start..r.end], match_st)
+            at = r.end
+        }
+        if at < name.len() {
+            v.text("tail", name[at..name.len()], normal_st)
+        }
+    }
+}
+
+priv fn draw_sample_row(
+    mut v: ui.View<town.library.Msg>,
+    row_key: str,
+    entry_ix: u64,
+    entry: town.library.SoundEntry,
+    s: town.library.State,
+    desk: town.desk.Town,
+    l: town.pro.Look,
+) {
+    let is_brush = match desk.brush {
+        .Some(br) => br.id == entry.sample_id || (br.url is .Some(url) && url == entry.url)
+        .None => false
+    }
+    let in_piece = s.browser.in_piece.contains(entry.url)
+    let starred = s.browser.starred.contains(entry.sample_id)
+    let playing = s.browser.preview == .Some(entry_ix) && s.browser.playing && desk.heard_at.is_some()
+    let fault = entry.why_silent
+    let is_silent = fault.is_some()
+
+    let hue = kind_color(entry.group, desk.scheme, l)
+    let row_bg = if is_brush { l.accent_fill } else { ui.Color.clear() }
+    let row_hover = if is_brush { l.accent_fill } else { l.quiet_over }
+    let name_ink = if is_brush { l.on_accent } else if is_silent { l.muted } else { l.text }
+    let quiet_ink = if is_brush { l.on_accent } else { l.muted }
+    let match_ink = if is_brush { l.on_accent } else { l.accent }
+
+    let row_st = v.style(ui.Style {
+        bg: .Some(row_bg)
+        hover_bg: .Some(row_hover)
+        pad: ui.Insets { left: 6.0, top: 0.0, right: 6.0, bottom: 0.0 }
+    })
+    v.row(row_key, ui.Box { w: .Fill, h: .Fixed { pt: ROW_H }, gap: 4.0, align: .Center, style: row_st }) { mut v =>
+        // 1. Play cell (left).
+        let play_ink = if is_brush {
+            l.on_accent
+        } else if playing {
+            l.accent
+        } else if in_piece {
+            l.panel
+        } else {
+            hue
+        }
+        let badge: Option<ui.Color> = if in_piece && !is_brush {
+            .Some(l.accent)
+        } else {
+            .None
+        }
+        v.row("play", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center }) { mut v =>
+            if PREVIEW { draw_play_mark(mut v, "pm", playing, badge, play_ink) }
+            else { draw_dot(mut v, "kind", hue, if in_piece { l.accent } else { l.muted }) }
+        }
+        v.on_click(if PREVIEW { .HearRow(entry_ix) } else { .PickRow(entry_ix) })
+
+        // 2. Main row body: name (with matched highlights), silent mark, length. Click picks brush; drag carries.
+        v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let normal_st = v.style(ui.Style { font: l.font(l.text_size), color: .Some(name_ink) })
+            let match_st = v.style(ui.Style { font: l.font(l.text_size, .Medium), color: .Some(match_ink) })
+            draw_matched_name(mut v, entry.name, s.browser.query, normal_st, match_st)
+            if is_silent {
+                let mark_ink = if is_brush { l.on_accent } else { l.danger }
+                v.text("silent", "silent", v.style(ui.Style { font: l.font(l.hint_size), color: .Some(mark_ink) }))
+            }
+            let len_st = v.style(ui.Style {
+                font: ui.Font.aligned(l.hint_size * 13.0, town.pro.MONO, .Right)
+                color: .Some(quiet_ink)
+            })
+            v.text("len", town.library.format_length(entry.duration_sec), len_st)
+        }
+        v.on_click(.PickRow(entry_ix))
+        v.on_drag { ev => .Some(.DragRow { entry_ix, ev }) }
+
+        // 3. Star cell (right).
+        let star_ink = if is_brush { l.on_accent } else if starred { l.accent } else { l.muted }
+        v.row("star", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center }) { mut v =>
+            draw_star(mut v, "st", starred, star_ink)
+        }
+        v.on_click(.ToggleStar(entry.sample_id.clone()))
+    }
+}
+
+// Wheel goes only to the innermost on_input. Keep that handler on the viewport,
+// not its buttons, and use the same ListAt that placed the rows for their info.
+priv fn list_info(b: BrowserState, desk: town.desk.Town, at: ui.ListAt, e: ui.InputEvent) -> Option<town.pro.Info> {
+    let row = at.anchor + (std.f32.max(0.0, e.y - at.top) / ROW_H).to_u64()
+    if at.sticky is .Some(st) && e.y < st.y + ROW_H { row = st.row }
+    if row >= b.flat.len() { return .None }
+    if b.flat[row] is .Group { key, open, .. } {
+        let action = if open { "Folds the rows of this group away under its header." } else { "Opens this group again to show its rows." }
+        return .Some(info_of("Group", "$action The number counts them, folded or not. ${sound_group_info(key)}"))
+    }
+    let .Sample { entry_ix } = b.flat[row] else { return .None }
+    let .Some(idx) = b.index else { return .None }
+    let entry = idx.sounds[entry_ix]
+    if e.x >= e.rect.w - 26.0 {
+        if b.starred.contains(entry.sample_id) { return .Some(info_of("Starred", "${entry.name} is starred: it is listed under Starred. A press takes the star off. The star neither picks the row nor plays it.")) }
+        return .Some(info_of("Star", "Stars ${entry.name}, to find it again under Starred. The star neither picks the row nor plays it."))
+    }
+    if entry.why_silent is .Some(why) { return .Some(info_of("Cannot be read", "$why It stays listed so you can see why it is silent.")) }
+    if PREVIEW && e.x < 28.0 {
+        if b.preview == .Some(entry_ix) && b.playing && desk.heard_at.is_some() { return .Some(info_of("Stop", "Stops this sound. The field plays on as it was.")) }
+        return .Some(info_of("Play", "Plays this sound once and picks its row, so it is the brush and the arrow keys go on from it."))
+    }
+    let click = if desk.brush is .Some(br) && br.url is .Some(url) && url == entry.url { "The brush now: the strokes you paint play it." } else { "A click makes it the brush." }
+    let painted = if b.in_piece.contains(entry.url) { " It is on the field." } else { "" }
+    .Some(info_of("Factory sound", "$click Drag it onto the field for one stroke.$painted"))
+}
+
+fn draw_samples(mut v: ui.View<town.library.Msg>, s: town.library.State, desk: town.desk.Town, l: town.pro.Look) {
+    let b = s.browser
+    let list_id = v.scope_id().child("list-wrap")
+
+    // Head: search, sources, packs + scopes, kind chips.
+    v.col("head", ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets.xy(12.0, 5.5), style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
+        if b.source is .Factory { draw_search_row(mut v, b, l, list_id) }
+        draw_source_row(mut v, b, l)
+        if b.source is .Factory {
+            if b.index is .Some(idx) {
+                if !idx.packs.is_empty() || b.active_total > 0 {
+                    draw_pack_and_scopes(mut v, b, idx, l)
+                }
+                draw_kind_chips(mut v, b, desk, l)
+            }
+        }
+    }
+
+    // Non-Factory sources: state honestly that the Mac app does not have them yet.
+    if !(b.source is .Factory) {
+        let line = match b.source {
+            .Made => "Made sounds are not in the Mac app yet."
+            .Library => "Your account library is not in the Mac app yet."
+            .Local => "Local folders are not in the Mac app yet."
+            .Takes => "Recorded takes are not listed in the Mac app yet."
+            .Factory => ""
+        }
+        v.rect("list-line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(l.line) }) })
+        v.col("source-soon", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
+            v.text_box("msg", line, .Fill, .Hug, v.style(l.words(l.muted, l.label_size)))
+        }
+        return
+    }
+
+    // Loading or error state while the worker reads bank.zip.
+    let .Some(idx) = b.index else {
+        v.rect("list-line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(l.line) }) })
+        v.col("loading", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
+            match b.load_error {
+                .Some(why) => v.text_box("err", why, .Fill, .Hug, v.style(l.words(l.danger, l.label_size)))
+                .None => v.text_box("wait", "Reading the sounds", .Fill, .Hug, v.style(l.words(l.muted, l.label_size)))
+            }
+        }
+        return
+    }
+
+    // Top border of the list (accent while the list has keyboard focus).
+    let line_c = if b.list_focused { l.accent } else { l.line }
+    v.rect("list-line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(line_c) }) })
+
+    // Pack description lead when narrowed to one pack and not searching.
+    if b.pack != "all" && b.pack != "factory" && b.query.is_empty() && !b.pack_menu_open {
+        for i in 0..idx.packs.len() {
+            if idx.packs[i].id == b.pack && !idx.packs[i].description.is_empty() {
+                v.col("pack-lead", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 12.0, top: 6.0, right: 12.0, bottom: 4.0 } }) { mut v =>
+                    v.text_box("desc", idx.packs[i].description, .Fill, .Hug, v.style(l.words(l.muted, l.label_size)))
+                }
+                break
+            }
+        }
+    }
+
+    if b.pack_menu_open {
+        v.scroll("packs", ui.Box { h: .Fill }) { mut v =>
+            draw_pack_option(mut v, "all", "All packs", "${idx.sounds.len()}", b.pack == "all", l)
+            draw_pack_option(mut v, "factory", "Factory", "${idx.bank_count}", b.pack == "factory", l)
+            for p in idx.packs { draw_pack_option(mut v, p.id, p.name, "${p.sounds}", b.pack == p.id, l) }
+        }
+    } else if b.flat.is_empty() {
+        v.col("nothing", ui.Box { h: .Fill, pad: ui.Insets.all(12.0) }) { mut v =>
+            v.text("empty", "Nothing found", v.style(l.words(l.muted, l.text_size)))
+            if b.hidden_out_of_piece > 0 {
+                v.button("outside", "${b.hidden_out_of_piece} outside this piece", .PickScope(.All))
+                attach_say(mut v, v.scope_id().child("outside"), info_of("All", "Shows the matches outside the piece too."))
+            }
+        }
+    } else {
+        let height = if b.viewport > 0.0 { b.viewport } else { v.height() }
+        // A fold can grow this pane without any input. Realise up to the window
+        // height and let List clip, without changing the user's scroll anchor.
+        let at = list_at_for(b.flat, b.scroll_y, height, v.height())
+        v.col("list-wrap", ui.Box { h: .Fill, min_h: 3.0 * ROW_H, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
+                for r in at.first..at.end {
+                    match b.flat[r] {
+                        .Group { key, label, count, open } => draw_group_row(mut v, "grp-$key", key, label, count, open, l)
+                        .Sample { entry_ix } => draw_sample_row(mut v, "row-$entry_ix", entry_ix, idx.sounds[entry_ix], s, desk, l)
+                    }
+                }
+                if at.sticky is .Some(st) && b.flat[st.row] is .Group { key, label, count, open } {
+                    draw_group_row(mut v, "sticky-$key", key, label, count, open, l)
+                }
+            }
+        }
+        v.on_input { move e =>
+            match e.kind {
+                .Wheel { dy, .. } => .Send(.Scroll { dy, view_h: e.rect.h })
+                .Move => {
+                    if list_info(b, desk, at, e) is .Some(info) {
+                        if desk.info is .Some((title, text)) && title == info.title && text == info.text && e.rect.h == b.viewport { return .Pass }
+                        return .Send(.PointRow { info: move info, view_h: e.rect.h })
+                    }
+                    .Pass
+                }
+                .Key { key: .Down, .. } => .Send(.Walk { down: true, view_h: e.rect.h })
+                .Key { key: .Up, .. } => .Send(.Walk { down: false, view_h: e.rect.h })
+                .Key { key: .Space, repeat: false } => if PREVIEW { .Send(.ToggleHearBrush) } else { .Pass }
+                .Focus => .Send(.ListFocused(true))
+                .Blur => .Send(.ListFocused(false))
+                _ => .Pass
+            }
+        }
+        if desk.brush.is_some() && !desk.typing {
+            v.key(.Down, ui.Mods {}, .Walk { down: true, view_h: height })
+            v.key(.Up, ui.Mods {}, .Walk { down: false, view_h: height })
+        }
+    }
+    foot(mut v, b, desk, l)
+}
+
+priv fn scope_button(mut v: ui.View<Msg>, b: BrowserState, key: str, scope: Scope, count: u64, width: f32, l: town.pro.Look) {
+    let active = b.scope == scope
+    let dead = scope is .InPiece && !b.piece_applies
+    let ink = if dead { l.off } else { l.text }
+    let st = v.style(ui.Style { bg: .Some(if active { l.press_chosen } else { ui.Color.clear() }), hover_bg: .Some(l.press_over), radius: 2.0 })
+    v.row(key, ui.Box { w: .Fixed { pt: width }, h: .Fill, align: .Center, justify: .Center, style: st }) { mut v =>
+        match scope {
+            .Recent => draw_clock(mut v, "clock", ink)
+            .Starred => draw_star(mut v, "star", false, ink)
+            _ => v.text("text", key, v.style(ui.Style { font: l.font(l.label_size, if active { .Medium } else { .Regular }), color: .Some(ink) }))
+        }
+    }
+    if !dead { v.on_click(.PickScope(scope)) }
+    attach_say(mut v, v.scope_id().child(key), scope_info(scope, active, count, dead))
+}
+
+priv fn draw_pack_and_scopes(mut v: ui.View<Msg>, b: BrowserState, idx: Index, l: town.pro.Look) {
+    v.row("narrow", ui.Box { h: .Fixed { pt: l.row }, gap: 6.0 }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(l.press), hover_bg: .Some(l.press_over), radius: l.radius })
+        v.row("pack", ui.Box { h: .Fill, pad: ui.Insets.xy(9.0, 0.0), align: .Center, style: st }) { mut v =>
+            v.text_box("choice", current_pack_label(idx, b.pack), .Fill, .Fixed { pt: 18.0 }, v.style(l.words(l.text, l.text_size)))
+            draw_chevron(mut v, "arrow", !b.pack_menu_open, l.muted)
+        }
+        v.on_click(.TogglePackMenu)
+        attach_say(mut v, v.scope_id().child("pack"), pack_bar_info(idx, b.pack))
+        v.row("scopes", ui.Box { w: .Hug, h: .Fill, pad: ui.Insets.all(1.0), style: st }) { mut v =>
+            scope_button(mut v, b, "All", .All, b.counts.all, 32.0, l)
+            scope_button(mut v, b, "In piece", .InPiece, b.counts.in_piece, 57.0, l)
+            scope_button(mut v, b, "Recent", .Recent, b.counts.recent, 25.0, l)
+            scope_button(mut v, b, "Starred", .Starred, b.counts.starred, 25.0, l)
+        }
+    }
+}
+
+priv fn draw_kind_chips(mut v: ui.View<Msg>, b: BrowserState, desk: town.desk.Town, l: town.pro.Look) {
+    let count = b.kind_chips.len()
+    let rows = if b.kinds_open { (count + 2) / 3 } else { 1u64 }
+    let third = 2u64
+    if !b.kinds_open && b.kind is .Some(key) {
+        for i in 3..count { if b.kind_chips[i].key == key { third = i; break } }
+    }
+    for r in 0..rows {
+        v.row("kinds-$r", ui.Box { h: .Fixed { pt: 22.0 }, gap: 4.0, align: .Center }) { mut v =>
+            for i in (r * 3)..std.num.min(count, r * 3 + 3) {
+                let chip = b.kind_chips[if i == 2 { third } else { i }]
+                let active = b.kind is .Some(k) && k == chip.key
+                draw_kind_chip(mut v, chip, active, desk.scheme, l)
+            }
+            if r == 0 && count > 3 {
+                v.spacer("space", .Fill, .Fill)
+                v.row("more", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    draw_three_dots(mut v, "dots", l.text)
+                }
+                v.on_click(.MoreKinds)
+                attach_say(mut v, v.scope_id().child("more"), info_of("Kinds", "Shows the rest of the kinds, or folds them away again."))
+            }
+        }
+    }
+}
+
+priv fn foot(mut v: ui.View<Msg>, b: BrowserState, desk: town.desk.Town, l: town.pro.Look) {
+    v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(l.line) }) })
+    let cap = if b.picked.is_some() { 68.0f32 } else { 46.0f32 }
+    v.scroll("foot", ui.Box { h: .Fill, max_h: if PREVIEW { cap + 26.0 } else { cap }, pad: ui.Insets.xy(12.0, 5.0), gap: 4.0 }) { mut v =>
+        let hint = if b.play_on_click { "A click plays it. Then paint it on the field.".clone() } else { "A click picks it. Then paint it on the field.".clone() }
+        if b.picked is .Some(ix) && b.index is .Some(index) && desk.brush is .Some(brush) && brush.url is .Some(url) && url == index.sounds[ix].url {
+            let e = index.sounds[ix]
+            let meta = "${sound_group_label(e.group)} · ${format_length(e.duration_sec)}"
+            if e.bpm is .Some(bpm) { meta.push(" · $bpm BPM") }
+            if b.pack == "all" && !e.pack_name.is_empty() { meta.push(" · ${e.pack_name}") }
+            v.row("brush", ui.Box { h: .Fixed { pt: 18.0 }, align: .Center, gap: 6.0 }) { mut v =>
+                v.text_box("name", e.name, .Fill, .Fill, v.style(l.words(l.text, l.text_size)))
+                v.text_box("meta", meta, .Fill, .Fill, v.style(l.words(l.muted, l.hint_size)))
+            }
+            attach_say(mut v, v.scope_id().child("brush"), info_of("Brush", "The sound you paint with: its name, its kind, its length, the tempo found in it and its pack. The line under it says how it sounds, or why it cannot be read."))
+            hint = e.description.clone()
+        }
+        let text = if !b.notice.is_empty() { b.notice.clone() } else if b.preview.is_some() && !b.playing { "Preparing the sound…" } else { move hint }
+        if !text.is_empty() {
+            v.text_box("hint", text, .Fill, .Hug, v.style(l.words(if b.notice.is_empty() { l.muted } else { l.danger }, l.label_size)))
+        }
+        if !PREVIEW { return }
+        v.row("levels", ui.Box { h: .Fixed { pt: 22.0 }, align: .Center, gap: 8.0 }) { mut v =>
+            let ink = if b.play_on_click { l.accent } else { l.muted }
+            v.canvas_static("phones", ui.Size { w: 18.0, h: 18.0 }) { mut c =>
+                let st = ui.canvas.StrokeStyle { width: 1.5, ink }
+                c.arc(ui.canvas.Pt.new(8.0, 10.0), 6.0, 3.14159, 6.28318, st)
+                for x in [3.0f32, 13.0f32] { c.line(ui.canvas.Pt.new(x, 10.0), ui.canvas.Pt.new(x, 15.0), ui.canvas.StrokeStyle { width: 3.0, ink }) }
+            }
+            v.on_click(.PlayOnClick)
+            let click = if b.play_on_click { "Makes a click on a row play it as well as pick it. It is on now: turn it off to pick rows in silence. The play cell at the start of a row plays it either way." }
+                else { "Makes a click on a row play it as well as pick it. It is off now, so a click only picks, and the play cell at the start of a row still plays it." }
+            attach_say(mut v, v.scope_id().child("phones"), info_of("Play on click", click))
+            // The dB taper gives more travel near unity. Only playback uses 20 dB per decade.
+            let span = std.f64.pow(10.0, 0.1) - 0.1
+            let x = 4.0f32 + 156.0 * ((std.f64.pow(10.0, b.db / 60.0) - 0.1) / span).to_f32()
+            v.canvas_static("gain", ui.Size { w: 164.0, h: 20.0 }) { mut c =>
+                c.line(ui.canvas.Pt.new(0.0, 10.0), ui.canvas.Pt.new(164.0, 10.0), ui.canvas.StrokeStyle { width: 1.0, ink: l.muted })
+                c.line(ui.canvas.Pt.new(0.0, 10.0), ui.canvas.Pt.new(x, 10.0), ui.canvas.StrokeStyle { width: 4.0, ink: l.muted })
+                c.line(ui.canvas.Pt.new(x, 2.0), ui.canvas.Pt.new(x, 18.0), ui.canvas.StrokeStyle { width: 8.0, ink: l.muted })
+            }
+            v.on_drag { ev =>
+                let place = ui.clamp01((ev.ratio_x() * 164.0 - 4.0) / 156.0)
+                .Some(.Volume(60.0 * std.f64.log10(0.1 + span * place.to_f64())))
+            }
+            attach_say(mut v, v.scope_id().child("gain"), info_of("Preview volume", "In dB: 0.0 is as loud as it was made, −∞ is silent. How loud a row is heard before you use it. Nothing in the piece changes."))
+            let tenths = std.f64.round(std.f64.abs(b.db) * 10.0).to_u64()
+            let sign = if b.db < 0.0 { "−" } else if b.db > 0.0 { "+" } else { "" }
+            let db = if b.db <= -60.0 { "−∞ dB" } else { "$sign${tenths / 10}.${tenths % 10} dB" }
+            v.text_box("db", db, .Fill, .Hug, v.style(ui.Style { color: .Some(l.muted), font: l.font(l.label_size, .Regular, .Right) }))
+        }
+    }
+}

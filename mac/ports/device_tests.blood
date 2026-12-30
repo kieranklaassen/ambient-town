@@ -1,0 +1,233 @@
+namespace town.ports
+
+priv fn room() -> town.desk.Town needs { std.sys.Fs } fails { std.sys.IoError, town.score.Unreadable } {
+    let piece = town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
+    town.desk.Town { piece, catalog: town.sound.Catalog { sounds: [] }, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
+}
+
+priv fn audio_pair() -> Vec<AudioDevice> {
+    [AudioDevice { device_id: "a", name: "Interface", channels: 2, system: true, min_frames: 32, max_frames: 2048, nominal_rate: 48000.0 },
+     AudioDevice { device_id: "b", name: "Mic", channels: 1, nominal_rate: 16000.0, bluetooth: true }]
+}
+
+priv fn call(mut s: State, desk: town.desk.Town, tool: str, args: str, mut out: town.desk.Asks) needs { std.sys.Env, std.sys.Fs } fails { std.json.Bad } {
+    out.all.clear()
+    let permission = s.audio.permission
+    s.audio_errand(desk, town.desk.Errand { id: out.next, tool: tool.clone(), with: std.json.Value.parse(args)? }, permission, mut out)
+}
+
+test "the first device list applies the saved output; wakes coalesce and a late list cannot undo a newer one" {
+    let desk = provide { std.sys.Host } { room()? }
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let s = State {}
+        let out = town.desk.Asks.new(.Ports, 1)
+        let saved = AudioChoices { output: "b", buffer: "512", first: "a", first_name: .Some("Interface") }
+        s.audio.choices = saved.clone()
+        assert s.audio.request_list()
+        for tool in ["get_audio_output", "get_live_input"] {
+            call(mut s, desk, tool, "{}", mut out)?
+            assert out.all.len() == 1
+            let .Reply { outcome: .Told(value), .. } = out.all[0].ask else { assert false; return }
+            let text = value.encode()
+            assert std.text.contains(text, "still being read") && !std.text.contains(text, "not connected")
+        }
+        for (tool, args) in [("set_input_source", r#"{"deviceId":"b"}"#), ("set_audio_output", r#"{"deviceId":"system"}"#), ("set_live_input", r#"{"enabled":true}"#)] {
+            call(mut s, desk, tool, args, mut out)?
+            assert out.all.len() == 1 && out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && std.text.contains(why, "still being read")
+            assert s.audio.choices == saved && !s.audio.requested && !s.audio.asking
+        }
+        out.all.clear()
+        assert !s.audio.request_list() && !s.audio.request_list()
+        let first = DeviceList { serial: 1, inputs: [], outputs: audio_pair() }
+        assert s.audio.receive_list(first.clone(), .Granted, desk, mut out)
+        assert out.all.any({ r => r.ask is .Output { device: .Some("b"), frames: .Some(512) } })
+        assert out.all.any({ r => r.ask is .InputDevices(names) && names.is_empty() })
+        let second = DeviceList { serial: 2, inputs: audio_pair(), outputs: audio_pair() }
+        assert !s.audio.receive_list(move second, .Granted, desk, mut out)
+        out.all.clear()
+        assert s.audio.request_list()
+        assert !s.audio.receive_list(move first, .Denied, desk, mut out)
+        assert out.all.is_empty() && s.audio.inputs == audio_pair() && s.audio.permission == .Granted
+    }
+}
+
+test "old MIDI and export choices survive adding audio; only the output starts on the next run" {
+    let desk = provide { std.sys.Host } { room()? }
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home")
+        let folder = "/home/Library/Application Support/Ambient Town"
+        std.sys.Fs.make_dir_all(folder)?
+        let old = r#"{"midi":"Push","settings":{"format":"both","shape":"loop","passes":3,"fadeSec":20,"fadeIn":"off","fadeInSec":30}}"#
+        std.sys.Fs.write("$folder/ports.json", std.bytes.of_str(old))?
+        let s = State {}
+        s.restore()
+        assert s.input == .Named("Push") && s.settings.passes == 3 && s.audio.choices == AudioChoices {}
+        let unnamed = r#"{"midi":"Push","settings":{"format":"both","shape":"loop","passes":3,"fadeSec":20,"fadeIn":"off","fadeInSec":30},"audio":{"first":"a","channels":"left","recordWithEffects":true,"layerFadeDb":0,"secondOn":false,"second":"b","secondChannels":"right","level":1,"voiceOver":false,"output":"a","buffer":"min"}}"#
+        std.sys.Fs.write("$folder/ports.json", std.bytes.of_str(unnamed))?
+        s.restore()
+        assert s.audio.choices == AudioChoices { first: "a", channels: "left", second: "b", second_channels: "right", output: "a" }
+        let out = town.desk.Asks.new(.Ports, 10)
+        s.audio.refresh([], audio_pair(), .Granted, desk, mut out)
+        assert out.all.any({ r => r.ask is .Output { device: .Some("a"), frames: .None } })
+        assert out.all.any({ r => r.ask is .InputDevices(names) && names.is_empty() })
+        out.all.clear()
+        s.audio.refresh(audio_pair(), audio_pair(), .Granted, desk, mut out)
+        assert out.all.len() == 1 && out.all[0].ask is .InputDevices(names) && names == ["Interface", "Mic"]
+        out.all.clear()
+        s.audio.refresh(audio_pair(), audio_pair(), .Granted, desk, mut out)
+        assert out.all.is_empty()
+        call(mut s, desk, "set_input_source", r#"{"channels":"mono","recordWithEffects":false,"layerFadeDb":1.5}"#, mut out)?
+        call(mut s, desk, "set_second_input", r#"{"on":true,"deviceId":"b","voiceOver":true,"level":2}"#, mut out)?
+        call(mut s, desk, "set_live_input", r#"{"enabled":true}"#, mut out)?
+        call(mut s, desk, "set_audio_output", r#"{"buffer":"2048","deviceId":"b"}"#, mut out)?
+        let again = State {}
+        again.restore()
+        assert again.input == .Named("Push") && again.settings.format == "both" && again.settings.passes == 3
+        assert again.audio.choices == s.audio.choices && !again.audio.requested
+        assert again.audio.choices.first_name == .Some("Interface")
+        assert again.audio.choices.second_name == .Some("Mic") && again.audio.choices.output_name == .Some("Mic")
+        out.all.clear()
+        again.audio.refresh(audio_pair(), audio_pair(), .Granted, desk, mut out)
+        assert out.all.any({ r => r.ask is .Output { device: .Some("b"), frames: .Some(2048) } })
+        assert !out.all.any({ r => r.ask is .Input { .. } })
+    }
+}
+
+test "any never duplicates the default, including when the two swap" {
+    let desk = provide { std.sys.Host } { room()? }
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let s = State {}
+        let out = town.desk.Asks.new(.Ports, 1)
+        s.audio.refresh(audio_pair(), [], .Granted, desk, mut out)
+        call(mut s, desk, "set_second_input", r#"{"deviceId":"a","on":true}"#, mut out)?
+        assert out.all[0].ask is .Reply { outcome: .Refused { .. }, .. } && !s.audio.choices.second_on
+        call(mut s, desk, "set_second_input", r#"{"deviceId":"any","on":true,"level":0,"voiceOver":true}"#, mut out)?
+        assert !out.all.any({ r => r.ask is .Input { .. } })
+        call(mut s, desk, "set_live_input", r#"{"enabled":true}"#, mut out)?
+        assert out.all[0].ask is .Input { slot: 0, device: .Some("a"), channels: .Stereo { first: 0 } }
+        assert out.all[1].ask is .Input { slot: 1, device: .Some("b"), channels: .One { index: 0 } }
+        assert out.all[2].ask is .Blend { slot: 1, gain, over: true } && gain == 0.0
+        let .Reply { outcome: .Told(value), .. } = out.all[3].ask else { assert false; return }
+        assert value.get("enabled")?.as_bool() == .Some(false) && value.get("requested")?.as_bool() == .Some(true)
+        assert value.get("second")?.get("state")?.as_str() == .Some("waiting")
+        desk.inputs[1] = .On { rate: 48000.0, latency_sec: 0.01, level: 0.0, dropped: 0 }
+        let devices = audio_pair()
+        let c = AudioDevice { device_id: "c", name: "USB", channels: 2 }
+        out.all.clear()
+        s.audio.refresh([devices[0].clone(), c.clone(), devices[1].clone()], [], .Granted, desk, mut out)
+        assert !out.all.any({ r => r.ask is .Input { .. } })
+        call(mut s, desk, "get_live_input", "{}", mut out)?
+        let .Reply { outcome: .Told(playing), .. } = out.all[0].ask else { assert false; return }
+        assert playing.get("second")?.get("device")?.as_str() == .Some("Mic")
+        out.all.clear()
+        s.audio.refresh([devices[0].clone(), c.clone()], [], .Granted, desk, mut out)
+        assert out.all[0].ask is .Input { slot: 1, device: .None, .. }
+        assert out.all[1].ask is .Input { slot: 1, device: .Some("c"), .. }
+        call(mut s, desk, "set_live_input", r#"{"enabled":false}"#, mut out)?
+        desk.inputs[1] = .Off
+        s.audio.refresh([devices[0].clone(), devices[1].clone(), move c], [], .Granted, desk, mut out)
+        call(mut s, desk, "set_live_input", r#"{"enabled":true}"#, mut out)?
+        assert out.all[1].ask is .Input { slot: 1, device: .Some("c"), .. }
+        s.audio.refresh(audio_pair(), [], .Granted, desk, mut out)
+        let changed = audio_pair()
+        changed[0].system = false
+        changed[1].system = true
+        out.all.clear()
+        s.audio.refresh(move changed, [], .Granted, desk, mut out)
+        assert out.all[0].ask is .Input { slot: 1, device: .None, .. }
+        assert out.all[1].ask is .Input { slot: 0, device: .Some("b"), .. }
+        assert out.all[2].ask is .Input { slot: 1, device: .Some("a"), .. }
+        call(mut s, desk, "set_second_input", r#"{"level":2,"voiceOver":false}"#, mut out)?
+        assert out.all[0].ask is .Blend { slot: 1, gain, over: false } && gain == 2.0 && out.all.len() == 2
+        call(mut s, desk, "set_live_input", r#"{"enabled":false}"#, mut out)?
+        assert out.all[0].ask is .Input { slot: 1, device: .None, .. } && out.all[1].ask is .Input { slot: 0, device: .None, .. }
+    }
+}
+
+test "a named second waits alone, a missing first closes both, and output falls back and returns" {
+    let desk = provide { std.sys.Host } { room()? }
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let s = State {}
+        let out = town.desk.Asks.new(.Ports, 1)
+        s.audio.refresh(audio_pair(), audio_pair(), .Granted, desk, mut out)
+        call(mut s, desk, "set_input_source", r#"{"deviceId":"a","channels":"right"}"#, mut out)?
+        call(mut s, desk, "set_second_input", r#"{"deviceId":"b","on":true}"#, mut out)?
+        call(mut s, desk, "set_audio_output", r#"{"deviceId":"b","buffer":"256"}"#, mut out)?
+        let .Reply { outcome: .Told(result), .. } = out.all[1].ask else { assert false; return }
+        assert result.get("runningOn")?.is_null() && std.text.contains(result.get("notes")?.at(0)?.encode(), "call quality")
+        call(mut s, desk, "set_live_input", r#"{"enabled":true}"#, mut out)?
+        assert out.all[0].ask is .Input { slot: 0, channels: .One { index: 1 }, .. }
+        let devices = audio_pair()
+        out.all.clear()
+        s.audio.refresh([devices[0].clone()], [devices[0].clone()], .Granted, desk, mut out)
+        assert out.all.any({ r => r.ask is .Output { device: .Some("a"), frames: .Some(256) } })
+        assert out.all.any({ r => r.ask is .Input { slot: 1, device: .None, .. } })
+        call(mut s, desk, "get_live_input", "{}", mut out)?
+        let .Reply { outcome: .Told(input), .. } = out.all[0].ask else { assert false; return }
+        assert input.get("second")?.get("waitingFor")?.as_str() == .Some("Mic is not plugged in. It plays in once it is back.")
+        call(mut s, desk, "get_audio_output", "{}", mut out)?
+        let .Reply { outcome: .Told(output), .. } = out.all[0].ask else { assert false; return }
+        assert std.text.contains(output.get("notes")?.at(0)?.encode(), "Mic is not connected")
+        out.all.clear()
+        s.audio.refresh(audio_pair(), audio_pair(), .Granted, desk, mut out)
+        assert out.all[0].ask is .Output { device: .Some("b"), frames: .Some(256) }
+        assert out.all[1].ask is .Input { slot: 1, device: .Some("b"), .. }
+        out.all.clear()
+        s.audio.refresh([devices[1].clone()], audio_pair(), .Granted, desk, mut out)
+        assert out.all[0].ask is .Input { slot: 1, device: .None, .. } && out.all[1].ask is .Input { slot: 0, device: .None, .. }
+        out.all.clear()
+        s.audio.refresh(audio_pair(), audio_pair(), .Granted, desk, mut out)
+        assert out.all[0].ask is .Input { slot: 0, device: .Some("a"), .. } && out.all[1].ask is .Input { slot: 1, device: .Some("b"), .. }
+    }
+}
+
+test "the permission answer follows the current choice and cannot switch the input back on" {
+    let desk = provide { std.sys.Host } { room()? }
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        for action in ["off", "change", "deny"] {
+            let s = State {}
+            let out = town.desk.Asks.new(.Ports, 1)
+            s.audio.refresh(audio_pair(), [], .Unknown, desk, mut out)
+            call(mut s, desk, "set_second_input", r#"{"on":true}"#, mut out)?
+            assert !s.audio.asking
+            call(mut s, desk, "set_live_input", r#"{"enabled":true}"#, mut out)?
+            assert s.audio.asking && out.all.is_empty()
+            if action == "off" { call(mut s, desk, "set_live_input", r#"{"enabled":false}"#, mut out)? }
+            if action == "change" { call(mut s, desk, "set_input_source", r#"{"deviceId":"b"}"#, mut out)? }
+            assert !out.all.any({ r => r.ask is .Input { .. } })
+            out.all.clear()
+            s.audio.refresh(audio_pair(), [], if action == "deny" { .Denied } else { .Granted }, desk, mut out)
+            if action == "off" { assert out.all.is_empty() && !s.audio.requested }
+            if action == "change" { assert out.all[0].ask is .Input { slot: 0, device: .Some("b"), .. } }
+            if action == "deny" {
+                assert out.all.len() == 1 && !s.audio.requested
+                let .Reply { outcome: .Refused { why }, .. } = out.all[0].ask else { assert false; return }
+                assert std.text.contains(why, "System Settings, Privacy & Security, Microphone")
+            }
+        }
+    }
+}
+
+test "bad arguments change nothing, even after valid fields" {
+    let desk = provide { std.sys.Host } { room()? }
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let s = State {}
+        let out = town.desk.Asks.new(.Ports, 1)
+        s.audio.refresh(audio_pair(), audio_pair(), .Granted, desk, mut out)
+        for (tool, args) in [
+            ("set_link", "{}"),
+            ("set_input_source", r#"{"channels":"third"}"#), ("set_input_source", r#"{"deviceId":"link:peer/mic"}"#),
+            ("set_input_source", r#"{"channels":"mono","layerFadeDb":2}"#), ("set_input_source", r#"{"deviceId":"gone"}"#),
+            ("set_second_input", r#"{"on":true,"level":2.01}"#), ("set_second_input", r#"{"level":-0.01}"#),
+            ("set_audio_output", r#"{"buffer":"128"}"#), ("set_audio_output", r#"{"deviceId":"b","buffer":256}"#),
+            ("set_live_input", r#"{"enabled":true,"extra":1}"#), ("set_live_input", "{}"), ("get_live_input", "[]"), ("measure_latency", "{}")
+        ] {
+            call(mut s, desk, tool, args, mut out)?
+            assert out.all.len() == 1 && out.all[0].ask is .Reply { outcome: .Refused { .. }, .. }
+            if tool == "set_link" || std.text.contains(args, "link:") {
+                assert out.all[0].ask is .Reply { outcome: .Refused { why: "Link is not in this app yet." }, .. }
+            }
+            assert !s.audio.requested && s.audio.choices == AudioChoices {}
+        }
+    }
+}

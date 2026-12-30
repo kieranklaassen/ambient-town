@@ -7,6 +7,15 @@ pub enum Msg {
     Begin
     Choose(Input)
     Read
+    Devices
+    Listed
+    Close
+    Say(town.pro.Info)
+    Menu(str)
+    Audio { tool: str, args: std.json.Value }
+    Configure(Settings)
+    CallOff
+    Reveal(str)
     Export(Settings)
     Check
     /// Comes once for each `out.ask(..)`, with the number that gave.
@@ -19,6 +28,15 @@ pub enum Msg {
 
 pub struct State {
     pub ready: bool = false
+    menu: str = ""
+    notice: Option<str> = .None
+    cancelling: bool = false
+    pub audio: Audio = Audio {}
+    pub audio_wake: Option<i32> = .None
+    pub audio_lists: Option<i32> = .None
+    partial: Vec<u8> = []
+    block: u64 = 0
+    medium: u64 = 0
     pub input: Input = .All
     pub sources: Vec<Source> = []
     pub destinations: Vec<Source> = []
@@ -37,18 +55,34 @@ pub struct State {
     seed: f64 = 0.0
 }
 
-/// Draws the sheets `Export` and `Devices`. It draws nothing until this part is built.
-pub fn draw(_s: town.ports.State, _desk: town.desk.Town, mut _v: ui.View<town.ports.Msg>) {}
-
-pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>, bench: Bench) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, CoreMidi, std.os.Libc, town.sound.Library, std.Unsafe } {
+pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>, bench: Bench) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, CoreMidi, CoreAudio, std.os.Libc, town.sound.Library, std.Unsafe, ui.desktop.Host } {
+    let asking = s.audio.asking
     match move msg {
-        .Begin => { s.restore(); s.ready = true; s.listen(mut out) }
-        .Choose(input) => { s.choose(move input, mut out); s.keep(); s.listen(mut out) }
+        .Begin => { s.restore(); s.ready = true; s.listen(mut out); s.watch_audio() }
+        .Devices => s.changed()
+        .Listed => s.listed_devices(desk, mut out)
+        .Close => { s.menu = ""; s.notice = .None; let _ = out.ask(.Show(.None)) }
+        .Say(info) => { let _ = out.ask(.Say { title: info.title, text: info.text }) }
+        .Menu(name) => s.menu = if s.menu == name { "" } else { move name }
+        .Choose(input) => { s.menu = ""; s.choose(move input, mut out); s.keep(); s.listen(mut out) }
+        .Audio { tool, args } => {
+            s.menu = ""
+            let permission = s.access()
+            s.notice = s.apply_audio(tool, args, permission, .None, mut out)
+        }
+        .Configure(settings) => s.configure(desk.piece.session.score, move settings)
+        .CallOff => s.call_off(mut out)
+        .Reveal(path) => ui.desktop.reveal_file(path) catch { _ => { s.notice = .Some("Finder could not show the file.") } }
         .Read => s.listen(mut out)
         .Midi { port, bytes } => s.send(port, bytes)
         .Export(settings) => s.start(desk.piece.session.score, .Some(move settings), .None, mut out)
         .Answer(answer) => s.answer(move answer, mut out, mut cmds, bench)
         .Check => s.poll(mut out, mut cmds, bench)
-        .Do(errand) => s.errand(desk.piece.session.score, errand, mut out)
+        .Do(errand) => {
+            if errand.tool == "export_audio" { s.errand(desk.piece.session.score, errand, mut out); return }
+            let permission = s.access()
+            s.audio_errand(desk, errand, permission, mut out)
+        }
     }
+    if !asking && s.audio.asking { CoreAudio.request(CoreAudio.capture(), s.medium, s.block) }
 }
