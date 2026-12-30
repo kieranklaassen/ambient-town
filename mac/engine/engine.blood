@@ -106,6 +106,9 @@ pub fn Engine.forget(mut e: town.engine.Engine, source: str) needs { std.Unsafe 
 pub fn Engine.play(mut e: town.engine.Engine, from: f64) needs { std.Unsafe } {
     order(e.clock, .Some(frame(from)), .None, true, false)
 }
+pub fn Engine.pause(mut e: Engine) needs { std.Unsafe } {
+    order(e.clock, .None, .None, false, false)
+}
 pub fn Engine.stop(mut e: town.engine.Engine) needs { std.Unsafe } {
     order(e.clock, .None, .Some(0), false, false)
 }
