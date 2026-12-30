@@ -16,7 +16,7 @@ pub struct Device {
     @std.Json(omit_empty) pub tuning: Option<str> = .None
 }
 
-/// How much of a strip goes to a return. No level is silence.
+/// How much of a strip goes to a return. With no level it passes at full level.
 @std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
 pub struct Send { pub target: str, pub level: Option<f64> }
 
