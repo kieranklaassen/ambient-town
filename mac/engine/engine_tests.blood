@@ -974,8 +974,13 @@ test "go wakes the desk, travels with a seek, keeps the frame and changes the tu
         assert frame(e.at()) == 1105 && e.pass() == 7
         e.seek(0.049); live(e.clock, p, p + BLOCK * 4, BLOCK)
         assert e.pass() == 8 && frame(e.at()) == 80
+        e.pause()
+        for _ in 0..4 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        assert e.pass() == 8 && frame(e.at()) == 80 && read(p, 127) == 0.0
+        e.play(e.at()); live(e.clock, p, p + BLOCK * 4, BLOCK)
+        assert e.pass() == 8 && frame(e.at()) == 208 && read(p, 127) > 0.0
         e.stop(); live(e.clock, p, p + BLOCK * 4, BLOCK)
-        assert e.pass() == 0 && frame(e.at()) == 80
+        assert e.pass() == 0 && frame(e.at()) == 208
         town.sound.Library.free(p); e.finish()
     } }
 }

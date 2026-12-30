@@ -6,14 +6,14 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Play, pause, stop | set_transport | part | Audio clips play, and Stop lets the tails ring. Live keys and previews also sound while stopped. Checked live on macOS 27. No separate pause order. |
+| Play, pause, stop | set_transport | part | Pause holds position and pass through silence. Resume plays the same turn. Checked in the callback on Linux and macOS 27, not through the window. Stop lets tails ring. Live keys and previews sound while stopped. |
 | Put the playhead somewhere, and it stays there | seek | part | Strokes and automation follow the playhead. Live fingers stay on the speaker clock. No scheduled notes. |
 | Jump back to the start of the piece | seek | part | As for seek. |
-| Read or change the pass | set_pass | part | `Engine.pass` and `Engine.go` are connected to the desk. Stop resets the count; seek keeps it. There is no separate pause order. |
+| Read or change the pass | set_pass | yes | `Engine.pass` and `Engine.go` are connected to the desk. Stop resets the count. Seek and Pause keep it. |
 | Give a sound its own loop length | set_realign | part | Audio tracks count their own passes, including level automation. Loop lengths round to the nearest sample, less than a sample from today's app in the first passes (0.2–0.6 samples measured in the third), drifting by up to half a sample per pass. |
 | Set the piece's seed | set_seed | part | Stroke chance uses the seed and the counted pass. The Linux tests check draws against live-mix, including non-ASCII stroke ids. |
 | Push and pull the tape: play a little faster or slower, by hand | set_tape_speed | part | Tape moves the playhead and strokes at 0.25–4×, keeping fractional frames across changes. Keys, inputs, previews and effects keep the speaker clock. Tested in the callback on macOS 27, not by hand. The caller must restore normal speed for recording. |
-| Hear a click on every count of the bar while the piece plays | set_time | part | `click` sounds only in BPM mode, after master latency, outside the taps and export. A compiled KKF tick counted 3/8 at double tape speed through a loop on Linux and macOS 27. The switch still needs the app and Field. |
+| Hear a click on every count of the bar while the piece plays | set_time | part | `click` sounds only in BPM mode, after master latency, outside the taps and export. A compiled KKF tick counted 3/8 at double tape speed through a loop on Linux and macOS 27. The app and Field send the order. No listening check from the window. |
 
 On Linux the bounce and callback tests cover turn sources, including a
 stroke that runs over the loop edge. A job pins all its turns. The tests
@@ -138,7 +138,7 @@ midpoint. These performance changes stay out of the export.
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
 | Export the piece to a file, of one pass of the loop or many | export_audio | part | A worker renders frames, including the requested lead and tail. The last limiter can take a lower ceiling. With auto gain and `kk_shown`, the lowest lift from one listen sets the gain from the first sample. Older libraries keep live gain. Checked on macOS 27 with a quiet opening and a loud ending. Live keys and Perform are not in the bounce. |
-| See how far an export is, and how loud the file came out | get_state, export_audio | part | Progress and cancellation were checked with a worker on Linux and macOS 27. Not loudness. |
+| See how far an export is, and how loud the file came out | get_state, export_audio | part | Progress and cancellation were checked with a worker on Linux and macOS 27. Ports measures integrated loudness and true peak on the file. No comparison here with an external meter. |
 
 ## Painting
 
