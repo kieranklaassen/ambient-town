@@ -147,13 +147,19 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
         .Keys(keys) => s.town.keys = keys
         .Hush => s.engine.hush()
         .Take(hand) => s.town.hand = move hand
-        .Show(sheet) => s.town.sheet = sheet
+        .Show(sheet) => {
+            s.town.sheet = sheet
+            if sheet is .Account { cmds.send(Msg.Cloud(.Shown)) }
+        }
         .Turn(tab) => s.town.tab = tab
         .Side(side) => s.town.side = side
         .Shape { source, shape } => { let _ = s.town.shapes.insert(move source, move shape) }
         .Takes(takes) => s.town.takes = move takes
         .Brush(source) => s.town.brush = move source
-        .Carry(carried) => s.town.carried = move carried
+        .Carry(carried) => {
+            if carried is .Some(c) && c.dropped { cmds.send(Msg.Field(.Carried(c.clone()))) }
+            s.town.carried = move carried
+        }
         .Open { path } => return open(mut s, move path)
         .Pick { extensions, folders } => {
             s.away = true
@@ -395,7 +401,8 @@ priv fn keys() -> ui.Id { ui.key("window").child("town") }
 
 // Whether a click left the focus on something that takes no text. The window needs the keys back then. A person who walks the controls with Tab keeps the focus where it is.
 priv fn astray(s: ui.Scene<Msg>) -> bool {
-    if s.pressed() != ui.Id.none() || s.focused() == keys() { return false }
+    // A focus that was asked for and hasn't arrived yet is left alone.
+    if s.pressed() != ui.Id.none() || s.focused() == keys() || s.pending_focus.is_some() { return false }
     // A click beside a text field leaves the focus nowhere, and the next key would be lost.
     s.focused() == ui.Id.none() || !s.focus_visible()
 }
