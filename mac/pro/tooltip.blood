@@ -1,0 +1,76 @@
+namespace town.pro
+
+/// One timer per window. Track the actual hit control, without adding a Tab
+/// stop or a second input handler to the control that supplies the info.
+@derive(Copy)
+pub struct Tooltip {
+    pub owner: ui.Id = ui.Id.none()
+    pub anchor: Option<ui.Rect> = .None
+    priv timer: ui.kit.TooltipState = .Hidden
+    priv turns: u64 = 0
+}
+
+pub fn Tooltip.new() -> town.pro.Tooltip { town.pro.Tooltip {} }
+
+pub fn Tooltip.dismiss(mut tip: town.pro.Tooltip) {
+    tip.timer.reset()
+    tip.anchor = .None
+}
+
+/// Call after a frame. Invalidate the scene if the answer is true.
+pub fn Tooltip.tick<Msg>(mut tip: town.pro.Tooltip, scene: ui.Scene<Msg>, elapsed_ms: u32, turns: u64) -> bool {
+    let before = tip.anchor
+    let id = scene.hovered()
+    let config = ui.kit.TooltipConfig {}
+    if turns != tip.turns || !scene.pressed().is_none() {
+        tip.dismiss()
+        tip.turns = turns
+    } else if id != tip.owner {
+        tip.timer.on_leave(config)
+        if !id.is_none() { tip.timer.on_enter(config) }
+    } else {
+        let _ = tip.timer.tick(elapsed_ms, config)
+    }
+    tip.owner = id
+    tip.anchor = if tip.timer.is_visible() { scene.rect_of(id) } else { .None }
+    tip.anchor != before
+}
+
+priv fn units(pt: f32) -> i64 { (pt * 64.0).round().to_i64() }
+
+/// Draw a non-interactive hint in the root stack. The caller supplies the
+/// visible anchor from Tooltip and the short text for its owner.
+pub fn tooltip<Msg>(mut v: ui.View<Msg>, key: str, anchor: ui.Rect, text: str, l: town.pro.Look) {
+    if text == "" { return }
+    let vw = v.width()
+    let vh = v.height()
+    let font = l.font(l.label_size)
+    let width = std.f32.min(vw - 8.0, std.f32.min(240.0, v.measure_text(text, font) + 16.0))
+    if width <= 16.0 { return }
+    let lines: Vec<str> = []
+    let line = ""
+    for word in text.split_whitespace() {
+        let next = if line == "" { word.clone() } else { "$line $word" }
+        if line != "" && v.measure_text(next, font) > width - 16.0 {
+            lines.push(line.clone())
+            line = word.clone()
+        } else { line = move next }
+    }
+    lines.push(move line)
+    let height = 8.0 + 16.0 * lines.len().to_f32()
+    let rect = ui.PtRect.new(units(anchor.x), units(anchor.y), units(anchor.w), units(anchor.h))
+    let spec = ui.AnchorSpec { anchor: rect, placement: .Top, flip: true, shift: true, offset_main: units(6.0), offset_cross: 0, margin: units(4.0) }
+    let pos = ui.resolve_anchor(spec, units(width), units(height), ui.PtRect.new(0, 0, units(vw), units(vh)))
+    if !pos.fits { return }
+    let pad = ui.Insets { left: pos.x.to_f32() / 64.0, top: pos.y.to_f32() / 64.0 }
+    v.col(key, ui.Box { h: .Fill, pad }) { mut v =>
+        let style = v.style(ui.Style { overlay: true, bg: .Some(l.text), radius: l.radius, pad: ui.Insets.xy(l.space, l.gap) })
+        v.col("tip", ui.Box { w: .Fixed(width), h: .Fixed(height), style }) { mut v =>
+            v.describe(0u8, text)
+            for i in 0u64..lines.len() {
+                v.text_box("line$i", lines[i], .Fill, .Fixed(16.0), v.style(l.words(l.ground, l.label_size)))
+                v.decorative()
+            }
+        }
+    }
+}

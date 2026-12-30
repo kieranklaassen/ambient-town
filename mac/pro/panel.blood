@@ -1,0 +1,99 @@
+namespace town.pro
+
+/// A column of ordinary controls. Blood owns the wheel, clipping and scroll position.
+pub fn scroll_area<Msg>(mut v: ui.View<Msg>, key: str, height: ui.Sizing, body: |mut ui.View<Msg>| -> ()) {
+    v.scroll(key, ui.Box { h: height }, body)
+}
+
+@derive(Copy)
+pub struct Panel {
+    pub width: f32 = 420.0
+    pub height: f32 = 360.0
+}
+
+/// A raised panel. Its title stays put when the body scrolls.
+pub fn panel<Msg>(mut v: ui.View<Msg>, key: str, title: str, size: town.pro.Panel, l: town.pro.Look,
+    body: |mut ui.View<Msg>| -> ()) {
+    let box = panel_box(mut v, size, l, false)
+    v.col(key, box) { mut v =>
+        v.text_box("title", title, .Fill, .Fixed(l.row), v.style(l.words(l.text, l.title_size)))
+        town.pro.scroll_area(mut v, "body", .Fill, body)
+    }
+}
+
+priv fn panel_box<Msg>(mut v: ui.View<Msg>, size: town.pro.Panel, l: town.pro.Look, modal: bool) -> ui.Box {
+    let room = if size.height < 128.0 || size.width < 240.0 { l.space } else { 16.0 }
+    let style = v.style(ui.Style {
+        overlay: modal, blocks_input: modal, bg: .Some(l.raised), radius: l.panel_radius
+        pad: ui.Insets { left: room, right: room, top: if modal { 0.0 } else { room }, bottom: room }
+        shadow_blur: 32.0, shadow_dy: 10.0, shadow_alpha: 0.38
+    })
+    ui.Box { w: .Fixed(size.width), h: .Fixed(size.height), gap: if modal { 0.0 } else { 12.0 }, style }
+}
+
+/// Keep this with the caller's open sheet. On a turn close it as on Escape.
+@derive(Copy, Eq)
+pub struct Sheet {
+    pub back: ui.Id
+    pub opened: u64
+}
+
+@derive(Copy, Eq)
+pub enum SheetEvent { Focus(ui.Id), Close(ui.Id) }
+
+/// Draw in the window stack after the page and before any menus. Pass the id
+/// of the last enabled stop for Shift-Tab. Focus the returned id in both cases.
+pub fn sheet<Msg>(mut v: ui.View<Msg>, key: str, title: str, size: town.pro.Panel, s: town.pro.Sheet, turns: u64,
+    last: ui.Id, l: town.pro.Look, say: |move town.pro.Info| -> Msg, send: |town.pro.SheetEvent| -> Msg, body: |mut ui.View<Msg>| -> ()) {
+    if s.opened != turns { return }
+    let vw = v.width()
+    let vh = v.height()
+    let margin = if vh < 440.0 || vw < 640.0 { l.space } else { 24.0 }
+    let w = std.f32.min(size.width, std.f32.max(0.0, vw - 2.0 * margin))
+    let h = std.f32.min(size.height, std.f32.max(0.0, vh - 2.0 * margin))
+    let scrim = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack(key, ui.Box { h: .Fill, style: scrim }) { mut v =>
+        v.key(.Escape, ui.Mods {}, send(.Close(s.back)))
+        let first = town.pro.sheet_focus(v.scope_id())
+        v.rect("outside", ui.Box { h: .Fill })
+        v.decorative()
+        // Blood puts even decorative input targets in the Tab order.
+        v.on_input { move e =>
+            match e.kind {
+                .Down { .. } => .Send(send(.Close(s.back)))
+                .Focus => .Send(send(.Focus(if e.mods.shift { last } else { first })))
+                _ => .Pass
+            }
+        }
+        v.col("place", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let box = panel_box(mut v, town.pro.Panel { width: w, height: h }, l, true)
+            v.col("panel", box) { mut v =>
+                v.describe_dialog()
+                v.row("head", ui.Box { h: .Fixed(48.0), align: .Center, gap: l.space }) { mut v =>
+                    v.text_box("title", title, .Fill, .Fixed(l.row), v.style(l.words(l.text, l.title_size)))
+                    sheet_close(mut v, title, l.over(l.raised), say, send(.Close(s.back)))
+                }
+                town.pro.scroll_area(mut v, "body", .Fill, body)
+            }
+        }
+    }
+}
+
+priv fn sheet_close<Msg>(mut v: ui.View<Msg>, title: str, l: town.pro.Look, say: |move town.pro.Info| -> Msg, move msg: Msg) {
+    let over = v.is_hovered(v.scope_id().child("close"))
+    let style = v.style(ui.Style { radius: l.radius, hover_bg: .Some(l.quiet_over), border_w: 2.0,
+        border: .Some(ui.Color.clear()), pressed_border: .Some(l.accent) })
+    v.row("close", ui.Box { w: .Fixed(l.row), h: .Fixed(l.row), style }) { mut v =>
+        let font = l.font(l.title_size, .Regular, .Center)
+        v.text_box("cross", "×", .Fill, .Fill, v.style(ui.Style { font, color: .Some(l.text) }))
+        v.decorative()
+    }
+    v.on_click(move msg)
+    v.describe(0u8, "Close")
+    press_info(mut v, over, town.pro.Info { title: "Close", text: "Close $title and return to the page." }, say)
+}
+
+/// The first Tab stop of a sheet, for cmds.focus on opening.
+pub fn sheet_focus(id: ui.Id) -> ui.Id {
+    id.child("place").child("panel").child("head").child("close")
+}
