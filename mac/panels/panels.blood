@@ -2,7 +2,7 @@
 namespace town.panels
 
 @derive(Eq)
-pub enum Msg { Begin, Answer(town.desk.Answer), Play, Stop }
+pub enum Msg { Begin, Answer(town.desk.Answer), Do(town.desk.Errand), Play, Stop }
 
 pub struct State { pub bottom: bool = true }
 
@@ -15,7 +15,7 @@ pub fn top(_s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
             pad: ui.Insets.xy(12.0, 4.0), radius: l.radius, font: ui.Font { scale: l.text_size }
             color: .Some(if on { l.on_accent } else { l.text }), bg: .Some(if on { l.accent } else { l.raised })
         }), if on { .Stop } else { .Play })
-        v.key(ui.KeyIn.Char { ch: ' ' }, ui.Mods {}, if on { .Stop } else { .Play })
+        v.key(ui.KeyIn.Space, ui.Mods {}, if on { .Stop } else { .Play })
         v.text("time", "${(desk.at * 10.0).round() / 10.0}", v.style(l.words(l.muted, 1.0)))
     }
 }
@@ -44,5 +44,12 @@ pub fn on(mut _s: town.panels.State, _desk: town.desk.Town, move msg: town.panel
         .Play => { let _ = out.ask(.Play) }
         .Stop => { let _ = out.ask(.Stop) }
         .Begin | .Answer(_) => {}
+        .Do(errand) => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } }) }
     }
 }
+
+/// Draws the status bar, the last row of the window.
+pub fn status(_s: town.panels.State, _desk: town.desk.Town, mut _v: ui.View<town.panels.Msg>) {}
+
+/// Draws the info view, in the corner under the browser.
+pub fn info(_s: town.panels.State, _desk: town.desk.Town, mut _v: ui.View<town.panels.Msg>) {}

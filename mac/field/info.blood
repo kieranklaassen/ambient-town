@@ -5,7 +5,7 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
     let seconds = length.to_u64()
     let top = town.pro.Look.own().bar
     if y < top { return tool_info(x, y, w, seconds) }
-    let p = pane(w - 40.0, h - top - 40.0, length, s.zoom, s.scroll)
+    let p = pane(w - 40.0, h - top - 40.0, length, s.zoom, scroll_at(s, desk, w - 40.0))
     if x < 40.0 {
         if y < top + 20.0 { return ("Depth", "Heads the ruler down the left of the field: what a stroke's height does to its sound. Depth is at 100 percent, set with Depth in the toolbar.") }
         if y < top + 40.0 { return ("Set marker", "Sets a marker where the playhead is: a place to send the playhead back to. While it plays the marker lands on the nearest step of the snap, since a press never lands on the moment that was meant.\nKey: Shift+M.") }
@@ -26,8 +26,13 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
         return ("Time ruler", "The time along the loop, from 0:00 to its end at ${clock(length, 1.0)}. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.\nThe brace on it is the loop itself, lit while the loop is on: its end drags to make the piece longer or shorter.\nCtrl+L with a stroke or a part selected puts the brace around it: the loop then comes round on that stretch alone, and a click outside it puts the playhead at its start.\nCtrl and the wheel zoom in and out around the pointer. Zoomed in, the wheel alone moves along the loop.\nOn a touch screen two fingers pinch to zoom, and moved together they carry the loop along.")
     }
     if y < top + 40.0 { return ("Markers", "Places to send the playhead to. Double-click here to set one; the flag at the left sets one where the playhead is. A key or a pad can be given to each in Key Map and MIDI Map.\nKey: Shift+M.") }
+    if s.painting {
+        if desk.brush is .None { return ("Paint", "Pick a sound in the browser to paint with, or drag one onto the field.\nUntil then a click puts the playhead there and lets go of the selection. Ctrl+drag sketches a sound to be made instead.\nHeight is depth: a stroke at the top sounds near, and lower down it plays quieter, duller, off to a side and further into the room.") }
+        return ("Paint", "Drag across the field to paint the brush. Bigger brush, louder. Lower, further away.\nA click lays the whole sound down from that point, as far as the loop has room. Alt lets go of the snap. While the loop is not playing, the brush sounds for as long as it is held. Ctrl+drag sketches a sound to be made instead.")
+    }
     for track in desk.piece.session.score.tracks {
-        if track is .Audio { clips, .. } {
+        if track is .Audio { id, clips, .. } {
+            if brush_id(id) is .None { continue }
             for clip in clips {
                 if bounds(p, clip).contains(at, y - top - 40.0) {
                     return ("Stroke", "A click selects the stroke and a drag moves it, along the loop and through the depth. Alt lets go of the snap; Ctrl drags a copy and leaves the stroke where it is.\nIts ends trim or loop it, the knobs on its top edge fade it and the grip on its line sets its level. A double-click opens the effects of its sound; on a knob or the grip it resets that.\nShift and a drag along it selects a part of it; Shift and a click adds it to the selection, or takes it out.\nOne pip: it plays the same every pass.")

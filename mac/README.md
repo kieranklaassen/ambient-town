@@ -46,11 +46,25 @@ Each folder is a member of the workspace, with a namespace of its own.
 | `app` | The window. It is the only place where an `Ask` is carried out. |
 
 A part that is drawn has the same four names: `State`, `Msg`, `draw` and `on`.
-Its `Msg` has `Begin`, which comes once when the window opens, and `Answer`,
-which comes once for each ask.
+Its `Msg` has `Begin`, which comes once when the window opens, `Answer`,
+which comes once for each ask, and `Do`, an errand from another part or from an
+agent's tool (`Ask.Have`). An errand is answered with `Ask.Reply`, at once or
+when it is done.
 `draw` only reads. `on` changes the part's own `State`, asks for the rest with
 `out.ask(..)`, and does later work through `cmds`. No part changes the piece
 itself or reaches into another part.
+
+Slow work leaves the window's thread. A part that has some gives a `Bench` with
+two channels, jobs and results, and a function `work(bench)` that takes jobs
+until the channel closes. `main` forks one for each such part, closes it at the
+end and hands the bench to the part's `on`, which looks for results with
+`cmds.after`. A loop and one worker have run side by side like this on Linux, and
+not yet beside the window on a Mac.
+
+The window's outer column hears the keys, and `town.play.hears` says at once
+which of them it plays. The rest go on to the shortcuts (`v.key`). A click on
+anything but a text field gives the focus back to that column (`astray` in
+`app/main.blood`), so no part has to.
 
 `COVERAGE.md` in a folder lists what that part answers for and what of it works.
 
@@ -70,6 +84,11 @@ itself or reaches into another part.
 - A package that calls outside Blood names each symbol under `ffi`, and only such
   a package may hold `std.Unsafe`. What a package may do (`caps`) is repeated in
   `app/package.blood`.
-- `ui.desktop` has file dialogs, notifications and the keychain. `ui` hands on no
-  right clicks, and a `v.canvas` draws 256 strokes at most (`v.tris` draws more).
+- `ui.desktop` has file dialogs, notifications and the keychain. On a Mac `ui`
+  hands on no right clicks, though `on_input` has a name for them, and a `v.canvas` draws 256 strokes at most (`v.tris` draws more).
+- The space bar comes as `ui.KeyIn.Space`, never as a `Char` or as `Text`.
+- `blood test` fails on Linux for a part that draws when libharfbuzz-dev is
+  installed, as `.agents/setup` does: `ui` then uses inline assembly that Blood
+  refuses. Point `BLOOD_CC` at a small Clang wrapper that leaves out
+  `-I/usr/include/harfbuzz`, or run the tests on a Mac.
 - After a change to a `package.blood`, run `blood pkg lock`.

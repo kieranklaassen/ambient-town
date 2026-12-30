@@ -1,5 +1,26 @@
 namespace town.field
 
+/// A variant may change the source heard, never the brush that owns the stroke.
+fn brush_id(track: str) -> Option<i64> {
+    if !std.text.starts_with(track, "brush-") { return .None }
+    let id = std.num.parse_i64(track[6..track.len()]) catch { _ => return .None }
+    if track == "brush-$id" { .Some(id) } else { .None }
+}
+
+fn brush_name(score: town.score.Score, source: str, fallback: str) -> str {
+    for sound in score.sources {
+        if sound.id == source && sound.meta is .Some(meta) {
+            if meta.get_view("name") is .Some(name) { return name.as_str() ?? fallback.clone() }
+        }
+    }
+    fallback.clone()
+}
+
+fn seconds_of(score: town.score.Score, source: str) -> f64 {
+    for sound in score.sources { if sound.id == source { return sound.duration_sec ?? 0.0 } }
+    0.0
+}
+
 fn brush(index: u64) -> (ui.Color, ui.Color) {
     let pairs: [(u32, u32); 6] = [
         (0x5fb3a6, 0xb4ece2), (0x5a9ac0, 0xadd5ee), (0xa9b060, 0xe2e8a8),
@@ -15,17 +36,35 @@ fn bounds(p: Pane, clip: town.score.Clip) -> ui.Rect {
     ui.Rect.new(p.x(clip.start_sec.to_f32()), p.y(row), clip.duration_sec.to_f32() * p.second, p.y(rows))
 }
 
-fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town, s: State) {
-    let index: u64 = 0
-    let empty = Look { low: [], high: [], onsets: [], kind: "", tempo: .None, seconds: 0.0 }
-    for track in desk.piece.session.score.tracks {
-        if track is .Audio { name, clips, .. } {
+fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town) {
+    let empty = town.desk.Shape { low: [], high: [], onsets: [], kind: "", tempo: .None }
+    let score = desk.piece.session.score
+    let order = 0u64
+    for track in score.tracks {
+        if track is .Audio { id, name: fallback, clips, .. } {
+            let .Some(key) = brush_id(id) else { continue }
+            let base = "$key"
+            let index = order
+            order += 1
             if clips.len() == 0 { continue }
+            let name = brush_name(score, base, fallback)
+            let length = seconds_of(score, base).to_f32()
+            for source in score.sources {
+                if source.id == base && source.meta is .Some(meta) {
+                    if meta.get_view("colour") is .Some(n) {
+                        let colour = n.as_u64() ?? 0
+                        if colour >= 1 && colour <= 6 { index = colour - 1 }
+                    }
+                    break
+                }
+            }
             let (body, ink) = brush(index)
-            index += 1
             for clip in clips {
                 let r = bounds(p, clip)
                 if r.right() <= 0.0 || r.x >= p.w || r.y >= p.h || r.w < 1.0 || r.h <= 0.0 { continue }
+                let own = clip.source_id != base && desk.shapes.get_view(clip.source_id) is .Some(_)
+                let seconds = if own { seconds_of(score, clip.source_id).to_f32() } else { length }
+                let picked = selected(desk.hand, clip.id)
                 v.stack(clip.id, ui.Box { h: .Fill }) { mut v =>
                     let mid = r.h / 2.0
                     let fill = l.panel.mix_srgb(body, 0.17)
@@ -36,13 +75,13 @@ fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town,
                         let glow = fill.with_alpha(0.16 * (1.0 - d / 16.0))
                         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.x - d, r.y - d, r.w + 2.0 * d, r.h + 2.0 * d), radius: mid + d, fill: ui.Color.clear(), border_color: glow, border_w: 2.0 })
                     }
-                    let _ = v.paint_rect(ui.PaintRect { at: r, fill, radius: mid, border_w: 1.0, border_color: l.sunken.mix_srgb(body, 0.6) })
+                    let _ = v.paint_rect(ui.PaintRect { at: r, fill, radius: mid, border_w: if picked { 2.0 } else { 1.0 }, border_color: if picked { ink } else { l.sunken.mix_srgb(body, 0.6) } })
                     rect(mut v, r.x + mid, r.y + 1.0, r.w - r.h, 1.0, fill.mix_srgb(body, 0.38), 0.0)
-                    if s.looks.get_view(clip.source_id) is .Some(sound) {
-                        wave(mut v, p, r, clip, sound, body, ink)
+                    if desk.shapes.get_view(if own { clip.source_id } else { base }) is .Some(sound) {
+                        wave(mut v, p, r, clip, sound, seconds, body, ink)
                         tag(mut v, r, l, name, sound.kind, ink)
                     } else {
-                        wave(mut v, p, r, clip, empty, body, ink)
+                        wave(mut v, p, r, clip, empty, seconds, body, ink)
                         tag(mut v, r, l, name, "", ink)
                     }
                 }
@@ -89,22 +128,22 @@ fn fade(sec: f32, length: f32) -> f32 {
     gain * gain
 }
 
-fn peak(sound: Look, i: u64) -> f32 { std.num.max(sound.low[i].abs(), sound.high[i].abs()) }
+fn peak(sound: town.desk.Shape, i: u64) -> f32 { std.num.max(sound.low[i].abs(), sound.high[i].abs()) }
 
-fn wave(mut v: ui.View<Msg>, p: Pane, r: ui.Rect, clip: town.score.Clip, sound: Look, body: ui.Color, ink: ui.Color) {
+fn wave(mut v: ui.View<Msg>, p: Pane, r: ui.Rect, clip: town.score.Clip, sound: town.desk.Shape, seconds: f32, body: ui.Color, ink: ui.Color) {
     let offset = clip.offset_sec.to_f32()
     let duration = clip.duration_sec.to_f32()
     let total = std.num.min(sound.low.len(), sound.high.len())
     let mid = r.h / 2.0
     let y = r.y + mid
-    if total == 0 || sound.seconds <= offset {
+    if total == 0 || seconds <= offset {
         rect(mut v, r.x, y - 0.5, r.w, 1.0, body, 0.0)
         return
     }
     // Normalize the part heard, not the rest of the source or just the part on screen.
-    let pass = std.num.min(duration, sound.seconds - offset)
-    let first = std.num.min(total - 1, (offset / sound.seconds * total.to_f32()).to_u64())
-    let end = std.num.clamp(std.f32.ceil((offset + pass) / sound.seconds * total.to_f32()).to_u64(), first + 1, total)
+    let pass = std.num.min(duration, seconds - offset)
+    let first = std.num.min(total - 1, (offset / seconds * total.to_f32()).to_u64())
+    let end = std.num.clamp(std.f32.ceil((offset + pass) / seconds * total.to_f32()).to_u64(), first + 1, total)
     let loudest: f32 = 0.0
     for i in first..end { loudest = std.num.max(loudest, peak(sound, i)) }
     if loudest == 0.0 { loudest = 1.0 }
@@ -113,7 +152,7 @@ fn wave(mut v: ui.View<Msg>, p: Pane, r: ui.Rect, clip: town.score.Clip, sound: 
     let hits: Vec<f32> = []
     let last: f32 = -4.0
     for onset in sound.onsets {
-        let at = onset - offset
+        let at = onset.to_f32() - offset
         if at < 0.0 || at >= pass || at * p.second - last < 4.0 { continue }
         last = at * p.second
         hits.push(std.f32.round(if clip.reversed ?? false { (pass - at) * p.second } else { last }))

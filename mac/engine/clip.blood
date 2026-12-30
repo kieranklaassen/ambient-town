@@ -1,0 +1,123 @@
+namespace town.engine
+
+@derive(Copy)
+struct Pan { ll: f32 = 1.0, lr: f32 = 0.0, rl: f32 = 0.0, rr: f32 = 1.0 }
+
+fn pan(x: f64) -> Pan {
+    let angle = std.f64.min(1.0, std.f64.abs(x)) * std.f64.TAU / 4.0
+    let a = std.f64.cos(angle).to_f32()
+    let b = std.f64.sin(angle).to_f32()
+    if x < 0.0 { Pan { rr: a, rl: b } } else { Pan { ll: a, lr: b } }
+}
+
+@derive(Copy)
+struct Voice {
+    source: u64, state: u64, start: u64, length: u64, offset: u64, rise: u64, fall: u64
+    begin: u64, end: u64, pan: Pan, gain: f32, send: f32, b: f64, a1: f64, a2: f64
+}
+
+@derive(Copy)
+struct History {
+    l1: f64, l2: f64, r1: f64, r2: f64, gain: f32, data: u64
+    rise: u64, tail: u64, fall: u64, last: u64, passed: u64
+}
+
+priv const JOIN: u64 = 240
+
+priv fn largest(p: u64, first: u64, last: u64) -> f32 needs { std.Unsafe } {
+    let peak: f32 = 0.0
+    for i in first..last { peak = std.f32.max(peak, std.f32.abs(read(p, i + 1) - read(p, i))) }
+    peak
+}
+
+priv fn step(x: f32, beside: f32) -> bool { std.f32.abs(x) > std.f32.max(0.001, 2.0 * beside) }
+
+/// A sound cut mid-wave plays on under the next one for five milliseconds. Leave a natural attack alone.
+priv fn joins(mut h: History, v: Voice, data: u64, size: u64) needs { std.Unsafe } {
+    h.data = data; h.gain = v.gain; h.rise = v.rise; h.fall = v.fall; h.tail = 0
+    if size < 2 || v.offset >= size || v.length == 0 { return }
+    let end = std.num.min(size, v.offset + v.length)
+    let round = true
+    let enters = false
+    let leaves = false
+    for side in 0..2u64 {
+        let p = data + 16 + side * size * 4
+        let before = largest(p, 0, std.num.min(size - 1, JOIN))
+        let after = largest(p, size - std.num.min(size, JOIN + 1), size - 1)
+        if step(read(p, 0) - read(p, size - 1), std.f32.max(before, after)) { round = false }
+        if step(read(p, v.offset), largest(p, v.offset, std.num.min(size - 1, v.offset + JOIN))) { enters = true }
+        if step(read(p, end - 1), largest(p, end - std.num.min(end, JOIN + 1), end - 1)) { leaves = true }
+    }
+    if round && enters && v.rise == 0 { h.rise = std.num.min(JOIN, v.length) }
+    if v.fall != 0 { return }
+    if end < size && leaves { h.tail = std.num.min(JOIN, size - end) }
+    if end == size && round && enters { h.tail = JOIN }
+    if end == size && !round && leaves { h.fall = std.num.min(JOIN, v.length) }
+}
+
+fn voice(c: town.score.Clip, source: u64, state: u64) -> Voice {
+    let hz = std.f64.max(20.0, std.f64.min(23520.0, c.lowpass_hz ?? 23520.0))
+    let w = std.f64.TAU * hz / RATE
+    let alpha = std.f64.sin(w) / std.f64.sqrt(2.0)
+    let cos = std.f64.cos(w)
+    let placed = c.pan != .None || c.lowpass_hz != .None || c.space_db != .None
+    let db = c.space_db ?? -60.0
+    Voice {
+        source, state, start: frame(c.start_sec), length: frame(c.duration_sec), offset: frame(c.offset_sec)
+        rise: frame(c.fade_in_sec), fall: frame(c.fade_out_sec), pan: pan(c.pan ?? 0.0)
+        begin: frame(c.loop_start_sec ?? 0.0), end: if c.looped ?? false { frame(c.loop_end_sec ?? c.duration_sec) } else { 0 }
+        gain: if c.muted ?? false { 0.0 } else { std.f64.pow(10.0, c.gain_db / 20.0).to_f32() }
+        send: if db <= -60.0 { 0.0 } else { std.f64.pow(10.0, std.f64.min(24.0, db) / 20.0).to_f32() }
+        b: if placed { (1.0 - cos) / (2.0 * (1.0 + alpha)) } else { 0.0 }
+        a1: -2.0 * cos / (1.0 + alpha), a2: (1.0 - alpha) / (1.0 + alpha)
+    }
+}
+
+fn stroke(v: Voice, at: u64, cycle: u64, p: u64, wet: u64, n: u64) needs { std.Unsafe } {
+    let data = heard(v.source, 0)
+    if data == 0 { return }
+    let size = word(data, 0)
+    let speed = std.f64.from_bits(word(data, 1))
+    let ptr = std.ffi.MutPtr.from_raw<History>(v.state)
+    let h = ptr.read()
+    if h.data != data { joins(mut h, v, data, size) }
+    if size == 0 { return }
+    for i in 0..n {
+        let t = if cycle > 0 { (at + i) % cycle } else { at + i }
+        if t < h.last { h.passed = 1 }
+        h.last = t
+        let clock = if t < v.start && h.passed != 0 { t + cycle } else { t }
+        if clock < v.start || clock >= v.start + v.length + h.tail { continue }
+        let k = clock - v.start
+        let pos = v.offset + k
+        if v.end > v.begin && pos >= v.end { pos = v.begin + (pos - v.begin) % (v.end - v.begin) }
+        let j = (pos.to_f64() * speed).to_u64()
+        if k >= v.length { j %= size }
+        if j >= size { continue }
+        let gain = h.gain
+        h.gain += (v.gain - h.gain) * 0.000694203
+        if k < h.rise && !(h.passed != 0 && v.start == 0 && v.length >= cycle && v.rise == 0) { gain *= k.to_f32() / h.rise.to_f32() }
+        if k >= v.length { gain *= (v.length + h.tail - k).to_f32() / h.tail.to_f32() }
+        else if v.length - k < h.fall { gain *= (v.length - k).to_f32() / h.fall.to_f32() }
+        let x = read(data + 16, j) * gain
+        let y = read(data + 16, size + j) * gain
+        if v.b > 0.0 {
+            let a = x.to_f64() * v.b
+            let b = y.to_f64() * v.b
+            let l = a + h.l1
+            let r = b + h.r1
+            h.l1 = 2.0 * a - v.a1 * l + h.l2
+            h.l2 = a - v.a2 * l
+            h.r1 = 2.0 * b - v.a1 * r + h.r2
+            h.r2 = b - v.a2 * r
+            x = l.to_f32(); y = r.to_f32()
+        }
+        write(p, i, read(p, i) + x * v.pan.ll + y * v.pan.rl)
+        write(p, BLOCK + i, read(p, BLOCK + i) + x * v.pan.lr + y * v.pan.rr)
+        if v.send > 0.0 {
+            write(wet, i, read(wet, i) + x * v.send)
+            write(wet, BLOCK + i, read(wet, BLOCK + i) + y * v.send)
+        }
+    }
+    ptr.write(h)
+}

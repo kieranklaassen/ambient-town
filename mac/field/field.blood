@@ -1,44 +1,41 @@
 /// The field. Time runs to the right, and a row is how far back in the room a stroke sits.
 namespace town.field
 
-@derive(std.Json, Eq)
-pub struct Look {
-    pub low: Vec<f32>, pub high: Vec<f32>, pub onsets: Vec<f32>
-    pub kind: str, pub tempo: Option<f32>, pub seconds: f32
-}
-
 @derive(Eq)
 pub enum Msg {
-    Begin, Answer(town.desk.Answer)
-    Looks(Map<str, Look>)
-    /// Space the parent gives to the library and panels, before the first pointer event.
-    Outside(ui.Size)
-    Over { x: f32, y: f32, w: f32, h: f32, viewport: ui.Size }
+    Begin, Answer(town.desk.Answer), Do(town.desk.Errand), Placed(ui.Rect)
+    Pointer(ui.InputEvent), Select, Paint, Toggle, Escape, Delete, Undo, Redo, Zoom(f32)
 }
 
 /// What is the field's own and in no piece, such as the tool in hand and how far it is zoomed.
 pub struct State {
-    pub looks: Map<str, Look> = Map.new()
     pub zoom: f32 = 1.0, pub scroll: f32 = 0.0
-    pub outside: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+    pub area: Option<ui.Rect> = .None
+    pub painting: bool = false, pub follow: bool = true
+    pub cursor: ui.PointerCursor = .Default
+    drag: Option<Drag> = .None
+    pending: Option<u64> = .None
+    deleting: Option<u64> = .None
 }
 
 pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field.Msg>) {
     let l = town.pro.Look.own()
     let length = std.num.max(0.01f32, (desk.piece.session.score.transport.brace.length_sec ?? 32.0).to_f32())
-    let viewport = ui.Size { w: v.width(), h: v.height() }
-    let w = viewport.w - s.outside.w
-    let h = viewport.h - s.outside.h
-    v.stack("field", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(l.panel), clip_children: true }) }) { mut v =>
-        tools(mut v, l, w, length)
+    let area = s.area ?? ui.Rect.new(0.0, 0.0, v.width(), v.height())
+    let w = area.w
+    let h = area.h
+    v.stack("field", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        rect(mut v, 0.0, 0.0, w, l.bar + 40.0, l.panel, 0.0)
+        rect(mut v, 0.0, l.bar + 40.0, 40.0, h, l.panel, 0.0)
+        tools(mut v, l, w, length, s.painting)
         if w > 40.0 && h > l.bar + 40.0 {
-            let p = pane(w - 40.0, h - l.bar - 40.0, length, s.zoom, s.scroll)
+            let p = pane(w - 40.0, h - l.bar - 40.0, length, s.zoom, scroll_at(s, desk, w - 40.0))
             v.stack("time", placed(0.0, l.bar)) { mut v =>
                 v.stack("lanes", ui.Box { h: .Fill }) { mut v => rulers(mut v, p, l, desk) }
                 v.stack("room", placed(40.0, 40.0)) { mut v =>
-                    v.stack("pane", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(l.field), clip_children: true }) }) { mut v =>
+                    v.stack("pane", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                         grid(mut v, p, l)
-                        strokes(mut v, p, l, desk, s)
+                        strokes(mut v, p, l, desk)
                         v.stack("air", ui.Box { h: .Fill }) { mut v =>
                             haze(mut v, p, l, desk.at.to_f32())
                         }
@@ -49,9 +46,27 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
     }
     v.on_input { move e =>
         match e.kind {
-            .Move => .Send(.Over { x: e.x, y: e.y, w: e.rect.w, h: e.rect.h, viewport }),
+            .Down { button: .Left, .. } | .Move | .Up { button: .Left } | .Cancel | .Leave | .Wheel { .. } => .Send(.Pointer(e)),
             _ => .Pass
         }
+    }
+    let plain = ui.Mods {}
+    v.key(.Char { ch: '1' }, plain, .Select)
+    v.key(.Char { ch: '2' }, plain, .Paint)
+    v.key(.Char { ch: 'b' }, plain, .Toggle)
+    v.key(.Char { ch: 'w' }, plain, .Zoom(0.0))
+    v.key(.Char { ch: '=' }, plain, .Zoom(2.0))
+    v.key(.Char { ch: '+' }, plain, .Zoom(2.0))
+    v.key(.Char { ch: '+' }, ui.Mods { shift: true }, .Zoom(2.0))
+    v.key(.Char { ch: '-' }, plain, .Zoom(0.5))
+    v.key(.Escape, plain, .Escape)
+    v.key(.Delete, plain, .Delete)
+    v.key(.Backspace, plain, .Delete)
+    // The Linux host reports Control as the primary modifier, `cmd`.
+    for primary in [true, false] {
+        v.key(.Char { ch: 'z' }, ui.Mods { cmd: primary, ctrl: !primary }, .Undo)
+        v.key(.Char { ch: 'z' }, ui.Mods { cmd: primary, ctrl: !primary, shift: true }, .Redo)
+        v.key(.Char { ch: 'y' }, ui.Mods { cmd: primary, ctrl: !primary }, .Redo)
     }
 }
 
@@ -77,17 +92,39 @@ pub fn paint(clip: town.score.Clip, name: str) -> Option<f64> {
 
 pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Msg, mut out: town.desk.Asks, mut _cmds: ui.Cmds<town.field.Msg>) {
     match move msg {
-        .Looks(looks) => s.looks = move looks
-        .Outside(size) => s.outside = size
-        .Over { x, y, w, h, viewport } => {
-            // The viewport includes the library and panels. Only the input rect is ours.
-            s.outside = ui.Size { w: viewport.w - w, h: viewport.h - h }
-            let (title, text) = info(s, desk, x, y, w, h)
-            if desk.info is .Some((old_title, old_text)) {
-                if old_title == title && old_text == text { return }
-            }
-            let _ = out.ask(.Say { title, text })
+        .Placed(area) => s.area = .Some(area)
+        .Pointer(e) => pointer(mut s, desk, e, mut out)
+        .Do(job) => {
+            let outcome = perform(mut s, desk, job, mut out)
+            let _ = out.ask(.Reply { to: job.id, outcome })
         }
-        .Begin | .Answer(_) => {}
+        .Select => s.painting = false
+        .Paint => s.painting = true
+        .Toggle => s.painting = !s.painting
+        .Zoom(by) => zoom_at_head(mut s, desk, s.zoom * by)
+        .Escape => {
+            if s.drag is .Some(_) { cancel(mut s, mut out) }
+            else { let _ = out.ask(.Take(.Nothing)) }
+        }
+        .Undo => { cancel(mut s, mut out); let _ = out.ask(.Undo) }
+        .Redo => { cancel(mut s, mut out); let _ = out.ask(.Redo) }
+        .Delete => {
+            if desk.hand is .Clips { track, ids } {
+                if brush_id(track) is .None || ids.len() == 0 { return }
+                cancel(mut s, mut out)
+                s.deleting = .Some(out.ask(.Edit(remove_strokes(track, ids))))
+            }
+        }
+        .Answer(answer) => {
+            if s.pending == .Some(answer.id) {
+                s.pending = .None
+                if answer.outcome is .Refused { .. } { let _ = out.ask(.Cancel) }
+            }
+            if s.deleting == .Some(answer.id) {
+                s.deleting = .None
+                if answer.outcome is .Done { let _ = out.ask(.Take(.Nothing)) }
+            }
+        }
+        .Begin => {}
     }
 }

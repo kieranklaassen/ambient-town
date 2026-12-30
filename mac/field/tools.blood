@@ -1,17 +1,18 @@
 namespace town.field
 
-fn tools(mut v: ui.View<Msg>, l: town.pro.Look, w: f32, length: f32) {
+fn tools(mut v: ui.View<Msg>, l: town.pro.Look, w: f32, length: f32, painting: bool) {
     rect(mut v, 0.0, l.bar - 1.0, w, 1.0, l.line, 0.0)
     rect(mut v, l.space, 6.0, 348.0, 28.0, l.raised, l.radius)
-    rect(mut v, 9.0, 7.0, 67.0, 26.0, l.accent, l.radius)
+    if painting { rect(mut v, 76.0, 7.0, 60.0, 26.0, l.accent, l.radius) }
+    else { rect(mut v, 9.0, 7.0, 67.0, 26.0, l.accent, l.radius) }
     for i in 0u64..3 { rect(mut v, w - 30.5 + i.to_f32() * 5.0, 18.5, 3.0, 3.0, l.text, 1.5) }
     if w >= 460.0 { rect(mut v, 368.0, l.space, 46.0, l.row, l.panel.mix_srgb(l.accent, 0.22), l.radius) }
     if w >= 566.0 {
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(468.0, l.space, 58.0, l.row), fill: l.sunken, radius: l.radius, border_color: l.edge, border_w: 1.0 })
     }
     if w >= 814.0 { rect(mut v, 574.0, l.space, 72.0, l.row, l.raised, l.radius) }
-    tool(mut v, l, 9.0, "Select", l.on_accent)
-    tool(mut v, l, 76.0, "Paint", l.text)
+    tool(mut v, l, 9.0, "Select", if painting { l.text } else { l.on_accent })
+    tool(mut v, l, 76.0, "Paint", if painting { l.on_accent } else { l.text })
     tool(mut v, l, 136.0, "Erase", l.text)
     tool(mut v, l, 200.0, "Automate", l.text)
     tool(mut v, l, 286.0, "Sketch", l.text)
