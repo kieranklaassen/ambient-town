@@ -1,0 +1,180 @@
+namespace town.cloud
+
+// Addresses are copyable text only. Neither one is an account request.
+fn public_address(url: str, prefix: str) -> std.json.Value {
+    if !url.starts_with(prefix) || url.len() <= prefix.len() || url.len() > 512 || url.contains("..") { return .Null }
+    for i in prefix.len()..url.len() {
+        let c = url.byte(i)
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 45 || c == 95 || c == 47) { return .Null }
+    }
+    word(url)
+}
+
+priv fn published_row(v: std.json.Value, server: str) -> Option<std.json.Value> {
+    let id = text_at(v, "uid")
+    let kind = text_at(v, "kind")
+    let address = public_address(text_at(v, "address"), "$server/square/")
+    if address.is_null() || !allowed(.Account, "DELETE", "/published/$id") || (kind != "audio" && kind != "playable") || text_at(v, "status") != "published" { return .None }
+    let beside = std.num.max(0i64, count_at(v, "audio_byte_size"))
+    let bytes = count_at(v, "byte_size")
+    if bytes <= 0 || field(v, "duration").as_f64() is .None { return .None }
+    .Some(wire([("pieceId", word(id)), ("kind", word(kind)), ("title", word(text_at(v, "title"))), ("audio", flag(kind == "audio" || beside > 0)),
+        ("address", address), ("lengthSec", field(v, "duration")), ("bytes", num(bytes + beside)), ("publishedOn", word(text_at(v, "published_on"))), ("publishedAt", word(text_at(v, "published_at")))]))
+}
+
+priv fn read_published(mut s: State, v: std.json.Value) -> bool {
+    let .Some(.List { items }) = v.get_view("pieces") else { return false }
+    let rows: Vec<std.json.Value> = []
+    for i in 0..items.len() {
+        let .Some(row) = published_row(items[i], s.server ?? "") else { return false }
+        rows.push(move row)
+    }
+    let limits = field(v, "limits"); let used = field(v, "used")
+    for key in ["bytes", "pieces"] { if count_at(limits, key) < 0 || count_at(used, key) < 0 { return false } }
+    if text_at(s.pub_page.square, "stage") == "done" {
+        let id = text_at(s.pub_page.square, "pieceId")
+        let listed = false
+        for row in rows { if text_at(row, "pieceId") == id { listed = true; break } }
+        if !listed { s.pub_page.square = .Null }
+    }
+    s.pub_page.rows = move rows
+    s.pub_page.limits = wire([("pieces", field(limits, "pieces")), ("bytes", field(limits, "bytes")), ("pieceBytes", num(count_at(limits, "piece_bytes")))])
+    s.pub_page.used = wire([("pieces", field(used, "pieces")), ("bytes", field(used, "bytes"))])
+    if s.account.take() is .Some(a) { a.name = json_str_field(v, "name"); s.account = .Some(move a) }
+    true
+}
+
+priv fn sc_status(mut p: Publishing, row: std.json.Value) -> bool {
+    let id = text_at(row, "uid")
+    if !allowed(.Account, "GET", "/soundcloud/uploads/$id") { return false }
+    let status = text_at(row, "status")
+    let value = std.json.object()
+    match status {
+        "receiving" => {
+            value.push("stage", word("sending")); value.push("elsewhere", flag(true))
+            value.push("sentBytes", num(count_at(row, "bytes_received"))); value.push("totalBytes", num(count_at(row, "byte_size")))
+        }
+        "queued" | "sending" => value.push("stage", word("publishing"))
+        "done" => {
+            value.push("stage", word("done"))
+            value.push("link", public_address(text_at(row, "permalink_url"), "https://soundcloud.com/"))
+            value.push("title", word(text_at(row, "title")))
+            value.push("durationSec", std.json.Value.from_f64(field(row, "duration").as_f64() ?? 0.0))
+            value.push("sharing", word(text_at(row, "sharing"))); value.push("cover", word(text_at(row, "cover")))
+        }
+        "failed" | "interrupted" => {
+            value.push("stage", word(status))
+            value.push("error", word(if status == "interrupted" { "Look on SoundCloud before sending again." } else { "SoundCloud did not take this upload." }))
+        }
+        _ => return false
+    }
+    p.latest = id; p.interrupted = status == "interrupted"
+    p.retry = (p.interrupted || status == "failed") && json_bool_field(row, "can_retry") == .Some(true)
+    if p.retry { value.push("canSendAgain", flag(true)) }
+    p.upload = value.finish()
+    true
+}
+
+priv fn resume_slice(mut s: State, offset: u64, b: Bench, mut out: town.desk.Asks) needs { town.net.Net } {
+    let piece = s.pub_page.payload.piece.len()
+    let beside = piece > 0 && s.pub_page.audio
+    let row = wire([("bytes_received", num(if beside { piece.to_i64() } else { offset.to_i64() })), ("audio_bytes_received", num(offset.to_i64()))])
+    s.pub_page.end = 0
+    next_publication_slice(mut s, row, b, mut out)
+}
+
+fn poll_publish(mut s: State, desk: town.desk.Town, b: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net, std.sys.Clock, std.sys.Env, std.sys.Random } {
+    if s.pub_page.task.is_empty() { return }
+    let now = std.sys.Clock.now()
+    if !s.pub_page.waits.is_empty() {
+        for (id, square, until) in std.mem.replace(mut s.pub_page.waits, []) {
+            if now >= until { tell_errand(mut out, id, describe_page(s, square)) }
+            else { s.pub_page.waits.push((id, square, until)) }
+        }
+    }
+    if s.pub_page.task == "upload" && now >= s.pub_page.deadline && s.pub_page.eid.take() is .Some(id) { tell_errand(mut out, id, s.pub_page.upload.clone()) }
+    if s.pub_page.delay != 0 {
+        if now >= s.pub_page.delay {
+            s.pub_page.delay = 0
+            let path = if s.pub_page.task == "connection" { "/soundcloud/connection" } else { "/soundcloud/uploads/${s.pub_page.uid}" }
+            pub_request(mut s, "GET", path, .None, [], mut out)
+        }
+        return
+    }
+    let .Some(id) = s.pub_page.req else { return }
+    let result = town.net.Net.look(id)
+    if result is .Pending { sent, .. } {
+        if s.pub_page.end > 0 {
+            let start = if s.pub_page.audio { s.pub_page.payload.piece.len() } else { 0u64 }
+            let progress = num((start + std.num.min(s.pub_page.end, s.pub_page.offset + sent)).to_i64())
+            if s.pub_page.task == "upload" { s.pub_page.upload = set_json_key(s.pub_page.upload, "sentBytes", progress) }
+            else { s.pub_page.square = set_json_key(s.pub_page.square, "sentBytes", progress) }
+        }
+        return
+    }
+    town.net.Net.forget(id); s.pub_page.req = .None
+    let slice = s.pub_page.end > 0 && (s.pub_page.task == "square" || s.pub_page.task == "upload")
+    if slice && s.pub_page.size > 1048576 && (result is .Failed(.TimedOut) || result is .Failed(.NotReachable) || (result is .Answered(r) && r.status >= 500 && r.status != 507)) {
+        s.pub_page.size /= 2
+        resume_slice(mut s, s.pub_page.offset, b, mut out); return
+    }
+    let .Answered(ans) = result else { finish_pub(mut s, mut out, "The server could not be reached. Look again before sending."); return }
+    if ans.status == 401 { force_sign_out(mut s, b, mut out, mut cmds, .Some(ERRAND_SIGNED_OUT)); return }
+    let task = s.pub_page.task.clone()
+    if task == "delete" && ans.status == 404 && !s.pub_page.take_down.is_null() && s.pub_page.corrections == 0 { s.pub_page.corrections = 1; pub_request(mut s, "GET", "/published", .None, [], mut out); return }
+    if slice && ans.status == 409 && s.pub_page.corrections < 4 {
+        let conflict = std.json.Value.parse_bytes(ans.body.view_of()) catch { _ => .Null }
+        let offset = count_at(conflict, "bytes_received")
+        if offset >= 0 && offset.to_u64() != s.pub_page.offset {
+            s.pub_page.corrections += 1; resume_slice(mut s, offset.to_u64(), b, mut out); return
+        }
+    }
+    if ans.status < 200 || ans.status >= 300 { finish_pub(mut s, mut out, "The account refused this request (${ans.status})."); return }
+    let v = std.json.Value.parse_bytes(ans.body.view_of()) catch { _ => .Null }
+    let bad = "This Mac could not read the server’s answer."
+    if task == "connection" {
+        let .Some(configured) = json_bool_field(v, "configured") else { finish_pub(mut s, mut out, bad); return }
+        let account = field(v, "connection")
+        let upload = field(v, "upload")
+        if !upload.is_null() && !sc_status(mut s.pub_page, upload) { finish_pub(mut s, mut out, bad); return }
+        s.pub_page.known = true; s.pub_page.configured = configured
+        s.pub_page.connected = configured && !text_at(account, "username").is_empty() && json_bool_field(account, "needs_reconnect") == .Some(false)
+        s.pub_page.account = if account.is_null() { .Null } else { wire([("username", word(text_at(account, "username"))), ("profile", public_address(text_at(account, "permalink_url"), "https://soundcloud.com/"))]) }
+        if configured && now < s.pub_page.deadline && (!s.pub_page.connected || text_at(s.pub_page.upload, "stage") == "publishing") { s.pub_page.delay = now + 1500000000; return }
+    } else if task == "draft" {
+        let draft = wire([("title", field(v, "title")), ("description", field(v, "description")), ("tags", field(v, "tags"))])
+        let args = s.pub_page.args.clone()
+        if !valid_track(s, draft) || !valid_track(s, args) { finish_pub(mut s, mut out, bad); return }
+        apply_track(mut s, draft, "drafted by the model")
+        track_edits(mut s, desk, args, b)
+        if json_bool_field(args, "saveCover") == .Some(true) { begin_publication(mut s, desk, "cover", args, b, mut out); return }
+    } else if task == "list" || task == "delete" {
+        if !read_published(mut s, v) { finish_pub(mut s, mut out, bad); return }
+        if task == "delete" && s.pub_page.take_down.is_null() {
+            let uid = text_at(s.pub_page.args, "pieceId")
+            for row in s.pub_page.rows {
+                if text_at(row, "pieceId") == uid { s.pub_page.take_down = wire([("pieceId", word(uid)), ("title", field(row, "title")), ("address", field(row, "address"))]) }
+            }
+            if s.pub_page.take_down.is_null() { finish_pub(mut s, mut out, "That piece is not on the list."); return }
+            pub_request(mut s, "DELETE", "/published/$uid", .None, [], mut out); return
+        }
+    } else {
+        if text_at(v, "uid") != s.pub_page.uid { finish_pub(mut s, mut out, bad); return }
+        if text_at(v, "status") == "receiving" { next_publication_slice(mut s, v, b, mut out); return }
+        if task == "upload" {
+            if !sc_status(mut s.pub_page, v) { finish_pub(mut s, mut out, bad); return }
+            let status = text_at(s.pub_page.upload, "stage")
+            if status == "publishing" { s.pub_page.end = 0; s.pub_page.delay = now + 1500000000; return }
+            if status != "done" {
+                let why = text_at(s.pub_page.upload, "error")
+                s.pub_page.task = "stopped"; finish_pub(mut s, mut out, why); return
+            }
+        } else {
+            let .Some(row) = published_row(v, s.server ?? "") else { finish_pub(mut s, mut out, bad); return }
+            s.pub_page.square = wire([("stage", word("done")), ("pieceId", field(row, "pieceId")), ("title", field(row, "title")), ("address", field(row, "address"))])
+            s.pub_page.end = 0; s.pub_page.payload = PreparedPublication {}
+            s.pub_page.task = "list"; pub_request(mut s, "GET", "/published", .None, [], mut out); return
+        }
+    }
+    finish_pub(mut s, mut out, "")
+}

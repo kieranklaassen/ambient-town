@@ -1,20 +1,20 @@
 namespace town.cloud
 
-priv fn test_exports() -> State {
+fn test_exports() -> State {
     State { started: true, server: .Some("https://example.org"), kept_dir: "/prefs", account: .Some(Account { email: "test@example.org" }), token: SecretToken.from_str("test-token"), link_doc_number: 7 }
 }
 
-priv fn ask_export(id: u64, tool: str, with: std.json.Value) -> Msg {
+fn ask_export(id: u64, tool: str, with: std.json.Value) -> Msg {
     .Do(town.desk.Errand { id, tool: tool.clone(), with: with.clone() })
 }
 
-priv fn turn(mut s: State, desk: town.desk.Town, move msg: Msg, b: Bench, mut a: town.desk.Asks) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, town.net.Net, Keychain } {
+fn turn(mut s: State, desk: town.desk.Town, move msg: Msg, b: Bench, mut a: town.desk.Asks) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, town.net.Net, Keychain } {
     let c = ui.Cmds.new<Msg>()
     drain_bench(b)
     on(mut s, desk, move msg, b, mut a, mut c)
 }
 
-priv fn answer_export(text: str) needs { town.net.TestControl } {
+fn answer_export(text: str) needs { town.net.TestControl } {
     let body: Vec<u8> = []
     body.push_bytes(text)
     town.net.TestControl.push(.Answer(town.net.Answer { status: 200, headers: [], body }))
@@ -78,7 +78,7 @@ priv fn audio_fixture(wav: bool) -> Vec<u8> {
     body
 }
 
-priv fn rendered(both: bool) -> Msg needs { std.sys.Fs } {
+fn rendered(both: bool) -> Msg needs { std.sys.Fs } {
     let files: Vec<ExportFile> = []
     for wav in [true, false] {
         if !wav && !both { continue }
@@ -88,7 +88,7 @@ priv fn rendered(both: bool) -> Msg needs { std.sys.Fs } {
         std.sys.Fs.write(path, data) catch { _ => assert false }
         files.push(ExportFile { path, name, bytes: 1024 })
     }
-    .Exported { era: 0, number: 7, files, duration: 12.5, lufs: -16.24, peak: -0.94 }
+    .Exported { era: 0, number: 7, files, duration: 12.5, lufs: -16.24, peak: -0.94, sample_db: -1.0, wave: [1, 4] }
 }
 
 priv fn upload_reply(uid: str, count: u64) needs { town.net.TestControl } {
@@ -246,7 +246,7 @@ test "a file over eight MiB goes in bounded slices and progress counts the bytes
         data[0] = 73; data[1] = 68; data[2] = 51; data[8388608] = 42
         std.sys.Fs.write("/Large.mp3", data) catch { _ => assert false }
         let file = ExportFile { name: "Large.mp3", path: "/Large.mp3", bytes: data.len() }
-        turn(mut s, desk, .Exported { era: 0, number: 7, files: [file], duration: 500.0, lufs: -18.0, peak: -3.0 }, b, mut a)
+        turn(mut s, desk, .Exported { era: 0, number: 7, files: [file], duration: 500.0, lufs: -18.0, peak: -3.0, sample_db: -3.0, wave: [] }, b, mut a)
         let uid = s.kept.files[0].uid.clone()
         answer_export("{\"uid\":\"$uid\",\"status\":\"receiving\",\"byte_size\":8388609,\"bytes_received\":0}")
         let reply = wire([("uid", word(uid)), ("status", word("receiving")), ("byte_size", num(8388609)), ("bytes_received", num(8388608))])
@@ -262,7 +262,7 @@ test "a file over eight MiB goes in bounded slices and progress counts the bytes
     }
 }
 
-test "opening Publish reads exports only and a short download leaves no file" {
+test "opening Publish on Kept reads exports only and a short download leaves no file" {
     provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
         let s = test_exports()
         let b = Bench.new()
@@ -270,6 +270,7 @@ test "opening Publish reads exports only and a short download leaves no file" {
         let a = town.desk.Asks.new(.Cloud, 1)
         let desk = test_town(test_doc(7), false)
         desk.sheet = .Publish
+        s.pub_page.tab = "Kept"
         std.sys.Env.TestControl.set("HOME", "/me")
         std.sys.Fs.make_dir_all("/me/Downloads") catch { _ => assert false }
         answer_export(LIST)

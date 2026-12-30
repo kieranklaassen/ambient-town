@@ -113,6 +113,7 @@ pub struct PendingReplace {
 /// and it is never written to files, printed, or placed in any `Ask` or errand reply.
 pub struct State {
     kept: Kept = Kept {}
+    pub_page: Publishing = Publishing {}
     line: Line = Line {}
     line_timer: bool = false
     pub token: SecretToken = SecretToken.empty()
@@ -166,7 +167,8 @@ pub struct State {
 /// Messages handled by `town.cloud.on`.
 pub enum Msg {
     Kept(Keep)
-    Exported { era: u64, number: u64, files: Vec<ExportFile>, duration: f64, lufs: f64, peak: f64 }
+    Publish(Publish)
+    Exported { era: u64, number: u64, files: Vec<ExportFile>, duration: f64, lufs: f64, peak: f64, sample_db: f64, wave: Vec<u8> }
     StationTick
     Control(bool)
     Begin
@@ -250,6 +252,7 @@ pub fn ensure_poll(mut s: State, mut cmds: ui.Cmds<Msg>) {
 pub fn has_inflight(s: State) -> bool {
     !s.started
         || kept_busy(s.kept)
+        || !s.pub_page.task.is_empty()
         || s.sign_in_req is .Some(_)
         || s.saving_sign_in
         || s.look_req is .Some(_)
@@ -266,6 +269,7 @@ pub fn has_inflight(s: State) -> bool {
 /// Cancels all in-flight network requests (e.g. on sign-out or shutdown).
 pub fn cancel_all_requests(mut s: State) needs { town.net.Net } {
     cancel_kept(s.kept)
+    cancel_publish(s.pub_page)
     if s.people.request is .Some(r) {
         town.net.Net.cancel(r.req)
         town.net.Net.forget(r.req)
@@ -318,6 +322,7 @@ pub fn cancel_all_requests(mut s: State) needs { town.net.Net } {
 /// Refuses any queued errands whose work cannot proceed after signing out.
 pub fn fail_pending_errands(mut s: State, mut out: town.desk.Asks, why: str) {
     clear_kept(mut s.kept, mut out, why)
+    clear_publish(mut s.pub_page, mut out, why)
     if s.people.request is .Some(r) && r.errand is .Some(eid) { refuse_errand(mut out, eid, why) }
     if s.people.lookup is .Some(e) { refuse_errand(mut out, e.id, why) }
     s.people = People {}
@@ -465,13 +470,19 @@ pub fn on(
             })
             ensure_poll(mut s, mut cmds)
         }
-        .Exported { era, number, files, duration, lufs, peak } => if era == s.account_era && number == desk.piece.number {
+        .Exported { era, number, files, duration, lufs, peak, sample_db, wave } => if era == s.account_era && number == desk.piece.number {
+            s.kept.over = std.num.max(0.0, sample_db)
+            s.kept.wave = move wave
+            s.pub_page.clipped = ""
+            if text_at(s.pub_page.square, "stage") == "clipped" { s.pub_page.square = .Null }
+            if text_at(s.pub_page.upload, "stage") == "clipped" { s.pub_page.upload = .Null }
             exported(mut s, move files, duration, lufs, peak, bench)
             ensure_poll(mut s, mut cmds)
         }
         .Kept(action) => kept_action(mut s, move action, bench, mut out, mut cmds)
+        .Publish(action) => publish_action(mut s, desk, move action, bench, mut out, mut cmds)
         .Shown => if desk.sheet is .Publish {
-            kept_action(mut s, .Refresh, bench, mut out, mut cmds)
+            publish_action(mut s, desk, .Tab(s.pub_page.tab.clone()), bench, mut out, mut cmds)
         } else if s.account is .Some(_) {
             start_refresh_list(mut s, mut cmds)
             s.people.refresh_invitations = invites(s)
@@ -620,6 +631,7 @@ pub fn on(
             poll_network(mut s, desk, bench, mut out, mut cmds)
             poll_sharing(mut s, bench, mut out, mut cmds)
             poll_kept(mut s, bench, mut out, mut cmds)
+            poll_publish(mut s, desk, bench, mut out, mut cmds)
             if was_owner && !invites(s) {
                 s.people.note = .None
                 s.people.invitations = .None
@@ -821,7 +833,9 @@ priv fn poll_bench(
             .PackedStation { key, packed } => packed_station(mut s.line, key, move packed)
             .ReadStation { key, score } => read_station(mut s.line, key, move score)
             .Export { key, result } => export_result(mut s, key, move result, bench, mut out, mut cmds)
-            .StartupLoaded { account, token, keychain_error, link, pending, number, mark, keeping } => {
+            .Publish { key, result } => prepared(mut s, key, move result, mut out)
+            .StartupLoaded { account, token, keychain_error, link, pending, number, mark, keeping, cover } => {
+                if s.pub_page.text.is_null() { s.pub_page.cover = move cover }
                 if s.kept.setting == 0 { s.kept.on = keeping }
                 s.started = true
                 s.pending = move pending
@@ -1092,6 +1106,10 @@ priv fn handle_errand(
 
     if tool == "get_cloud_state" {
         tell_errand(mut out, eid, cloud_state(s))
+        return
+    }
+    if tool == "get_published" || tool == "set_published" || tool == "unpublish_piece" || tool == "get_soundcloud" || tool == "set_soundcloud" || tool == "upload_to_soundcloud" {
+        publishing(mut s, desk, tool, .Some(eid), with, bench, mut out, mut cmds)
         return
     }
     if tool == "get_kept_exports" || tool == "set_keep_exports" || tool == "save_kept_export" || tool == "delete_kept_export" {

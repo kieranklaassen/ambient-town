@@ -5,6 +5,7 @@ pub enum Keep { Back, Refresh, Set(bool), Last, Save(str), Ask(str), Delete(str)
 struct Kept {
     on: bool = true, setting: u64 = 0, number: Option<u64> = .None, era: u64 = 0
     files: Vec<Upload> = [], round: u64 = 0
+    over: f64 = 0.0, wave: Vec<u8> = []
     rows: Vec<std.json.Value> = [], limits: std.json.Value = .Null, used: std.json.Value = .Null
     request: Option<KeptRequest> = .None, refresh: bool = false
     asking: str = "", error: str = "", notice: str = ""
@@ -35,6 +36,8 @@ fn clear_kept(mut k: Kept, mut out: town.desk.Asks, why: str) {
 fn check_exports(mut s: State, number: u64, mut out: town.desk.Asks) needs { town.net.Net } {
     if s.kept.number is .Some(n) && (n != number || s.kept.era != s.account_era) {
         cancel_kept(s.kept)
+        cancel_publish(s.pub_page)
+        clear_publish(mut s.pub_page, mut out, "The account or piece changed.")
         clear_kept(mut s.kept, mut out, "The account or piece changed.")
     }
     s.kept.number = .Some(number)
@@ -285,7 +288,7 @@ fn export_result(mut s: State, key: u64, move result: ExportResult, b: Bench, mu
             } else { kept_error(mut s, r.eid, "The file could not be saved to Downloads.", mut out) }
         }
         .Inspected(hashes) => upload_result(mut s, key, .Inspected(move hashes))
-        .Slice(body) => upload_result(mut s, key, .Slice(move body))
+        .Slice(body) => if key == s.pub_page.job { publication_slice(mut s, move body, mut out) } else { upload_result(mut s, key, .Slice(move body)) }
     }
 }
 

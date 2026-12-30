@@ -5,6 +5,8 @@ namespace town.cloud
 /// A job sent from the window thread to `town.cloud.work`.
 pub enum BenchJob {
     Export { key: u64, job: ExportJob }
+    Publish { key: u64, job: Publication }
+    KeepCover { dir: str, cover: Cover }
     PackStation { key: u64, score: town.score.Score }
     ReadStation { key: u64, piece: std.json.Value }
     /// Reads kept account, link, pending save, and (if an account is kept) the keychain token.
@@ -61,10 +63,12 @@ pub struct PreparedSave {
 /// Result returned from `town.cloud.work` back to the window thread.
 pub enum BenchResult {
     Export { key: u64, result: ExportResult }
+    Publish { key: u64, result: PreparedPublication }
     PackedStation { key: u64, packed: Option<(str, str)> }
     ReadStation { key: u64, score: Option<town.score.Score> }
     StartupLoaded {
         keeping: bool
+        cover: Cover
         account: Option<Account>
         token: Option<Vec<u8>>
         keychain_error: Option<KeychainError>
@@ -153,6 +157,11 @@ pub fn drain_bench(bench: Bench) needs { std.sys.Fs, Keychain, town.net.Net } {
 priv fn run_job(move job: BenchJob) -> Option<BenchResult> needs { std.sys.Fs, Keychain, town.net.Net } {
     match move job {
         .Export { key, job: task } => .Some(.Export { key, result: export_work(move task) })
+        .Publish { key, job: task } => .Some(.Publish { key, result: prepare_publication(move task) })
+        .KeepCover { dir, cover } => {
+            let _ = try write_whole(dir, "cloud-cover.json", json_body_bytes(cover_json(cover)))
+            .None
+        }
         .PackStation { key, score } => .Some(.PackedStation { key, packed: pack_score(score) })
         .ReadStation { key, piece } => .Some(.ReadStation { key, score: unpack_score(piece) })
         .LoadStartup { dir, server, score, number, mark } => {
@@ -180,7 +189,7 @@ priv fn run_job(move job: BenchJob) -> Option<BenchResult> needs { std.sys.Fs, K
                     }
                 }
             }
-            .Some(.StartupLoaded { keeping: keeping_on(dir), account, token, keychain_error, link, pending, number, mark })
+            .Some(.StartupLoaded { keeping: keeping_on(dir), cover: read_cover(dir), account, token, keychain_error, link, pending, number, mark })
         }
         .SaveSignIn { dir, server, account, token } => {
             // A different build can update an item it cannot read.

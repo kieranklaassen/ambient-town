@@ -1,0 +1,120 @@
+namespace town.cloud
+
+fn begin_publication(mut s: State, desk: town.desk.Town, kind: str, args: std.json.Value, b: Bench, mut out: town.desk.Asks) needs { town.net.Net, std.sys.Env, std.sys.Random, std.sys.Clock } {
+    let sc = kind == "soundcloud"
+    let dir = s.kept_dir.clone()
+    let audio: Option<Upload> = .None
+    if kind == "cover" {
+        let home = std.sys.Env.var("HOME") ?? ""
+        if home.is_empty() { finish_pub(mut s, mut out, "Downloads could not be found."); return }
+        dir = "$home/Downloads"
+    } else {
+        if trim_ascii(text_at(s.pub_page.text, "title")).is_empty() { finish_pub(mut s, mut out, "Give the piece a title."); return }
+        if sc {
+            if !s.pub_page.connected { finish_pub(mut s, mut out, "Connect SoundCloud on the account site first."); return }
+            if s.pub_page.eid is .Some(_) && s.pub_page.sharing != "private" { finish_pub(mut s, mut out, "Only the person can upload publicly."); return }
+            if s.pub_page.interrupted && json_bool_field(args, "notOnSoundcloud") != .Some(true) { finish_pub(mut s, mut out, "Look on SoundCloud first. The track may be there already."); return }
+            let wait = json_i64_field(args, "waitSec") ?? 120
+            if wait < 0 || wait > 120 { finish_pub(mut s, mut out, "Wait for 0 to 120 seconds."); return }
+            s.pub_page.deadline = std.sys.Clock.now() + wait.to_u64() * 1000000000
+            if json_bool_field(args, "retry") == .Some(true) {
+                if !s.pub_page.retry { finish_pub(mut s, mut out, "There is no file to send again."); return }
+                let body = set_json_key(s.pub_page.text, "sharing", word(s.pub_page.sharing))
+                s.pub_page.uid = s.pub_page.latest.clone()
+                s.pub_page.task = "upload"; s.pub_page.upload = stage("publishing")
+                s.pub_page.retry = false; s.pub_page.sharing = "private"
+                pub_request(mut s, "POST", "/soundcloud/uploads/${s.pub_page.uid}/retry", .Some("application/json"), json_body_bytes(body), mut out)
+                return
+            }
+        } else if s.pub_page.eid is .Some(_) || !(s.account is .Some(a) && a.name is .Some(_)) {
+            finish_pub(mut s, mut out, "Set Your name under Account before publishing."); return
+        }
+        if kind != "playable" {
+            let .Some(i) = selected_file(s, !sc) else { finish_pub(mut s, mut out, "Export the piece first."); return }
+            let chosen = s.kept.files[i]
+            if chosen.hashes.is_empty() { finish_pub(mut s, mut out, "Wait for the export to be checked, or export again."); return }
+            let allow = json_bool_field(args, "allowClipping") == .Some(true)
+            if allow && (s.pub_page.clipped != kind || s.pub_page.round != s.kept.round) { finish_pub(mut s, mut out, "No clipped file is waiting."); return }
+            if !allow && s.kept.over > 0.0 {
+                let stopped = wire([("stage", word("clipped")), ("clipsByDb", tenth(s.kept.over))])
+                s.pub_page.clipped = kind.clone(); s.pub_page.round = s.kept.round
+                if sc { s.pub_page.upload = stopped; s.pub_page.task = "upload" } else { s.pub_page.square = stopped }
+                finish_pub(mut s, mut out, ""); return
+            }
+            audio = .Some(chosen.clone())
+        }
+    }
+    let random = std.sys.Random.bytes(16) catch { _ => { finish_pub(mut s, mut out, "Could not make a new upload id."); return } }
+    let uid = std.enc.hex_str(random.view_of())
+    let boundary = random_boundary()
+    let key = take_seq(mut s)
+    s.pub_page.task = if sc { "upload" } else if kind == "cover" { "cover" } else { "square" }
+    s.pub_page.uid = uid.clone(); s.pub_page.job = key; s.pub_page.boundary = boundary.clone()
+    s.pub_page.offset = 0; s.pub_page.end = 0; s.pub_page.audio = kind == "audio" || sc
+    s.pub_page.corrections = 0; s.pub_page.size = EXPORT_SLICE; s.pub_page.over = s.kept.over
+    if sc { s.pub_page.upload = stage("sending"); s.pub_page.retry = false }
+    else if kind != "cover" { s.pub_page.square = stage(if audio is .Some(a) && export_format(a.file.name) == "wav" { "encoding" } else { "packing" }) }
+    let wave = if audio is .Some(_) { s.kept.wave.clone() } else { [] }
+    let doc = if kind == "both" || kind == "playable" { desk.piece.clone() } else { town.score.Document { session: desk.piece.session.clone(), assets: Map.new() } }
+    let job = Publication { doc, cover: s.pub_page.cover.clone(), text: s.pub_page.text.clone(), uid, kind: kind.clone(), boundary, dir, sharing: s.pub_page.sharing.clone(), wave, audio }
+    let _ = b.jobs.send(.Publish { key, job: move job })
+    if kind != "cover" { s.pub_page.clipped = "" }
+    if sc { s.pub_page.sharing = "private" }
+}
+
+fn prepared(mut s: State, key: u64, move result: PreparedPublication, mut out: town.desk.Asks) needs { town.net.Net } {
+    if s.pub_page.job != key { return }
+    s.pub_page.job = 0
+    if !result.error.is_empty() { finish_pub(mut s, mut out, result.error); return }
+    if !result.saved.is_empty() {
+        s.pub_page.note = "Saved ${result.saved} to Downloads."
+        if s.pub_page.eid.take() is .Some(id) {
+            let value = set_json_key(describe_page(s, false), "saved", word(result.saved))
+            tell_errand(mut out, id, set_json_key(value, "where", word("The person's downloads")))
+        }
+        finish_pub(mut s, mut out, ""); return
+    }
+    let body = std.mem.replace(mut result.body, [])
+    s.pub_page.payload = move result
+    let path = if s.pub_page.task == "upload" { "/soundcloud/uploads" } else { "/published" }
+    let mime = "multipart/form-data; boundary=${s.pub_page.boundary}"
+    pub_request(mut s, "POST", path, .Some(mime), move body, mut out)
+}
+
+fn publication_slice(mut s: State, move data: Option<Vec<u8>>, mut out: town.desk.Asks) needs { town.net.Net } {
+    s.pub_page.job = 0
+    let .Some(body) = data else { finish_pub(mut s, mut out, CHANGED_FILE); return }
+    let base = if s.pub_page.task == "upload" { "/soundcloud/uploads" } else { "/published" }
+    let which = if s.pub_page.audio { "audio" } else { "piece" }
+    let path = "$base/${s.pub_page.uid}/$which?offset=${s.pub_page.offset}"
+    s.pub_page.end = s.pub_page.offset + body.len()
+    pub_request(mut s, "PUT", path, .Some("application/octet-stream"), move body, mut out)
+}
+
+fn next_publication_slice(mut s: State, row: std.json.Value, b: Bench, mut out: town.desk.Asks) needs { town.net.Net } {
+    let piece = s.pub_page.payload.piece.len()
+    let audio = if !s.pub_page.payload.encoded.is_empty() { s.pub_page.payload.encoded.len() } else if s.pub_page.payload.audio is .Some(f) { f.file.bytes } else { 0u64 }
+    let received = count_at(row, "bytes_received")
+    if piece > 0 && received == piece.to_i64() && !s.pub_page.audio { s.pub_page.audio = true; s.pub_page.end = 0 }
+    let beside = piece > 0 && s.pub_page.audio
+    let offset = if beside { count_at(row, "audio_bytes_received") } else { received }
+    let size = if s.pub_page.audio { audio } else { piece }
+    if offset < 0 || offset >= size.to_i64() || offset.to_u64() < s.pub_page.end { finish_pub(mut s, mut out, "The server did not take the expected bytes."); return }
+    let start = offset.to_u64()
+    s.pub_page.offset = start
+    let progress = wire([("stage", word("sending")), ("sentBytes", num(offset + (if beside { piece.to_i64() } else { 0 }))), ("totalBytes", num((piece + audio).to_i64()))])
+    if s.pub_page.task == "upload" { s.pub_page.upload = progress } else { s.pub_page.square = progress }
+    if s.pub_page.audio && s.pub_page.payload.encoded.is_empty() {
+        let key = take_seq(mut s)
+        let .Some(f) = s.pub_page.payload.audio else { finish_pub(mut s, mut out, CHANGED_FILE); return }
+        let job = ExportJob.Slice { file: f.file.clone(), offset: start, size: s.pub_page.size, digest: f.hashes[start / EXPORT_SLICE].clone() }
+        s.pub_page.job = key
+        let _ = b.jobs.send(.Export { key, job: move job })
+    } else {
+        let data: Vec<u8> = []
+        let end = std.num.min(start + s.pub_page.size, size)
+        if s.pub_page.audio { data.push_bytes(s.pub_page.payload.encoded.view_of()[start..end]) }
+        else { data.push_bytes(s.pub_page.payload.piece.view_of()[start..end]) }
+        publication_slice(mut s, .Some(move data), mut out)
+    }
+}

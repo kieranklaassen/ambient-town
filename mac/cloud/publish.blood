@@ -1,0 +1,291 @@
+namespace town.cloud
+
+pub enum Publish { Tab(str), Set(std.json.Value), Copy(str), Visit(str), Ask(str), Delete(str), Disconnect, Send { again: bool, anyway: bool, checked: bool } }
+
+struct Publishing {
+    tab: str = "Square", kind: str = "audio", format: str = "", sharing: str = "private"
+    text: std.json.Value = .Null, authors: std.json.Value = .Null, cover: Cover = Cover {}
+    preview: Vec<u8> = [], preview_mark: u64 = 0, tag_input: Option<str> = .None
+    square: std.json.Value = .Null, upload: std.json.Value = .Null
+    account: std.json.Value = .Null, connected: bool = false, configured: bool = false, known: bool = false
+    latest: str = "", retry: bool = false, interrupted: bool = false
+    list_error: str = "", draft_error: str = ""
+    rows: Vec<std.json.Value> = [], limits: std.json.Value = .Null, used: std.json.Value = .Null
+    asking: str = "", copy: str = "", visit: str = "", note: str = "", error: str = ""
+    task: str = "", req: Option<u64> = .None, job: u64 = 0, eid: Option<u64> = .None
+    args: std.json.Value = .Null, uid: str = "", boundary: str = "", payload: PreparedPublication = PreparedPublication {}
+    offset: u64 = 0, end: u64 = 0, audio: bool = false, delay: u64 = 0, deadline: u64 = 0
+    size: u64 = EXPORT_SLICE, corrections: u64 = 0, over: f64 = 0.0
+    waits: Vec<(u64, bool, u64)> = []
+    clipped: str = "", round: u64 = 0, take_down: std.json.Value = .Null
+}
+
+fn cancel_publish(p: Publishing) needs { town.net.Net } {
+    if p.req is .Some(id) { town.net.Net.cancel(id); town.net.Net.forget(id) }
+}
+
+fn clear_publish(mut p: Publishing, mut out: town.desk.Asks, why: str) {
+    if p.eid is .Some(id) { refuse_errand(mut out, id, why) }
+    for (id, _, _) in p.waits { refuse_errand(mut out, id, why) }
+    p = Publishing { tab: p.tab.clone(), cover: Cover { style: p.cover.style.clone(), ground: p.cover.ground.clone(), texture: p.cover.texture.clone() } }
+}
+
+fn stage(name: str) -> std.json.Value { wire([("stage", word(name))]) }
+
+priv fn public_label(value: str, fallback: str) -> str {
+    if value.is_empty() || value.len() > 100 || value.contains("/") || value.contains("\\") || value.contains(":") { return fallback.clone() }
+    value.clone()
+}
+
+priv fn draft_facts(desk: town.desk.Town) -> std.json.Value needs { std.sys.Clock } {
+    let score = desk.piece.session.score
+    let now = std.sys.Clock.wall()
+    let day = std.time.local(now) catch { _ => std.time.utc(now) }
+    let key = town.play.key_of(score)
+    let scale = std.text.ascii_lower_str(key.scale.label())
+    let chords: Vec<std.json.Value> = []
+    if score.meta is .Some(meta) && meta.get_view("chords") is .Some(_) {
+        for name in town.play.chord_names(town.play.chords_of(score), key, .None) { chords.push(word(name.detail)) }
+    }
+    let instrument = public_label(town.play.instrument_id_of(score), "Keys")
+    let preset = std.json.Value.Null
+    if town.play.instrument_of(score) is .Some(device) && device.preset is .Some(name) && !public_label(name, "").is_empty() { preset = word(name) }
+    let counts: Map<str, u64> = Map.new()
+    let strokes = 0u64
+    for track in score.tracks {
+        if track is .Audio { clips, .. } {
+            for clip in clips {
+                let n = counts.get_cloned(clip.source_id) ?? 0
+                counts.insert(clip.source_id.clone(), n + 1)
+                strokes += 1
+            }
+        }
+    }
+    let sounds: Vec<std.json.Value> = []
+    for source in score.sources {
+        let .Some(count) = counts.get_cloned(source.id) else { continue }
+        let name = if source.meta is .Some(m) { public_label(text_at(m, "name"), "Sound") } else { "Sound" }
+        sounds.push(wire([("name", word(name)), ("strokes", num(count.to_i64()))]))
+        if sounds.len() == 128 { break }
+    }
+    let seconds = score.transport.brace.length_sec ?? 60.0
+    let bpm = if score.tempo.is_empty() { 90.0 } else { score.tempo[0].bpm }
+    let beats = if score.tempo.is_empty() { 4.0 } else { score.tempo[0].beats_per_bar ?? 4.0 }
+    let bars = (seconds * bpm / (60.0 * std.num.max(1.0, beats))).round()
+    wire([("name", word(public_label(desk.piece.session.name, "Ambient Town"))), ("date", word(std.time.format_date(day.date))),
+        ("key", word("${town.play.note_name(key.root)} $scale")), ("scale", word(scale)), ("chords", json_list(chords)),
+        ("instrument", word(instrument)), ("preset", preset), ("sounds", json_list(sounds)), ("strokes", num(strokes.to_i64())),
+        ("bars", std.json.Value.from_f64(bars)), ("bpm", std.json.Value.from_f64(bpm)), ("loopSec", std.json.Value.from_f64(seconds)),
+        ("seed", std.json.Value.from_f64(score.transport.seed ?? 0.0))])
+}
+
+fn prepare_text(mut p: Publishing, desk: town.desk.Town) {
+    if p.text.is_null() { p.text = wire([]); p.authors = wire([]) }
+    let score = desk.piece.session.score
+    let (n, sounds) = score_counts(score)
+    let seconds = score.transport.brace.length_sec ?? 60.0
+    let seed = score.transport.seed ?? 0.0
+    let name = public_label(desk.piece.session.name, "Ambient Town")
+    let lock = town.play.key_of(score)
+    let key = "${town.play.note_name(lock.root)} ${std.text.ascii_lower_str(lock.scale.label())}"
+    let instrument = public_label(town.play.instrument_id_of(score), "Keys")
+    let description = "Made in Ambient Town in $key. Keys: $instrument. $n strokes, $sounds sounds. Loop: $seconds seconds. Seed: $seed."
+    let facts = wire([("title", word(name)), ("description", word(description)), ("tags", json_list([word("ambient"), word("ambient town"), word(key)]))])
+    for key in ["title", "description", "tags"] {
+        if text_at(p.authors, key) == "edited" || (text_at(p.authors, key) == "drafted by the model" && p.preview_mark == edit_mark(desk)) { continue }
+        p.text = set_json_key(p.text, key, field(facts, key))
+        p.authors = set_json_key(p.authors, key, word("written from the piece"))
+    }
+}
+
+fn selected_file(s: State, square: bool) -> Option<u64> {
+    let wanted = if square { "mp3" } else if s.pub_page.format.is_empty() { "wav" } else { s.pub_page.format.clone() }
+    let fallback: Option<u64> = .None
+    for i in 0..s.kept.files.len() {
+        let f = s.kept.files[i]
+        if f.round != s.kept.round { continue }
+        if export_format(f.file.name) == wanted { return .Some(i) }
+        fallback = .Some(i)
+    }
+    fallback
+}
+
+fn valid_track(s: State, args: std.json.Value) -> bool {
+    for key in ["coverStyle", "coverGround", "coverTexture", "file", "sharing"] {
+        if args.get_view(key) is .None { continue }
+        let value = text_at(args, key)
+        let valid = false
+        for choice in cover_choices(key) { if value == choice { valid = true } }
+        if !valid { return false }
+        if key == "file" {
+            let found = false
+            for f in s.kept.files { if f.round == s.kept.round && export_format(f.file.name) == value { found = true } }
+            if !found { return false }
+        }
+    }
+    if args.get_view("coverVariation") is .Some(_) && (count_at(args, "coverVariation") < 0 || count_at(args, "coverVariation") > 9007199254740991) { return false }
+    for key in ["title", "description"] {
+        if args.get_view(key) is .Some(v) && (v.as_str() is .None || std.utf16.utf8_to_utf16(text_at(args, key)).len() > (if key == "title" { 100u64 } else { 4000u64 })) { return false }
+    }
+    if args.get_view("tags") is .Some(tags) {
+        let .List { items } = tags else { return false }
+        if items.len() > 12 { return false }
+        for i in 0..items.len() {
+            let tag = items[i].as_str() ?? ""
+            if trim_ascii(tag).is_empty() || std.utf16.utf8_to_utf16(tag).len() > 30 { return false }
+        }
+    }
+    true
+}
+
+fn apply_track(mut s: State, args: std.json.Value, author: str) {
+    if args.get_view("tags") is .Some(_) { s.pub_page.tag_input = .None }
+    for key in ["title", "description", "tags"] {
+        if args.get_view(key) is .Some(_) {
+            s.pub_page.text = set_json_key(s.pub_page.text, key, field(args, key))
+            s.pub_page.authors = set_json_key(s.pub_page.authors, key, word(author))
+        }
+    }
+    if json_str_field(args, "coverStyle") is .Some(x) { s.pub_page.cover.style = x }
+    if json_str_field(args, "coverGround") is .Some(x) { s.pub_page.cover.ground = x }
+    if json_str_field(args, "coverTexture") is .Some(x) { s.pub_page.cover.texture = x }
+    if json_i64_field(args, "coverVariation") is .Some(x) { s.pub_page.cover.variation = x }
+    if json_str_field(args, "sharing") is .Some(x) { s.pub_page.sharing = x }
+    if json_str_field(args, "file") is .Some(x) { s.pub_page.format = x; s.pub_page.clipped = "" }
+}
+
+fn track_edits(mut s: State, desk: town.desk.Town, args: std.json.Value, b: Bench) {
+    apply_track(mut s, args, "edited")
+    let look = args.get_view("coverStyle") is .Some(_) || args.get_view("coverGround") is .Some(_) || args.get_view("coverTexture") is .Some(_)
+    if look || args.get_view("coverVariation") is .Some(_) { s.pub_page.preview = cover_bitmap(desk.piece.session.score, s.pub_page.cover, 40) }
+    if look && !s.kept_dir.is_empty() { let _ = b.jobs.send(.KeepCover { dir: s.kept_dir.clone(), cover: s.pub_page.cover.clone() }) }
+}
+
+fn describe_page(s: State, square: bool) -> std.json.Value {
+    let p = s.pub_page
+    let server = s.server ?? DEFAULT_SERVER
+    let b = std.json.object()
+    b.push("available", flag(s.server is .Some(_)))
+    b.push("signedIn", flag(s.account is .Some(_)))
+    let file = selected_file(s, square)
+    let wav = file is .Some(i) && export_format(s.kept.files[i].file.name) == "wav"
+    if square {
+        b.push("place", word("$server/square"))
+        b.push("kind", word(p.kind))
+        b.push("writesMp3", flag(wav && p.kind != "playable"))
+        b.push("publish", if p.square.is_null() { stage("idle") } else { p.square })
+        if !p.list_error.is_empty() { b.push("listError", word(p.list_error)) }
+        if s.account is .Some(a) { b.push("name", if a.name is .Some(name) { word(name) } else { .Null }) }
+        if !p.limits.is_null() {
+            b.push("limits", p.limits); b.push("used", p.used); b.push("pieces", json_list(p.rows))
+        }
+        if !p.take_down.is_null() { b.push("takenDown", p.take_down); b.push("note", word("The piece is off the Square, and its address no longer works.")) }
+    } else {
+        b.push("connectsAt", word(server)); b.push("account", p.account)
+        if p.task == "draft" { b.push("drafting", flag(true)) }
+        if !p.draft_error.is_empty() { b.push("draftError", word(p.draft_error)) }
+        b.push("text", p.text); b.push("writtenBy", p.authors); b.push("sharing", word(p.sharing))
+        b.push("cover", cover_json(p.cover))
+        b.push("upload", if p.upload.is_null() { stage("idle") } else { p.upload })
+        if file is .Some(i) {
+            let f = s.kept.files[i]
+            b.push("file", wire([("name", word(f.file.name)), ("bytes", num(f.file.bytes.to_i64())), ("lengthSec", tenth(field(f.announcement, "duration").as_f64() ?? 0.0))]))
+        } else { b.push("file", .Null) }
+    }
+    if s.account is .None { b.push("needs", word("Sign in under Account.")) }
+    else if !square && !p.connected { b.push("needs", word("Connect SoundCloud on the account site in a browser.")) }
+    else if square && s.account is .Some(a) && a.name is .None { b.push("needs", word("Set Your name under Account.")) }
+    else if file is .None && (!square || p.kind != "playable") { b.push("needs", word("Export the piece first.")) }
+    b.finish()
+}
+
+fn finish_pub(mut s: State, mut out: town.desk.Asks, why: str) {
+    let task = std.mem.replace(mut s.pub_page.task, "")
+    s.pub_page.error = why.clone()
+    if task == "list" { s.pub_page.list_error = why.clone() }
+    if task == "draft" { s.pub_page.draft_error = why.clone() }
+    if !why.is_empty() && (task == "square" || task == "upload") {
+        let failed = wire([("stage", word("failed")), ("error", word(why))])
+        if task == "square" { s.pub_page.square = failed } else if !s.pub_page.interrupted { s.pub_page.upload = failed }
+    }
+    if s.pub_page.eid.take() is .Some(id) {
+        if !why.is_empty() && task != "list" { refuse_errand(mut out, id, why) }
+        else if task == "upload" {
+            let value = s.pub_page.upload.clone()
+            if text_at(value, "stage") == "done" && json_bool_field(s.pub_page.args, "retry") != .Some(true) { value = set_json_key(value, "clipsByDb", tenth(s.pub_page.over)) }
+            tell_errand(mut out, id, move value)
+        }
+        else { tell_errand(mut out, id, describe_page(s, task == "list" || task == "delete" || task == "kind")) }
+    }
+    s.pub_page.job = 0; s.pub_page.req = .None
+    s.pub_page.end = 0; s.pub_page.corrections = 0
+    s.pub_page.payload = PreparedPublication {}; s.pub_page.delay = 0; s.pub_page.take_down = .Null
+    for (id, square, _) in std.mem.replace(mut s.pub_page.waits, []) { tell_errand(mut out, id, describe_page(s, square)) }
+}
+
+fn pub_request(mut s: State, method: str, path: str, mime: Option<str>, move body: Vec<u8>, mut out: town.desk.Asks) needs { town.net.Net } {
+    match piece_request(s, method, path, mime, move body, AUDIO_TIMEOUT) {
+        .Ok(id) => s.pub_page.req = .Some(id)
+        .Err(why) => finish_pub(mut s, mut out, why)
+    }
+}
+
+fn publishing(mut s: State, desk: town.desk.Town, tool: str, eid: Option<u64>, args: std.json.Value, b: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net, std.sys.Clock, std.sys.Env, std.sys.Random } {
+    prepare_text(mut s.pub_page, desk)
+    if s.pub_page.preview.is_empty() || s.pub_page.preview_mark != edit_mark(desk) {
+        s.pub_page.preview = cover_bitmap(desk.piece.session.score, s.pub_page.cover, 40)
+        s.pub_page.preview_mark = edit_mark(desk)
+    }
+    let square = tool == "get_published" || tool == "set_published"
+    let read = tool == "get_published" || tool == "get_soundcloud"
+    let wait = count_at(args, "waitSec")
+    if read && wait > 0 && wait <= 120 && eid is .Some(id) && s.pub_page.waits.len() < 32 && ((square && s.pub_page.task == "square") || (!square && s.pub_page.task == "upload")) {
+        s.pub_page.waits.push((id, square, std.sys.Clock.now() + wait.to_u64() * 1000000000))
+        return
+    }
+    if !s.pub_page.task.is_empty() || (read && s.account is .None) {
+        if eid is .Some(id) {
+            if read { tell_errand(mut out, id, describe_page(s, square)) }
+            else { refuse_errand(mut out, id, "Wait for the current request to finish.") }
+        }
+        return
+    }
+    s.pub_page.error = ""; s.pub_page.note = ""; s.pub_page.eid = eid; s.pub_page.args = args.clone()
+    ensure_poll(mut s, mut cmds)
+    if tool == "set_published" {
+        s.pub_page.task = "kind"
+        if args.get_view("kind") is .Some(_) {
+            let kind = text_at(args, "kind")
+            if kind != "audio" && kind != "playable" && kind != "both" { finish_pub(mut s, mut out, "Choose Audio, Playable or Both."); return }
+            s.pub_page.kind = kind; s.pub_page.clipped = ""
+        }
+        finish_pub(mut s, mut out, ""); return
+    }
+    if tool == "set_soundcloud" && !valid_track(s, args) { finish_pub(mut s, mut out, "Check the text, cover and exported file."); return }
+    if tool == "set_soundcloud" && json_bool_field(args, "draft") != .Some(true) {
+        track_edits(mut s, desk, args, b)
+        if eid is .None { if json_str_field(args, "input") is .Some(x) { s.pub_page.tag_input = .Some(move x) } }
+        if json_bool_field(args, "saveCover") == .Some(true) { begin_publication(mut s, desk, "cover", args, b, mut out); return }
+        finish_pub(mut s, mut out, ""); return
+    }
+    if s.account is .None { finish_pub(mut s, mut out, ERRAND_SIGNED_OUT); return }
+    match tool {
+        "get_published" | "unpublish_piece" => {
+            s.pub_page.task = if tool == "get_published" { "list" } else { "delete" }
+            pub_request(mut s, "GET", "/published", .None, [], mut out)
+        }
+        "get_soundcloud" | "disconnect" => {
+            s.pub_page.task = "connection"
+            s.pub_page.deadline = if wait > 0 && wait <= 120 { std.sys.Clock.now() + wait.to_u64() * 1000000000 } else { 0 }
+            pub_request(mut s, if tool == "disconnect" { "DELETE" } else { "GET" }, "/soundcloud/connection", .None, [], mut out)
+        }
+        "set_soundcloud" => {
+            s.pub_page.task = "draft"; s.pub_page.draft_error = ""
+            let body = wire([("facts", draft_facts(desk)), ("text", s.pub_page.text.clone())])
+            pub_request(mut s, "POST", "/soundcloud/draft", .Some("application/json"), json_body_bytes(body), mut out)
+        }
+        "upload_to_soundcloud" => begin_publication(mut s, desk, "soundcloud", args, b, mut out)
+        "publish" => if eid is .None { begin_publication(mut s, desk, s.pub_page.kind.clone(), args, b, mut out) }
+        _ => finish_pub(mut s, mut out, "No such action.")
+    }
+}
