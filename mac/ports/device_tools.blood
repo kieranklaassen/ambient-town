@@ -210,12 +210,17 @@ fn Audio.describe_input(a: Audio, desk: town.desk.Town) -> std.json.Value {
         }
     }
     w.end_object()
-    w.field_null("monitor")
+    let monitor: Option<bool> = .None
     let level: Option<f64> = .None
     let pan: Option<f64> = .None
     for track in desk.piece.session.score.tracks {
-        if track is .Live { id: "input", strip, .. } { level = .Some(strip.level); pan = .Some(strip.pan) }
+        if track is .Live { id: "input", strip, .. } {
+            monitor = .Some(!strip.mute)
+            level = .Some(strip.level)
+            pan = .Some(strip.pan)
+        }
     }
+    w.field("monitor", monitor)
     w.field("level", level)
     w.field("pan", pan)
     w.key("takes")
