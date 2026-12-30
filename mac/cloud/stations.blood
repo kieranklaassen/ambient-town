@@ -12,7 +12,7 @@ struct Peer {
 struct Line {
     era: u64 = 0, task: Option<u64> = .None, id: str = "", run: str = "", sock: str = "", channel: str = ""
     on: bool = false, refused: bool = false, last: i64 = 0, retry: i64 = 0, confirmed: i64 = 0
-    rev: i64 = 0, claim: i64 = 0, chosen: bool = false, offered: bool = false, confirm: bool = false
+    rev: i64 = 0, claim: i64 = 0, control: Option<bool> = .None, offered: bool = false, confirm: bool = false
     now: i64 = 0, peers: Vec<Peer> = [], queue: Vec<str> = [], bytes: u64 = 0
     following: bool = false, target: str = "", beat: i64 = 0, note: str = ""
     incoming: Option<(str, std.json.Value)> = .None
@@ -210,9 +210,12 @@ priv fn settle(mut l: Line) {
         if l.peers[i].gone != 0 && l.now - l.peers[i].gone >= 30000 { let _ = l.peers.remove(i) catch { _ => return } }
     }
     if l.following || l.now - l.confirmed < 1500 { return }
-    if !l.chosen && first_peer(l) is .Some(j) && l.peers[j].compat == COMPAT && !leading(l) {
+    if l.control != .Some(false) && first_peer(l) is .Some(j) && l.peers[j].gone == 0 && l.peers[j].compat == COMPAT && !leading(l) {
         if l.claim != 0 { claim_line(mut l, false) }
         l.offered = true
+    } else if l.control == .Some(true) {
+        // A remembered remote plays locally without becoming the next main station.
+        l.offered = false
     } else if l.claim == 0 {
         l.offered = false
         claim_line(mut l, true)
@@ -269,7 +272,7 @@ fn line_turn(mut l: Line, now: i64) needs { town.net.Socket } {
 pub fn stations(mut s: State, mut cmds: ui.Cmds<Msg>) needs { town.net.Socket, std.sys.Clock, std.sys.Random } {
     if s.account is .None || s.line.era != s.account_era {
         close_line(s)
-        s.line = Line { era: s.account_era }
+        s.line = Line { era: s.account_era, control: s.remembered_control }
     }
     if s.account is .None || s.line.refused || s.line_timer { return }
     let now = std.sys.Clock.wall().ns / 1000000

@@ -88,7 +88,14 @@ pub fn describe_newer_json(newer: NewerSave) -> std.json.Value {
 fn cloud_state(s: State) -> std.json.Value {
     let b = std.json.object()
     b.push("following", flag(s.line.following))
-    if s.account is .Some(_) || s.line.following { b.push("station", field(roster(s.line), "station")) }
+    if s.account is .Some(_) || s.line.following {
+        let station = field(roster(s.line), "station")
+        if s.line.following {
+            let controls = wire([("ready", flag(remote_ready(s.line))), ("here", word(HERE)), ("main", word(ON_MAIN)), ("off", word("$OFF $OFF_AUDIO"))])
+            station = set_json_key(station, "controls", controls)
+        }
+        b.push("station", station)
+    }
     if s.line.following { return b.finish() }
     let kept = std.json.object()
     kept.push("state", word(if s.server is .None { "no-server" } else if s.account is .None { "signed-out" } else if s.kept.on { "ready" } else { "off" }))

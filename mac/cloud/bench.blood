@@ -7,6 +7,7 @@ pub enum BenchJob {
     Export { key: u64, job: ExportJob }
     Publish { key: u64, job: Publication }
     KeepCover { dir: str, cover: Cover }
+    KeepStation { dir: str, control: bool }
     PackStation { key: u64, score: town.score.Score }
     ReadStation { key: u64, piece: std.json.Value }
     /// Reads kept account, link, pending save, and (if an account is kept) the keychain token.
@@ -68,6 +69,7 @@ pub enum BenchResult {
     PackedStation { key: u64, packed: Option<(str, str)> }
     ReadStation { key: u64, score: Option<town.score.Score> }
     StartupLoaded {
+        control: Option<bool>
         keeping: bool
         cover: Cover
         account: Option<Account>
@@ -159,6 +161,10 @@ priv fn run_job(move job: BenchJob) -> Option<BenchResult> needs { std.sys.Fs, K
     match move job {
         .Export { key, job: task } => .Some(.Export { key, result: export_work(move task) })
         .Publish { key, job: task } => .Some(.Publish { key, result: prepare_publication(move task) })
+        .KeepStation { dir, control } => {
+            let _ = try write_whole(dir, "cloud-station.json", json_body_bytes(word(if control { "control" } else { "play" })))
+            .None
+        }
         .KeepCover { dir, cover } => {
             let _ = try write_whole(dir, "cloud-cover.json", json_body_bytes(cover_json(cover)))
             .None
@@ -190,7 +196,9 @@ priv fn run_job(move job: BenchJob) -> Option<BenchResult> needs { std.sys.Fs, K
                     }
                 }
             }
-            .Some(.StartupLoaded { keeping: keeping_on(dir), cover: read_cover(dir), account, token, keychain_error, link, pending, number, mark })
+            let choice = std.sys.Fs.read_text("$dir/cloud-station.json") catch { _ => "" }
+            let control: Option<bool> = match choice { "\"control\"" => .Some(true), "\"play\"" => .Some(false), _ => .None }
+            .Some(.StartupLoaded { control, keeping: keeping_on(dir), cover: read_cover(dir), account, token, keychain_error, link, pending, number, mark })
         }
         .SaveSignIn { dir, server, account, token } => {
             // A different build can update an item it cannot read.
