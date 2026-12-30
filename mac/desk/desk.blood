@@ -341,6 +341,8 @@ pub enum Ask {
     Recover
     /// Puts a piece that came from the account or a station in place of this one.
     Replace(town.score.Document)
+    /// Write the account's newer save to the current file before replacing the field.
+    ReplaceLinked(town.score.Document)
     Show(town.desk.Sheet), Turn(town.desk.Tab), Side(town.desk.Side), Browser(bool), Talk(bool), Focus(bool)
     Dress(town.desk.Scheme)
     Say { title: str, text: str }

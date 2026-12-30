@@ -125,14 +125,14 @@ fn on_opened_assembled(
 ) {
     if !(s.open_pipe is .Some(p) && p.stage is .Assembling { bench_seq } && bench_seq == seq) { return }
     let .Some(pipe) = std.mem.replace(mut s.open_pipe, .None) else { return }
-    if pipe.era != s.account_era || desk.piece.number != pipe.start_doc_number || edit_mark(desk) != pipe.mark {
+    if pipe.era != s.account_era || desk.piece.number != pipe.start_doc_number || edit_mark(desk) != pipe.mark || (pipe.file is .Some(_) && (pipe.file != desk.file || !linked(s, desk))) {
         end_open(mut s, pipe.errand_id, .Err("The piece or account changed while this session was opening."), mut out)
         return
     }
     let score = doc.session.score.clone()
-    let ask_id = out.ask(.Replace(move doc))
+    let ask_id = if pipe.file is .Some(_) { out.ask(.ReplaceLinked(move doc)) } else { out.ask(.Replace(move doc)) }
     s.awaiting_replace = .Some(PendingReplace {
-        ask_id, era: pipe.era, id, name, updated_at, revision, shared_by, score_hash, score, silent,
+        ask_id, era: pipe.era, file: pipe.file, mark: pipe.mark, id, name, updated_at, revision, shared_by, score_hash, score, silent,
         errand_id: pipe.errand_id, from_settle_theirs: pipe.from_settle_theirs, start_doc_number: pipe.start_doc_number
     })
 }
@@ -144,11 +144,12 @@ fn handle_answer(mut s: State, desk: town.desk.Town, move ans: town.desk.Answer,
         end_open(mut s, rep.errand_id, .Err(why.clone()), mut out)
         return
     }
-    if rep.era != s.account_era || desk.piece.number != rep.start_doc_number + 1u64 {
+    if rep.era != s.account_era || desk.piece.number != rep.start_doc_number + 1u64 || rep.file != desk.file {
         end_open(mut s, rep.errand_id, .Err("The piece or account changed while this session was opening."), mut out)
         return
     }
     let link = SessionLink {
+        file: rep.file.clone(), server: s.server.clone(), edited: rep.mark != edit_mark(desk),
         id: .Some(rep.id), name: rep.name.clone(), revision: rep.revision, account: account_id(s),
         shared_by: rep.shared_by.clone(), score_hash: rep.score_hash.clone()
     }
@@ -174,7 +175,7 @@ fn handle_answer(mut s: State, desk: town.desk.Town, move ans: town.desk.Answer,
     let _ = s.dates.insert(rep.updated_at.clone(), saved_when(rep.updated_at, std.sys.Clock.wall()))
     s.link = .Some(link.clone())
     s.link_doc_number = desk.piece.number
-    s.link_mark = edit_mark(desk)
+    s.link_mark = rep.mark
     s.piece_name_input = rep.name.clone()
     s.silent = rep.silent.clone()
     s.newer = .None

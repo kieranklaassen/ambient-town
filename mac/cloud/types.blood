@@ -59,6 +59,8 @@ pub struct SharedSummary {
 @derive(Eq)
 pub struct SessionLink {
     pub score_hash: str
+    pub file: Option<str> = .None
+    pub server: Option<str> = .None
     pub id: Option<i64> = .None
     pub name: str = ""
     pub revision: Option<i64> = .None

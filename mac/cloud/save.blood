@@ -8,6 +8,10 @@ fn account_id(s: State) -> Option<str> {
 fn end_save(mut s: State, eid: Option<u64>, move result: Result<std.json.Value, str>, mut out: town.desk.Asks) {
     s.save_pipe = .None
     s.busy = .Idle
+    if s.receipt.take() is .Some(receipt) {
+        file_result(mut s, eid, move receipt, result, mut out)
+        return
+    }
     match move result {
         .Ok(value) => if eid is .Some(id) { tell_errand(mut out, id, move value) }
         .Err(why) => {
@@ -39,7 +43,8 @@ fn start_save(
     s.busy = .Saving
     s.error = .None
     s.notice = .None
-    s.save_pipe = .Some(SavePipe { era: s.account_era, save, from_settle_mine, errand_id, stage: .Preparing { bench_seq: seq } })
+    let file: Option<str> = if !is_copy && linked(s, desk) { desk.file.clone() } else { .None }
+    s.save_pipe = .Some(SavePipe { era: s.account_era, file, save, from_settle_mine, errand_id, stage: .Preparing { bench_seq: seq } })
     let _ = bench.jobs.send(.PrepareSave { seq, doc: desk.piece.clone() })
     ensure_poll(mut s, mut cmds)
 }
@@ -76,7 +81,7 @@ fn clear_replaced(mut s: State, key: str, number: Option<u64>, account: Option<s
 priv const NOT_KEPT: str = "This save could not be kept on this Mac. Save again before closing the piece."
 
 priv fn offline(mut s: State, move pipe: SavePipe, reason: town.net.Reason, bench: Bench, mut out: town.desk.Asks) needs { std.sys.Random } {
-    if !pipe.save.key.is_empty() || !(reason is .NotReachable || reason is .TimedOut) {
+    if pipe.file is .Some(_) || !pipe.save.key.is_empty() || !(reason is .NotReachable || reason is .TimedOut) {
         end_save(mut s, pipe.errand_id, .Err(net_failure_message(s.server ?? DEFAULT_SERVER, reason, false)), mut out)
         return
     }
@@ -129,6 +134,10 @@ fn on_save_prepared(mut s: State, seq: u64, move outcome: Result<PreparedSave, s
         }
         .Ok(prepared) => {
             pipe.prepared = .Some(move prepared)
+            if pipe.file is .Some(_) && pipe.save.over_id is .None {
+                s.save_pipe = .Some(move pipe)
+                return
+            }
             check_audio(mut s, move pipe, true, mut out)
         }
     }
@@ -217,6 +226,20 @@ priv fn write_piece(mut s: State, move pipe: SavePipe, mut out: town.desk.Asks) 
 
 fn poll_save_pipe(mut s: State, desk: town.desk.Town, bench: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net, std.sys.Random } {
     let .Some(active) = s.save_pipe else { return }
+    if active.stage is .Preparing { .. } && active.prepared is .Some(_) && s.list_req is .None {
+        let .Some(pipe) = s.save_pipe.take() else { return }
+        for row in s.sessions {
+            if row.name == pipe.save.name {
+                if pipe.save.number == .Some(desk.piece.number) && pipe.file == desk.file {
+                    s.newer = .Some(NewerSave { theirs: row.clone(), mine: true, named: true })
+                }
+                end_save(mut s, pipe.errand_id, .Err("The account has a session of this name."), mut out)
+                return
+            }
+        }
+        check_audio(mut s, move pipe, true, mut out)
+        return
+    }
     let id = match active.stage {
         .Checking { req_id, .. } | .Uploading { req_id, .. } | .WritingPiece { req_id } => req_id
         _ => return
@@ -273,7 +296,7 @@ fn poll_save_pipe(mut s: State, desk: town.desk.Town, bench: Bench, mut out: tow
 
 priv fn save_refused(mut s: State, desk: town.desk.Town, move pipe: SavePipe, refusal: ServerRefusal, bench: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net } {
     let message = refusal_message(refusal)
-    let here = pipe.save.number == .Some(desk.piece.number)
+    let here = pipe.save.number == .Some(desk.piece.number) && (pipe.file is .None || pipe.file == desk.file)
     let gone = refusal is .NotFound { account, .. } && account == pipe.save.over_account
     let ended = refusal is .ShareEnded { .. } || (gone && pipe.save.shared_by is .Some(_))
     if ended && pipe.save.over_id is .Some(id) { lost_share(mut s, id, true, bench) }
@@ -308,11 +331,14 @@ priv fn save_refused(mut s: State, desk: town.desk.Town, move pipe: SavePipe, re
         s.error = .None
         return
     }
+    if here && refusal is .Conflict { current, .. } {
+        s.newer = .Some(make_newer_save(current, true, pipe.save.shared_by is .Some(_)))
+    }
     end_save(mut s, pipe.errand_id, .Err(message.clone()), mut out)
     if refusal is .Unauthorized { .. } {
-        force_sign_out(mut s, bench, mut out, mut cmds, .Some(message))
-    } else if here && refusal is .Conflict { current, .. } {
-        s.newer = .Some(make_newer_save(current, true, pipe.save.shared_by is .Some(_)))
+        let why = if pipe.file is .Some(_) { "Saved to its file. Sign in again to save it to your account too." } else { message }
+        force_sign_out(mut s, bench, mut out, mut cmds, .Some(why))
+    } else if here && refusal is .Conflict { .. } {
         s.error = .None
         if s.link.clone() is .Some(link) {
             link.behind = true
@@ -344,9 +370,10 @@ priv fn commit_saved_piece(mut s: State, desk: town.desk.Town, move pipe: SavePi
         s.sessions = rows
     }
     clear_replaced(mut s, pipe.save.key, pipe.save.number, pipe.save.over_account, bench)
-    if pipe.save.number == .Some(desk.piece.number) {
+    if pipe.save.number == .Some(desk.piece.number) && (pipe.file is .None || pipe.file == desk.file) {
         s.link_mark = pipe.save.mark
         let link = SessionLink {
+            file: pipe.file.clone(), server: s.server.clone(),
             id: .Some(saved.id), name: saved.name.clone(), revision: saved.revision, account: pipe.save.over_account.clone(),
             shared_by: pipe.save.shared_by.clone(), edited: changed(s, desk), score_hash: prep.score_hash.clone()
         }

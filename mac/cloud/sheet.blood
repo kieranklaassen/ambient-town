@@ -240,6 +240,11 @@ priv fn draw_open_piece_section(s: State, desk: town.desk.Town, working: bool, m
     }
 
     let saving = s.busy is .Saving
+    if desk.file is .Some(_) && !is_shared {
+        let label = if linked(s, desk) { "Save file and account" } else { "Save to account" }
+        town.pro.main_button(mut v, "link_file", label, town.pro.Press { off: working }, town.pro.Info { title: label.clone(), text: "Writes this file first, then saves to your account. Save will keep both up to date. Save As to another file leaves the account copy here." }, l, say, .LinkFile)
+        if linked(s, desk) { return }
+    }
     if is_shared {
         if s.link is .Some(link) {
             let who = link.shared_by ?? "someone else"
@@ -613,9 +618,9 @@ priv fn draw_invitations(s: State, working: bool, mut v: ui.View<Msg>) {
 /// Short standing label for the open piece (`in step`, `changed here`, `waiting`, `newer there`, or `not in account`).
 pub fn piece_standing_label(s: State, desk: town.desk.Town) -> str {
     let .Some(link) = s.link else { return "not in account" }
-    if link.id is .None { return "not in account" }
     if s.newer is .Some(_) { return "newer there" }
     if link.behind { return "waiting" }
+    if link.id is .None { return "not in account" }
     if changed(s, desk) { return "changed here" }
     "in step"
 }

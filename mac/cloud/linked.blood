@@ -1,0 +1,106 @@
+namespace town.cloud
+
+enum FileGoal { Ordinary, Link, Keep(SavedSummary), Session(str) }
+
+struct FileWrite {
+    ask: u64, eid: Option<u64>, era: u64, number: u64, mark: u64
+    file: Option<str>, goal: FileGoal, save_as: bool
+}
+
+fn linked(s: State, desk: town.desk.Town) -> bool {
+    !desk.remote && s.link_doc_number == desk.piece.number && desk.file is .Some(_)
+        && s.link is .Some(l) && l.file == desk.file && l.account == account_id(s) && l.server == s.server
+}
+
+// Only the app's ordinary Save goes round this way. Cloud's own ask writes just the file.
+pub fn linked_save(s: State, desk: town.desk.Town, ask: town.desk.Ask, id: u64) -> Option<Msg> {
+    if !(ask is .Save || ask is .SaveAs { path: .None }) || !linked(s, desk) { return .None }
+    .Some(.SaveLinked { id, era: s.account_era, number: desk.piece.number, file: desk.file.clone() ?? "", save_as: ask is .SaveAs { .. } })
+}
+
+fn write_file(mut s: State, desk: town.desk.Town, eid: Option<u64>, save_as: bool, move goal: FileGoal, mut out: town.desk.Asks) {
+    if !(s.busy is .Idle) || desk.remote || account_id(s) is .None {
+        let why = if account_id(s) is .None { ERRAND_SIGNED_OUT } else { "Finish the other request before saving." }
+        if eid is .Some(id) { refuse_errand(mut out, id, why) } else { s.error = .Some(why) }
+        return
+    }
+    let ask = if save_as { out.ask(.SaveAs { path: .None }) } else { out.ask(.Save) }
+    s.writing = .Some(FileWrite { ask, eid, era: s.account_era, number: desk.piece.number, mark: desk.edits, file: desk.file.clone(), goal, save_as })
+    s.busy = .Saving
+    s.error = .None
+    s.notice = .None
+}
+
+priv fn file_title(path: str) -> str {
+    let from = 0u64
+    for i in 0..path.len() { if path.byte(i) == 47 { from = i + 1 } }
+    let end = if path.ends_with(".ambient") { path.len() - 8 } else { path.len() }
+    session_name(slice_str(path, from, end)) ?? "Untitled"
+}
+
+fn file_answer(mut s: State, desk: town.desk.Town, move ans: town.desk.Answer, b: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net } {
+    let .Some(w) = s.writing.take() else { return }
+    s.busy = .Idle
+    if ans.outcome is .Refused { why } {
+        if why.is_empty() && w.goal is .Link {
+            if w.eid is .Some(id) { tell_errand(mut out, id, wire([("cancelled", flag(true))])) }
+        } else { end_save(mut s, w.eid, .Err(why.clone()), mut out) }
+        return
+    }
+    let .Told(size) = ans.outcome else { end_save(mut s, w.eid, .Err("The file was not written."), mut out); return }
+    if desk.remote || desk.file is .None || w.number != desk.piece.number || desk.edits != w.mark || w.era != s.account_era || desk.unsaved
+        || (!w.save_as && w.file is .Some(_) && w.file != desk.file) || (!(w.goal is .Link) && w.file == desk.file && !linked(s, desk)) {
+        end_save(mut s, w.eid, .Err("Saved to its file. The piece or account changed before the account save."), mut out); return
+    }
+    let path = desk.file ?? ""
+    let name = file_title(path)
+    let mb = ((size.as_u64() ?? 0).to_f64() * 1000.0 / 1048576.0).round() / 1000.0
+    let result = wire([("name", word(name)), ("file", word(path)), ("megabytes", std.json.Value.from_f64(mb))])
+    if w.goal is .Ordinary && w.file != desk.file {
+        if w.eid is .Some(id) { tell_errand(mut out, id, move result) }
+        return
+    }
+    let link = s.link.clone() ?? SessionLink { score_hash: "", name, account: account_id(s) }
+    if w.save_as && w.file is .Some(_) && w.file != desk.file {
+        link = SessionLink { score_hash: "", name: file_title(path), account: account_id(s) }
+        s.newer = .None
+    }
+    link.file = desk.file.clone(); link.server = s.server.clone(); link.behind = true; link.edited = false
+    s.link_mark = w.mark
+    s.link = .Some(link.clone())
+    let _ = b.jobs.send(.FileBehind { dir: s.kept_dir.clone(), link: link.clone(), score: desk.piece.session.score.clone() })
+    match w.goal {
+        .Keep(row) => start_save(mut s, desk, row.name, .Some(row.id), row.revision, link.account, link.shared_by, false, true, w.eid, b, mut out, mut cmds)
+        .Session(chosen) => start_save(mut s, desk, chosen, link.id, link.revision, link.account, link.shared_by, false, false, w.eid, b, mut out, mut cmds)
+        .Link | .Ordinary => {
+            s.receipt = .Some(move result)
+            send_file_save(mut s, desk, w.eid, b, mut out, mut cmds)
+        }
+    }
+}
+
+fn send_file_save(mut s: State, desk: town.desk.Town, eid: Option<u64>, b: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net } {
+    let .Some(l) = s.link.clone() else { end_save(mut s, eid, .Err(ERRAND_SIGNED_OUT), mut out); return }
+    if s.newer is .Some(_) { end_save(mut s, eid, .Err("The account has another save."), mut out); return }
+    let name = l.name.clone()
+    for row in s.sessions { if l.id == .Some(row.id) { name = row.name.clone() } }
+    start_save(mut s, desk, name, l.id, l.revision, l.account, l.shared_by, false, false, eid, b, mut out, mut cmds)
+    if l.id is .None && s.save_pipe is .Some(_) {
+        start_refresh_list(mut s, mut cmds)
+        if s.list_req is .None { end_save(mut s, eid, .Err("The account could not be reached."), mut out) }
+    }
+}
+
+fn file_result(mut s: State, eid: Option<u64>, move receipt: std.json.Value, result: Result<std.json.Value, str>, mut out: town.desk.Asks) {
+    let value = receipt
+    if result is .Ok(_) { value = set_json_key(value, "account", word("saved there too")) }
+    else if s.newer is .Some(_) {
+        value = set_json_key(value, "account", word("not saved there: the account has a newer save from somewhere else (session.newerInAccount, settle_newer_save)"))
+    } else if result is .Err(why) {
+        let note = "Saved to its file. $why"
+        s.notice = .Some(note.clone())
+        value = set_json_key(value, "note", word(note))
+        if s.ended is .None { value = set_json_key(value, "account", word("not saved there: it gets this save at the next chance")) }
+    }
+    if eid is .Some(id) { tell_errand(mut out, id, move value) }
+}
