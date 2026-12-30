@@ -17,6 +17,10 @@ struct Book {
 
 struct Browser {
     book: Book = Book {}
+    presets: Vec<Preset> = []
+    shelf: Shelf = Shelf {}, fresh: Vec<Made> = [], serial: u64 = 0
+    title: str = "", only_stars: bool = false
+    waiting: Map<u64,Pending> = Map.new()
     tab: str = "Styles", group: str = "", search: str = "", menu: str = ""
     style: str = "", variation: u64 = 0, picked: u64 = 0
     turning: str = "", held: f32 = 0.0, now: f32 = 0.0
@@ -28,8 +32,11 @@ fn visuals(desk: town.desk.Town) -> std.json.Value {
     town.paint.member(meta,"visuals")
 }
 
-fn open(mut b: Browser, desk: town.desk.Town) {
+fn open(mut b: Browser, desk: town.desk.Town) needs { std.sys.Fs, std.sys.Env } {
     b.book = std.json.decode<Book>(STYLES) catch { _ => { b.why = "Could not read the styles."; return } }
+    b.presets = read_presets(b.book)
+    b.shelf = read_shelf(folder())
+    if !b.shelf.ready { b.why = "Could not read the saved looks and stars." }
     if town.paint.member(visuals(desk),"list").len() > 0 { b.tab = "In piece" }
 }
 
@@ -61,14 +68,12 @@ fn knobs(book: Book, kind: str) -> Vec<Knob> {
     []
 }
 
-priv fn save(set: std.json.Value, mut out: town.desk.Asks) {
+fn save(set: std.json.Value, mut out: town.desk.Asks) -> u64 {
     let patch = town.paint.put(.Null,"visuals",set)
-    let _ = out.ask(.Edit(town.score.Edit { label: "Change visuals", operations: [.SetMeta { patch: move patch }] }))
+    out.ask(.Edit(town.score.Edit { label: "Change visuals", operations: [.SetMeta { patch: move patch }] }))
 }
 
-priv fn add(b: Browser, set: std.json.Value, mut out: town.desk.Asks) {
-    let list = town.paint.member(set,"list")
-    if !draws(b.style) || list.len() >= 24 { return }
+fn fresh_visual(list: std.json.Value) -> std.json.Value {
     let n: u64 = 1
     for _ in 0..(list.len()+1) {
         let used = false
@@ -78,16 +83,21 @@ priv fn add(b: Browser, set: std.json.Value, mut out: town.desk.Asks) {
         if !used { break }
         n += 1
     }
-    let v = town.paint.put(.Null,"kind",.Str { value: b.style.clone() })
-    v = town.paint.put(v,"id",.Str { value: "visual-$n" })
-    v = town.paint.put(v,"lane",.from_u64(0))
-    v = town.paint.put(v,"beat",.from_u64(0))
-    if b.variation == 1 { v = town.paint.put(v,"variation",.from_u64(1)) }
-    for spec in knobs(b.book,b.style) { v = town.paint.turned(v,spec.id,spec.first,spec.follows) }
-    save(town.paint.replace(set,list.len(),v),mut out)
+    let v = town.paint.put(.Null,"id",word("visual-$n"))
+    let used = [false; 4]
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(x) {
+            let lane = town.paint.number(x,"lane",0.0).to_u64()
+            if lane < 4 && town.paint.text(x,"stroke") == "" { used[lane] = true }
+        }
+    }
+    let lane: u64 = 0
+    while lane < 3 && used[lane] { lane += 1 }
+    v = town.paint.put(v,"lane",.from_u64(lane))
+    town.paint.put(v,"beat",.from_u64(0))
 }
 
-fn handle(mut b: Browser, mut strength: f32, desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks) {
+fn handle(mut b: Browser, mut strength: f32, desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks) needs { std.sys.Fs } {
     let set = visuals(desk)
     let list = town.paint.member(set,"list")
     let ix = if b.picked < list.len() { b.picked } else { 0 }
@@ -95,15 +105,31 @@ fn handle(mut b: Browser, mut strength: f32, desk: town.desk.Town, move msg: Msg
     let next = v.clone()
     b.why = ""
     match move msg {
-        .Answer(a) => { if move a.outcome is .Refused { why } { b.why = move why }; return }
-        .Do(e) => { answer(mut b,mut strength,set,move e,mut out); return }
+        .Answer(a) => { answered(mut b,move a,mut out); return }
+        .Do(e) => {
+            if e.tool == "list_visual_styles" || e.tool == "get_visuals" || e.tool == "show_visuals" { answer(mut b,mut strength,set,move e,mut out) }
+            else { act(mut b,desk,set,e.tool,e.with,.Some(e.id),mut out) }
+            return
+        }
+        .Title(name) => { b.title = move name; return }
+        .Stars => { b.only_stars = !b.only_stars; return }
+        .Chance(kind) => {
+            let variation = b.variation
+            let _ = chance(mut b,kind,variation)
+            b.only_stars = false; b.search = ""; b.group = ""; return
+        }
+        .Action(tool,args) => { act(mut b,desk,set,tool,args,.None,mut out); return }
         .Tab(t) => { b.tab = move t; b.menu = ""; return }
         .Search(q) => { b.search = move q; b.style = ""; return }
         .Menu(key) => { b.menu = if b.menu == key { "" } else { key.clone() }; return }
         .Group(g) => { b.group = move g; b.menu = ""; b.style = ""; return }
         .Style(id) => { b.style = move id; b.variation = 0; return }
         .Pick(i) => { b.picked = i; b.menu = ""; return }
-        .Add => { add(b,set,mut out); return }
+        .Add => {
+            let args = town.paint.put(.Null,"kind",word(b.style))
+            if b.variation == 1 { args = town.paint.put(args,"variation",word("b")) }
+            act(mut b,desk,set,"add_visual",args,.None,mut out); return
+        }
         .Remove => next = .Null
         .Variation(n) => {
             if b.tab == "Styles" { b.variation = n; return }
@@ -126,7 +152,7 @@ fn handle(mut b: Browser, mut strength: f32, desk: town.desk.Town, move msg: Msg
         }
         .Change(key,id) => {
             b.menu = ""
-            if key == "palette" { save(town.paint.put(set,"palette",.Str { value: move id }),mut out); return }
+            if key == "palette" { let _ = save(town.paint.put(set,"palette",.Str { value: move id }),mut out); return }
             for spec in knobs(b.book,town.paint.text(v,"kind")) {
                 if spec.id == key { let (value,_) = settings(v,spec); next = town.paint.turned(v,key,value,id) }
             }
@@ -149,30 +175,34 @@ fn handle(mut b: Browser, mut strength: f32, desk: town.desk.Town, move msg: Msg
             }
             if key == "strength" { return }
             let n = std.f64.round(b.now.to_f64()*100.0)/100.0
-            if key == "grain" { save(town.paint.put(set,"grain",.from_f64(n)),mut out); return }
+            if key == "grain" { let _ = save(town.paint.put(set,"grain",.from_f64(n)),mut out); return }
             next = town.paint.turned(v,key,n,source)
         }
         _ => return
     }
-    if !v.is_null() { save(town.paint.replace(set,ix,next),mut out) }
+    if !v.is_null() { let _ = save(town.paint.replace(set,ix,next),mut out) }
 }
 
 priv fn answer(mut b: Browser, mut strength: f32, set: std.json.Value, move e: town.desk.Errand, mut out: town.desk.Asks) {
     let outcome: town.desk.Outcome = .Refused { why: "The new app cannot do this yet." }
-    if e.tool == "get_visuals" { outcome = .Told(town.paint.put(set,"behindStrength",.from_f64(strength.to_f64()))) }
+    if e.tool == "get_visuals" { outcome = .Told(describe(b,set,strength)) }
     if e.tool == "list_visual_styles" {
         let all = std.json.Value.parse(STYLES) catch { _ => std.json.Value.Null }
         let group = town.paint.text(e.with,"group")
         let query = town.paint.text(e.with,"query").lower().split(" ")
         let rows = town.paint.member(all,"styles")
         let items = std.buf.new<std.json.Value>()
+        let bends = std.buf.new<std.json.Value>()
         for i in 0..b.book.styles.len() {
             let style: view Style = b.book.styles[i]
             if group != "" && group != style.group { continue }
             if !matches(style,query) { continue }
             let row = rows.at(i) catch { _ => continue }
-            items.push(town.paint.put(row,"drawn",.Bool { value: draws(style.id) }))
+            let entry = town.paint.put(row,"drawn",.Bool { value: draws(style.id) })
+            if style.group == "bends" { bends.push(move entry) } else { items.push(move entry) }
         }
+        all = town.paint.put(all,"bends",.List { items: move bends })
+        all = town.paint.put(all,"styleKnobs",town.paint.member(all,"knobs"))
         outcome = .Told(town.paint.put(all,"styles",.List { items: move items }))
     }
     if e.tool == "show_visuals" {
