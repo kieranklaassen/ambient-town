@@ -10,6 +10,9 @@ pub enum Msg {
     Answer(town.desk.Answer)
     /// Something another part or an agent has this part do. It asks a `Reply`.
     Do(town.desk.Errand)
+    /// Reconciles the piece and the helpers before accepting any more replies.
+    Changed
+    Poll, Timeout(u64)
     Scan(bool), Retry(str), Stop, Check, Buffer(u64), Close, Say(town.pro.Info)
 }
 
@@ -25,6 +28,9 @@ pub struct State {
     kept: Kept = Kept {}, found: Vec<Found> = [], scanning: bool = false, current: str = ""
     error: str = "", missing: bool = false, waiting: Vec<(u64, Option<bool>)> = [], folder: str = "", restricted: bool = false
     listed: Map<str, bool> = Map.new()
+    live: Vec<Live> = [], serial: u64 = 0, polling: bool = false, publish: bool = true
+    known: Map<str, Vec<Knob>> = Map.new(), copies: Vec<Copy> = [], closing: Vec<str> = []
+    file: Option<File> = .None
 }
 
 /// Uses the helper beside the app unless the caller supplied another one.
@@ -130,7 +136,7 @@ fn check(mut s: State, b: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>
             }
         }
     }
-    if changed { sort(mut s); keep(mut s) }
+    if changed { sort(mut s); keep(mut s); s.publish = true; cmds.send(.Changed) }
     if s.scanning { cmds.after(std.time.millis(50), .Check) } else {
         for waiter in s.waiting { let _ = out.ask(.Reply { to: waiter.0, outcome: .Told(describe(s, waiter.1)) }) }
         s.waiting.clear()
@@ -138,7 +144,7 @@ fn check(mut s: State, b: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>
 }
 
 /// Routes sheet and agent commands without waiting for a scanner.
-pub fn on(mut s: State, _desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>, b: Bench) needs { std.sys.Fs, std.sys.Env } {
+pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>, b: Bench) needs { std.sys.Fs, std.sys.Env } {
     match move msg {
         .Begin => {
             if std.sys.Env.var("HOME") is .Some(home) {
@@ -151,14 +157,26 @@ pub fn on(mut s: State, _desk: town.desk.Town, move msg: Msg, mut out: town.desk
             s.missing = (try { let _ = std.sys.Fs.stat(b.helper)?; false } catch { _ => true })
             if s.missing { s.error = "The plug-in helper is missing at ${b.helper}." }
             else if !s.kept.stopped && s.kept.unfinished { begin(mut s, b, false, [], mut cmds) }
+            cmds.send(.Changed)
         }
+        .Changed => update(mut s, desk, b, mut out, mut cmds, false)
+        .Poll => { s.polling = false; update(mut s, desk, b, mut out, mut cmds, true) }
+        .Timeout(id) => timeout(mut s, id)
         .Answer(_) => {}
-        .Do(e) => { if tool(mut s, b, e, mut cmds) is .Some(outcome) { let _ = out.ask(.Reply { to: e.id, outcome: move outcome }) } }
+        .Do(e) => {
+            if e.tool == "open_device_window" {
+                update(mut s, desk, b, mut out, mut cmds, false)
+                editor(mut s, desk, b, e, mut out)
+            } else {
+                if tool(mut s, b, e, mut cmds) is .Some(outcome) { let _ = out.ask(.Reply { to: e.id, outcome: move outcome }) }
+                if e.tool == "set_plugin_buffer" { cmds.send(.Changed) }
+            }
+        }
         .Check => check(mut s, b, mut out, mut cmds)
         .Scan(fresh) => begin(mut s, b, fresh, [], mut cmds)
         .Stop => halt(mut s, b)
         .Retry(file) => begin(mut s, b, false, [file.clone()], mut cmds)
-        .Buffer(n) => { s.kept.buffer = n; keep(mut s) }
+        .Buffer(n) => { s.kept.buffer = n; keep(mut s); cmds.send(.Changed) }
         .Close => { let _ = out.ask(.Show(.None)) }
         .Say(i) => { let _ = out.ask(.Say { title: move i.title, text: move i.text }) }
     }

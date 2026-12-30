@@ -8,7 +8,7 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
         let (title, dx) = tool_at(w, s, desk, x, y)
         if y < top || title != "" { return tool_info(s, title, dx, seconds) }
     }
-    let p = pane(w - 40.0, h - top - 40.0, length, s.zoom, scroll_at(s, desk, w - 40.0))
+    let p = pane(w - 40.0, field_height(desk, h) - top - 40.0, length, s.zoom, scroll_at(s, desk, w - 40.0))
     if x < 40.0 {
         let amount = depth_of(desk)
         if y < top + 20.0 { return ("Depth", "Heads the ruler down the left of the field: what a stroke's height does to its sound. Depth is at ${(amount * 100.0).round().to_u64()} percent, set with Depth in the toolbar.") }
@@ -54,6 +54,11 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
         return ("Played, not kept", "${std.f64.round(g.sec * 10.0) / 10.0} s$notes $what, drawn where it would land. It is only remembered for now: it does not sound again and is not saved until you keep it. Press it to keep this section as a stroke.")
     }
     if s.sketching { return tool_info(s, "Sketch", 0.0, seconds) }
+    if proposal_at(desk, p, at, y - top - 40.0) is .Some(id) {
+        for q in desk.proposals {
+            if q.id == id { return ("Proposed by ${q.by}", "${q.note}\nPaint to keep this stroke or erase to let it go.") }
+        }
+    }
     if s.automating { return ("Automate", "Click a stroke to add a level point. Drag a point to move it. Option-click a point to remove it.") }
     if s.erasing { return ("Erase", "Drag across a row to cut a gap in each stroke it crosses. Click a stroke to remove it. Option lets go of the grid.") }
     if s.painting {
@@ -85,6 +90,9 @@ fn size_at(dx: f32) -> u64 { std.num.min(4u64, 1 + (std.num.max(0.0f32, dx - 30.
 
 fn tool_info(s: State, title: str, dx: f32, seconds: u64) -> (str, str) {
     let text = match title {
+        "Proposed" => "These strokes wait for your answer. A proposal past the end waits for a longer piece."
+        "Keep all" => "Paint every proposed stroke that starts within this piece."
+        "Drop all" => "Let every proposal go, including those beyond the end."
         "Size" => return ("Brush size", "${size_at(dx)} rows tall. Two rows play at the sound's own level. With Select this also sizes the selected strokes.")
         "Sound" => return ("Sound", if s.painting { "The sound painted by the brush." } else { "The sound of the selected stroke, or the number selected." })
         "Mute" => return ("Mute", "Silences the selected strokes, or brings them back. Key: 0.")

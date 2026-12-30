@@ -1,0 +1,104 @@
+namespace town.field
+
+// live-mix seededRandom(seed, 'scatter', throw). Each draw consumes a number,
+// even a choice with only one possible answer.
+struct Lots { state: u64 }
+
+priv fn mixed(h: u64) -> u64 {
+    let a = ((h ^ (h >> 16)) * 0x85ebca6b) & 0xffffffff
+    let b = ((a ^ (a >> 13)) * 0xc2b2ae35) & 0xffffffff
+    b ^ (b >> 16)
+}
+
+priv fn lots(seed: u64, nth: u64) -> Lots {
+    let h = mixed((seed & 0xffffffff) ^ 0x9e3779b9)
+    for part in ["$$scatter", "#$nth"] {
+        for i in 0..part.len() { h = ((h ^ part.byte(i).to_u64()) * 0x01000193) & 0xffffffff }
+        h = mixed(h ^ part.len())
+    }
+    Lots { state: h }
+}
+
+priv fn Lots.whole(mut r: Lots, a: u64, b: u64) -> u64 {
+    r.state = (r.state + 0x6d2b79f5) & 0xffffffff
+    let t = r.state
+    t = ((t ^ (t >> 15)) * (t | 1)) & 0xffffffff
+    t = t ^ ((t + (t ^ (t >> 7)) * (t | 61)) & 0xffffffff)
+    a + ((t ^ (t >> 14)) * (b - a + 1) >> 32)
+}
+
+priv fn occupied(all: Vec<town.piece.Stroke>, c: town.piece.Stroke) -> bool {
+    for other in all {
+        if c.row < other.row + other.rows && c.row + c.rows > other.row &&
+            c.start_sec < other.start_sec + other.duration_sec - 1e-6 && c.start_sec + c.duration_sec > other.start_sec + 1e-6 { return true }
+    }
+    false
+}
+
+// The fills and lifts that town.piece plays once, regardless of their slot.
+priv fn falls_whole(id: str) -> bool {
+    let n = std.num.parse_u64(id) catch { _ => return false }
+    (n >= 1000000437 && n <= 1000000442) || (n >= 1000000471 && n <= 1000000479)
+}
+
+struct Thrown { strokes: Vec<town.piece.Stroke> = [], sources: Vec<town.score.Source> = [] }
+
+fn throw_hand(d: Deck, nth: u64, existing: Vec<town.piece.Stroke>, end: f64, quarter: f64, serial: u64, sources: [town.score.Source]) -> Thrown {
+    let laid = Thrown {}
+    if end <= 0.0 || quarter <= 0.0 { return laid }
+    let rng = lots(d.seed, nth)
+    let bar = quarter * 4.0
+    let bars = std.num.max(1u64, (end / bar).round().to_u64())
+    for slot in d.slots {
+        let .Some(sound) = slot.sound else { continue }
+        let source = sound.clone()
+        for decoded in sources {
+            if decoded.id == sound.id && decoded.duration_sec.is_some() { source.duration_sec = decoded.duration_sec; break }
+        }
+        let (least, most, front, back, height) = match slot.kind {
+            "drone" => (1u64, 1u64, 15u64, 22u64, 2u64)
+            "pad" => (1u64, 2u64, 7u64, 14u64, 2u64)
+            "texture" => (1u64, 2u64, 11u64, 20u64, 1u64)
+            "oneshot" => (2u64, 4u64, 0u64, 8u64, 1u64)
+            "melodic" => (1u64, 3u64, 2u64, 9u64, 2u64)
+            _ => continue
+        }
+        let limit = std.num.min(most, (bars + 1) / 2)
+        let count = rng.whole(std.num.min(least, limit), limit)
+        let own = source.duration_sec ?? bar
+        let once = source.duration_sec.is_some() && falls_whole(source.id)
+        let short = slot.kind == "oneshot" || slot.kind == "melodic"
+        for i in 0..count {
+            let rows = rng.whole(height, 2)
+            let duration = if once || short {
+                let cap = if once { end } else if slot.kind == "oneshot" { 2.0 * bar } else { 4.0 * bar }
+                std.f64.max(0.05, std.f64.min(own, std.f64.min(end, cap)))
+            } else {
+                let length = match slot.kind {
+                    "drone" => rng.whole((bars + 1) / 2, bars)
+                    "pad" => rng.whole(2, 6)
+                    _ => rng.whole(3, 8)
+                }
+                std.num.min(bars, length).to_f64() * bar
+            }
+            let step = if once || !short { bar } else { quarter }
+            let steps = std.f64.max(0.0, ((end - duration) / step + 1e-6).floor()).to_u64()
+            let chance = if i == 0 { 1.0f64 } else {
+                match rng.whole(0, if short { 3 } else { 0 }) { 1 => 0.75f64, 2 => 2.0f64 / 3.0, 3 => 0.5f64, _ => 1.0f64 }
+            }
+            let c = town.piece.Stroke.new(fresh_id(existing, serial, laid.strokes.len()), source, 0.0, .Some(duration), 0, rows)
+            c.chance = chance
+            if once || short { c.fixed_length = source.duration_sec.is_some() && duration < own - 1e-6 }
+            else { c.fade_in_sec = std.f64.min(bar, duration * 0.25); c.fade_out_sec = c.fade_in_sec }
+            for _ in 0..12 {
+                c.start_sec = rng.whole(0, steps).to_f64() * step
+                c.row = rng.whole(front, back)
+                if occupied(existing, c) || occupied(laid.strokes, c) { continue }
+                if laid.sources.find_index({ sound => sound.id == source.id }).is_none() { laid.sources.push(source.clone()) }
+                laid.strokes.push(c.clone())
+                break
+            }
+        }
+    }
+    laid
+}

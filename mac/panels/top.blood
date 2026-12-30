@@ -249,10 +249,31 @@ priv fn places(desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.Look) -> P
     Places { mode, tune, scale_w, tune_w, room, key_on: room >= 882.0, name_on, from_on, tune_on: room >= 1210.0 + tune_w, words, file_x, keep_x, key_x }
 }
 
+priv fn confirm_new(mut v: ui.View<Msg>, desk: town.desk.Town, l: town.pro.Look) {
+    let name = desk.piece.session.name
+    let kept = if desk.file is .None { "This cannot be undone." } else if desk.unsaved { "“$name” stays as it was last saved; the changes since are lost." } else { "“$name” stays saved in its file." }
+    v.stack("new", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .CloseMenu)
+        v.rect("outside", ui.Box { h: .Fill })
+        v.on_click(.CloseMenu)
+        v.col("place", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("question", ui.Box { w: .Fixed(360.0), h: .Hug, gap: 12.0, pad: ui.Insets.all(16.0), style: v.style(ui.Style { bg: .Some(l.raised), radius: l.panel_radius, blocks_input: true }) }) { mut v =>
+                v.text("title", "Start a new session?", v.style(l.words(l.text, l.title_size)))
+                v.text_box("body", "The field is cleared, with its sounds, the instrument and every effect. $kept", .Fill, .Hug, v.style(l.words(l.text, l.text_size)))
+                v.row("actions", ui.Box { h: .Fixed(l.main_row), justify: .End, align: .Center, gap: 8.0 }) { mut v =>
+                    town.pro.button(mut v, "cancel", "Cancel", town.pro.Press {}, words_for("Cancel", "Leaves the field as it is."), l, { move i => Msg.MenuInfo(move i) }, .CloseMenu)
+                    town.pro.main_button(mut v, "start", "New session", town.pro.Press {}, words_for("New session", "Clears the field, with its sounds, the instrument and every effect, and starts an empty session. $kept"), l, { move i => Msg.MenuInfo(move i) }, .ConfirmNew)
+                }
+            }
+        }
+    }
+}
+
 /// Draws the menu that is open, over all of the window. The app calls it last.
 pub fn menus(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
     if !menu_open(s, desk) { return }
     let l = town.pro.Look.of(desk.scheme)
+    if s.menu is .ConfirmNew { confirm_new(mut v, desk, l); return }
     if s.menu is .Rack { rack_menu(s, desk, mut v, l); return }
     // A pressed menu row has focus too. Hiding it while typing is true loses its mouse-up.
     let p = places(desk, mut v, l)
@@ -285,9 +306,10 @@ pub fn top(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
     v.stack("top", ui.Box { h: .Fixed(l.bar) }) { mut v =>
         v.row("bar", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 84.0, right: 8.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
             v.row("browser", ui.Box { w: .Fixed(30.0), h: .Fill, justify: .Center, align: .Center }) { mut v =>
-                v.canvas("icon", ui.Size { w: 12.0, h: 10.0 }) { mut c, _ => paint_browser_icon(mut c, l.off) }
+                v.canvas("icon", ui.Size { w: 12.0, h: 10.0 }) { mut c, _ => paint_browser_icon(mut c, if desk.browser { l.accent } else { l.muted }) }
             }
-            about(mut v, s, "Browser", "The new app cannot hide the browser yet.")
+            v.on_click(.Browser)
+            about(mut v, s, "Browser", "Shows or hides the browser at the left of the field.")
             v.row("brand", ui.Box { w: .Fixed(p.file_x - 114.0), h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
                 v.canvas("sign", ui.Size { w: 20.0, h: 10.0 }) { mut c, _ => paint_town_mark(mut c, l.accent, l.panel) }
                 if p.name_on { v.text("name", "Ambient Town", v.style(ui.Style { font: l.font(l.text_size, .Medium), color: .Some(l.text) })) }
@@ -307,7 +329,7 @@ pub fn top(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
                 v.text("name", "Keep", v.style(l.words(l.text, l.text_size)))
             }
             v.on_click(.KeepNow)
-            about(mut v, s, "Keep", "Keeps what was just played, with nothing armed beforehand. It listens once the sound is on: press Play or a key first.")
+            about(mut v, s, "Keep", "Keeps what was just played, with nothing armed beforehand. It listens once the sound is on: press Play or a key first.\nKey: ⇧+⌘+C.")
             if p.from_on { picker(mut v, s, shown, .KeepSource, "Keep from", source, 100.0, hint, l) }
             if p.key_on {
                 v.text_box("key", "Key", .Fixed(23.0), .Hug, v.style(l.words(l.muted, l.label_size)))
@@ -324,8 +346,8 @@ pub fn top(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
                 }
                 about(mut v, s, "Output", "What goes to the speakers, after the master reverb and the effects on the Master.")
             }
-            v.text_box("agent", "Agent", .Fixed(54.0), .Hug, v.style(l.words(l.off, l.text_size)))
-            about(mut v, s, "Agent", "The new app cannot show or hide the agent from here yet.")
+            v.button_box("agent", "Agent", .Fixed(54.0), .Fixed(l.row), v.style(ui.Style { font: l.font(l.text_size, .Regular, .Center), color: .Some(if desk.talk { l.accent } else { l.text }), bg: .Some(ui.Color.clear()), hover_bg: .Some(l.quiet_over), pad: ui.Insets.zero() }), .Agent)
+            about(mut v, s, "Agent", "Shows or hides the agent beside the field.")
             town.pro.main_button(mut v, "export", "Export", town.pro.Press {}, town.pro.Info { title: "Export", text: "Opens the Export panel." }, l, { move i => Msg.HoverInfo { key: "top:export", title: i.title, text: i.text } }, .OpenSheet { title: "Export", sheet: .Export })
             v.row("more", ui.Box { w: .Fixed(40.0), h: .Fixed(l.main_row), align: .Center, justify: .Center, style: v.style(ui.Style { hover_bg: .Some(l.quiet_over) }) }) { mut v =>
                 v.canvas("dots", ui.Size { w: 14.0, h: 10.0 }) { mut c, _ => paint_more_dots(mut c, l.text) }
@@ -339,5 +361,6 @@ pub fn top(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 's' }, cmd, .SavePiece)
         v.key(.Char { ch: 's' }, ui.Mods { cmd: true, shift: true }, .SaveAs)
         v.key(.Char { ch: 'n' }, cmd, .NewPiece)
+        if !desk.typing { v.key(.Char { ch: 'c' }, ui.Mods { cmd: true, shift: true }, .KeepNow) }
     }
 }
