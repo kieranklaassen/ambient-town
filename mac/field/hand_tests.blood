@@ -454,6 +454,25 @@ test "Control-click splits at the menu's time instead of the playhead" {
     }
 }
 
+test "the stroke menu sends one stroke for passes and the whole selection for variation" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        let clips = town.piece.strokes(a.desk.piece.session.score)
+        a.desk.hand = .Clips { ids: [clips[1].id.clone()] }
+        ui.dispatch_with(mut w, mut a, .Menu(.Pick { id: "open_stroke_passes", choice: false }), show_field, tell_field)
+        let .Have { part: .Play, tool: "open_stroke_passes", with: one } = a.asks.all[0].ask else { assert false; return }
+        assert one.get("strokeId")?.as_str() == .Some(clips[1].id.clone())
+        a.desk.hand = .Clips { ids: [clips[1].id.clone(), clips[0].id.clone()] }
+        ui.dispatch_with(mut w, mut a, .Menu(.Pick { id: "open_stroke_chords", choice: false }), show_field, tell_field)
+        assert a.asks.all.len() == 1
+        ui.dispatch_with(mut w, mut a, .Menu(.Pick { id: "vary_strokes", choice: false }), show_field, tell_field)
+        let .Have { part: .Play, tool: "vary_strokes", with: many } = a.asks.all[1].ask else { assert false; return }
+        assert many.get("strokeIds")?.at(0)?.as_str() == .Some(clips[1].id.clone())
+        assert many.get("strokeIds")?.at(1)?.as_str() == .Some(clips[0].id.clone())
+    }
+}
+
 test "Option changes a move to a copy and back without adding an undo step" {
     provide { std.sys.Host, ui.WindowHost } {
         let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
