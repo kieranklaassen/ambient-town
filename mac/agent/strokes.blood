@@ -148,7 +148,7 @@ fn arrangement(mut c: Call, score: town.score.Score, serial: u64, mut offers: Of
             let rows: Vec<str> = []
             for p in proposed { rows.push(p.describe_offer(score)) }
             offers.waiting.append_move(move proposed)
-            c.body = "{\"proposed\":${array(rows)},\"waiting\":${offers.waiting.len()},\"note\":\"Nothing sounds or is saved yet. The Mac field does not show proposals yet. Use list_proposals and resolve_proposals to keep or drop them on the person's word.\"}"
+            c.body = "{\"proposed\":${array(rows)},\"waiting\":${offers.waiting.len()},\"note\":\"Nothing sounds or is saved yet. On the field, Paint keeps proposals and Erase drops them. Use list_proposals to see the person's answers and resolve_proposals only on their word.\"}"
             return same
         }
     } else if field(c.args, "updates") is .List { items } {
