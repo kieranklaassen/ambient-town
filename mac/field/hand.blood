@@ -1,7 +1,7 @@
 namespace town.field
 
 @derive(Copy, Eq)
-enum Grip { Brush, Body, Left, Right }
+enum Grip { Brush, Body, Left, Right, FadeIn, FadeOut, Level, Point(u64) }
 
 /// Keep the press, not the last preview: every move is measured from the same score.
 struct Drag {
@@ -108,7 +108,11 @@ fn press(mut s: State, desk: town.desk.Town, p: Pane, x: f32, y: f32, e: ui.Inpu
             let _ = out.ask(.Take(pick(desk.hand, clip.id, true, true)))
             return .None
         }
+        if s.automating { return point_press(desk, clip, r, x, y, sec, e, mut out) catch { err => { say_refusal(mut out, err); .None } } }
         let grip = grip_at(r, x)
+        if town.piece.effective_fades(all).get_view(clip.id) is .Some(f) {
+            grip = handles(r, clip.name, clip.gain_db, f.fade_in_sec.to_f32() * p.second, f.fade_out_sec.to_f32() * p.second).hit(r, x, y)
+        }
         let group: Vec<town.piece.Stroke> = [clip.clone()]
         if !selected(desk.hand, clip.id) {
             let _ = out.ask(.Take(pick(desk.hand, clip.id, false, false)))
@@ -153,6 +157,24 @@ fn pulled(mut d: Drag, p: Pane, step: f64, desk: town.desk.Town, done: bool, ser
         // The first frame adds it; History.moves has already put it in the live score after that.
         if d.moving { return .Some(town.piece.change(score, [stroke], [sound.clone()], "Paint a stroke")?) }
         return .Some(town.piece.paint(score, [stroke], [sound.clone()], "Paint a stroke")?)
+    }
+    if d.grip is .Point(i) {
+        let r = ui.Rect.new(p.x(c.start_sec.to_f32()), p.y(c.row.to_f32()), c.duration_sec.to_f32() * p.second, p.y(c.rows.to_f32()))
+        let grab = point_at(r, p.x(d.sec.to_f32()), d.y)
+        let here = point_at(r, x, y)
+        let origin = c.automation[i]
+        let changed = c.move_point(i, town.piece.Point { t: origin.t + (here.t - grab.t), value: origin.value + (here.value - grab.value) })
+        if !d.moving && changed == c { return .None }
+        return .Some(town.piece.change(score, [changed], [], "Draw automation")?)
+    }
+    if d.grip == .Level || d.grip == .FadeIn || d.grip == .FadeOut {
+        let changed = match d.grip {
+            .Level => c.gain(c.gain_db - (y - d.y).to_f64() * 0.5)
+            .FadeIn => c.fade_in(c.fade_in_sec + (at - d.sec))
+            _ => c.fade_out(c.fade_out_sec - (at - d.sec))
+        }
+        if changed == c { return .None }
+        return .Some(town.piece.change(score, [changed], [], if d.grip == .Level { "Set level" } else { "Fade" })?)
     }
     let dy = std.f32.floor((y - d.y) / p.row + 0.5).to_f64()
     if at == d.sec && (dy == 0.0 || d.grip != .Body) { return .None }
@@ -258,6 +280,9 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
                 "Select" => tool(mut s, "select")
                 "Paint" => tool(mut s, "paint")
                 "Erase" => tool(mut s, "erase")
+                "Automate" => tool(mut s, "automate")
+                "Menu" => open_menu(mut s, desk, e, desk.at)
+                "Clear auto" => act(mut s, desk, .ClearAuto, mut out) catch { err => say_refusal(mut out, err) }
                 "Piece" => { s.piece_row = !s.piece_row; s.more = false }
                 "Size" => {
                     if dx >= 29.0 { act(mut s, desk, .Size(size_at(dx)), mut out) catch { e => say_refusal(mut out, e) } }
@@ -278,6 +303,19 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
         if y >= -40.0 && y < 0.0 { ruler_press(mut s, desk, p, x, y, e, mut out); return }
         if x >= 0.0 && y >= 0.0 && y < p.y(24.0) {
             s.mark = ""
+            if e.mods.ctrl {
+                let all = town.piece.strokes(score)
+                let i = all.len()
+                while i > 0 {
+                    i -= 1
+                    let c = all[i]
+                    let sec = p.sec(x).to_f64()
+                    if sec < c.start_sec || sec >= c.start_sec + c.duration_sec || p.row_at(y) < c.row || p.row_at(y) >= c.row + c.rows { continue }
+                    if !selected(desk.hand, c.id) { let _ = out.ask(.Take(.Clips { ids: [c.id.clone()] })) }
+                    open_menu(mut s, desk, e, snapped(score, sec, if e.mods.opt { 0.0 } else { s.grid.seconds(score) }))
+                    return
+                }
+            }
             if ghost_at(p, desk, x, y, s.painting) is .Some((i, _)) { keep(desk.takes.ghosts[i], mut out); return }
             s.piece_row = false
             if s.erasing {

@@ -5,6 +5,7 @@ struct Cell { title: str, x: f32, y: f32 = 0.0, w: f32 }
 fn tool(mut s: State, name: str) {
     s.painting = name == "paint"
     s.erasing = name == "erase"
+    s.automating = name == "automate"
     s.more = false
     s.piece_row = false
 }
@@ -59,10 +60,13 @@ fn cells(w: f32, s: State, desk: town.desk.Town, held: Vec<town.piece.Stroke>) -
     } else {
         let label = if held.len() > 1 { "${held.len()} strokes" } else { held[0].name.clone() }
         let width = std.num.min(184.0f32, 26.0 + 7.25 * label.len().to_f32())
-        let active: Vec<(str, f32)> = [("Piece", 46.0), ("Sound", width), ("Size", 135.0)]
+        let active: Vec<(str, f32)> = [("Piece", 46.0), ("Sound", width)]
+        if !s.automating { active.push(("Size", 135.0)) }
         if !s.painting {
-            active.push(("Level", 99.0)); active.push(("Mute", 43.0)); active.push(("Fades", 176.0))
-            active.push(("Duplicate", 66.0)); active.push(("Reverse", 55.0)); active.push(("Chords", 50.0)); active.push(("Clean", 41.0))
+            active.push(("Level", 99.0)); active.push(("Mute", 43.0))
+            if !s.automating { active.push(("Fade in", 100.0)); active.push(("Fade out", 100.0)) }
+            active.push(("Duplicate", 66.0)); active.push(("Reverse", 55.0)); active.push(("Menu", 50.0)); active.push(("Clean", 41.0))
+            if !held[held.len() - 1].automation.is_empty() { active.push(("Clear auto", 77.0)) }
         }
         active.push(("Follow", 69.0)); active.push(("Zoom", 78.0))
         x = 368.0 + shift
@@ -113,7 +117,7 @@ fn tools(mut v: ui.View<Msg>, l: town.pro.Look, w: f32, s: State, desk: town.des
     let row = cells(w, s, desk, held)
     rect(mut v, 0.0, l.bar - 1.0, w, 1.0, l.line, 0.0)
     rect(mut v, l.space, 6.0, row[4].x + row[4].w - 8.0, 28.0, l.raised, l.radius)
-    let active = if s.erasing { 2u64 } else if s.painting { 1u64 } else { 0u64 }
+    let active = if s.automating { 3u64 } else if s.erasing { 2u64 } else if s.painting { 1u64 } else { 0u64 }
     rect(mut v, row[active].x, 7.0, row[active].w, 26.0, l.accent, l.radius)
     let left = w
     let bottom = 0.0f32
@@ -124,7 +128,7 @@ fn tools(mut v: ui.View<Msg>, l: town.pro.Look, w: f32, s: State, desk: town.des
         v.stack(c.title, placed(c.x, c.y)) { mut v =>
             v.stack("cell", ui.Box { h: .Fill }) { mut v =>
                 if i < 5 {
-                    let ink = if i == active { l.on_accent } else if i < 3 { l.text } else { l.off }
+                    let ink = if i == active { l.on_accent } else if i < 4 { l.text } else { l.off }
                     v.stack("icon", placed(l.space, 14.0)) { mut v => icon(mut v, c.title, ink) }
                     if w >= 900.0 { words(mut v, "label", 26.0, 12.0, c.title, l.words(ink, l.text_size)) }
                     if w >= 1500.0 { words(mut v, "key", c.w - 13.0, 14.0, "${i + 1}", l.words(ink, l.hint_size)) }
@@ -163,12 +167,16 @@ fn setting(mut v: ui.View<Msg>, l: town.pro.Look, c: Cell, s: State, desk: town.
             words(mut v, "size", 0.0, 13.0, "Size", l.words(l.muted, l.label_size))
             for i in 1u64..5 { words(mut v, "row$i", 13.0 + i.to_f32() * 26.0, 12.0, "$i", l.words(l.text, l.text_size)) }
         }
-        "Level" | "Fades" => {
+        "Level" | "Fade in" | "Fade out" => {
             let item = held[held.len() - 1]
-            let value = if c.title == "Level" { "Level     ${item.gain_db} dB" } else { "Fade in   ${item.fade_in_sec} s    out   ${item.fade_out_sec} s" }
-            words(mut v, "value", 0.0, 12.0, value, text)
+            let n = match c.title { "Level" => item.gain_db, "Fade in" => item.fade_in_sec, _ => item.fade_out_sec }
+            let unit = if c.title == "Level" { "dB" } else { "s" }
+            let value = if n == n.floor() { "${n.to_i64()}" } else { "${hundredths(n)}" }
+            rect(mut v, 39.0, 8.0, c.w - 39.0, 24.0, l.sunken, l.radius)
+            words(mut v, "title", 0.0, 13.0, if c.title == "Fade out" { "Out" } else { c.title.clone() }, l.words(l.muted, l.label_size))
+            words(mut v, "value", 45.0, 12.0, "$value $unit", l.words(l.text, l.text_size))
         }
-        "Mute" | "Reverse" | "Duplicate" | "Delete" | "Chords" | "Clean" => {
+        "Mute" | "Reverse" | "Duplicate" | "Delete" | "Menu" | "Clean" | "Clear auto" => {
             let item = held[held.len() - 1]
             let active = (c.title == "Mute" && item.muted) || (c.title == "Reverse" && item.reversed)
             if c.title == "Mute" && active {
@@ -176,7 +184,7 @@ fn setting(mut v: ui.View<Msg>, l: town.pro.Look, c: Cell, s: State, desk: town.
                 words(mut v, "title", 6.0, 12.0, c.title, l.words(l.on_mute, l.text_size))
                 return
             }
-            let ink = if active { l.accent } else if c.title == "Chords" || c.title == "Clean" { l.off } else { l.text }
+            let ink = if active { l.accent } else if c.title == "Clean" { l.off } else { l.text }
             words(mut v, "title", 4.0, 12.0, c.title, l.words(ink, l.text_size))
         }
         "Piece" => {

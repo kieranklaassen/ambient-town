@@ -25,9 +25,10 @@ fn step_entry(mut s: State, desk: town.desk.Town, by: i64) {
     let .Some(entry) = s.entry.take() else { return }
     if entry.label != "Marker name" {
         let score = desk.piece.session.score
-        let unit = if entry.label == "Length" { bar_sec(score) } else { 1.0f64 }
+        let unit = match entry.label { "Length" => bar_sec(score), "Fade in" | "Fade out" => 0.5, _ => 1.0 }
         let n = std.num.parse_f64(entry.text.value) catch { _ => 0.0 }
-        let value = std.f64.max(unit, n + unit * by.to_f64())
+        let least = match entry.label { "Level" => -36.0, "Fade in" | "Fade out" => 0.0, _ => unit }
+        let value = std.f64.max(least, n + unit * by.to_f64())
         entry.text.set("$value")
         entry.text.select_all()
     }
@@ -39,6 +40,11 @@ fn submit(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) {
     if entry.label == "Marker name" { timeline(mut s, desk, .Name(entry.text.value), mut out); return }
     let score = desk.piece.session.score
     let value = std.num.parse_f64(entry.text.value) catch { _ => return }
+    if !value.is_finite() { return }
+    if entry.label == "Level" || entry.label == "Fade in" || entry.label == "Fade out" {
+        s.pending = set_figure(desk, entry.label, value, mut out) catch { e => { say_refusal(mut out, e); .None } }
+        return
+    }
     if entry.label == "Seed" {
         if value >= 1.0 && value <= 9999.0 && value == value.floor() { timeline(mut s, desk, .Seed(value.to_u32()), mut out) }
         return

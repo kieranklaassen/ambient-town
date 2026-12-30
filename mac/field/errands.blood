@@ -10,11 +10,11 @@ fn only(v: std.json.Value, allowed: [str]) fails { town.piece.Refused } {
         if !known { fail .DoesNotFit { why: "The field does not support ${keys[i]} here yet." } }
         let value = argument(v, keys[i])
         let valid = match keys[i] {
-            "snap" | "triplets" | "click" | "all" | "whole" => value.as_bool().is_some()
+            "snap" | "triplets" | "click" | "all" | "whole" | "another" | "plain" => value.as_bool().is_some()
             "marker" => value.as_u64() is .Some(n) && n > 0
             "soundId" => value.as_i64().is_some()
             "strokeIds" => value is .List { .. }
-            "name" | "by" | "grid" | "signature" => value.as_str().is_some()
+            "name" | "by" | "grid" | "signature" | "space" => value.as_str().is_some()
             _ => value.as_f64() is .Some(n) && n >= 0.0
         }
         if !valid { fail .DoesNotFit { why: "Give a valid value for ${keys[i]}." } }
@@ -50,7 +50,7 @@ fn perform(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: t
             if args.get_view("pencil") is .Some(_) { return .Refused { why: "Pen controls are not built yet." } }
             let .Some(value) = args.get_view("tool") else { return .Refused { why: "Give a tool." } }
             let name = value.as_str() ?? ""
-            if name != "select" && name != "paint" && name != "erase" { return .Refused { why: "That tool is not built yet." } }
+            if name != "select" && name != "paint" && name != "erase" && name != "automate" { return .Refused { why: "That tool is not built yet." } }
             tool(mut s, name)
             answer.push("tool", value.clone())
         }

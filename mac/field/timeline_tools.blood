@@ -7,6 +7,7 @@ fn request_timeline(mut s: State, desk: town.desk.Town, job: town.desk.Errand, m
     let a = job.with
     let after = After { id: out.next, job: .Some(job.clone()) }
     let edit = match job.tool {
+        "set_start" => start_edit(score, a, mut after)?
         "set_time" => time_edit(score, a)?
         "erase_span" => erase_tool(desk, a, mut after)?
         "set_marker" | "remove_marker" => {
@@ -64,6 +65,7 @@ fn request_timeline(mut s: State, desk: town.desk.Town, job: town.desk.Errand, m
 fn timeline_reply(mut s: State, desk: town.desk.Town, job: town.desk.Errand, after: After) -> town.desk.Outcome {
     let score = desk.piece.session.score
     let tool = job.tool
+    if tool == "set_start" { return start_reply(score, after) }
     if tool == "set_time" { return time_reply(mut s, score, job.with) }
     if tool == "erase_span" { return erase_reply(score, job.with, after) }
     let ids = after.ids

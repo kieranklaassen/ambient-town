@@ -1,0 +1,57 @@
+namespace town.field
+
+// The same top band, trim strips and level grip as use-clip-drag.ts.
+struct Handles { left: f32, right: f32, x: f32, y: f32, grip: bool }
+
+fn handles(r: ui.Rect, name: str, gain: f64, a: f32, b: f32) -> Handles {
+    let cap = std.num.min(r.h, r.w) / 2.0
+    let left = r.x + std.num.max(cap, a)
+    let right = r.right() - std.num.max(cap, b)
+    let zero = if r.h >= 60.0 { 22.0f32 } else if r.h >= 40.0 { 15.0f32 } else { 6.0f32 }
+    let y = std.num.min(r.h - 4.0, std.num.max(4.0f32, zero - gain.to_f32() * (r.h - 4.0 - zero) / 36.0))
+    let rise = std.num.min(cap, (y - r.h / 2.0).abs() + 4.5)
+    let ends = std.num.max(std.num.min(10.0f32, r.w / 3.0), cap - std.f32.sqrt(cap * cap - rise * rise))
+    // The pointer handler has no text measurer. Reserve the same label width for both paths.
+    let x = r.x + r.w / 2.0
+    if r.w >= 72.0 && r.h >= 16.0 {
+        x = r.x + a + std.num.max(6.0f32, cap - 6.0) + 37.0 + name.len().to_f32() * 5.1 + (if gain == 0.0 { 0.0 } else { 39.0 })
+        if y <= 14.0 && (x - left).abs() <= 17.0 { x = left + 18.0 }
+    }
+    let grip = x - 7.0 > r.x + ends && x + 7.0 < r.right() - ends && (y > 14.0 || ((x - left).abs() > 17.0 && (x - right).abs() > 17.0))
+    Handles { left, right, x, y: r.y + y, grip }
+}
+
+fn Handles.hit(h: Handles, r: ui.Rect, x: f32, y: f32) -> Grip {
+    let a = (x - h.left).abs()
+    let b = (x - h.right).abs()
+    if y <= r.y + 10.0 && std.num.min(a, b) <= 10.0 {
+        return if b < a || (b == a && x > h.left) { .FadeOut } else { .FadeIn }
+    }
+    if h.grip && (x - h.x).abs() <= 7.0 && (y - h.y).abs() <= 4.0 { return .Level }
+    grip_at(r, x)
+}
+
+fn handles_draw(mut v: ui.View<Msg>, r: ui.Rect, h: Handles, l: town.pro.Look) {
+    let mid = std.num.min(r.w, r.h) / 2.0
+    let ink = l.text.with_alpha(0.75)
+    for (edge, x) in [(r.x + mid, h.left), (r.right() - mid, h.right)] {
+        if edge == x { continue }
+        for y in [r.y + 1.0, r.bottom() - 2.0] {
+            band(mut v, edge, r.y + mid, edge, r.y + mid + 1.0, x, y, x, y + 1.0, ink, ink)
+        }
+    }
+    rect(mut v, r.x + mid, h.y, r.w - 2.0 * mid, 1.0, ink, 0.0)
+    for x in [h.left, h.right] { rect(mut v, x - 4.5, r.y, 9.0, 9.0, l.text, 4.5) }
+    for x in [r.x + 5.0, r.right() - 9.0] { rect(mut v, x, r.y + 3.0, 4.0, r.h - 6.0, l.text, 2.0) }
+    if h.grip { rect(mut v, h.x - 7.0, h.y - 4.5, 14.0, 9.0, l.text, 4.5) }
+}
+
+fn set_figure(desk: town.desk.Town, label: str, value: f64, mut out: town.desk.Asks) -> Option<u64> fails { town.piece.Refused } {
+    let group = chosen(desk)
+    if group.is_empty() { return .None }
+    let c = group[group.len() - 1]
+    let next = match label { "Level" => c.gain(value), "Fade in" => c.fade_in(value), _ => c.fade_out(value) }
+    if next == c { return .None }
+    let edit = town.piece.change(desk.piece.session.score, [next], [], label)?
+    .Some(out.ask(.Edit(edit)))
+}
