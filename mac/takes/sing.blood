@@ -13,7 +13,7 @@ fn VoiceSettings.keys_only(v: VoiceSettings) -> bool { v.plays() && !v.keep_voic
 
 struct Sing {
     grip: town.pro.Number = town.pro.Number.new()
-    view: bool = false, settings: VoiceSettings = VoiceSettings {}
+    settings: VoiceSettings = VoiceSettings {}
     opening: Option<(u64, u64, VoiceSettings)> = .None
     generation: u64 = 0, sounding: bool = false
     heard: Vec<Sung> = [], hits: Vec<Hit> = []
@@ -61,23 +61,6 @@ fn Sing.change(mut v: Sing, move settings: VoiceSettings, mut out: town.desk.Ask
 }
 
 fn sing_order(mut v: Sing, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) needs { std.sys.Env, std.sys.Fs } {
-    if e.tool == "set_record_mode" {
-        if e.with.get_view("mode").is_some() {
-            if member(e.with, "mode").as_str() != .Some("sing") { refuse(mut out, e.id, "Only Sing is available on this Mac yet."); return }
-            v.view = true
-            let _ = out.ask(.Turn(.Mic))
-        }
-        let report: Map<str, std.json.Value> = Map.new()
-        report.insert("view", value(if v.view { "way" } else { "list" }))
-        report.insert("mode", value("sing"))
-        let running: Vec<str> = []
-        if v.settings.on { running.push("sing") }
-        report.insert("running", value(running))
-        let ways: Vec<str> = ["sing"]
-        report.insert("ways", value(ways))
-        tell(mut out, e.id, report)
-        return
-    }
     let args = fields(e.with)
     if args.len() == 0 { voice_reply(v, e.id, mut out); return }
     let next = fields(value(v.settings))

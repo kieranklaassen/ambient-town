@@ -1,0 +1,61 @@
+namespace town.takes
+
+fn freeze_panel(f: Freeze, input: bool, mut v: ui.View<Msg>, l: town.pro.Look) {
+    let row = ui.Box { h: .Hug, gap: l.gap, align: .Center }
+    let hint = v.style(l.words(l.muted, l.label_size))
+    v.row("head", row) { mut v =>
+        choice(mut v, l, "back", "‹ Record", false, "Back to the list. A latched moment stays held.", .Ways)
+        v.text_box("title", "Freeze", .Fill, .Hug, v.style(l.words(l.text, l.text_size)))
+        if f.view.seconds > 0.0 {
+            v.text("length", "${digits(rounded(f.view.seconds, 10.0))} s", v.style(l.words(l.muted, l.number_size)))
+        } else if !f.held { v.text("length", "Nothing held", hint) }
+    }
+    let title = if f.held { if f.view.sounding { "Holding" } else { "Waiting for sound…" } } else if f.latch { "Press to freeze" } else { "Hold to freeze" }
+    let over = v.is_hovered(v.scope_id().child("freeze"))
+    let pad = v.style(ui.Style {
+        bg: .Some(if f.held { l.accent_soft } else { l.sunken }), radius: l.radius
+        border: .Some(if f.held || over { l.accent } else { l.edge }), border_w: 1.0
+        pad: ui.Insets.all(l.space)
+    })
+    v.col("freeze", ui.Box { h: .Fixed(82.0), align: .Center, style: pad }) { mut v =>
+        v.text("hold", title, v.style(ui.Style { font: l.font(l.text_size, .Medium), color: .Some(if f.held { l.on_soft } else { l.text }) }))
+        if !f.held && !f.view.sounding {
+            v.text("help", "Catch one instant while you play.", hint)
+        }
+        // As on the page, draw the lower half of the analyser's 128 bins.
+        let width = 320.0 - 2.0 * (l.space + l.gap + l.space)
+        v.canvas("spectrum", ui.Size { w: width, h: if f.held || f.view.sounding { 44.0 } else { 20.0 } }) { mut c, _ =>
+            let pen = ui.canvas.StrokeStyle { ink: l.accent, width: 2.0 }
+            for i in 0..std.num.min(64u64, f.view.bands.len()) {
+                let level = f.view.bands[i]
+                if level < 2.0/255.0 { continue }
+                let x = (i.to_f32()+0.5)*width/64.0
+                c.line(ui.canvas.Pt.new(x, 44.0), ui.canvas.Pt.new(x, 44.0-42.0*level), pen)
+            }
+        }
+    }
+    v.describe(if f.held { ui.CHECKED } else { 0u8 }, title)
+    let how = if f.latch { "Latch is on: a press holds, the next press lets go." } else { "Hold the pad down, or hold Space or Enter with the pad in focus." }
+    let info = town.pro.Info { title: "Freeze", text: "Play or sing, then catch the sound of that instant. $how Pressed in silence, it waits for the next sound. The bars show the held sound, low on the left, taller where it is louder." }
+    v.on_input { move e =>
+        match e.kind {
+            .Down { button: .Left, .. } | .Key { key: .Space | .Enter, repeat: false } => .Send(press("freeze_moment", "pressed", value(true)))
+            .Up { button: .Left } | .Cancel | .KeyUp { key: .Space | .Enter } => .Send(press("freeze_moment", "pressed", value(false)))
+            .Key { key: .Space | .Enter, repeat: true } => .Take
+            .Blur if f.held && !f.latch => .Send(press("freeze_moment", "pressed", value(false)))
+            .Focus => .Send(.Say(info.clone()))
+            .Move if !over => .Send(.Say(info.clone()))
+            _ => .Pass
+        }
+    }
+    v.row("actions", row) { mut v =>
+        town.pro.tick(mut v, "latch", "Latch", town.pro.Press { on: f.latch }, town.pro.Info { title: "Latch", text: "A press on Freeze holds the moment and leaves the hands free. The next press lets it go. Switching Latch off lets go of what is held." }, l, { move i => Msg.Say(move i) }, press("freeze_moment", "latch", value(!f.latch)))
+        v.text_box("hint", if f.latch { "Press again to let go" } else { "Held while pressed" }, .Fill, .Hug, hint)
+        choice(mut v, l, "keep", if f.keep.is_some() { "Keeping…" } else { "Keep the moment" }, false, "Lays the last moment held on the field as a take, from where the hold began to where it died away, at most one pass of the loop. A moment still held is let go first. One undo step.", press("keep_frozen", "", .Null))
+    }
+    if f.note != "" {
+        v.text_box("note", f.note, .Fill, .Fill, v.style(l.words(l.danger, l.label_size)))
+    } else {
+        v.text("listens", if input { "Holds the keys and the live input" } else { "Holds the keys · Live input is off" }, hint)
+    }
+}

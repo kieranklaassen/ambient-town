@@ -2,6 +2,7 @@
 namespace town.takes
 
 pub enum Msg {
+    FreezeTimeout { generation: u64, release: bool }
     ListenTimeout(u64)
     Ways
     VoicePage(str)
@@ -33,6 +34,7 @@ pub struct Ghost {
 }
 
 pub struct State {
+    freeze: Freeze = Freeze {}, mode: str = "sing", inside: bool = false
     audience: Option<Audience> = .None
     sing: Sing = Sing {}
     wave: Wave = Wave {}
@@ -126,7 +128,9 @@ priv fn errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out:
     let from = member(e.with, "from").as_str() ?? ""
     match e.tool {
         "listen" => return listen_order(mut s, desk, e, mut out)
-        "set_record_mode" | "set_sing" => sing_order(mut s.sing, desk, e, mut out)
+        "set_record_mode" => record_mode(mut s, e, mut out)
+        "freeze_moment" | "keep_frozen" => return freeze_order(mut s, e, mut out)
+        "set_sing" => sing_order(mut s.sing, desk, e, mut out)
         "map_voice" | "unmap_voice" => move_order(mut s.sing, desk, e, mut out)
         "open_instrument" => {
             if s.instrument.is_some() || s.transfer.is_some() { refuse(mut out, id, "The last instrument change is still finishing. Ask again in a moment."); return .Sync }
@@ -213,6 +217,8 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     if changed {
         let why = "Another piece was opened before this could finish."
         s.sing.release(mut out)
+        s.freeze.close(mut out)
+        if s.freeze.waiting is .Some(id) { refuse(mut out, id, why) }
         if s.audience is .Some(a) { refuse(mut out, a.id, why) }
         if s.sing.moves.pending is .Some((_, e)) { refuse(mut out, e.id, why) }
         if s.sing.opening is .Some((_, id, _)) { refuse(mut out, id, why) }
@@ -222,11 +228,12 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         if s.deleting is .Some((_, to, _)) { refuse(mut out, to, why) }
         if s.merging is .Some(m) { refuse(mut out, m.to, why) }
         for id in s.reports { refuse(mut out, id, why) }
-        s = State { number: .Some(desk.piece.number), source: s.source.clone(), listening: s.listening.clone(), sent: s.sent, polling: s.polling, layer_fade_db: s.layer_fade_db, shown: s.shown.clone(), input: s.input.clone() }
+        s = State { number: .Some(desk.piece.number), freeze: Freeze { latch: s.freeze.latch }, source: s.source.clone(), listening: s.listening.clone(), sent: s.sent, polling: s.polling, layer_fade_db: s.layer_fade_db, shown: s.shown.clone(), input: s.input.clone() }
     }
     if changed { s.sing.restore() }
     prepare_active(mut s, desk.piece, changed)
     let before = s.recording
+    s.freeze.input = desk.inputs[0] is .On { .. }
     let was_keys = s.sing.settings.keys_only()
     if s.sing.settings.on && (desk.inputs[0] is .Off || desk.inputs[0] is .Refused { .. }) {
         let off = s.sing.settings.clone(); off.on = false
@@ -247,8 +254,16 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     let action: Action = .Sync
     let files: Option<Vec<str>> = .None
     match move msg {
+        .FreezeTimeout { generation, release } => {
+            if s.freeze.open && generation == s.freeze.generation && (if release { !s.freeze.held } else { s.freeze.catching }) {
+                let why = "The engine stopped sending the frozen sound."
+                s.freeze.close(mut out); s.freeze.note = why.clone()
+                if s.freeze.waiting is .Some(id) { refuse(mut out, id, why); s.freeze.waiting = .None }
+                if s.freeze.keep is .Some(k) { fault(mut s, .Some(k), why, mut out) }
+            }
+        }
         .ListenTimeout(token) => finish_listen(mut s, desk, token, .Refused { why: "The audio engine did not send a complete stretch in time." }, mut out)
-        .Ways => s.sing.view = false
+        .Ways => s.inside = false
         .VoicePage(page) => s.sing.page = move page
         .VoiceAmount(key, event) => voice_amount(mut s.sing, key, move event, mut cmds)
         .Wave(m) => wave_on(mut s.wave, move m, mut out, mut cmds)
@@ -268,13 +283,14 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             if s.arming.is_some() && s.opening.is_none() && desk.inputs[0] is .Off { s.off_polls += 1 }
         }
         .Answer(a) => {
+            if s.freeze.request == .Some(a.id) { s.freeze.answer(a, mut out) }
             if s.audience is .Some(q) && (q.start == .Some(a.id) || q.phrase == .Some(a.id)) {
                 if a.outcome is .Refused { why } { finish_listen(mut s, desk, q.token, .Refused { why: why.clone() }, mut out) }
-            } else if s.sing.moves.pending is .Some((ask, _)) && ask == a.id { move_answer(mut s.sing, desk, a, mut out) }
+            } else if s.sing.moves.pending is .Some((ask, _)) && ask == a.id { move_answer(mut s.sing, desk, a, mut out); if s.sing.moves.pick != "" { s.inside = true; s.mode = "sing" } }
             else if s.sing.opening is .Some((ask, id, next)) && ask == a.id {
                 let settings = next.clone()
                 s.sing.opening = .None
-                if a.outcome is .Refused { why } { refuse(mut out, id, why); let _ = out.ask(.Turn(.Mic)); s.sing.view = true }
+                if a.outcome is .Refused { why } { refuse(mut out, id, why); let _ = out.ask(.Turn(.Mic)); s.inside = true; s.mode = "sing" }
                 else { s.sing.change(move settings, mut out); voice_reply(s.sing, id, mut out) }
             } else if s.wave.wait == .Some(a.id) {
                 wave_answer(mut s.wave, move a.outcome, desk.sheet is .Wave, mut out)
@@ -337,7 +353,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             } else { answered(mut s, a, mut out) }
         }
         .Do(e) => action = errand(mut s, desk, e, mut out)
-        .Heard(blocks) => action = .Audio(move blocks)
+        .Heard(blocks) => { s.freeze.feed(blocks, mut out); action = .Audio(move blocks) }
     }
     arm(mut s, desk, mut out)
     if before && !s.recording { s.finishing = true }
@@ -346,6 +362,12 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     if was_keys != voice.keys_only() && action is .Sync { action = .Repatch }
     let tap: town.desk.From = if voice.keys_only() { .Keys } else if s.input.record_wet { .Input } else { .DryInput }
     let taps = keep_channels(s.source, input, tap, voice)
+    if s.freeze.open {
+        taps.push(.After { device: ICE })
+        if action is .FreezeStart || action is .FreezeRelease {
+            cmds.after(std.time.millis(8000), .FreezeTimeout { generation: s.freeze.generation, release: !s.freeze.held })
+        }
+    }
     for extra in sung_channels(voice, tap) { if !taps.contains(extra) { taps.push(extra.clone()) } }
     if voice.on && input && !taps.contains(.DryInput) { taps.push(.DryInput) }
     if (s.recording || (s.finishing && input)) && !taps.contains(tap) { taps.push(tap.clone()) }
@@ -368,6 +390,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         // Env is not shareable. Only library jobs need the window to resolve HOME.
         let library = files.is_some() || send || (chunk is .Some(p) && p.last is .Some(t) && t.library)
         let job = Job {
+            freeze_open: s.freeze.open, freeze_generation: s.freeze.generation, freeze_keep: s.freeze.keep
             audience
             voice: voice.clone(), generation: s.sing.generation
             dir: if library { folder() } else { .None }
@@ -383,6 +406,14 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     while bench.results.try_recv() is .Ok(update) {
         s.sent -= 1
         if update.number != desk.piece.number { continue }
+        if update.frozen is .Some((gen, view, keep)) && gen == s.freeze.generation {
+            s.freeze.view = move view
+            if s.freeze.view.done && !s.freeze.held {
+                s.freeze.close(mut out)
+                if keep.is_some() { s.freeze.view = FrozenView {} }
+                cmds.send(.Poll)
+            }
+        }
         if update.listened is .Some((token, reply)) {
             finish_listen(mut s, desk, token, reply.clone(), mut out)
             cmds.send(.Poll)

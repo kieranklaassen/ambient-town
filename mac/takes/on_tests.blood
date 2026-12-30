@@ -40,6 +40,30 @@ priv fn done(id: u64) -> Msg { .Answer(town.desk.Answer { id, outcome: .Done }) 
 priv fn denied(id: u64) -> Msg { .Answer(town.desk.Answer { id, outcome: .Refused { why: "Not allowed." } }) }
 priv fn live() -> town.desk.Input { .On { rate: 1000.0, latency_sec: 0.0, level: 0.5, dropped: 0 } }
 
+test "Freeze waits for the device, latches after release and keeps only its own tail" {
+    provide { std.sys.Host } {
+        let b = Bench.new(); defer b.release()
+        let r = rig()?
+        r.send(b, order(1, "freeze_moment", r#"{"pressed":true,"latch":true}"#))
+        let tap = town.desk.From.After { device: ICE }
+        assert r.state.listening.contains(tap)
+        assert r.out.all[0].ask is .Freeze { device: .Some(d), from, .. } && from.len() == 1 && from[0] is .Keys && d.params.get_cloned("hold") == .Some(0.0)
+        r.send(b, done(r.out.all[0].id))
+        r.send(b, .Heard([heard(tap, 0, .None, 1, 149, 0.0)]))
+        assert r.state.freeze.catching
+        r.send(b, .Heard([heard(tap, 149, .None, 1, 1, 0.0)]))
+        let .Some(req) = r.state.freeze.request else { assert false; return }
+        r.send(b, done(req)); r.send(b, order(2, "freeze_moment", r#"{"pressed":false}"#))
+        assert r.state.shown.frozen && !r.state.freeze.catching
+        r.send(b, .Heard([heard(tap, 150, .None, 1, 500, 0.1)])); r.drain(b)
+        r.send(b, order(3, "keep_frozen", "{}")); r.drain(b)
+        assert !r.state.shown.frozen && r.state.pending.is_none()
+        r.send(b, .Heard([heard(tap, 650, .None, 1, 160, 0.0)])); r.drain(b)
+        assert r.state.pending is .Some(p) && p.kept[0].name == "Freeze 1"
+        assert !r.state.freeze.open && r.state.freeze.view.seconds == 0.0
+    }
+}
+
 test "Listen cuts the lead and tail from every tap, then restores a paused playhead" {
     provide { std.sys.Host } {
         let b = Bench.new(); defer b.release()
