@@ -33,10 +33,10 @@ priv fn glass_change(before: GlassPrefs, args: std.json.Value) -> GlassPrefs fai
     p
 }
 
-priv fn glass_json(p: GlassPrefs, kept: bool, focus: bool) -> std.json.Value {
+priv fn glass_json(p: GlassPrefs, kept: bool, focus: Option<town.desk.FocusBar>) -> std.json.Value {
     let o = std.json.object()
     o.push(if kept { "keysChain" } else { "keysChainShows" }, maker_json(if p.shown { "glass" } else { "keys" }))
-    if focus { o.push("focusModeShows", maker_json("play")) }
+    if focus is .Some(bar) { o.push("focusModeShows", maker_json(match bar { .Hand => "hand", .Perform => "perform", .Play => "play" })) }
     o.push("layout", maker_json(p.layout.id())); o.push("octave", maker_json(p.octave))
     o.push("rows", if p.rows == 0 && !kept { maker_json("auto") } else { maker_json(p.rows) })
     o.push("settle", maker_json(p.settle))
@@ -57,7 +57,7 @@ fn load_glass() -> GlassPrefs needs { std.sys.Env, std.sys.Fs } {
 fn keep_glass(p: GlassPrefs) needs { std.sys.Env, std.sys.Fs } {
     let dir = glass_folder()
     let o = std.json.object()
-    o.push("prefs", glass_json(p,true,false)); o.push("felt", maker_json(p.felt))
+    o.push("prefs", glass_json(p,true,.None)); o.push("felt", maker_json(p.felt))
     std.sys.Fs.make_dir_all(dir) catch { _ => return }
     std.sys.Fs.write_atomic("$dir/glass.json", std.bytes.of_str(o.finish().encode())) catch { _ => return }
 }
@@ -68,7 +68,7 @@ fn set_glass(mut s: State, desk: town.desk.Town, args: std.json.Value, mut out: 
         release_glass(mut s, desk, mut out)
         s.glass.prefs = p
     }
-    .Told(glass_json(p, false, desk.focus && desk.tab == .Keys))
+    .Told(glass_json(p, false, if desk.focus { .Some(desk.focus_bar) } else { .None }))
 }
 
 fn release_glass(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) {

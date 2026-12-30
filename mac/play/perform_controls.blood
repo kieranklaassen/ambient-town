@@ -6,6 +6,7 @@ pub enum DeckAction {
     Name { value: str, anchor: u64, caret: u64 }
     Turn { key: str, event: town.pro.Turned }
     Pad { energy: f32, tone: f32 }, Release
+    Transport, Leave, Page(u64), Cue(str), NextDial, Slide { key: str, value: f32 }
 }
 
 fn one_arg(key: str, value: std.json.Value) -> std.json.Value {
@@ -52,6 +53,20 @@ fn Deck.number(d: Deck, key: str) -> f32 {
 fn deck_action(mut d: Deck, desk: town.desk.Town, action: DeckAction, mut out: town.desk.Asks) {
     match action {
         .Mix => { let _ = out.ask(.Turn(.Mix)) }
+        .Transport => { let _ = out.ask(if desk.playing is .Playing { .Stop } else { .Play }) }
+        .Leave => { let _ = out.ask(.Focus(false)); let _ = out.ask(.Turn(.Perform)) }
+        .Page(i) => d.page = .Some(i)
+        .NextDial => d.dial = (d.dial + 1) % 3
+        .Slide { key, value } => {
+            d.sliding = key.clone()
+            d.rig.move_to(key, value.to_f64(), 0.0, d.rig.now)
+        }
+        .Cue(id) => {
+            let at = d.rig.next_line(d.rig.set.cue_quantize)
+            d.rig.cues.push(Strike { source: id.clone(), at })
+            d.rig.flush()
+            let _ = d.hits.insert(id.clone(), d.rig.now + 0.36)
+        }
         .Edit => {
             d.editing = !d.editing
             d.preview = ""; d.pad = false
@@ -82,7 +97,7 @@ fn deck_action(mut d: Deck, desk: town.desk.Town, action: DeckAction, mut out: t
             d.rig.move_to("energy", energy.to_f64(), 0.0, d.rig.now)
             d.rig.move_to("tone", tone.to_f64(), 0.0, d.rig.now)
         }
-        .Release => d.pad = false
+        .Release => { d.pad = false; d.sliding = "" }
     }
 }
 

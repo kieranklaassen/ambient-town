@@ -22,6 +22,11 @@ test "Glass choices persist outside the piece, validate together and report defa
             assert s.glass.prefs == again.glass.prefs
         }
         desk.focus = true
+        desk.focus_bar = .Perform
+        send_msg(mut s,desk,errand("set_glass","{}")?,mut out)
+        assert field_of(told(out),"focusModeShows").as_str() == .Some("perform")
+        desk.tab = .Mix
+        desk.focus_bar = .Play
         send_msg(mut s,desk,errand("set_glass",r#"{"heightPx":0,"rows":0}"#)?,mut out)
         assert field_of(told(out),"focusModeShows").as_str() == .Some("play") && field_of(told(out),"heightPx").as_str() == .Some("auto")
     }
@@ -45,6 +50,9 @@ test "Glass voices bend independently, settle on the key, and let go when the wi
         let s = State {}
         let out = town.desk.Asks.new(.Play,1)
         send_msg(mut s,desk,errand("set_glass",r#"{"keysChain":"glass","rows":1}"#)?,mut out)
+        desk.focus = true
+        desk.focus_bar = .Play
+        desk.tab = .Mix
         for id in [1u32,2] {
             send_msg(mut s,desk,.Glass(.Down { pointer: GlassPointer { id, x: 39.0, y: 50.0 }, width: 624.0, height: 100.0 }),mut out)
         }

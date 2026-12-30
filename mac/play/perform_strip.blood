@@ -1,0 +1,131 @@
+namespace town.play
+
+/// The five positions are Field's hand, not the cues saved in the set.
+pub fn draw_perform_strip(s: town.play.State, desk: town.desk.Town, cues: Vec<Option<town.score.Source>>, mut v: ui.View<town.play.Msg>) {
+    let l = town.pro.Look.of(desk.scheme)
+    let d = visible_deck(s,desk)
+    let width = v.width()
+    let small = width < 1000.0
+    let playing = desk.playing is .Playing
+    let cue_w = if small { 32.0f32 } else { std.f32.min(112.0,width * 0.066) }
+    let dial_w = if small { 80.0f32 } else { std.f32.min(124.0,width * 0.075) }
+    let room = width - 16.0 - 2.0*48.0 - 2.0*60.0 - (cue_w+4.0)*5.0 - (if small { 68.0 + dial_w } else { (dial_w+4.0)*3.0 })
+    v.col("stage",ui.Box { h: .Fixed(80.0), gap: 4.0, pad: ui.Insets.xy(8.0,6.0), style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
+        v.row("line",ui.Box { h: .Fixed(20.0), gap: 8.0, align: .Center }) { mut v =>
+            v.text_box("standing",d.rig.standing(),.Fill,.Hug,v.style(l.words(l.text,l.label_size)))
+            hover_info(mut v,desk.info,"Where the performance stands","The scene playing now and the one waiting for its line.")
+            if desk.takes.frozen {
+                v.text("held","●  Holding",v.style(l.words(l.accent,l.label_size)))
+                hover_info(mut v,desk.info,"Holding","Freeze holds a moment. Release it at the pad, key or pedal that held it.")
+            }
+        }
+        v.row("pads",ui.Box { h: .Fixed(44.0), gap: 4.0, align: .Center }) { mut v =>
+            strip_cell(mut v,"transport","",if playing { "■" } else { "▶" },44.0,playing,false,l,"Start or stop the loop without changing the performance.",.Perform(.Transport))
+            strip_scenes(d,room,l,mut v)
+            strip_cell(mut v,"capture","","+",44.0,false,false,l,"Keep what is sounding now as a new scene.",call_deck("capture_scene",std.json.object().finish()))
+            let labels = ["Drone","Pad","Texture","Hit","Phrase"]
+            let icons = ["≈","▤","∷","◆","♫"]
+            for i in 0u64..5 {
+                let id = ""
+                let name = "None"
+                if i < cues.len() && cues[i] is .Some(source) {
+                    id = source.id.clone()
+                    name = labels[i].clone()
+                    if source.meta is .Some(meta) { name = field_of(meta,"name").as_str() ?? name }
+                }
+                let about = if id == "" { "No ${labels[i]} in the hand." } else { "Play $name once, ${line_words(d.rig.set.cue_quantize)}." }
+                strip_cell(mut v,"cue-$i",if small { "" } else { labels[i].clone() },if small { icons[i].clone() } else { name.clone() },cue_w,d.hits.contains(id.clone()),id == "",l,about,.Perform(.Cue(id.clone())))
+            }
+            if small {
+                strip_cell(mut v,"turn","",dial_title(DIALS[d.dial]),60.0,false,false,l,"Show the next performance dial.",.Perform(.NextDial))
+                strip_slider(d,DIALS[d.dial],dial_w,l,mut v)
+            } else { for key in DIALS { strip_slider(d,key,dial_w,l,mut v) } }
+            let clean = !d.rig.performing() && d.rig.queued.is_none() && d.rig.waiting.is_empty()
+            strip_cell(mut v,"reset","","Reset",56.0,false,clean,l,"Return to the piece as composed and call off pending moves.",call_deck("reset_performance",std.json.object().finish()))
+            strip_cell(mut v,"leave","","Leave",56.0,false,false,l,"Leave Focus and keep performing on the deck.",.Perform(.Leave))
+        }
+    }
+}
+
+priv fn strip_cell(mut v: ui.View<Msg>, key: str, top: str, label: str, width: f32, on: bool, off: bool, l: town.pro.Look, about: str, move msg: Msg) {
+    let ink = if off { l.off } else if on { l.on_accent } else { l.text }
+    let style = ui.Style { radius: l.radius, bg: .Some(if on { l.accent_fill } else { l.press }), hover_bg: .Some(if on { l.accent } else { l.press_over }), pressed_bg: .Some(l.press_chosen) }
+    v.col(key,ui.Box { w: .Fixed(width), h: .Fixed(44.0), align: .Center, justify: .Center, gap: 2.0, style: v.style(style) }) { mut v =>
+        if top != "" { v.text_box("top",top,.Fixed(width-8.0),.Hug,v.style(l.words(if on { ink } else { l.muted },l.hint_size))) }
+        v.text_box("label",label,if top == "" { .Hug } else { .Fixed(width-8.0) },.Hug,v.style(l.words(ink,l.label_size)))
+    }
+    if !off { v.on_click(move msg) }
+    let title = match key { "transport" => if on { "Stop" } else { "Play" }, "capture" => "Capture a scene", _ => label.clone() }
+    v.describe(if off { ui.DISABLED } else { 0u8 },title)
+    hover_info(mut v,.None,title,about)
+}
+
+priv fn strip_scenes(d: Deck, room: f32, l: town.pro.Look, mut v: ui.View<Msg>) {
+    let scenes = d.rig.set.scenes
+    let many = scenes.len().to_f32()*86.0 > room
+    let slots = std.f32.max(1.0,(room - (if many { 52.0 } else { 0.0 }))/86.0).to_u64()
+    let start = 0u64
+    for i in 0u64..scenes.len() {
+        if d.rig.queued == .Some(scenes[i].id.clone()) || (d.rig.queued.is_none() && d.rig.scene == .Some(scenes[i].id.clone())) { start = i/slots*slots }
+    }
+    if d.page is .Some(i) && i < scenes.len() { start = i/slots*slots }
+    let tracks = with_keys(d.rig)
+    v.row("scenes",ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+        if scenes.is_empty() {
+            v.text_box("none",if room >= 295.0 { "No scenes yet. Take sounds out on the field, then press +." } else { "No scenes yet. Press +." },.Fill,.Hug,v.style(l.words(l.muted,l.label_size)))
+            return
+        }
+        if many { strip_cell(mut v,"previous","","‹",22.0,false,start == 0,l,"Earlier scenes.",.Perform(.Page(if start == 0 { 0 } else { start-slots }))) }
+        let width = std.f32.min(144.0,(room - (if many { 52.0 } else { 0.0 }))/std.num.min(slots,scenes.len()).to_f32()-4.0)
+        for i in start..std.num.min(start+slots,scenes.len()) {
+            let scene = scenes[i]
+            let next = d.rig.queued == .Some(scene.id.clone())
+            let top = if next { "↗ ${i+1}  " } else { "${i+1}  " }
+            for track in tracks {
+                let level = scene.rides.get_cloned(track.clone())
+                top.push(if level.is_none() { "·" } else if (level ?? 0.0) > 0.001 { "●" } else { "○" })
+            }
+            let args = if next { one_arg("cancel",maker_json(true)) } else { one_arg("scene",maker_json(scene.id)) }
+            let about = if next { "Call off the scene waiting for its line." } else { "Go to ${scene.name} ${line_words(d.rig.set.quantize)}. A press starts the stopped loop." }
+            strip_cell(mut v,"scene-${scene.id}",top,scene.name,width,d.rig.scene == .Some(scene.id.clone()),false,l,about,call_deck("go_to_scene",args))
+        }
+        if many { v.spacer("gap",.Fill,.Hug); strip_cell(mut v,"next","","›",22.0,false,start+slots >= scenes.len(),l,"Later scenes.",.Perform(.Page(start+slots))) }
+    }
+}
+
+priv fn strip_slider(d: Deck, key: str, width: f32, l: town.pro.Look, mut v: ui.View<Msg>) {
+    let rest = rest_of(key).to_f32()
+    let value = (d.rig.dials.get_cloned(key.clone()) ?? rest_of(key)).to_f32()
+    let held = d.sliding == key
+    let title = dial_title(key)
+    let x = std.f32.clamp(value*width,1.0,width-1.0)
+    let base = if rest == 0.5 { width*0.5 } else { 0.0f32 }
+    v.stack(key,ui.Box { w: .Fixed(width), h: .Fixed(44.0), style: v.style(ui.Style { bg: .Some(l.sunken), radius: l.radius }) }) { mut v =>
+        v.row("track",ui.Box { h: .Fill }) { mut v =>
+            v.spacer("start",.Fixed(std.f32.min(base,x)),.Hug)
+            v.rect("fill",ui.Box { w: .Fixed((x-base).abs()), h: .Fill, style: v.style(ui.Style { bg: .Some(l.press_chosen) }) })
+        }
+        v.row("handle",ui.Box { h: .Fill }) { mut v =>
+            v.spacer("start",.Fixed(x-1.0),.Hug)
+            v.rect("thumb",ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(l.accent) }) })
+        }
+        v.row("name",ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.text("label",title,v.style(l.words(l.text,l.label_size))) }
+    }
+    v.describe(0u8,"$title: ${(value*100.0).round().to_i32()}%")
+    v.on_input { move e =>
+        let point = ui.clamp01(e.x/width)
+        let by = if e.mods.shift { 0.1f32 } else { 0.02f32 }
+        match e.kind {
+            .Down { button: .Left, clicks } => .Send(.Perform(.Slide { key: key.clone(), value: if clicks >= 2 { rest } else { point } }))
+            .Move => if held { .Send(.Perform(.Slide { key: key.clone(), value: point })) } else { .Send(.Say { title: title.clone(), text: "Drag to change $title. Double-click to return to rest." }) }
+            .Cancel | .Up { .. } => .Send(.Perform(.Release))
+            .Key { key: k, .. } => {
+                let to = match k { .Up | .Right => value+by, .Down | .Left => value-by, .Delete | .Backspace => rest, _ => return .Pass }
+                let args = std.json.object()
+                args.push("dial",maker_json(key)); args.push("value",maker_json(ui.clamp01(to)*100.0))
+                .Send(call_deck("set_dial",args.finish()))
+            }
+            _ => .Pass
+        }
+    }
+}

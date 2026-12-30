@@ -53,13 +53,13 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
 | Show the perform deck in the bottom bar, and go back to the mix | set_layout | yes | Panels opens Perform. Mix asks `Turn(.Mix)`. |
-| In focus mode, swap the hand for the glass or the perform bar, and back | set_layout | no | Focus layout belongs to Main. |
+| In focus mode, swap the hand for the glass or the perform bar, and back | set_layout | part | Main chooses the bar. Play draws Glass or the 80-point Perform bar, and `set_glass` reports the chosen bar even with Mix open. |
 | See the scenes, the sounds that are in, the dials, the cues and where the performance stands | get_perform | part | The deck and errand show the set and the live moves. Town does not say whether audio is ready (`live`). The list scrolls by hand, not automatically to the playing scene. |
 | Go to a scene on the next line, and call off one that waits | go_to_scene | part | Play starts a stopped piece, follows `at` and `pass` and sends the morph in `Lay`. The clock assumes one tempo and four beats per bar. |
-| Bring a sound in, or take a sound out, without touching its fader | set_sound_in | yes | Engine applies `Perform.levels` to the painted tracks and Keys. |
+| Bring a sound in, or take a sound out, without touching its fader | set_sound_in | yes | Field's `toggle_sound` reverses the queued destination. Engine applies `Perform.levels` to the painted tracks and Keys. |
 | Turn Energy, Space and Tone | set_dial | part | Engine receives all three. The installed effects determine what can sound. |
 | Play a cue on the next beat | play_cue | part | Main receives `Cue`. Checked repeated requests on Mac, not audio timing. |
-| Play a sound of the hand once, as a cue, while performing in focus mode | play_cue, get_hand | part | `play_cue` accepts a sound in the score or the current brush. Focus layout and cue playback belong to Main. |
+| Play a sound of the hand once, as a cue, while performing in focus mode | play_cue, get_hand | part | The strip plays the five slots supplied by Field, including unpainted sounds. The `play_cue` errand by sound ID accepts only a sound in the score or the current brush. |
 | Make the sample in hand a cue; take a cue away | add_cue, remove_cue | yes | A new brush source and its cue go into one edit. |
 | Keep what is sounding as a scene | capture_scene | yes | Only the set goes in `meta.perform`, never the live moves. |
 | Change a scene: its name, its morph, which sounds it brings in, the dials it sets and what follows it; update it from now, duplicate it, move it | edit_scene | yes |  |
