@@ -34,12 +34,18 @@ test "Master takes the input of the first lifting limiter, subtracting only the 
             let b = d.clone(); b.id = "b"
             d.bypass = mode == 1
             s.master.inserts = [d, b]
-            e.show(s, catalog); e.listen([.Master]); e.play(0.0)
+            e.show(s, catalog)
+            e.listen([.Master, .Before { owner: "master" }, .After { device: "a" }, .After { device: "b" }, .After { device: "vibe-stage" }])
+            e.play(0.0)
             live(e.clock, p, p + BLOCK * 4, BLOCK)
             let blocks = e.heard()
             let delay = mode * 17
             assert blocks[0].frames.left[10 + delay] == 0.5
             assert blocks[0].at == .Some(-delay.to_f64() / RATE)
+            assert blocks[1].lag_frames == 0 && blocks[1].frames.left[10] == 0.5
+            assert blocks[2].lag_frames == 17 && blocks[2].frames.left[27] == 0.5
+            assert blocks[3].lag_frames == 34 && blocks[3].frames.left[44] == 0.5
+            assert blocks[4].lag_frames == 0 && blocks[4].frames.left == blocks[1].frames.left
             assert read(p, 44) == 0.5
             e.finish()
         }

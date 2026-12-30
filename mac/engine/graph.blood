@@ -3,6 +3,7 @@ namespace town.engine
 /// The builder owns memory. Each new graph takes the state of the devices and voices it keeps, without reading it.
 struct Heap {
     root: u64 = 0, delay: u64 = 0, pages: Vec<u64>, retired_audio: Vec<u64>
+    space_room: Space = Space {}, generation: u64 = 0, rooms: Vec<Reflection> = [], film: bool = false
     native: bool = false, devices: Map<str, Plug>, owners: u64 = 0
     pending: Option<Sampler> = .None, bank: Option<Sampler> = .None
     hands: Vec<town.desk.Voice> = [], faders: Map<str, u64> = Map.new()
@@ -52,6 +53,8 @@ struct Strip {
     audio: u64, destination: u64, state: u64, level: f32, input: f32, pan: Pan
     owner: u64 = 0, tap: u64 = 0, silent_keys: u64 = 0, limiter: u64 = 0
     hands: u64 = 0, fader: u64 = 0, plate: u64 = 0, tone_before: u64 = 0
+    film: u64 = 0, tails: u64 = 0
+    fx_delay: u64 = 0, film_delay: u64 = 0, vibe_name: u64 = 0
     levels: u64 = 0, pans: u64 = 0, inputs: u64 = 0
     gate: f32, solo: bool, safe: bool
     voices: u64 = 0, count: u64 = 0, first: u64 = 0, room: u64 = 0, cycle: u64 = 0
@@ -65,15 +68,15 @@ struct Insert {
     plug: Option<Plug> = .None
     lines: u64 = 0, trim: u64 = 0
     mix: u64 = 0, composed: f64 = 0.0
-    lift: bool = false, remaining: u64 = 0
+    lift: bool = false, name: u64 = 0
     delay: u64, line: u64 = 0, bypass: bool, blend: u64, slot: u64
 }
 
 fn insert(mut h: Heap, mut old: Heap, mut strip: Strip, d: town.score.Device, folder: str, catalog: town.sound.Catalog, carried: bool) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     if d.device_id.starts_with("native:") { native_insert(mut h, mut old, mut strip, d, catalog); return }
     if catalog.find(d.device_id) is .Some(a) {
-        // The carried plate lives outside the namespace of every id a piece can supply.
-        let owner = if carried { "meta:reverb" } else { "piece:${d.id}" }
+        // The carried stages live outside the namespace of every id a piece can supply.
+        let owner = if carried { "meta:${d.device_id}" } else { "piece:${d.id}" }
         let slot = h.keep(mut old, "slot:${strip.state}:$owner", 8)
         let key = "$slot:${a.id}:${a.library}:${a.floats}:${a.latency}:${a.knobs.len()}"
         for file in a.samples { key.push(":$file") }
@@ -83,7 +86,6 @@ fn insert(mut h: Heap, mut old: Heap, mut strip: Strip, d: town.score.Device, fo
             let auto: f64 = 0.0
             for knob in a.knobs { if knob.key == "autoGain" { auto = knob.start } }
             node.lift = (d.params.get_cloned("autoGain") ?? auto) > 0.0
-            node.remaining = strip.delay + delay
         }
         if delay != 0 { node.line = h.keep(mut old, "dry:$key:$delay", (delay + 1) * 8) }
         let found = old.sounds.remove(key)
@@ -150,12 +152,17 @@ priv fn strip_for(mut h: Heap, mut old: Heap, id: str, strip: town.score.Strip, 
         let before = row.first
         insert(mut h, mut old, mut row, d, folder, catalog, false)
         if row.first == before { continue }
+        let ptr = std.ffi.MutPtr.from_raw<Insert>(row.first)
+        let node = ptr.read()
+        node.name = h.space(1, name_size(d.id)); name_bytes(node.name, d.id)
+        ptr.write(node)
         bind_knobs(mut h, score, d, catalog, row.first)
         if id != "master" { continue }
         if d.id == "reverb" && d.device_id == "plate-reverb" { row.plate = row.first }
         // The chain is built backwards. Tone follows the plate, but never past the limiter.
         if row.plate != 0 && d.id == "ambient-limiter" { row.tone_before = row.first }
     }
+    row.fx_delay = row.delay
     row
 }
 
@@ -198,6 +205,9 @@ priv fn chain(mut h: Heap, first: u64) -> u64 needs { town.sound.Library, std.Un
 
 fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.sound.Catalog, sources: Map<str, u64>, plugs: Plugs, mut old: Heap) -> Heap needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     let h = Heap.new()
+    let (space, medium) = profile(town.score.vibe(score))
+    h.space_room = space; h.generation = old.generation
+    if space != old.space_room { h.generation += 1 }
     let anchors = pins(mut h, mut old, score)
     let hands = std.mem.replace(mut old.hands, [])
     h.pending = std.mem.replace(mut old.pending, .None)
@@ -252,6 +262,7 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
                     if v.send > 0.0 && row.room == 0 { row.room = room(mut h, mut old, id, rows.len()) }
                 }
             }
+            if row.room != 0 { row.tails = tails(mut h, mut old, id) }
             neighbours(row)
             rows.push(row)
         }
@@ -293,10 +304,21 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
             if (params.get_cloned("mix") ?? 0.0) > 0.0 {
                 let before = end.first
                 insert(mut h, mut old, mut end, town.score.Device { id: "", device_id: "plate-reverb", params }, folder, catalog, true)
-                if end.plate == 0 && end.first != before { end.plate = end.first }
+                if end.plate == 0 && end.first != before {
+                    end.plate = end.first
+                    let ptr = std.ffi.MutPtr.from_raw<Insert>(end.plate)
+                    let node = ptr.read()
+                    node.name = h.space(1, name_size("reverb")); name_bytes(node.name, "reverb")
+                    ptr.write(node)
+                }
             }
         }
     }
+    end.vibe_name = h.space(1, name_size("vibe-stage")); name_bytes(end.vibe_name, "vibe-stage")
+    let before_film = end.delay
+    patina(mut h, mut old, mut end, medium, folder, catalog)
+    end.film_delay = end.delay - before_film
+    end.fx_delay = end.delay
     rows.push(end)
     arrange(mut h, mut old, mut rows)
     let strips = h.space(rows.len(), std.mem.size_of<Strip>())
@@ -317,7 +339,8 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
         head = link(mut h, strips + i * std.mem.size_of<Strip>(), row.state + 56, head, 0)
     }
     let length = if score.transport.brace.enabled { frame(score.transport.brace.length_sec ?? 0.0) } else { 0 }
-    let scratch = h.space(BLOCK, 16)
+    // Two stereo pairs for the current room and two for tails from earlier rooms.
+    let scratch = h.space(BLOCK, 32)
     h.root = h.space(1, std.mem.size_of<Graph>())
     let time = tempos(mut h, score.tempo)
     std.ffi.MutPtr.from_raw<Graph>(h.root).write(Graph { length, strips, count: rows.len(), scratch, tempos: time, changes: score.tempo.len(), head, owners: h.owners, painted: buses.get_cloned("clips") ?? 0, pins: anchors })
@@ -327,14 +350,19 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
 priv fn process(row: Strip, first: u64, dry: u64, n: u64, tempo: Tempo, mut here: Place, tap: u64, voice_over: u64, time: Times) needs { town.sound.Dsp, std.Unsafe, Exchange } {
     let p = first
     let slot: u64 = 0
+    let lag = row.delay - row.fx_delay
+    if row.plate == 0 { lag += row.film_delay }
     while p != 0 {
         let c = cell(p)
         let ptr = std.ffi.MutPtr.from_raw<Insert>(c.item)
         let node = ptr.read()
-        if c.item == row.tone_before { colour(here.inputs, row.audio, dry, n) }
+        if c.item == row.tone_before {
+            lag += row.film_delay
+            finish_plate(row, here.inputs, dry, n, tempo, here.at, tap, lag)
+        }
         if voice_over != 0 && c.item == row.limiter { add_input(row.audio, voice_over, n) }
         if tap != 0 && row.destination == 0 && node.lift && !c.leaving {
-            capture(tap, MASTER, 0, row.audio, n, row.delay - node.remaining, 0)
+            capture(tap, MASTER, 0, row.audio, n, lag, 0)
         }
         let l = dry + BLOCK * 8
         let r = l + BLOCK * 4
@@ -382,7 +410,14 @@ priv fn process(row: Strip, first: u64, dry: u64, n: u64, tempo: Tempo, mut here
             if wet < target { wet += 1 } else if wet > target { wet -= 1 }
         }
         put(node.blend, 0, wet + 1)
-        if c.item == row.plate && row.tone_before == 0 { colour(here.inputs, row.audio, dry, n) }
+        if !c.leaving && node.name != 0 {
+            lag += node.delay
+            capture(tap, AFTER, node.name, row.audio, n, lag, 0)
+        }
+        if c.item == row.plate && row.tone_before == 0 {
+            lag += row.film_delay
+            finish_plate(row, here.inputs, dry, n, tempo, here.at, tap, lag)
+        }
         p = c.next
     }
 }
@@ -465,7 +500,7 @@ priv fn slice(mut g: Graph, mut here: Place, l: u64, r: u64, n: u64, motion: Mot
     let jump = here.jump
     // A new graph or transport order always runs. Even while stopped, leave
     // the graph awake for devices, delays, moving controls and releases.
-    let incoming = microphones(here.inputs, n)
+    let incoming = microphones(here.inputs, n, tap, g.scratch)
     let latency: u64 = 0
     if incoming != 0 {
         let main = port(here.inputs, 0)
@@ -517,7 +552,7 @@ priv fn slice(mut g: Graph, mut here: Place, l: u64, r: u64, n: u64, motion: Mot
             if g.resting && std.ffi.MutPtr.from_raw<History>(v.state).read().ringing { g.resting = false }
             q = c.next
         }
-        if row.room != 0 && reflect(row.room, g.scratch, p, n) { g.resting = false }
+        if row.room != 0 && rooms(row, g.scratch, n) { g.resting = false }
         if row.silent_keys != 0 { play_keys(row.silent_keys, .None, tap, 0) }
         if incoming != 0 && row.tap == MIC { add_input(p, incoming, n) }
         if cue && g.painted == 0 && row.destination == 0 {
@@ -547,8 +582,11 @@ priv fn slice(mut g: Graph, mut here: Place, l: u64, r: u64, n: u64, motion: Mot
             if row.destination == 0 && row.levels == 0 { gain += (row.level - gain) * 0.004157998 }
         }
         let over: u64 = if row.destination == 0 && incoming != 0 { incoming + BLOCK * 8 } else { 0 }
-        if row.destination == 0 && row.plate == 0 { colour(here.inputs, p, g.scratch, n) }
-        process(row, row.effects, g.scratch, n, tempo, mut here, tap, over, time)
+        let chain_tap = if channel.leaving { 0u64 } else { tap }
+        let before = row.delay - row.fx_delay
+        capture(chain_tap, BEFORE, row.owner, p, n, before, 0)
+        if row.destination == 0 && row.plate == 0 { finish_plate(row, here.inputs, g.scratch, n, tempo, here.at, chain_tap, before + row.film_delay) }
+        process(row, row.effects, g.scratch, n, tempo, mut here, chain_tap, over, time)
         if here.failed { return }
         if over != 0 && row.limiter == 0 { add_input(p, over, n) }
         if tap != 0 && row.destination == 0 { capture(tap, MASTER, row.owner, p, n, row.delay, 0) }
@@ -583,7 +621,7 @@ priv fn slice(mut g: Graph, mut here: Place, l: u64, r: u64, n: u64, motion: Mot
         }
         send(row, n, channel)
         if g.resting {
-            if row.units != 0 || row.hands != 0 || row.effects != 0 || left != 0.0 || right != 0.0 ||
+            if row.units != 0 || row.hands != 0 || row.effects != 0 || film_running(row.film) || left != 0.0 || right != 0.0 ||
                gain != read(row.state, 0) || gate != read(row.state, 1) || input != read(row.state, 6) || balance != position.read() {
                 g.resting = false
             }

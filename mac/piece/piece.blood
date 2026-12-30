@@ -9,7 +9,7 @@ priv fn refused(move why: str) -> Refused { .DoesNotFit { why } }
 pub struct Step { pub label: str, joins: str = "", changes: Vec<Change>, epochs: Vec<u64> = [] }
 
 /// The steps that can be taken back and done again.
-pub struct History { pub back: Vec<Step>, pub forth: Vec<Step>, hand: Step, layers: Vec<Amendment> = [], epoch: u64 = 0, joining: bool = false }
+pub struct History { pub back: Vec<Step>, pub forth: Vec<Step>, hand: Step, layers: Vec<Amendment> = [], epoch: u64 = 0, joining: bool = false, live: bool = false }
 
 priv fn empty() -> Step { Step { label: "", changes: [] } }
 
@@ -48,8 +48,30 @@ priv fn frame(mut s: town.score.Score, operations: Vec<town.score.Operation>) ->
 pub fn History.amends(mut h: History, mut s: town.score.Score, operations: Vec<town.score.Operation>) fails { Refused } {
     let before = frame(mut s, operations)?
     if before.is_empty() || (h.back.is_empty() && h.forth.is_empty() && !h.is_moving()) { return }
-    h.epoch += 1
-    h.layers.push(Amendment { operations: operations.clone(), before, epoch: h.epoch })
+    if !controls(operations) {
+        h.live = false
+        h.epoch += 1
+        h.layers.push(Amendment { operations: operations.clone(), before, epoch: h.epoch })
+        return
+    }
+    // Until a step sees these settings, only the first inverse and last value matter.
+    if !h.live || h.layers.is_empty() {
+        h.epoch += 1
+        h.layers.push(Amendment { operations: [], before: [], epoch: h.epoch })
+        h.live = true
+    }
+    let at = h.layers.len() - 1
+    let i = 0u64
+    for change in move before {
+        let op = operations[i]
+        if h.layers[at].operations.find_index({ old => same_control(old, op) }) is .Some(j) {
+            h.layers[at].operations[j] = op.clone()
+        } else {
+            h.layers[at].operations.push(op.clone())
+            h.layers[at].before.push(move change)
+        }
+        i += 1
+    }
 }
 
 /// Within a run of independent settings the first value is all undo needs.
@@ -69,6 +91,7 @@ priv fn remember(mut step: Step, move change: Change, epoch: u64) {
 
 pub fn History.moves(mut h: History, mut s: town.score.Score, move edit: town.score.Edit) fails { Refused } {
     let changes = desk_frame(mut s, edit.operations)?
+    if !changes.is_empty() { h.live = false }
     for change in move changes { remember(mut h.hand, move change, h.epoch) }
     if !edit.operations.is_empty() { h.hand.joins = edit.joins }
     if !edit.operations.is_empty() || edit.label != "" { h.hand.label = edit.label }

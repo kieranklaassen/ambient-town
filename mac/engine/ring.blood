@@ -67,7 +67,7 @@ priv fn steer(mut r: Reader, error: f64, seconds: f64) {
 }
 
 @derive(Copy)
-struct Playback { burst: u64, within: u64 = 0, time: f64 = 0.0, delay: f64 = 0.0, safety: f64 = 0.0 }
+struct Playback { burst: u64, within: u64 = 0, time: f64 = 0.0, delay: f64 = 0.0, safety: f64 = 0.0, raw: u64 = 0 }
 
 // The first-frame times already span both safety offsets. Only when we
 // have to count buffers do we add the offsets ourselves.
@@ -170,6 +170,7 @@ fn receive(p: u64, mix: u64, n: u64, play: Playback) -> bool needs { std.Unsafe 
             r.over += (over - r.over) / r.remaining.to_f32()
             r.remaining -= 1
         }
+        if play.raw != 0 { write(play.raw, i, x); write(play.raw, BLOCK + i, y) }
         x *= r.gain; y *= r.gain
         peak = std.f32.max(peak, std.f32.max(std.f32.abs(x), std.f32.abs(y)))
         write(mix, i, read(mix, i) + x * (1.0 - r.over))
@@ -185,7 +186,7 @@ fn receive(p: u64, mix: u64, n: u64, play: Playback) -> bool needs { std.Unsafe 
     true
 }
 
-fn microphones(clock: u64, n: u64) -> u64 needs { std.Unsafe } {
+fn microphones(clock: u64, n: u64, tap: u64, scratch: u64) -> u64 needs { std.Unsafe } {
     if clock == 0 { return 0 }
     let mix = port(clock, 2)
     let result = heard(clock, RESULT)
@@ -199,7 +200,9 @@ fn microphones(clock: u64, n: u64) -> u64 needs { std.Unsafe } {
     if heard(port(clock, 0), WANTED) == 0 && heard(port(clock, 1), WANTED) == 0 { return 0 }
     for i in 0..n { for j in 0..4u64 { write(mix, j * BLOCK + i, 0.0) } }
     let first = receive(port(clock, 0), mix, n, play)
+    if tap != 0 { play.raw = scratch }
     let second = receive(port(clock, 1), mix, n, play)
+    if second && tap != 0 { capture(tap, SECOND, 0, scratch, n, 0, heard(port(clock, 1), LAG)) }
     if first || second { mix } else { 0 }
 }
 

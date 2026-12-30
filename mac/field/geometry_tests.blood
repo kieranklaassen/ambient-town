@@ -1,5 +1,23 @@
 namespace town.field
 
+test "the lit pass follows held and repeated turns on the sound's own lane" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let c = town.score.Clip { id: "test", source_id: "a", start_sec: 0.0, offset_sec: 0.0, duration_sec: 4.0,
+            fade_in_sec: 0.0, fade_out_sec: 0.0, fade_curve: "linear", gain_db: 0.0 }
+        assert pass_mark(a.desk, .None, "17", c).count == 0
+        assert pass_mark(a.desk, .None, "1000000101", c).count == 1
+        c.turns = .Some(std.json.Value.parse(r#"{"sourceIds":["a","b","a","c"],"every":2}"#)?)
+        a.desk.pass = 1
+        a.desk.at = 15.99
+        let before = pass_mark(a.desk, .Some(8.0), "1000000101", c)
+        assert before.count == 3 && before.on == 0 && before.audio == "a"
+        a.desk.at = 16.0
+        let after = pass_mark(a.desk, .Some(8.0), "1000000101", c)
+        assert after.count == 3 && after.on == 2 && after.audio == "c"
+    }
+}
+
 test "the same place in the loop under the pointer before and after a zoom" {
     let whole = pane(800.0, 480.0, 32.0, 1.0, 0.0)
     assert whole.x(16.0) == 400.0 && whole.sec(400.0) == 16.0

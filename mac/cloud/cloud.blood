@@ -434,7 +434,7 @@ pub fn on(
     if s.line.following {
         match msg {
             .Close | .Hover { .. } | .Control(_) | .Kept(.Back) => {}
-            .Do(e) => if e.tool != "get_stations" && e.tool != "set_station" && e.tool != "get_cloud_state" { refuse_errand(mut out, e.id, "Play here before working on this Mac's account."); return }
+            .Do(e) => if !allowed_while_following(e.tool) { refuse_errand(mut out, e.id, "Play here before working on this Mac's account."); return }
             .Look => {
                 s.polling = false
                 poll_bench(mut s, desk, bench, mut out, mut cmds)

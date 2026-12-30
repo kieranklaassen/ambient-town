@@ -1,0 +1,53 @@
+namespace town.play
+
+fn map_sheet(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.of(desk.scheme)
+    let key = s.mapping == .Key
+    let targets = destinations(s,desk)
+    let hint = if s.maps.picked == "" { "Pick a control below." } else if key { "Press a key without modifiers." } else { "Move a knob or press a pad." }
+    let shade = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0,0,0,0.28)) })
+    v.stack("maps",ui.Box { h: .Fill, style: shade }) { mut v =>
+        v.rect("outside",ui.Box.fill()); v.on_click(.LeaveMap); v.decorative()
+        v.col("center",ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let panel = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(l.panel), radius: l.panel_radius, pad: ui.Insets.all(16.0), border_w: 1.0, border: .Some(l.edge) })
+            v.col("bindings",ui.Box { w: .Fixed(490.0), gap: 12.0, style: panel }) { mut v =>
+                v.describe_dialog(); v.key(.Escape,ui.Mods {},.LeaveMap)
+                // A modal dialog gates the main column's key handler.
+                if s.maps.picked != "" {
+                    v.key(.Backspace,ui.Mods {},.Unmap(s.maps.picked.clone()))
+                    v.key(.Delete,ui.Mods {},.Unmap(s.maps.picked.clone()))
+                    if key {
+                        for ch in 33u32..127 {
+                            if ch >= 'A' && ch <= 'Z' { continue }
+                            let code = char_code(ch)
+                            if code != "" { v.key(.Char { ch },ui.Mods {},.LearnKey(code)) }
+                        }
+                        for n in 1u8..25 { v.key(.F { n },ui.Mods {},.LearnKey("F$n")) }
+                        for k in [ui.KeyIn.Space,.Left,.Right,.Up,.Down,.PageUp,.PageDown,.Home,.End] { v.key(k,ui.Mods {},.LearnKey(physical(k))) }
+                    }
+                }
+                v.row("head",ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+                    for (kind,label) in [(town.desk.Mapping.Key,"Key Map"),(.Midi,"MIDI Map")] {
+                        town.pro.chosen(mut v,label,label,town.pro.Press { on: s.mapping == kind },info_of(label,"Pick a control and give it a key or a controller."),l,say,.MapMode(kind))
+                    }
+                    v.rect("space",ui.Box { w: .Fill }); v.decorative()
+                    small_button(mut v,"clear","Clear all",l,"Clear all","Remove every assignment in this map.",.Unmap(""))
+                    small_button(mut v,"done","Done",l,"Done","Close the map and keep these assignments.",.LeaveMap)
+                }
+                v.text("hint",hint,v.style(l.words(l.text,l.text_size)))
+                v.scroll("controls",ui.Box { max_h: std.f32.min(430.0,v.height()-150.0), gap: 3.0 }) { mut v =>
+                    for t in targets {
+                        let label = ""
+                        for b in s.maps.table { if b.control == t.id && key == (b.kind == "key") { label = b.label() } }
+                        let picked = t.id == s.maps.picked
+                        v.row(t.id,ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                            town.pro.chosen(mut v,"pick",t.name,town.pro.Press { on: picked, fill: true },info_of(t.name,"Pick this control to learn a new assignment. Delete takes off its assignment."),l,say,.MapPick(t.id.clone()))
+                            v.text_box("source",if picked { "Waiting…" } else { label.clone() },.Fixed(142.0),.Hug,v.style(l.words(l.text,l.label_size)))
+                            town.pro.button(mut v,"remove","×",town.pro.Press { off: label == "" },info_of("Take off","Remove the assignment for ${t.name} only."),l,say,.Unmap(t.id.clone()))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

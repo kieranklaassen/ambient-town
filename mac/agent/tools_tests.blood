@@ -50,6 +50,9 @@ test "an errand keeps its arguments and the three kinds of answer" {
         let vibe = r#"{"amount":0.25}"#
         s.receive(desk, message(6, "set_vibe", vibe), mut out, 0)
         assert out.all[5].ask is .Have { part: .Field, tool: "set_vibe", with } && with == json(vibe)
+        let listen = r#"{"channel":"input","seconds":2,"play":false}"#
+        s.receive(desk, message(7, "listen", listen), mut out, 0)
+        assert out.all[6].ask is .Have { part: .Takes, tool: "listen", with } && with == json(listen)
     }
 }
 
@@ -337,7 +340,7 @@ test "the door keeps the painted result when Field has no offer or refuses the l
             s.receive(desk, message(3, "get_state", "{}"), mut out, 0)
             assert out.all[3].ask is .Have { part: .Field, tool: "get_loop_offer", .. }
             s.answered(desk, town.desk.Answer { id: 13, outcome: move answer }, mut out)
-            s.answered(desk, town.desk.Answer { id: 14, outcome: .Refused { why: "Unavailable" } }, mut out)
+            s.answered(desk, town.desk.Answer { id: 14, outcome: .Told(json(r#"{"following":false}"#)) }, mut out)
             let timeline = read_answer(mut s).get("timeline")?
             assert timeline.get_view("loopOffer") is .None && timeline.get("strokes")?.as_u64() == .Some(total - 1)
         }
@@ -474,6 +477,18 @@ test "the transport and the theme each take one ask" {
         s.receive(desk, message(4, "set_theme", r#"{"theme":"mist"}"#), mut out, 0)
         s.receive(desk, message(5, "new_session", "{}"), mut out, 0)
         assert out.all.len() == 5 && out.all[3].ask is .Dress(.Mist) && out.all[4].ask is .New
+        s.receive(desk, message(6, "set_transport", r#"{"state":"playing","from":"placed"}"#), mut out, 0)
+        s.receive(desk, message(7, "set_transport", r#"{"state":"playing","from":"start"}"#), mut out, 0)
+        s.receive(desk, message(8, "set_transport", r#"{"state":"paused","from":"start"}"#), mut out, 0)
+        assert out.all.len() == 8 && out.all[5].ask is .PlayPlaced && out.all[6].ask is .PlayStart && out.all[7].ask is .Pause
+        desk.playing = .Paused
+        desk.at = 13.254
+        desk.placed_sec = 8.126
+        desk.pass = 2
+        s.answered(desk, town.desk.Answer { id: 8, outcome: .Done }, mut out)
+        let report = read_answer(mut s)
+        assert text(report, "state") == "paused" && number(report, "pass", 0.0) == 3.0
+        assert number(report, "positionSec", 0.0) == 13.25 && number(report, "placedSec", 0.0) == 8.13
     }
 }
 
@@ -772,6 +787,11 @@ test "a linked file and its account share one saved entry, and a follower sees o
         s.answered(desk, town.desk.Answer { id: 3, outcome: .Told(.Null) }, mut out)
         s.answered(desk, town.desk.Answer { id: 4, outcome: .Told(json(r#"{"following":true,"station":{"name":"Remote"}}"#)) }, mut out)
         assert read_answer(mut s) == json(r#"{"station":{"name":"Remote"}}"#)
+        s.receive(desk, message(3, "get_state", "{}"), mut out, 0)
+        s.answered(desk, town.desk.Answer { id: 5, outcome: .Told(.Null) }, mut out)
+        s.answered(desk, town.desk.Answer { id: 6, outcome: .Refused { why: "Waiting for the main station." } }, mut out)
+        let reply = json(s.wire.output.to_str()?).get("result")?
+        assert flag(reply, "isError") && !content_of(reply.encode()).contains("timeline")
     }
 }
 

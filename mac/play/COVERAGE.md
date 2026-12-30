@@ -46,7 +46,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Hold the loop on one chord; let the chords drift | set_chords | yes | Hold, aiming swaps, seeded drift and edit rounds work. The window updates `Town.pass` across field wraps. |
 | Roll four new chords, or another for one place | generate_chords | yes |  |
 | See the note makers, and what each one's controls, presets and voices are | list_note_makers | yes | Notes lists all eight. Writes runs the rule on a line or a held chord in the piece's key. |
-| Put a note maker in front of the instrument, set its controls and presets, give its voices instruments, and switch it off | set_note_maker | part | Kits, bypassed makers and unknown makers let notes through. `Ask.Lay` sets up `Perform.voices` and each voice's notes name its track. Missing instruments and those in `Town.silent` fall back to Keys. `Engine.lay` is still empty, so the separate tracks cannot sound yet. |
+| Put a note maker in front of the instrument, set its controls and presets, give its voices instruments, and switch it off | set_note_maker | part | Kits, bypassed makers and unknown makers let notes through. `Engine.lay` installs separate voice tracks. Missing instruments and those in `Town.silent` fall back to Keys. Not every instrument is available yet. |
 
 ## Performing
 
@@ -55,26 +55,26 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Show the perform deck in the bottom bar, and go back to the mix | set_layout | yes | Panels opens Perform. Mix asks `Turn(.Mix)`. |
 | In focus mode, swap the hand for the glass or the perform bar, and back | set_layout | no | Focus layout belongs to Main. |
 | See the scenes, the sounds that are in, the dials, the cues and where the performance stands | get_perform | part | The deck and errand show the set and the live moves. Town does not say whether audio is ready (`live`). The list scrolls by hand, not automatically to the playing scene. |
-| Go to a scene on the next line, and call off one that waits | go_to_scene | part | Play starts a stopped piece, follows `at` and `pass` and sends the morph in `Lay`. `Engine.lay` is empty. The clock assumes one tempo and four beats per bar. |
-| Bring a sound in, or take a sound out, without touching its fader | set_sound_in | part | Painted tracks and Keys are ridden in `Perform.levels`; `Engine.lay` is empty. |
-| Turn Energy, Space and Tone | set_dial | part | The pad, knobs and Play errand work. Energy is already in the levels. `Engine.lay` is empty in this build. |
-| Play a cue on the next beat | play_cue | part | Each fire asks `Cue` and `Lay`, with a new serial and the playhead position. Main still needs to play `Cue`. |
+| Go to a scene on the next line, and call off one that waits | go_to_scene | part | Play starts a stopped piece, follows `at` and `pass` and sends the morph in `Lay`. The clock assumes one tempo and four beats per bar. |
+| Bring a sound in, or take a sound out, without touching its fader | set_sound_in | yes | Engine applies `Perform.levels` to the painted tracks and Keys. |
+| Turn Energy, Space and Tone | set_dial | part | Engine receives all three. The installed effects determine what can sound. |
+| Play a cue on the next beat | play_cue | part | Main receives `Cue`. Checked repeated requests on Mac, not audio timing. |
 | Play a sound of the hand once, as a cue, while performing in focus mode | play_cue, get_hand | part | `play_cue` accepts a sound in the score or the current brush. Focus layout and cue playback belong to Main. |
 | Make the sample in hand a cue; take a cue away | add_cue, remove_cue | yes | A new brush source and its cue go into one edit. |
 | Keep what is sounding as a scene | capture_scene | yes | Only the set goes in `meta.perform`, never the live moves. |
 | Change a scene: its name, its morph, which sounds it brings in, the dials it sets and what follows it; update it from now, duplicate it, move it | edit_scene | yes |  |
 | Delete a scene | remove_scene | yes |  |
 | Set what a move waits for, how long a scene takes to come in, and whether the set plays itself by its follow rules | set_perform_options | yes |  |
-| Give the piece back as it was composed | reset_performance | part | Play clears pending moves and lays the return over half a second. `Engine.lay` is empty. |
-| Give a key or a pad to a scene, a cue or Reset, and a controller's knob to a dial | map_control, get_map, unmap_control | no |  |
+| Give the piece back as it was composed | reset_performance | yes | Play clears pending moves and lays the return over half a second. |
+| Give a key or a pad to a scene, a cue or Reset, and a controller's knob to a dial | map_control, get_map, unmap_control | yes | Sixteen places each for scenes and cues. Dials are live. |
 
 ## Input, MIDI and export
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Turn Key Map or MIDI Map mode on and off, and pick a control in it | set_map_mode | part | The status buttons call `set_map_mode` and Escape leaves the mode. `Ask.Keys` reports it. Without a pick, letters still play as usual. The map display, picking and learning are not wired yet. |
-| Give a button, a marker, or a mixer or device knob a key of the computer keyboard or a controller; take it off; clear all | get_map, map_control, unmap_control | no |  |
-| Map a controller to the Master, its reverb, the Keys, the strokes or the Mic: learn, take off, clear all | get_midi_map, map_midi_control, unmap_midi_control | no |  |
+| Turn Key Map or MIDI Map mode on and off, and pick a control in it | set_map_mode | part | Pick in the map list rather than on the other parts of the window. Checked learning A for Loop and pressing it on Mac. |
+| Give a button, a marker, or a mixer or device knob a key of the computer keyboard or a controller; take it off; clear all | get_map, map_control, unmap_control | part | Local assignments cover transport, Keys switches, 16 markers, Perform, scored strips and catalog knobs. No arbitrary window buttons or held Freeze yet. |
+| Map a controller to the Master, its reverb, the Keys, the strokes or the Mic: learn, take off, clear all | get_midi_map, map_midi_control, unmap_midi_control | part | The fixed ids need the corresponding strip or reverb in the score. MIDI learning tested with packets on Linux, not hardware. |
 | Connect and disconnect an Ableton Push 2 or 3, and its screen | set_push, get_push | no |  |
 | Set what the Push pads and display are: notes, chords, the paint field or the performance; the page; the layout, the octave, accent, the beat light; how bright its lights are | set_push | no |  |
 | Perform the piece from the Push: scenes and cues on the pads and the buttons beside them, the dials and the sounds on the encoders and the touch strip | set_push, go_to_scene, set_sound_in, set_dial, play_cue, capture_scene, edit_scene, remove_scene, add_cue, remove_cue, set_perform_options, reset_performance | no |  |

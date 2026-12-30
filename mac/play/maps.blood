@@ -1,0 +1,147 @@
+namespace town.play
+
+@derive(std.Json, Eq)
+struct Binding {
+    control: str, kind: str, code: str = "", channel: i32 = 0, number: i32 = 0
+}
+
+struct Maps {
+    table: Vec<Binding> = [], picked: str = "", learn: str = "", changed: bool = false
+    keys: Set<str> = Set.new(), down: Map<str,str> = Map.new()
+}
+
+fn load_maps() -> Vec<Binding> needs { std.sys.Env, std.sys.Fs } {
+    let data = std.sys.Fs.read("${glass_folder()}/maps.json") catch { _ => return [] }
+    std.json.decode_bytes<Vec<Binding>>(data) catch { _ => [] }
+}
+
+fn keep_maps(m: Maps) needs { std.sys.Env, std.sys.Fs } {
+    let dir = glass_folder()
+    std.sys.Fs.make_dir_all(dir) catch { _ => return }
+    std.sys.Fs.write_atomic("$dir/maps.json",std.bytes.of_str(maker_json(m.table).encode())) catch { _ => return }
+}
+
+fn Maps.remove(mut m: Maps, key: bool, id: str) -> bool {
+    let n = m.table.len()
+    m.table.retain({ b => (b.kind == "key") != key || (id != "" && b.control != id) })
+    if n == m.table.len() { return false }
+    m.changed = true
+    true
+}
+
+fn Maps.bind(mut m: Maps, b: Binding) {
+    let _ = m.remove(b.kind == "key",b.control)
+    m.table.push(b.clone()); m.changed = true
+    if b.kind != "key" { m.learn = "" }
+    m.picked = ""
+}
+
+priv const LETTERS: [str;26] = ["A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z"]
+
+priv fn char_code(c: u32) -> str {
+    let ch = lower_ascii(c)
+    if ch >= 'a' && ch <= 'z' { return "Key${LETTERS[(ch-97).to_u64()]}" }
+    if ch >= '0' && ch <= '9' { return "Digit${ch-48}" }
+    match ch {
+        ' ' => "Space", '[' => "BracketLeft", ']' => "BracketRight", ';' => "Semicolon", ',' => "Comma", '.' => "Period", '/' => "Slash",
+        '-' => "Minus", '=' => "Equal", 39 => "Quote", 92 => "Backslash", 96 => "Backquote", _ => ""
+    }
+}
+
+priv fn key_code(text: str) -> str {
+    if text.len() == 1 { return char_code(text.byte(0).to_u32()) }
+    for i in 32u32..127 { if text == char_code(i) { return text.clone() } }
+    for n in 1u32..25 { if text == "F$n" { return text.clone() } }
+    match text { "ArrowLeft" | "ArrowRight" | "ArrowDown" | "ArrowUp" | "Home" | "End" | "PageUp" | "PageDown" => text.clone(), _ => "" }
+}
+
+priv fn physical(k: ui.KeyIn) -> str {
+    match k {
+        .Char { ch } => char_code(ch), .F { n } => "F$n", .Space => "Space", .Left => "ArrowLeft", .Right => "ArrowRight",
+        .Down => "ArrowDown", .Up => "ArrowUp", .Home => "Home", .End => "End", .PageUp => "PageUp", .PageDown => "PageDown", _ => ""
+    }
+}
+
+fn mapped_key(s: State, desk: town.desk.Town, e: ui.InputEvent) -> ui.Reply<Msg> {
+    if e.kind is .KeyUp { key } {
+        let code = physical(key)
+        if s.maps.keys.contains(code) { return .Send(.Mapped { code, down: false }) }
+        return .Pass
+    }
+    if e.kind is .Blur && !s.maps.keys.is_empty() { return .Send(.ComputerKeysBlur) }
+    if desk.typing || desk.sheet != .None { return .Pass }
+    let (code,repeat) = match e.kind {
+        .Text { text } if text.len() == 1 => (char_code(text.byte(0).to_u32()),false)
+        .Key { key, repeat } => {
+            if s.mapping != .Off && (key == .Delete || key == .Backspace) {
+                if s.maps.picked == "" { return .Take }
+                return .Send(.Unmap(s.maps.picked.clone()))
+            }
+            (physical(key),repeat)
+        }
+        _ => return .Pass
+    }
+    if code == "" { return .Pass }
+    if e.mods.cmd && !e.mods.ctrl && !e.mods.opt && ((e.mods.shift && code == "KeyK") || (!e.mods.shift && code == "KeyM")) {
+        if repeat { return .Take }
+        return .Send(.MapMode(if code == "KeyK" { .Key } else { .Midi }))
+    }
+    if e.mods != (ui.Mods {}) { return .Pass }
+    if s.maps.keys.contains(code) { return .Take }
+    if (s.mapping == .Key && s.maps.picked != "") || s.maps.table.find_index({ b => b.code == code }).is_some() {
+        if repeat { return .Take }
+        return .Send(.Mapped { code, down: true })
+    }
+    .Pass
+}
+
+fn press_mapping(mut s: State, desk: town.desk.Town, code: str, down: bool, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    if !down { let _ = s.maps.keys.remove(code); return }
+    let _ = s.maps.keys.insert(code.clone())
+    if s.mapping == .Key && s.maps.picked != "" {
+        let b = Binding { control: s.maps.picked.clone(), kind: "key", code: code.clone() }
+        s.maps.bind(b); return
+    }
+    let targets = destinations(s,desk)
+    for b in s.maps.table.clone() {
+        if b.code != code { continue }
+        for t in targets { if t.id == b.control { apply_mapping(mut s,desk,t,1.0,true,true,mut out,mut cmds) } }
+    }
+}
+
+fn mapped_midi(mut s: State, desk: town.desk.Town, port: str, bytes: [u8], mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) -> bool {
+    if bytes.len < 2 || bytes[1] >= 128 || (s.maps.learn == "" && s.maps.table.is_empty()) { return false }
+    let op = bytes[0] & 240u8
+    let ch = (bytes[0] & 15u8).to_i32()+1
+    if op != 208 && (bytes.len != 3 || bytes[2] >= 128) { return false }
+    let a = bytes[1].to_i32()
+    let b = if op == 208 { 0i32 } else { bytes[2].to_i32() }
+    let (kind,number,value) = match op {
+        128 | 144 => ("note",a,if op == 128 { 0.0f64 } else { b.to_f64()/127.0 })
+        176 => ("cc",a,b.to_f64()/127.0)
+        208 => ("aftertouch",0i32,a.to_f64()/127.0)
+        224 => ("pitchbend",0i32,(b*128+a).to_f64()/16383.0)
+        _ => return false
+    }
+    let pad = kind == "note"
+    let id = "${port.len()}:$port:$ch:$kind:$number"
+    let high = if pad { value > 0.0 } else { value >= 0.5 }
+    let edge = high && !s.maps.down.contains(id)
+    if !high { let _ = s.maps.down.shift_remove(id) }
+    // A note or pedal pressed before mapping still needs its up message.
+    if (pad && !high) || (kind == "cc" && number == 64 && !high && s.maps.learn != "") { return false }
+    if s.maps.learn != "" {
+        let learned = Binding { control: s.maps.learn.clone(), kind, channel: ch, number }
+        s.maps.bind(learned)
+        if high { let _ = s.maps.down.insert(id,port.clone()) }
+        return true
+    }
+    let hits = s.maps.table.filter({ row => row.kind == kind && row.number == number && (row.channel == 0 || row.channel == ch) })
+    if hits.is_empty() { return false }
+    if high { let _ = s.maps.down.insert(id,port.clone()) }
+    let targets = destinations(s,desk)
+    for row in hits {
+        for t in targets { if t.id == row.control { apply_mapping(mut s,desk,t,value,pad,edge,mut out,mut cmds) } }
+    }
+    !(kind == "cc" && number == 64 && !high)
+}

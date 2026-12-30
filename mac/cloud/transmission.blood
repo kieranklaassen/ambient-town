@@ -54,7 +54,7 @@ struct Transmission {
     failed_pack: i64 = -1
     loaded: Option<town.score.Score> = .None, loading: str = "", loading_seq: i64 = 0
     need: bool = false, sent_at: i64 = 0, remote_at: i64 = 0, offset: Option<i64> = .None
-    status: std.json.Value = .Null, rev: i64 = 0, playing: bool = false, position: f64 = 0.0
+    status: std.json.Value = .Null, rev: i64 = 0, transport: str = "", position: f64 = 0.0
     compare: str = "", repaired: bool = false
 }
 
@@ -103,14 +103,18 @@ fn read_station(mut l: Line, key: u64, move score: Option<town.score.Score>) {
     l.piece.loaded = move score
 }
 
+priv fn transport_state(state: town.desk.Playing) -> str {
+    match state { .Playing => "playing", .Paused => "paused", .Stopped => "stopped" }
+}
+
 priv fn status(mut l: Line, desk: town.desk.Town) -> std.json.Value {
     l.piece.rev += 1
-    l.piece.playing = desk.playing is .Playing
+    l.piece.transport = transport_state(desk.playing)
     l.piece.position = desk.at
     l.piece.sent_at = l.now
     let brace = desk.piece.session.score.transport.brace
     let elapsed = desk.at + desk.pass.to_f64() * (brace.length_sec ?? 0.0)
-    let transport = wire([("state", word(if l.piece.playing { "playing" } else { "stopped" })),
+    let transport = wire([("state", word(l.piece.transport)),
         ("elapsedSec", std.json.Value.from_f64(elapsed)), ("pass", std.json.Value.from_u64(desk.pass)),
         ("rate", num(1)), ("loop", flag(brace.enabled)), ("at", num(l.now))])
     let undo = wire([("canUndo", flag(desk.undo is .Some(_))), ("canRedo", flag(desk.redo is .Some(_)))])
@@ -125,10 +129,10 @@ pub fn show_status(s: State, mut desk: town.desk.Town) {
     let elapsed = field(t, "elapsedSec").as_f64() ?? -1.0
     let pass = count_at(t, "pass")
     if elapsed < 0.0 || elapsed > 31536000.0 || pass < 0 || pass > 10000000 { return }
-    let playing = text_at(t, "state") == "playing" && present(s.line)
-    desk.playing = if playing { .Playing } else { .Stopped }
+    let state = if present(s.line) { text_at(t, "state") } else { "stopped" }
+    desk.playing = match state { "playing" => .Playing, "paused" => .Paused, "stopped" => .Stopped, _ => return }
     let elapsed_now = elapsed
-    if playing {
+    if desk.playing is .Playing {
         let since = s.line.now + (s.line.piece.offset ?? 0) - count_at(t, "at")
         if since >= 0 && since < 10000 { elapsed_now += since.to_f64() / 1000.0 }
     }
@@ -194,7 +198,8 @@ priv fn publish(mut l: Line, desk: town.desk.Town) -> bool {
             no_op(mut l, i, n, "settled")
         }
     }
-    if l.piece.playing != (desk.playing is .Playing) || (l.piece.playing && l.now - l.piece.sent_at >= 2000) || (!l.piece.playing && l.piece.position != desk.at) || l.piece.sent_at == 0 {
+    let due = if desk.playing is .Playing { l.now - l.piece.sent_at >= 2000 } else { l.piece.position != desk.at }
+    if l.piece.transport != transport_state(desk.playing) || due || l.piece.sent_at == 0 {
         let body = set_json_key(status(mut l, desk), "kind", word("status"))
         let _ = numbered(mut l, "", move body)
     }

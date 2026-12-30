@@ -1,0 +1,99 @@
+namespace town.play
+
+struct Destination {
+    id: str, name: str, fixed: str = "", owner: str = "", param: str = "", place: u64 = 0
+    low: f64 = 0.0, high: f64 = 1.0, current: f64 = 0.0, stepped: bool = false
+}
+
+priv fn device_targets(mut rows: Vec<Destination>, catalog: town.sound.Catalog, d: town.score.Device) {
+    let .Some(spec) = catalog.find(d.device_id) else { return }
+    for k in spec.knobs {
+        let fixed = if d.id == "reverb" { "reverb.${k.key}" } else { "" }
+        rows.push(Destination { id: "device:${d.id}:${k.key}", name: "${spec.name} · ${k.name}", owner: d.id.clone(), param: k.key.clone(),
+            fixed, low: k.least, high: k.most, stepped: !k.choices.is_empty(), current: d.params.get_cloned(k.key.clone()) ?? k.start })
+    }
+}
+
+priv fn strip_targets(mut rows: Vec<Destination>, catalog: town.sound.Catalog, id: str, name: str, strip: town.score.Strip) {
+    for (key,n) in [("level",strip.level),("pan",strip.pan),("mute",if strip.mute { 1.0 } else { 0.0 }),("solo",if strip.solo { 1.0 } else { 0.0 })] {
+        let fixed = ""
+        if (key == "level" || key == "pan") && (id == "synth" || id == "clips" || id == "input") { fixed = "$id.$key" }
+        if key == "mute" && id == "input" { fixed = "input.monitor" }
+        rows.push(Destination { id: "strip:$id:$key", name: "$name · $key", owner: id.clone(), param: key.clone(), fixed, current: n,
+            low: if key == "pan" { -1.0 } else { 0.0 }, high: if key == "level" { 1.5 } else { 1.0 } })
+    }
+    for d in strip.inserts { device_targets(mut rows,catalog,d) }
+}
+
+fn destinations(s: State, desk: town.desk.Town) -> Vec<Destination> {
+    let score = desk.piece.session.score
+    let rows: Vec<Destination> = []
+    for (key,label) in [("transport-play","Play"),("transport-stop","Stop"),("transport-loop","Loop"),("latch-toggle","Latch"),("scale-toggle","Keep to the scale"),("computer-keys-toggle","Computer keys")] {
+        rows.push(Destination { id: "action:ui:$key", name: label.clone() })
+    }
+    rows.push(Destination { id: "action:perform.reset", name: "Reset performance" })
+    for key in ["energy","space","tone"] {
+        rows.push(Destination { id: "macro:perform.$key", name: "Perform · $key", param: key.clone(), current: s.deck.rig.dials.get_cloned(key.clone()) ?? rest_of(key) })
+    }
+    rows.push(Destination { id: "master:level", name: "Master · Gain", fixed: "master.gain", owner: "master", param: "level", high: 1.5, current: score.master.level })
+    for d in score.master.inserts { device_targets(mut rows,desk.catalog,d) }
+    for t in score.tracks {
+        match t {
+            .Audio { id,name,strip,.. } | .Instrument { id,name,strip,.. } | .Live { id,name,strip,.. } => strip_targets(mut rows,desk.catalog,id,name,strip)
+        }
+        if t is .Instrument { device,.. } { device_targets(mut rows,desk.catalog,device) }
+    }
+    for g in score.groups { strip_targets(mut rows,desk.catalog,g.id,g.name,g.strip) }
+    for r in score.returns { strip_targets(mut rows,desk.catalog,r.id,r.name,r.strip); device_targets(mut rows,desk.catalog,r.device) }
+    let set = s.deck.rig.set
+    for i in 0u64..16 {
+        let n = i+1
+        rows.push(Destination { id: "action:marker.jump.$n", name: "Marker $n", place: i })
+        rows.push(Destination { id: "action:perform.scene.$n", name: if i < set.scenes.len() { "Scene $n · ${set.scenes[i].name}" } else { "Scene $n" }, place: i })
+        rows.push(Destination { id: "action:perform.cue.$n", name: if i < set.cues.len() { "Cue $n · ${set.cues[i].name}" } else { "Cue $n" }, place: i })
+    }
+    rows
+}
+
+fn apply_mapping(mut s: State, desk: town.desk.Town, t: Destination, value: f64, button: bool, edge: bool, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    let score = desk.piece.session.score
+    let i = t.place
+    if t.id.starts_with("action:") {
+        if !edge { return }
+        if t.id.starts_with("action:marker.jump.") {
+            let marks = town.piece.length_base(score).markers
+            if i < marks.len() { let _ = out.ask(.Seek { sec: marks[i].sec }) }
+        } else if t.id.starts_with("action:perform.scene.") && i < s.deck.rig.set.scenes.len() {
+            let args = one_arg("scene",maker_json(s.deck.rig.set.scenes[i].id))
+            s.deck.run(desk,"go_to_scene",args,mut out)
+        } else if t.id.starts_with("action:perform.cue.") && i < s.deck.rig.set.cues.len() {
+            let args = one_arg("cue",maker_json(s.deck.rig.set.cues[i].id))
+            s.deck.run(desk,"play_cue",args,mut out)
+        } else {
+            match t.id {
+                "action:perform.reset" => s.deck.run(desk,"reset_performance",std.json.object().finish(),mut out)
+                "action:ui:transport-play" => { let _ = out.ask(.Play) }
+                "action:ui:transport-stop" => { let _ = out.ask(.Stop) }
+                "action:ui:transport-loop" => {
+                    let edit = town.piece.loop_on(score,!score.transport.brace.enabled) catch { _ => return }
+                    let _ = out.ask(.Edit(move edit))
+                }
+                "action:ui:latch-toggle" => dispatch(mut s,desk,.ToggleLatch,mut out,mut cmds)
+                "action:ui:scale-toggle" => dispatch(mut s,desk,.ToggleScaleLock,mut out,mut cmds)
+                "action:ui:computer-keys-toggle" => dispatch(mut s,desk,.ToggleComputerKeys,mut out,mut cmds)
+                _ => {}
+            }
+        }
+        return
+    }
+    let toggle = t.id.starts_with("strip:") && (t.param == "mute" || t.param == "solo")
+    if (toggle || button) && !edge { return }
+    let next = if button || toggle { if t.current >= (t.low+t.high)*0.5 { t.low } else { t.high } } else { t.low+value*(t.high-t.low) }
+    if t.stepped { next = std.f64.floor(next+0.5) }
+    if t.id.starts_with("macro:") { s.deck.rig.move_to(t.param,next,0.0,s.deck.rig.now); return }
+    let op: town.score.Operation = if t.id.starts_with("device:") { .SetParam { device: t.owner.clone(), param: t.param.clone(), value: next } }
+        else if t.param == "mute" { .Mute { owner: t.owner.clone(), mute: next > 0.0 } }
+        else if t.param == "solo" { .Solo { owner: t.owner.clone(), solo: next > 0.0 } }
+        else { .SetStrip { owner: t.owner.clone(), param: t.param.clone(), value: next } }
+    let _ = out.ask(.Edit(town.score.Edit { operations: [move op], label: t.name.clone(), joins: if toggle || button { "" } else { "map:${t.id}" } }))
+}
