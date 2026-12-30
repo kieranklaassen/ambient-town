@@ -239,6 +239,20 @@ pub fn keys_chain(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
     row_of_devices(mut v, s, desk, "synth", all, rack_width(desk, all), town.pro.Look.of(desk.scheme))
 }
 
+// The Master starts with In and gain. Only the plates and Add are drop targets.
+const MASTER_IN: f32 = 178.0
+
+fn chain_view(s: State, desk: town.desk.Town, owner: str, all: Vec<town.score.Device>, window: f32) -> (f32, f32, f32, f32) {
+    let bar = bar_width(desk, window)
+    let available = std.num.max(60.0f32, bar - 120.0 - 77.0)
+    let need = rack_width(desk, all) + (if owner == "master" { MASTER_IN } else { 0.0 })
+    let page = if need > available { 24.0f32 } else { 0.0f32 }
+    let room = available - 2.0 * page
+    let end = std.f32.max(0.0, need - room)
+    let x = if s.rack.scrolled == owner { std.num.min(s.rack.scroll, end) } else { 0.0f32 }
+    (window - bar + 120.0 + page, room, end, x)
+}
+
 fn sound_chain(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.Look) {
     let owner = rack_owner(desk)
     let score = desk.piece.session.score
@@ -264,12 +278,8 @@ fn sound_chain(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.
                 }
             }
             let all = devices(score, owner)
-            let available = std.num.max(60.0f32, bar_width(desk, v.width()) - 120.0 - 77.0)
-            let need = rack_width(desk, all) + (if owner == "master" { 178.0 } else { 0.0 })
-            let room = if need > available { available - 48.0 } else { available }
-            let width = std.num.max(room, need)
-            let end = width - room
-            let x = if s.rack.scrolled == owner { std.num.min(s.rack.scroll, end) } else { 0.0f32 }
+            let (_, room, end, x) = chain_view(s, desk, owner, all, v.width())
+            let width = room + end
             if end > 0.0 {
                 cell(mut v, "back", "‹", .Fixed(24.0), l, if x == 0.0 { l.off } else { l.text })
                 v.on_click(.Rack(.Scroll { owner: owner.clone(), x: std.f32.max(0.0, x - room * 0.8) }))

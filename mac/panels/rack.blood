@@ -187,6 +187,47 @@ priv fn choose(mut s: State, desk: town.desk.Town, choice: str, mut out: town.de
     }
 }
 
+fn carry_effect(mut s: State, desk: town.desk.Town, move effect: town.desk.CarriedEffect, width: f32, height: f32, keys_x: f32, mut out: town.desk.Asks) {
+    let owner = rack_owner(desk)
+    if !effect.dropped {
+        s.bottom = true
+        s.menu = .None
+        s.before_mix = .None
+        if desk.tab is .Mix || desk.tab is .Perform {
+            if owner == "" { ask_named(mut s, mut out, "Master", .Take(.Strip { owner: "master" })) }
+            ask_named(mut s, mut out, "Add effect", .Turn(.Sound))
+        }
+        return
+    }
+    if !s.bottom || owner == "" || effect.y < height - 320.0 || effect.y >= height - 20.0 { return }
+    let score = desk.piece.session.score
+    let all = devices(score, owner)
+    let start = if desk.tab is .Keys {
+        if effect.x < width - bar_width(desk, width) + 120.0 || effect.x < keys_x || effect.x >= width || effect.x >= keys_x + rack_width(desk, all) { return }
+        if all.is_empty() { return }
+        keys_x + face_width(desk.catalog, all[0]) + 10.0
+    } else if desk.tab is .Sound {
+        let (left, room, _, scroll) = chain_view(s, desk, owner, all, width)
+        if effect.x < left || effect.x >= left + room { return }
+        left - scroll + (if owner == "master" { MASTER_IN } else { 0.0 })
+    } else { return }
+    if effect.x < start { return }
+    let x = start + 10.0
+    let index = 0u64
+    for d in owner_inserts(score, owner) {
+        if d.id == "$owner-trim" { index += 1; continue }
+        if owner == "master" && d.device_id == "ambient-limiter" { break }
+        let w = face_width(desk.catalog, d)
+        if effect.x < x + w / 2.0 { break }
+        x += w + 10.0
+        index += 1
+    }
+    let device = move effect.device
+    device.id = fresh_device_id(score, device.device_id)
+    let label = "Add ${device.device_id}"
+    edit(mut s, mut out, "Add effect", label, .AddDevice { owner, device, index: .Some(index) })
+}
+
 // Distances are measured from the press in window coordinates, not from the start of the scroll.
 priv fn drop_device(mut s: State, desk: town.desk.Town, x: f32, mut out: town.desk.Asks) {
     let .Some((id, start)) = std.mem.take(mut s.rack.carry) else { return }
