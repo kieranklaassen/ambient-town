@@ -18,8 +18,8 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Change how the effects and instruments are drawn: studio (3D, photographed from above) or flat | set_plate_look | part | Settings and the tool switch Studio and Flat on macOS 27. Studio draws raised dials, lamps and bevels in Blood, not a 3D scene. The choice lasts until quit. Colours follow the catalog category. |
 | Resize the browser, the bottom bar and the docked agent pane | set_layout | no | The window sets fixed pane sizes. |
 | Switch the bottom bar between the chain and the mix | set_layout | part | Mix draws the strips (macOS 27). Sound shows the picked chain or a list of sounds (Linux preview). |
-| Jump to the mixer along the bottom, and put it away again | set_layout | part | Mix and M work on macOS 27. Linux tests check the separate Focus bar and Escape. The window still needs to mount the bar in Focus. |
-| Enter focus mode and leave it | set_layout | part | Focus, Escape to leave and `focus` ask the window (Linux tests). The window decides what stays visible. |
+| Jump to the mixer along the bottom, and put it away again | set_layout | yes | On macOS 27 M opened Mix in Focus. Escape closed Mix first. M twice opened and closed it again. |
+| Enter focus mode and leave it | set_layout | yes | On macOS 27 `focus` entered Focus with the regular chain folded. Escape left Focus and restored the folded chain. |
 | Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | set_layout, find_tools | part | Mix, the tabs, status bar and info view have entries. Long text scrolls. ? shows and hides it (checked on macOS 27). The top bar and its menus have entries too. |
 | Show the browser and put it away; on a narrow screen it is a drawer over the field | set_layout | part | Browser hides and restores the column (macOS 27). `browserShown` asks the window (Linux tests). No drawer here. |
 | Fold the bottom bar down to one row, and open it again | set_layout | part | Folds every tab. |

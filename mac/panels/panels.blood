@@ -82,6 +82,7 @@ pub enum Msg {
     Sheets(SheetMsg)
     ToggleMix
     TogglePerform
+    PickFocusBar(town.desk.FocusBar)
     Letter(u32)
     Release(u32)
     ReleaseAll
@@ -119,6 +120,7 @@ pub struct SavedBar {
 
 pub struct State {
     pub studio: bool = true
+    pub focus_bar: town.desk.FocusBar = .Hand
     pub bottom: bool = true
     pub saved_bar: Option<SavedBar> = .None
     pub info_open: bool = true
@@ -510,6 +512,7 @@ priv fn layout_json(s: State, tab: town.desk.Tab, shortcuts_open: bool, browser:
     obj.push("browserShown", std.json.Value.Bool { value: browser })
     obj.push("agentOpen", std.json.Value.Bool { value: talk })
     obj.push("focus", std.json.Value.Bool { value: focus })
+    obj.push("focusBar", .Str { value: match s.focus_bar { .Hand => "hand", .Perform => "perform", .Play => "play" } })
     obj.push("shortcutsOpen", std.json.Value.Bool { value: shortcuts_open })
     obj.finish()
 }
@@ -524,7 +527,6 @@ priv fn is_known_unsupported_layout_field(key: str) -> bool {
         || key == "agentPane"
         || key == "agentCols"
         || key == "randomizeOpen"
-        || key == "focusBar"
         || key == "fullScreen"
         || key == "displaySize"
 }
@@ -538,6 +540,7 @@ priv fn handle_set_layout(mut s: State, desk: town.desk.Town, errand: town.desk.
     let shortcuts_arg: Option<bool> = .None
     let browser = desk.browser
     let focus = desk.focus
+    let focus_bar = s.focus_bar
 
     match errand.with {
         .Null => {}
@@ -579,6 +582,14 @@ priv fn handle_set_layout(mut s: State, desk: town.desk.Town, errand: town.desk.
                         return
                     }
                     if k == "browserShown" { browser = b } else { focus = b }
+                } else if k == "focusBar" {
+                    focus_bar = match v.as_str() ?? "" {
+                        "hand" => .Hand, "perform" => .Perform, "play" => .Play
+                        _ => {
+                            let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "Those arguments do not fit set_layout: focusBar expected hand, perform or play." } })
+                            return
+                        }
+                    }
                 } else if k == "shortcutsOpen" {
                     let .Some(b) = v.as_bool() else {
                         let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "Those arguments do not fit set_layout: shortcutsOpen expected a boolean." } })
@@ -601,6 +612,7 @@ priv fn handle_set_layout(mut s: State, desk: town.desk.Town, errand: town.desk.
     }
 
     // All arguments validated; now apply in today's order (`session.ts`).
+    s.focus_bar = focus_bar
     let next_tab = desk.tab
     if desk.focus && !focus { next_tab = put_away(mut s,next_tab,mut out) }
     if strip_view_arg is .Some(sv) {
@@ -1090,6 +1102,10 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
         .ToggleMix => {
             let up = if desk.focus { focus_mix_open(s,desk) } else { s.bottom }
             let _ = show_mix(mut s,desk.tab,desk.focus,!(up && desk.tab is .Mix),mut out)
+        }
+        .PickFocusBar(bar) => s.focus_bar = bar
+        .TogglePerform if desk.focus => {
+            s.focus_bar = if s.focus_bar is .Perform { town.desk.FocusBar.Hand } else { .Perform }
         }
         .TogglePerform => {
             s.before_mix = .None

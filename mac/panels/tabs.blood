@@ -1,6 +1,21 @@
 /// The row of tabs at the head of the bottom bar: Mix, Sound, Keys, Mic (and Master while showing), plus solo status, Reset peaks, Desk and fold.
 namespace town.panels
 
+pub fn focus_picker(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.of(desk.scheme)
+    v.row("focus-picker", ui.Box { h: .Fixed(30.0), align: .Center, justify: .End, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
+        town.pro.joined(mut v, "bar", l) { mut v =>
+            for (bar, label, text) in [
+                (town.desk.FocusBar.Hand, "Draw", "The hand: five sounds to draw with on the field, Deal, Scatter and the tools.\nKey: Shift+P."),
+                (.Perform, "Perform", "The perform bar: scenes, the hand as cues, and the dials. A press on a stroke brings its sound in or takes it out, and nothing is drawn.\nKey: Shift+P."),
+                (.Play, "Play", "The glass: keys across the whole width, over the foot of the field, that every finger bends, presses and slides by itself.")
+            ] {
+                town.pro.joined_button(mut v, label, label, town.pro.Press { on: s.focus_bar == bar }, words_for(label, text), l, say_sheet, .PickFocusBar(bar))
+            }
+        }
+    }
+}
+
 /// Formats the sound count beside Mix ("No sounds yet", "1 sound", "4 sounds").
 priv fn sounds_note(count: u64) -> str {
     if count == 0 { "No sounds yet" }

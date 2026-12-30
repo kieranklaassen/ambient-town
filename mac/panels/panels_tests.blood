@@ -636,6 +636,53 @@ test "a missing library explains silence, as does one that failed to load" {
     }
 }
 
+priv fn draw_picker(p: MenuPress, mut v: ui.View<Msg>) {
+    focus_picker(p.panels, p.desk, mut v)
+}
+
+test "the Focus picker and Shift+P change the bar independently of M and Escape" {
+    provide { std.sys.Host } {
+        let p = MenuPress { desk: test_town()?, panels: State { bottom: false }, asks: town.desk.Asks.new(.Panels, 1) }
+        p.desk.focus = true
+        p.desk.tab = .Sound
+        assert p.panels.focus_bar is .Hand
+        let w = ui.Scene.open<Msg>(128, 900.0, 30.0)
+        w.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(p, mut sh, ui.OutlineText {}, draw_picker)
+        w.input_with(mut p, .Down { x: 876.0, y: 15.0 }, draw_picker, press_menu)
+        w.input_with(mut p, .Up { x: 876.0, y: 15.0 }, draw_picker, press_menu)
+        assert p.panels.focus_bar is .Play && !p.panels.bottom
+        assert press_key(mut p.panels,p.desk,'p',true).all.is_empty() && p.panels.focus_bar is .Perform
+        assert press_key(mut p.panels,p.desk,'m').all[0].ask is .Turn(.Mix)
+        p.desk.tab = .Mix
+        assert p.panels.focus_bar is .Perform
+        assert press_key(mut p.panels,p.desk,'p',true).all.is_empty() && p.panels.focus_bar is .Hand
+        assert focus_mix_open(p.panels,p.desk)
+        let .Send(fold) = hears(p.panels,p.desk,input(.Key { key: .Escape, repeat: false })) else { assert false; return }
+        assert send(mut p.panels,p.desk,move fold).all[0].ask is .Turn(.Sound)
+        assert !p.panels.bottom && p.panels.focus_bar is .Hand
+    }
+}
+
+test "set_layout remembers the Focus bar even outside Focus and validates before changing it" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        for (name, bar) in [("play", town.desk.FocusBar.Play), ("hand", .Hand), ("perform", .Perform)] {
+            let reply = send(mut s,desk,tool_call("set_layout", "{\"focusBar\":\"$name\"}"))
+            assert s.focus_bar == bar && reply.all.len() == 1
+            assert reply.all[0].ask is .Reply { outcome: .Told(v), .. } && v.get("focusBar")?.as_str() == .Some(name.clone())
+        }
+        for args in [r#"{"focus":true,"focusBar":"draw"}"#, r#"{"focusBar":"hand","mixer":1}"#] {
+            let bad = send(mut s,desk,tool_call("set_layout",args))
+            assert bad.all.len() == 1 && bad.all[0].ask is .Reply { outcome: .Refused { .. }, .. }
+        }
+        let read = send(mut s,desk,tool_call("set_layout","{}"))
+        assert read.all[0].ask is .Reply { outcome: .Told(v), .. } && v.get("focusBar")?.as_str() == .Some("perform")
+    }
+}
+
 test "the focus bar keeps its tabs until Escape, then restores the ordinary bar" {
     provide { std.sys.Host } {
         let desk = test_town()?
