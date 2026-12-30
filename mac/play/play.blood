@@ -24,6 +24,7 @@ pub enum Msg {
     /// Play block toggles and pickers.
     ToggleLatch
     ToggleScaleLock
+    ToggleVoice
     ToggleComputerKeys
     ToggleKeyboard
     Chord(town.play.ChordAction)
@@ -54,6 +55,7 @@ pub struct State {
     deck: Deck = Deck {}
     strokes: StrokeDesk = StrokeDesk {}
     midi: MidiHands = MidiHands {}
+    sung: Option<u32> = .None
     agent: AgentKeys = AgentKeys {}
     preview: TuningPreview = TuningPreview {}
     browser: TuningBrowser = TuningBrowser {}
@@ -214,6 +216,7 @@ pub fn on(
     if reset {
         let sounds: Vec<Sound> = []
         let _ = s.agent.stop(mut s.router, mut sounds)
+        if s.sung is .Some(n) { s.router.cut("voice",n,mut sounds); s.sung = .None }
         emit_sounds(mut s, desk, move sounds, mut out)
     }
     change_field(mut s, desk, mut out, mut cmds)
@@ -292,6 +295,7 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
             let outcome = match errand.tool {
                 "set_glass" => set_glass(mut s, desk, errand.with, mut out)
                 "list_tunings" | "set_tuning" | "audition_tuning" | "stop_audition" => tuning_errand(mut s, desk, errand, mut out)
+                "sung_note" => sung_note(mut s, desk, errand.with, mut out)
                 "note_on" | "note_off" | "bend_note" | "play_notes" => note_errand(mut s, desk, errand, mut out)
                 "get_perform" | "go_to_scene" | "set_sound_in" | "set_dial" | "play_cue" | "reset_performance"
                 | "capture_scene" | "edit_scene" | "remove_scene" | "add_cue" | "remove_cue" | "set_perform_options" => perform_errand(mut s.deck, desk, errand.tool, errand.with, mut out)
@@ -362,6 +366,11 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
         .ToggleScaleLock => {
             s.keys.scale_on = !s.keys.scale_on
             sync_router(mut s, desk)
+        }
+        .ToggleVoice => {
+            let args = std.json.object()
+            args.push("on",maker_json(!desk.takes.plays_keys)); args.push("mode",maker_json("voice")); args.push("playNotes",maker_json(true))
+            let _ = out.ask(.Have { part: .Takes, tool: "set_sing", with: args.finish() })
         }
         .ToggleComputerKeys => {
             let next = keys_status(s)
