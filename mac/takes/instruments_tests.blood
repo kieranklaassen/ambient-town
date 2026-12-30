@@ -1,0 +1,51 @@
+namespace town.takes
+
+priv fn tone() -> town.sound.Frames {
+    let audio = town.sound.Frames { rate: 24000.0, left: [], right: [] }
+    for _ in 0..100 { audio.left.push(1.0); audio.right.push(-0.5) }
+    audio
+}
+
+test "A trim moves zone and loop bounds but leaves the recipe, fades and stereo balance independent" {
+    let raw = std.json.Value.parse(r#"{"kind":"instrument","id":"a","name":"A","createdAt":1,"from":"imported","take":3000000002,"future":5,"sounds":[{"name":"tap","channels":2,"start":0,"frames":100,"edit":{"start":20,"end":80,"fadeIn":40,"fadeOut":50}}],"zones":[{"sample":"tap","rootKey":60,"start":10,"end":90,"pan":0.5,"pitchTrack":0.5,"tuneCents":600,"loop":{"start":40,"end":85},"future":4}]}"#)?
+    let .Some(r) = recipe(raw) else { assert false; return }
+    assert number(r.write(), "future") == .Some(5.0)
+    let z = r.zones_played()[0]
+    assert z.get_view("start").is_none() && z.get_view("end").is_none() && number(z, "future") == .Some(4.0)
+    assert number(member(z, "loop"), "start") == .Some(20.0) && number(member(z, "loop"), "end") == .Some(60.0)
+    assert number(member(r.zones[0], "loop"), "end") == .Some(85.0)
+    let sheet = lay_instrument(r, tone())?
+    assert r.floats() == 120.0 && sheet.frames.left.len() == 188
+    assert sheet.frames.left[84] == 0.5 && sheet.frames.right[84] == -0.25
+    assert sheet.frames.left[113] == 0.5 && sheet.frames.left[123] == 0.0
+    let turns = Turns {}
+    let v = sheet.pick(mut turns, 72.0, 0.5, 0.5, 48000.0)[0]
+    assert v.start_sec == 64.0 / 24000.0 && v.length_sec == 60.0 / 24000.0
+    assert v.speed == 1.0 && v.gain == 0.75 && v.pan == 0.5
+}
+
+test "An off-map tie keeps the first key band, a velocity gap its nearer layer, a missing turn its lowest position" {
+    let raw = std.json.Value.parse(r#"{"kind":"instrument","id":"a","name":"A","createdAt":1,"from":"pulled","take":3000000002,"sounds":[{"name":"hit","channels":1,"start":0,"frames":100}],"zones":[{"sample":"hit","rootKey":64,"hiVel":40},{"sample":"hit","rootKey":60},{"sample":"hit","rootKey":64,"loVel":80,"roundRobin":{"group":9,"position":1}},{"sample":"hit","rootKey":64,"loVel":80,"roundRobin":{"group":9,"position":3}},{"sample":"hit","rootKey":72,"roundRobin":{"group":9,"position":5}}]}"#)?
+    let .Some(r) = recipe(raw) else { assert false; return }
+    let sheet = lay_instrument(r, tone())?
+    assert sheet.frames.right[64] == 1.0
+    let turns = Turns {}
+    assert sheet.pick(mut turns, 62.0, 0.2, 0.7, 48000.0)[0].zone == 0
+    assert sheet.pick(mut turns, 64.0, 59.0 / 127.0, 0.7, 48000.0)[0].zone == 0
+    for expected in [2u64, 2, 3, 2, 2, 2, 2, 3] {
+        let voices = sheet.pick(mut turns, 64.0, 61.0 / 127.0, 0.7, 48000.0)
+        assert voices.len() == 1 && voices[0].zone == expected
+    }
+}
+
+test "The sample budget counts the cut planes, not guards or the duplicate plane of a mono sound" {
+    let raw = std.json.Value.parse(r#"{"kind":"instrument","id":"a","name":"A","createdAt":1,"from":"played","take":3000000002,"sounds":[{"name":"first","channels":1,"start":0,"frames":40},{"name":"last","channels":2,"start":40,"frames":60,"edit":{"start":10}}],"zones":[{"sample":"last","rootKey":60}]}"#)?
+    let .Some(r) = recipe(raw) else { assert false; return }
+    let sheet = lay_instrument(r, tone())?
+    assert r.floats() == 140.0 && sheet.frames.left.len() == 282
+    for i in 104..168 { assert sheet.frames.left[i] == 0.0 && sheet.frames.right[i] == 0.0 }
+    assert sheet.frames.right[103] == 1.0 && sheet.frames.right[168] == -0.5
+    r.sounds[1].frames = 8000000.0
+    let error = try { let _ = lay_instrument(r, tone())?; false } catch { CannotLay.TooLarge => true, _ => false }
+    assert error
+}
