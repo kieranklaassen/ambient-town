@@ -1,2 +1,2 @@
 /// Ambient Town for the Mac. Each member is one part of the app, with files that no other part touches.
-Workspace { toolchain: "0.0.22", members: ["agent", "app", "cloud", "desk", "engine", "field", "library", "net", "panels", "piece", "play", "plughost", "plugins", "ports", "pro", "score", "sound", "takes", "tools", "visuals", "visuals/paint"] }
+Workspace { toolchain: "0.0.22", members: ["agent", "app", "cloud", "desk", "engine", "field", "library", "net", "panels", "piece", "play", "plughost", "plugins", "ports", "pro", "pro/page", "score", "sound", "takes", "tools", "visuals", "visuals/paint"] }
