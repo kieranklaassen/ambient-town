@@ -1,0 +1,749 @@
+/// Live-mix device descriptions, the mapping to KKF files, and knob validation.
+namespace town.tools
+
+pub const SAMPLE_RATE: f64 = 48000.0
+
+pub struct Problem { pub message: str }
+
+pub struct DeviceParam {
+    pub key: str
+    pub name: str
+    pub least: f64
+    pub most: f64
+    pub start: f64
+    pub unit: str = ""
+    pub taper: str = "linear"
+    pub choices: Vec<str> = []
+}
+
+pub struct DeviceSpec {
+    pub id: str
+    pub name: str
+    pub kind: str
+    pub category: str
+    pub description: str = ""
+    pub notes: bool = false
+    pub params: Vec<DeviceParam> = []
+    pub presets: Vec<town.sound.Preset> = []
+    pub sources: Vec<str> = []
+    pub vector: bool = false
+    pub latency_samples: u32 = 0
+}
+
+pub struct KnobMap {
+    pub key: str
+    pub kkf: str
+    pub scale: Option<f64> = .None
+}
+
+/// A live-mix parameter that the KKF version lacks, kept out of `About.knobs` and reported during build.
+pub struct UnmappedKnob {
+    pub key: str
+    pub reason: str
+}
+
+/// How one live-mix device maps onto KKF and its original implementation.
+pub struct SoundEntry {
+    pub id: str
+    /// Relative path inside `kkfonie-plugins`, or empty if KKF does not have it yet.
+    pub kkf_path: str = ""
+    /// Reason for having no library, shown to the user.
+    pub missing: str = ""
+    /// `free`, or `personal` for non-commercial recordings (the `*` winds).
+    pub terms: str = "free"
+    /// Overrides where a KKF knob name or scale factor differs from the default rule.
+    pub knob_maps: Vec<KnobMap> = []
+    /// Live-mix parameters that KKF intentionally lacks (reported during build, kept out of `knobs`).
+    pub unmapped: Vec<UnmappedKnob> = []
+    /// Custom C++ source paths for non-spec originals (`cpp/...` in live-mix, or `engine/src/...` in repo if `cpp_from_repo`).
+    pub cpp_sources: Vec<str> = []
+    /// True when `cpp_sources` are relative to the ambient-town repository rather than live-mix.
+    pub cpp_from_repo: bool = false
+    /// True when the original is a browser AudioNode graph with no C++ source.
+    pub computed: bool = false
+    /// True when the C++ original has `__wasm_simd128__` paths left out of native builds.
+    pub vector: bool = false
+    /// True when both sides use randomness/chance so sample-for-sample waveforms cannot match.
+    pub chance: bool = false
+}
+
+pub struct KkfKnob {
+    pub name: str
+    pub min: f64
+    pub max: f64
+    pub def: f64
+    pub scale: f64 = 1.0
+    pub suffix: str = ""
+}
+
+pub struct KkfSample {
+    pub name: str
+    pub channels: u64 = 1
+}
+
+pub struct KkfInfo {
+    pub name: str
+    pub notes: bool = false
+    pub floats: u64 = 0
+    pub knobs: Vec<KkfKnob> = []
+    pub samples: Vec<KkfSample> = []
+}
+
+pub struct KkfHeader {
+    pub floats: u64 = 0
+    pub tempo: bool = false
+    pub song: bool = false
+    pub keyed: bool = false
+    pub latency: u32 = 0
+}
+
+pub struct MatchedKnobs {
+    pub knobs: Vec<town.sound.Knob>
+    pub dropped: Vec<UnmappedKnob>
+}
+
+/// Converts a live-mix camelCase key (`lowCut`, `scLowCut`) to KKF's snake_case (`low_cut`, `sc_low_cut`).
+pub fn camel_to_snake(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 4)
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            if i > 0 { out.push_byte('_') }
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch { _ => s.clone() }
+}
+
+/// Infers the multiplier from live-mix's value unit to KKF's base unit.
+/// `kk_set` takes base units (seconds, Hz, 0..1), NOT display-scaled units:
+/// `ambient-eq`'s `highCut` and `hall-reverb`'s `damping` are in Hz in live-mix and Hz in KKF base
+/// (even though KKF prints kHz with `KK_SCALES = 1000`), so their scale is 1.0.
+pub fn infer_scale(param: DeviceParam, kkf: KkfKnob, override_scale: Option<f64>) -> f64 {
+    if override_scale is .Some(s) { return s }
+    if param.unit == "ms" && (kkf.suffix == "ms" || kkf.suffix == "s") { return 0.001 }
+    if param.unit == "kHz" && (kkf.suffix == "Hz" || kkf.suffix == "kHz") { return 1000.0 }
+    if param.unit == "%" && kkf.suffix == "%" && std.f64.max(std.f64.abs(param.least), std.f64.abs(param.most)) > 1.5 {
+        return 0.01
+    }
+    1.0
+}
+
+priv fn approx_eq(a: f64, b: f64) -> bool {
+    let mag = std.f64.max(1.0, std.f64.max(std.f64.abs(a), std.f64.abs(b)))
+    std.f64.abs(a - b) <= 1e-4 * mag
+}
+
+/// Matches live-mix parameters against KKF knobs, checking every name, index, and scaled range.
+/// Explicitly-declared `unmapped` params are excluded from `knobs` and returned in `dropped`;
+/// any unexpected missing knob, extra KKF knob, duplicate target, or range mismatch fails.
+pub fn match_knobs(
+    id: str,
+    params: [DeviceParam],
+    kkf_knobs: [KkfKnob],
+    maps: [KnobMap],
+    unmapped: [UnmappedKnob],
+) -> MatchedKnobs fails { Problem } {
+    let used: Vec<bool> = Vec.filled(kkf_knobs.len(), false)
+    let out: Vec<town.sound.Knob> = []
+    let dropped: Vec<UnmappedKnob> = []
+
+    for u in unmapped {
+        let seen = false
+        for p in params {
+            if p.key == u.key { seen = true; break }
+        }
+        if !seen {
+            fail Problem { message: "$id: unmapped knob '${u.key}' does not exist in live-mix" }
+        }
+    }
+
+    for p in params {
+        let skip: Option<UnmappedKnob> = .None
+        for u in unmapped {
+            if u.key == p.key { skip = .Some(u.clone()); break }
+        }
+        if skip is .Some(u) {
+            let snake = camel_to_snake(p.key)
+            for k in kkf_knobs {
+                if k.name == snake || k.name == p.key {
+                    fail Problem { message: "$id: '${p.key}' is marked unmapped, but KKF now has '${k.name}'" }
+                }
+            }
+            dropped.push(move u)
+            continue
+        }
+
+        let target = camel_to_snake(p.key)
+        let override_scale: Option<f64> = .None
+        for m in maps {
+            if m.key == p.key {
+                target = m.kkf.clone()
+                override_scale = m.scale
+                break
+            }
+        }
+        let found: Option<u64> = .None
+        for j in 0..kkf_knobs.len() {
+            if kkf_knobs[j].name == target {
+                found = .Some(j)
+                break
+            }
+        }
+        let .Some(idx) = found else {
+            fail Problem { message: "$id: live-mix param '${p.key}' expects KKF knob '$target', not found" }
+        }
+        if used[idx] {
+            fail Problem { message: "$id: KKF knob '$target' matched more than once (by '${p.key}')" }
+        }
+        used[idx] = true
+        let k = kkf_knobs[idx]
+        let scale = infer_scale(p, k, override_scale)
+        let scaled_min = p.least * scale
+        let scaled_max = p.most * scale
+        if !approx_eq(scaled_min, k.min) || !approx_eq(scaled_max, k.max) {
+            fail Problem {
+                message: "$id.${p.key} -> $target: range [${p.least}..${p.most}] * $scale = [$scaled_min..$scaled_max], KKF has [${k.min}..${k.max}]"
+            }
+        }
+        out.push(town.sound.Knob {
+            key: p.key.clone()
+            index: idx.to_u32()
+            name: p.name.clone()
+            least: p.least
+            most: p.most
+            start: p.start
+            unit: p.unit.clone()
+            taper: p.taper.clone()
+            choices: p.choices.clone()
+            scale
+        })
+    }
+
+    for j in 0..kkf_knobs.len() {
+        if !used[j] {
+            fail Problem { message: "$id: KKF knob '${kkf_knobs[j].name}' was not matched by any live-mix param" }
+        }
+    }
+    MatchedKnobs { knobs: out, dropped }
+}
+
+/// Parses one live-mix `cpp/devices/<id>/device.json` manifest.
+pub fn parse_device_json(text: str) -> DeviceSpec fails { Problem } {
+    let bytes = std.bytes.of_str(text)
+    let c = std.json.Cursor.new(bytes)
+    try {
+        let id = c.field("id")?.as_str()?
+        let name = c.field("name")?.as_str()?
+        let category = c.field("category")?.as_str()?
+        let description = c.str_or("description", "")?
+        let vector = c.bool_or("vector", false)?
+        let latency_samples = c.u64_or("latencySamples", 0)?.to_u32()
+        let notes = category == "instrument"
+
+        let sources: Vec<str> = []
+        if c.get_field("sources")? is .Some(src_cur) {
+            let s = src_cur
+            while s.next_elem()? is .Some(elem) {
+                sources.push(elem.as_str()?)
+            }
+        }
+
+        let params: Vec<DeviceParam> = []
+        let params_cur = c.field("params")?
+        while params_cur.next_elem()? is .Some(pe) {
+            let key = pe.field("key")?.as_str()?
+            let pname = pe.field("name")?.as_str()?
+            let start = pe.field("default")?.as_f64()?
+            let choices: Vec<str> = []
+            if pe.get_field("choices")? is .Some(ch_cur) {
+                let ch = ch_cur
+                while ch.next_elem()? is .Some(ce) {
+                    choices.push(ce.as_str()?)
+                }
+            }
+            let (least, most, unit, taper): (f64, f64, str, str) = if !choices.is_empty() {
+                (0.0, (choices.len() - 1).to_f64(), "", "linear")
+            } else {
+                (
+                    pe.field("min")?.as_f64()?,
+                    pe.field("max")?.as_f64()?,
+                    pe.str_or("unit", "")?,
+                    pe.str_or("taper", "linear")?,
+                )
+            }
+            params.push(DeviceParam { key, name: pname, least, most, start, unit, taper, choices })
+        }
+
+        let presets: Vec<town.sound.Preset> = []
+        if c.get_field("presets")? is .Some(pr_cur) {
+            let pr = pr_cur
+            while pr.next_field()? is .Some(pf) {
+                let preset_name = pf.key_str()?
+                let pmap: Map<str, f64> = Map.new()
+                let pv = pf.value
+                while pv.next_field()? is .Some(kf) {
+                    pmap.insert(kf.key_str()?, kf.value.as_f64()?)
+                }
+                presets.push(town.sound.Preset { id: preset_name.clone(), name: preset_name, params: move pmap })
+            }
+        }
+
+        DeviceSpec {
+            id, name, kind: "wasm", category, description, notes, params, presets, sources, vector, latency_samples
+        }
+    } catch {
+        std.json.Bad { at, .. } => fail Problem { message: "invalid device.json at byte $at" }
+    }
+}
+
+/// Parses the JSON array printed by `kkf c FILE.kkf`.
+pub fn parse_kkf_info(json_text: str) -> KkfInfo fails { Problem } {
+    let bytes = std.bytes.of_str(json_text.trim())
+    let c = std.json.Cursor.new(bytes)
+    try {
+        let last: Option<KkfInfo> = .None
+        while c.next_elem()? is .Some(elem) {
+            let name = elem.field("name")?.as_str()?
+            let notes = elem.bool_or("notes", false)?
+            let floats = elem.field("floats")?.as_u64()?
+            let knobs: Vec<KkfKnob> = []
+            let kcur = elem.field("knobs")?
+            while kcur.next_elem()? is .Some(ke) {
+                knobs.push(KkfKnob {
+                    name: ke.field("name")?.as_str()?
+                    min: ke.field("min")?.as_f64()?
+                    max: ke.field("max")?.as_f64()?
+                    def: ke.field("def")?.as_f64()?
+                    scale: ke.f64_or("scale", 1.0)?
+                    suffix: ke.str_or("suffix", "")?
+                })
+            }
+            let samples: Vec<KkfSample> = []
+            if elem.get_field("samples")? is .Some(scur) {
+                let s = scur
+                while s.next_elem()? is .Some(se) {
+                    samples.push(KkfSample {
+                        name: se.field("name")?.as_str()?
+                        channels: se.u64_or("channels", 1)?
+                    })
+                }
+            }
+            last = .Some(KkfInfo { name, notes, floats, knobs, samples })
+        }
+        let .Some(info) = last else {
+            fail Problem { message: "kkf c output contained no sound" }
+        }
+        info
+    } catch {
+        std.json.Bad { at, .. } => fail Problem { message: "invalid kkf c JSON at byte $at" }
+        _ => ?
+    }
+}
+
+/// Parses `kk.h` beside `kkout.c`: reads `KK_FLOATS`, `KK_TEMPO`, `KK_SONG`, `KK_KEY`, and `KK_LATENCY(rate)`.
+pub fn parse_kk_header(header: str, rate: f64) -> KkfHeader fails { Problem } {
+    let floats_part = header.split_once("#define KK_FLOATS ") catch {
+        _ => fail Problem { message: "missing #define KK_FLOATS in kk.h" }
+    }
+    let floats_line = floats_part.after.split("\n")[0]
+    let floats = std.num.parse_u64(floats_line.trim()) catch {
+        _ => fail Problem { message: "invalid KK_FLOATS in kk.h: $floats_line" }
+    }
+    if floats == 0 {
+        fail Problem { message: "KK_FLOATS must be > 0 in kk.h" }
+    }
+    let tempo = header.contains("#define KK_TEMPO 1")
+    let song = header.contains("#define KK_SONG 1")
+    let keyed = header.contains("#define KK_KEY 1")
+    let latency: u32 = 0
+    if header.contains("#define KK_LATENCY(rate) ") {
+        let rest = header.split_once("#define KK_LATENCY(rate) ") catch { _ => fail Problem { message: "bad KK_LATENCY" } }
+        let line = rest.after.split("\n")[0]
+        let after_cast = line.split_once("((unsigned)(") catch { _ => fail Problem { message: "unexpected KK_LATENCY format: $line" } }
+        let sec_part = after_cast.after.split_once(" * ") catch { _ => fail Problem { message: "unexpected KK_LATENCY seconds: $line" } }
+        let sec = std.num.parse_f64(sec_part.before.trim()) catch { _ => fail Problem { message: "invalid KK_LATENCY seconds: ${sec_part.before}" } }
+        let extra_part = sec_part.after.split_once("0.5) + ") catch { _ => fail Problem { message: "unexpected KK_LATENCY extra: $line" } }
+        let extra_str = extra_part.after.trim().strip_suffix(")") ?? extra_part.after.trim()
+        let extra = std.num.parse_u64(extra_str) catch { _ => fail Problem { message: "invalid KK_LATENCY extra: $extra_str" } }
+        let clamped_rate = std.f64.min(rate, 192000.0)
+        latency = std.f64.floor(sec * clamped_rate + 0.5).to_u32() + extra.to_u32()
+    }
+    KkfHeader { floats, tempo, song, keyed, latency }
+}
+
+/// Builds a `town.sound.About` entry from live-mix's spec and KKF's compiled metadata.
+/// `floats` comes directly from `hdr.floats` (parsed from the `kk.h` beside `kkout.c`).
+pub fn build_about(
+    spec: DeviceSpec,
+    entry: SoundEntry,
+    info: KkfInfo,
+    hdr: KkfHeader,
+    library: str,
+    samples: Vec<str>,
+) -> (town.sound.About, Vec<UnmappedKnob>) fails { Problem } {
+    if spec.notes != info.notes {
+        fail Problem { message: "${spec.id}: live-mix notes=${spec.notes} but KKF notes=${info.notes}" }
+    }
+    if hdr.floats != info.floats {
+        fail Problem { message: "${spec.id}: kk.h KK_FLOATS=${hdr.floats} disagrees with kkf c JSON floats=${info.floats}" }
+    }
+    let matched = match_knobs(spec.id, spec.params, info.knobs, entry.knob_maps, entry.unmapped)?
+    let about = town.sound.About {
+        id: spec.id.clone()
+        name: spec.name.clone()
+        kind: spec.kind.clone()
+        category: spec.category.clone()
+        description: spec.description.clone()
+        notes: info.notes
+        floats: hdr.floats
+        library: library.clone()
+        knobs: matched.knobs
+        presets: spec.presets.clone()
+        samples: samples.clone()
+        tempo: hdr.tempo
+        song: hdr.song
+        keyed: hdr.keyed
+        latency: hdr.latency
+        missing: ""
+        terms: entry.terms.clone()
+    }
+    (about, matched.dropped)
+}
+
+/// Builds a `town.sound.About` entry for a device that KKF does not have yet (R3).
+pub fn build_missing_about(spec: DeviceSpec, entry: SoundEntry) -> town.sound.About {
+    let knobs: Vec<town.sound.Knob> = []
+    for i in 0..spec.params.len() {
+        let p = spec.params[i]
+        knobs.push(town.sound.Knob {
+            key: p.key.clone()
+            index: i.to_u32()
+            name: p.name.clone()
+            least: p.least
+            most: p.most
+            start: p.start
+            unit: p.unit.clone()
+            taper: p.taper.clone()
+            choices: p.choices.clone()
+            scale: 1.0
+        })
+    }
+    town.sound.About {
+        id: spec.id.clone()
+        name: spec.name.clone()
+        kind: spec.kind.clone()
+        category: spec.category.clone()
+        description: spec.description.clone()
+        notes: spec.notes
+        floats: 0
+        library: ""
+        knobs
+        presets: spec.presets.clone()
+        samples: []
+        tempo: false
+        song: false
+        keyed: false
+        latency: spec.latency_samples
+        missing: entry.missing.clone()
+        terms: entry.terms.clone()
+    }
+}
+
+priv fn preset_map(pairs: [(str, f64)]) -> Map<str, f64> {
+    let m: Map<str, f64> = Map.new()
+    for pair in pairs { m.insert(pair.0.clone(), pair.1) }
+    m
+}
+
+priv fn mk_preset(name: str, pairs: [(str, f64)]) -> town.sound.Preset {
+    town.sound.Preset { id: name.clone(), name: name.clone(), params: preset_map(pairs) }
+}
+
+/// Descriptions for devices defined only in TypeScript (no `cpp/devices/<id>/device.json` with a `params` array).
+/// Exact names, ranges, tapers, units, descriptions, and presets from live-mix and `app/frontend/audio/instrument.ts`.
+pub fn ts_device_spec(id: str) -> Option<DeviceSpec> {
+    match id {
+        "sine" => .Some(DeviceSpec {
+            id: "sine"
+            name: "Sine"
+            kind: "wasm"
+            category: "instrument"
+            description: "Pure tones: the built-in sine voices."
+            notes: true
+            params: [
+                DeviceParam { key: "gain", name: "Gain", least: 0.0, most: 2.0, start: 1.0 }
+            ]
+            presets: []
+        })
+        "utility" => .Some(DeviceSpec {
+            id: "utility"
+            name: "Utility"
+            kind: "node"
+            category: "utility"
+            description: "Channel housekeeping: gain, pan, stereo width down to mono and a polarity flip."
+            notes: false
+            params: [
+                DeviceParam { key: "gainDb", name: "Gain", least: -60.0, most: 12.0, start: 0.0, unit: "dB" }
+                DeviceParam { key: "pan", name: "Pan", least: -1.0, most: 1.0, start: 0.0 }
+                DeviceParam { key: "width", name: "Width", least: 0.0, most: 1.0, start: 1.0 }
+                DeviceParam { key: "polarity", name: "Polarity", least: 0.0, most: 1.0, start: 0.0 }
+            ]
+            presets: [
+                mk_preset("Unity", [])
+                mk_preset("Mono", [("width", 0.0)])
+                mk_preset("Bass mono", [("width", 0.35)])
+                mk_preset("Invert polarity", [("polarity", 1.0)])
+            ]
+        })
+        "felt-piano" => .Some(DeviceSpec {
+            id: "felt-piano"
+            name: "Felt Piano"
+            kind: "wasm"
+            category: "instrument"
+            description: "Physically modelled felt piano with no samples: hammers striking through a felt strip, the thump and noise of the action, sympathetic strings under the pedal and its own room."
+            notes: true
+            vector: true
+            params: [
+                DeviceParam { key: "felt", name: "Felt", least: 0.0, most: 1.0, start: 0.65 }
+                DeviceParam { key: "hardness", name: "Hammer", least: 0.0, most: 1.0, start: 0.35 }
+                DeviceParam { key: "detune", name: "Detune", least: 0.0, most: 1.0, start: 0.5 }
+                DeviceParam { key: "stiffness", name: "Stiffness", least: 0.0, most: 2.0, start: 1.0 }
+                DeviceParam { key: "thump", name: "Thump", least: 0.0, most: 1.0, start: 0.5 }
+                DeviceParam { key: "action", name: "Action", least: 0.0, most: 1.0, start: 0.4 }
+                DeviceParam { key: "pedalNoise", name: "Pedal noise", least: 0.0, most: 1.0, start: 0.4 }
+                DeviceParam { key: "grit", name: "Grit", least: 0.0, most: 1.0, start: 0.12 }
+                DeviceParam { key: "resonance", name: "Resonance", least: 0.0, most: 1.0, start: 0.5 }
+                DeviceParam { key: "damper", name: "Damper", least: 0.0, most: 1.0, start: 0.5 }
+                DeviceParam { key: "reverbMix", name: "Reverb", least: 0.0, most: 1.0, start: 0.25 }
+                DeviceParam { key: "reverbSize", name: "Room", least: 0.0, most: 1.0, start: 0.3 }
+                DeviceParam { key: "width", name: "Width", least: 0.0, most: 1.0, start: 0.5 }
+                DeviceParam { key: "outputDb", name: "Output", least: -24.0, most: 12.0, start: 0.0, unit: "dB" }
+                DeviceParam { key: "sustain", name: "Sustain", least: 0.0, most: 1.0, start: 0.0 }
+                DeviceParam { key: "sostenuto", name: "Sostenuto", least: 0.0, most: 1.0, start: 0.0 }
+                DeviceParam { key: "soft", name: "Soft pedal", least: 0.0, most: 1.0, start: 0.0 }
+                DeviceParam { key: "polyphony", name: "Polyphony", least: 1.0, most: 32.0, start: 32.0, unit: "voices" }
+            ]
+            presets: [
+                mk_preset("Felt", [("felt", 0.65), ("hardness", 0.35), ("grit", 0.12), ("reverbMix", 0.25), ("reverbSize", 0.3)])
+                mk_preset("Bare", [("felt", 0.0), ("hardness", 0.6), ("thump", 0.3), ("grit", 0.0), ("reverbMix", 0.15), ("reverbSize", 0.2)])
+                mk_preset("Intimate", [("felt", 0.9), ("hardness", 0.25), ("thump", 0.6), ("grit", 0.3), ("reverbMix", 0.35), ("reverbSize", 0.25)])
+                mk_preset("Hall", [("felt", 0.5), ("reverbMix", 0.45), ("reverbSize", 0.9), ("width", 0.7)])
+                mk_preset("Lean", [("polyphony", 12.0), ("resonance", 0.0), ("reverbMix", 0.15)])
+                mk_preset("Pedal down", [("felt", 0.7), ("hardness", 0.3), ("pedalNoise", 0.6), ("resonance", 0.8), ("reverbMix", 0.2), ("outputDb", -4.0), ("sustain", 1.0), ("polyphony", 20.0)])
+                mk_preset("Half pedal", [("felt", 0.5), ("hardness", 0.4), ("resonance", 0.7), ("damper", 0.15), ("reverbMix", 0.12), ("width", 0.3), ("outputDb", -6.0), ("sustain", 0.42)])
+                mk_preset("Still strings", [("felt", 0.35), ("hardness", 0.45), ("detune", 0.0), ("stiffness", 0.0), ("thump", 0.25), ("action", 0.15), ("grit", 0.0), ("resonance", 0.7), ("damper", 0.3), ("reverbMix", 0.1), ("reverbSize", 0.5), ("width", 1.0), ("outputDb", -6.0)])
+                mk_preset("Glass upright", [("felt", 0.0), ("hardness", 1.0), ("detune", 0.15), ("stiffness", 2.0), ("thump", 0.15), ("action", 0.2), ("grit", 0.0), ("reverbMix", 0.4), ("reverbSize", 0.7), ("width", 0.65), ("outputDb", 1.0)])
+                mk_preset("Old upright", [("felt", 0.3), ("hardness", 0.55), ("detune", 1.0), ("stiffness", 1.5), ("thump", 0.8), ("action", 0.9), ("grit", 0.45), ("reverbMix", 0.1), ("reverbSize", 0.15), ("width", 0.3), ("outputDb", -4.0)])
+                mk_preset("Driven grand", [("felt", 0.2), ("hardness", 0.7), ("detune", 0.8), ("thump", 0.8), ("grit", 1.0), ("damper", 0.3), ("reverbMix", 0.3), ("reverbSize", 0.45), ("width", 0.35), ("outputDb", -1.5)])
+                mk_preset("Worn mono", [("felt", 0.75), ("hardness", 0.45), ("detune", 0.65), ("thump", 0.65), ("grit", 0.85), ("reverbMix", 0.08), ("width", 0.0), ("outputDb", -4.0)])
+                mk_preset("Close and creaky", [("felt", 1.0), ("hardness", 0.2), ("thump", 1.0), ("action", 1.0), ("pedalNoise", 1.0), ("grit", 0.5), ("damper", 0.7), ("reverbMix", 0.0), ("width", 0.75), ("outputDb", -2.0)])
+                mk_preset("Soft thud", [("felt", 1.0), ("hardness", 0.0), ("thump", 1.0), ("action", 0.0), ("grit", 0.0), ("resonance", 0.3), ("reverbMix", 0.3), ("reverbSize", 0.6), ("outputDb", -3.0)])
+                mk_preset("Next room", [("felt", 0.8), ("hardness", 0.3), ("thump", 0.7), ("grit", 0.0), ("reverbMix", 0.9), ("reverbSize", 0.55), ("width", 0.15), ("outputDb", -1.5)])
+                mk_preset("Blurred wash", [("felt", 1.0), ("hardness", 0.0), ("detune", 0.7), ("thump", 0.1), ("action", 0.0), ("resonance", 1.0), ("reverbMix", 0.65), ("reverbSize", 1.0), ("width", 0.8), ("outputDb", -1.0), ("sustain", 1.0), ("soft", 1.0), ("polyphony", 16.0)])
+            ]
+        })
+        "hall-reverb" => .Some(DeviceSpec {
+            id: "hall-reverb"
+            name: "Hall Reverb"
+            kind: "wasm"
+            category: "reverb"
+            description: "A hall reverb: an eight-line network with separate decay times for lows and mids, levelled so the output stays as loud as the input at any mix."
+            notes: false
+            params: [
+                DeviceParam { key: "preDelay", name: "Pre-delay", least: 20.0, most: 100.0, start: 60.0, unit: "ms" }
+                DeviceParam { key: "crossover", name: "Crossover", least: 50.0, most: 1000.0, start: 200.0, unit: "Hz", taper: "log" }
+                DeviceParam { key: "lowDecay", name: "Low decay", least: 1.0, most: 8.0, start: 3.0, unit: "s" }
+                DeviceParam { key: "midDecay", name: "Mid decay", least: 1.0, most: 8.0, start: 2.0, unit: "s" }
+                DeviceParam { key: "damping", name: "Damping", least: 1500.0, most: 23520.0, start: 6000.0, unit: "Hz", taper: "log" }
+                DeviceParam { key: "mix", name: "Mix", least: 0.0, most: 1.0, start: 0.35 }
+            ]
+            presets: [
+                mk_preset("Room", [("preDelay", 30.0), ("lowDecay", 1.5), ("midDecay", 1.2), ("damping", 5000.0), ("mix", 0.25)])
+                mk_preset("Hall", [("preDelay", 60.0), ("crossover", 200.0), ("lowDecay", 3.0), ("midDecay", 2.5), ("damping", 6000.0), ("mix", 0.35)])
+                mk_preset("Cathedral", [("preDelay", 80.0), ("lowDecay", 7.0), ("midDecay", 6.0), ("damping", 3500.0), ("mix", 0.45)])
+                mk_preset("Tight chamber", [("preDelay", 20.0), ("lowDecay", 1.0), ("midDecay", 1.0), ("damping", 8000.0), ("mix", 0.2)])
+                mk_preset("Faint halo", [("preDelay", 40.0), ("lowDecay", 2.5), ("midDecay", 3.0), ("damping", 7000.0), ("mix", 0.13)])
+                mk_preset("Dark hall", [("preDelay", 50.0), ("lowDecay", 4.0), ("midDecay", 3.0), ("damping", 1500.0), ("mix", 0.4)])
+                mk_preset("Bright hall", [("preDelay", 40.0), ("crossover", 300.0), ("lowDecay", 2.0), ("midDecay", 3.0), ("damping", 23520.0), ("mix", 0.35)])
+                mk_preset("Warm undertow", [("preDelay", 60.0), ("crossover", 600.0), ("lowDecay", 8.0), ("midDecay", 2.0), ("damping", 4000.0), ("mix", 0.4)])
+                mk_preset("Airy tail", [("preDelay", 30.0), ("crossover", 500.0), ("lowDecay", 1.0), ("midDecay", 5.0), ("damping", 14000.0), ("mix", 0.35)])
+                mk_preset("Vast nave", [("preDelay", 100.0), ("lowDecay", 8.0), ("midDecay", 8.0), ("damping", 5000.0), ("mix", 0.5)])
+                mk_preset("Far away", [("preDelay", 20.0), ("lowDecay", 5.0), ("midDecay", 4.5), ("damping", 3000.0), ("mix", 0.8)])
+                mk_preset("Full wet send", [("preDelay", 20.0), ("lowDecay", 4.0), ("midDecay", 4.0), ("damping", 6000.0), ("mix", 1.0)])
+            ]
+        })
+        "fdn-reverb" => .Some(DeviceSpec {
+            id: "fdn-reverb"
+            name: "Tides FDN Reverb"
+            kind: "wasm"
+            category: "reverb"
+            description: "Eight-line feedback delay network reverb from Tides, from a room to a twenty-second tail, with a breathing gate that lets the input into the reverb in slow waves."
+            notes: false
+            vector: true
+            params: [
+                DeviceParam { key: "mix", name: "Mix", least: 0.0, most: 1.0, start: 0.5 }
+                DeviceParam { key: "decay", name: "Decay", least: 0.1, most: 20.0, start: 5.0, unit: "s", taper: "log" }
+                DeviceParam { key: "damping", name: "Damping", least: 0.0, most: 1.0, start: 0.4 }
+                DeviceParam { key: "predelayMs", name: "Pre-delay", least: 0.0, most: 250.0, start: 0.0, unit: "ms" }
+                DeviceParam { key: "size", name: "Size", least: 0.5, most: 2.0, start: 1.0 }
+                DeviceParam { key: "breathRate", name: "Breath rate", least: 0.05, most: 2.0, start: 0.3, unit: "Hz", taper: "log" }
+                DeviceParam { key: "breathDepth", name: "Breath depth", least: 0.0, most: 1.0, start: 0.4 }
+            ]
+            presets: [
+                mk_preset("Room", [("mix", 0.3), ("decay", 1.2), ("damping", 0.5), ("size", 0.7), ("breathDepth", 0.0)])
+                mk_preset("Hall", [("mix", 0.4), ("decay", 4.0), ("damping", 0.4), ("size", 1.2), ("breathDepth", 0.2)])
+                mk_preset("Breathing", [("mix", 0.5), ("decay", 8.0), ("damping", 0.35), ("size", 1.4), ("breathRate", 0.2), ("breathDepth", 0.6)])
+                mk_preset("Short ambience", [("mix", 0.25), ("decay", 0.4), ("damping", 0.6), ("size", 0.5), ("breathDepth", 0.0)])
+                mk_preset("Thin veil", [("mix", 0.12), ("decay", 2.5), ("damping", 0.5), ("size", 1.0), ("breathDepth", 0.0)])
+                mk_preset("Bright air", [("mix", 0.35), ("decay", 3.0), ("damping", 0.0), ("size", 1.0), ("breathDepth", 0.0)])
+                mk_preset("Dark cave", [("mix", 0.45), ("decay", 6.0), ("damping", 0.95), ("size", 1.6), ("breathDepth", 0.0)])
+                mk_preset("Small bright tank", [("mix", 0.4), ("decay", 7.0), ("damping", 0.15), ("size", 0.5), ("breathDepth", 0.0)])
+                mk_preset("Open valley", [("mix", 0.45), ("decay", 10.0), ("damping", 0.35), ("predelayMs", 120.0), ("size", 2.0), ("breathDepth", 0.0)])
+                mk_preset("Late arrival", [("mix", 0.45), ("decay", 5.0), ("damping", 0.5), ("predelayMs", 250.0), ("size", 1.2), ("breathDepth", 0.0)])
+                mk_preset("Slow swell", [("mix", 0.55), ("decay", 12.0), ("damping", 0.45), ("size", 1.8), ("breathRate", 0.05), ("breathDepth", 1.0)])
+                mk_preset("Pulsing gate", [("mix", 0.5), ("decay", 1.5), ("damping", 0.3), ("size", 0.8), ("breathRate", 2.0), ("breathDepth", 1.0)])
+                mk_preset("Endless tail", [("mix", 0.6), ("decay", 20.0), ("damping", 0.55), ("size", 1.5), ("breathRate", 0.08), ("breathDepth", 0.3)])
+                mk_preset("Full wet send", [("mix", 1.0), ("decay", 8.0), ("damping", 0.4), ("size", 1.4), ("breathDepth", 0.0)])
+            ]
+        })
+        _ => .None
+    }
+}
+
+/// The 12 Milestone 1 devices needed by Engine and Library.
+/// Later milestones append the rest of the 209 `cpp/devices/*` devices plus
+/// `src/dsp/registry.ts` and `src/core/devices/native/*`, marking `*` winds `terms: "personal"`
+/// and unported devices with a `missing` reason.
+pub fn sound_entries() -> Vec<SoundEntry> {
+    [
+        SoundEntry {
+            id: "sine"
+            kkf_path: "keys/sine.kkf"
+            cpp_sources: ["engine/src/api.cpp", "engine/src/engine.cpp"]
+            cpp_from_repo: true
+        }
+        SoundEntry {
+            id: "utility"
+            kkf_path: "effects/mastering/utility.kkf"
+            knob_maps: [
+                KnobMap { key: "gainDb", kkf: "volume" }
+                KnobMap { key: "polarity", kkf: "flip" }
+            ]
+            computed: true
+        }
+        SoundEntry {
+            id: "ambient-eq"
+            kkf_path: "effects/mastering/ambient_eq.kkf"
+        }
+        SoundEntry {
+            id: "ambient-comp"
+            kkf_path: "effects/mastering/ambient_compressor.kkf"
+            knob_maps: [
+                KnobMap { key: "tails", kkf: "release_tails" }
+                KnobMap { key: "scLowCut", kkf: "low_cut" }
+                KnobMap { key: "mix", kkf: "amount" }
+            ]
+        }
+        SoundEntry {
+            id: "ambient-limiter"
+            kkf_path: "effects/mastering/ambient_limiter.kkf"
+            knob_maps: [
+                KnobMap { key: "gain", kkf: "push" }
+                KnobMap { key: "autoGain", kkf: "auto" }
+            ]
+        }
+        SoundEntry {
+            id: "drone"
+            kkf_path: "pads/drone.kkf"
+            chance: true
+        }
+        SoundEntry {
+            id: "ember"
+            kkf_path: "pads/ember.kkf"
+            unmapped: [
+                UnmappedKnob { key: "voiceMode", reason: "ember.kkf is polyphonic only (no Mono/Legato mode switch; use ember_solo for monophonic)" }
+                UnmappedKnob { key: "glide", reason: "ember.kkf has no portamento/glide knob" }
+            ]
+            chance: true
+        }
+        SoundEntry {
+            id: "atmosphere"
+            kkf_path: "textures/atmosphere.kkf"
+            chance: true
+        }
+        SoundEntry {
+            id: "felt-piano"
+            kkf_path: "keys/felt.kkf"
+            knob_maps: [
+                KnobMap { key: "outputDb", kkf: "output" }
+            ]
+            unmapped: [
+                UnmappedKnob { key: "polyphony", reason: "felt.kkf uses a fixed voice count (no runtime polyphony cap knob)" }
+            ]
+            cpp_sources: [
+                "cpp/devices/felt-piano/felt_piano_device.cpp",
+                "cpp/devices/felt-piano/SympatheticBank.cpp",
+                "cpp/devices/felt-piano/FeltReverb.cpp",
+                "cpp/devices/stereo-widener/StereoWidener.cpp",
+                "cpp/devices/felt-piano/device_api.cpp",
+            ]
+            vector: true
+            chance: true
+        }
+        SoundEntry {
+            id: "hall-reverb"
+            kkf_path: "effects/reverbs/hall.kkf"
+            knob_maps: [
+                KnobMap { key: "preDelay", kkf: "predelay" }
+                KnobMap { key: "damping", kkf: "dull_above" }
+            ]
+            cpp_sources: ["cpp/faust/hall-reverb.device.cpp"]
+        }
+        SoundEntry {
+            id: "fdn-reverb"
+            kkf_path: "effects/reverbs/tides.kkf"
+            knob_maps: [
+                KnobMap { key: "predelayMs", kkf: "predelay" }
+            ]
+            cpp_sources: [
+                "cpp/devices/fdn-reverb/fdn_reverb_device.cpp",
+                "cpp/devices/fdn-reverb/device_api.cpp",
+            ]
+            vector: true
+        }
+        SoundEntry {
+            id: "chorus"
+            kkf_path: "effects/modulation/chorus.kkf"
+            knob_maps: [
+                KnobMap { key: "voices", kkf: "three" }
+                KnobMap { key: "delayMs", kkf: "time" }
+                KnobMap { key: "hpHz", kkf: "low_cut" }
+                KnobMap { key: "mix", kkf: "amount" }
+            ]
+        }
+    ]
+}
+
+pub fn find_entry(entries: [SoundEntry], id: str) -> Option<SoundEntry> {
+    for e in entries {
+        if e.id == id { return .Some(e.clone()) }
+    }
+    .None
+}
+
+/// Loads a `DeviceSpec` from live-mix's `cpp/devices/<id>/device.json`, falling back to `ts_device_spec`.
+pub fn load_device_spec(live_mix_dir: str, id: str) -> DeviceSpec needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if ts_device_spec(id) is .Some(spec) { return spec }
+    let path = "$live_mix_dir/cpp/devices/$id/device.json"
+    if !std.sys.Fs.exists(path)? {
+        fail Problem { message: "$id: no device.json at $path and no TypeScript table entry" }
+    }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.Malformed { .. } => fail Problem { message: "$path: invalid UTF-8" }
+        _ => ?
+    }
+    parse_device_json(text)?
+}
