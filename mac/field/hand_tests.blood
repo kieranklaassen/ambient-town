@@ -600,8 +600,16 @@ test "vibe edits keep omitted settings and report a missing medium" {
         let tape = ask_field(mut w, mut a, "set_vibe", std.json.Value.parse(r#"{"id":"tape"}"#)?)
         assert tape.get("amount")?.as_f64() == .Some(0.7) && tape.get("medium")?.as_str() == .Some("Reel")
         assert tape.get("heard")?.as_bool() == .Some(false)
+        a.desk.catalog.sounds.push(town.sound.About { id: "patina", name: "Patina", kind: "effect", category: "", notes: false,
+            floats: 1, library: "patina.dylib", knobs: [], presets: [], samples: [] })
+        a.desk.silent = ["patina"]
         let turn = ask_field(mut w, mut a, "set_vibe", std.json.Value.parse(r#"{"amount":0.376}"#)?)
         assert turn.get("id")?.as_str() == .Some("tape") && turn.get("amount")?.as_f64() == .Some(0.38)
+        assert turn.get("heard")?.as_bool() == .Some(false)
+        a.desk.silent = []
+        let ready = ask_field(mut w, mut a, "set_vibe", std.json.Value.parse(r#"{"id":"tape"}"#)?)
+        assert ready.get("heard")?.as_bool() == .Some(true)
+        a.desk.silent = ["patina"]
         let fog = ask_field(mut w, mut a, "set_vibe", std.json.Value.parse(r#"{"id":"fog"}"#)?)
         assert fog.get("amount")?.as_f64() == .Some(0.38) && fog.get("heard")?.as_bool() == .Some(true)
         let off = ask_field(mut w, mut a, "set_vibe", std.json.Value.parse(r#"{"amount":0}"#)?)
