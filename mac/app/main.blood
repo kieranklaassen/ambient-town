@@ -1018,7 +1018,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             windows.font(town.pro.JOST_MEDIUM, "$fonts/Jost-Medium.ttf")
             let bench = town.ports.Bench.new()
             let plugs = town.plugins.Bench.app()
-            let taking = town.takes.Bench.new()
+            let taking = town.takes.Bench.new(sounds, s.town.catalog)
             let mixer = town.Mixer.new()
             let reading = town.library.Bench.open(sounds)
             let clouds = town.cloud.Bench.new()

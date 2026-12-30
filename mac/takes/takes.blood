@@ -1,8 +1,8 @@
 /// Recording: takes, the ways of recording, what is kept of what was just played, and the wave a sound is cleaned, cut or pulled apart on.
 namespace town.takes
 
-@derive(Eq)
 pub enum Msg {
+    Wave(WaveMsg)
     Say(town.pro.Info)
     Monitor(bool)
     Press { part: town.desk.Part, tool: str, with: std.json.Value }
@@ -29,6 +29,7 @@ pub struct Ghost {
 }
 
 pub struct State {
+    wave: Wave = Wave {}
     buttons: Map<u64, bool> = Map.new()
     deleting: Option<(u64, u64, str)> = .None
     merging: Option<Merge> = .None
@@ -40,6 +41,7 @@ pub struct State {
     loading: Option<Loading> = .None
     dispatched: bool = false
     writing: Option<(u64, std.json.Value)> = .None
+    after_edit: Option<town.sound.Frames> = .None
     pub recording: bool = false
     finishing: bool = false
     shown: town.desk.Takes = town.desk.Takes {}
@@ -209,6 +211,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     let action: Action = .Sync
     let files: Option<Vec<str>> = .None
     match move msg {
+        .Wave(m) => wave_on(mut s.wave, move m, mut out, mut cmds)
         .Say(info) => { let _ = out.ask(.Say { title: info.title, text: info.text }) }
         .Monitor(on) => {
             let edit = town.score.Edit { label: "Hear myself", operations: [.Mute { owner: "input", mute: !on }] }
@@ -225,7 +228,9 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             if s.arming.is_some() && s.opening.is_none() && desk.inputs[0] is .Off { s.off_polls += 1 }
         }
         .Answer(a) => {
-            if s.buttons.remove(a.id).is_some() {
+            if s.wave.wait == .Some(a.id) {
+                wave_answer(mut s.wave, move a.outcome, desk.sheet is .Wave, mut out)
+            } else if s.buttons.remove(a.id).is_some() {
                 if a.outcome is .Refused { why } { let _ = out.ask(.Say { title: "Mic", text: why }) }
             } else if s.picking == .Some(a.id) && s.instrument is .Some(q) {
                 s.picking = .None
@@ -263,8 +268,10 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
                         let lines = std.json.decode<Vec<str>>(member(answer, "said").encode()) catch { _ => [] }
                         action = .Note(lines)
                     }
+                    if std.mem.replace(mut s.after_edit, .None) is .Some(frames) { let _ = out.ask(.Hear { frames: move frames, from: 0.0, gain: 1.0 }) }
                     let _ = out.ask(.Reply { to: q.e.id, outcome: .Told(answer.clone()) })
                 }
+                s.after_edit = .None
                 s.writing = .None
                 s.instrument = move retry
                 s.dispatched = false
@@ -329,6 +336,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             let id = q.e.id
             if update.problem is .Some(why) { refuse(mut out, id, why) }
             else if update.response is .Some(r) {
+                let preview = move r.preview
                 if r.load is .Some(item) {
                     start_load(mut s, desk.piece, id, move item, move r.answer, mut out)
                 } else if r.save is .Some(file) {
@@ -350,7 +358,10 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
                 } else if r.edit is .Some(edit) {
                     if playing(desk.piece) != q.ref { refuse(mut out, id, "The piece's instrument changed, so the edit was not made.") }
                     else { s.writing = .Some((out.ask(.Edit(move edit)), move r.answer)) }
+                } else if std.mem.replace(mut preview, .None) is .Some(frames) {
+                    s.writing = .Some((out.ask(.Hear { frames: move frames, from: 0.0, gain: 1.0 }), move r.answer))
                 } else { let _ = out.ask(.Reply { to: id, outcome: .Told(move r.answer) }) }
+                if s.writing.is_some() { s.after_edit = move preview }
             }
             if s.writing.is_none() { s.instrument = .None; s.dispatched = false }
         }
@@ -364,6 +375,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         s.queue.append_move(move update.batches)
     }
     advance(mut s, desk, mut out)
+    wave_sync(mut s.wave, desk, s.instrument.is_some(), mut out)
     publish(mut s, desk, redraw, mut out)
     if !s.polling && (s.sent > 0 || s.transfer.is_some() || s.saving.is_some() || s.arming.is_some() || s.recording || s.listening.is_empty()) {
         cmds.after(std.time.millis(if s.sent > 0 { 8 } else { 33 }), .Poll)

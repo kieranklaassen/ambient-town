@@ -4,18 +4,19 @@ namespace town.takes
 /// window sends blocks in order and gets back small snapshots and finished
 /// takes. No document, score or UI state crosses to the worker.
 pub struct Bench {
+    folder: str, catalog: town.sound.Catalog
     jobs: std.sync.Channel<Job>
     results: std.sync.Channel<Update>
 }
 
-pub fn Bench.new() -> Bench {
-    Bench { jobs: std.sync.Channel.unbounded(), results: std.sync.Channel.unbounded() }
+pub fn Bench.new(folder: str = "", catalog: town.sound.Catalog = town.sound.Catalog { sounds: [] }) -> Bench {
+    Bench { folder: folder.clone(), catalog: town.sound.Catalog { sounds: [], zone_sampler: catalog.zone_sampler.clone() }, jobs: std.sync.Channel.unbounded(), results: std.sync.Channel.unbounded() }
 }
 
 pub fn Bench.close(b: Bench) { b.jobs.close() }
 
 pub fn Bench.release(move b: Bench) {
-    let Bench { jobs, results } = move b
+    let Bench { jobs, results, .. } = move b
     jobs.release()
     results.release()
 }
@@ -62,11 +63,18 @@ struct Deck {
     cuts: Vec<Phrase> = [], input_cuts: Vec<Phrase> = []
 }
 
-pub fn work(b: Bench) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
+pub fn work(b: Bench) needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.Unsafe, town.sound.Library, town.sound.Dsp } {
     let d = Deck { number: 0 }
     loop {
         let job = b.jobs.recv() catch { _ => { return } }
         let result = process(mut d, move job)
+        if result.response is .Some(r) && r.audition.is_some() {
+            let .Some(reply) = std.mem.replace(mut result.response, .None) else { continue }
+            let .Some(sheet) = std.mem.replace(mut reply.audition, .None) else { continue }
+            reply.preview = preview_instrument(b.folder, b.catalog, move sheet)
+            if reply.preview.is_none() { result.problem = .Some("The Zone Sampler could not play this instrument.") }
+            else { result.response = .Some(move reply) }
+        }
         if b.results.send(move result) is .Err(_) { return }
     }
 }
