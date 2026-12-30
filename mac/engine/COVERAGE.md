@@ -6,8 +6,8 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Play, pause, stop | set_transport | part | Audio clips play through the Mac's output (checked on macOS 27). Stop releases clips and lets tails ring (checked in the Linux callback test). The app still has to supply the sources and catalog. |
-| Put the playhead somewhere, and it stays there | seek | part | Audio clips only. The five-millisecond join was checked in the Linux callback test, not yet on the Mac. |
+| Play, pause, stop | set_transport | part | Audio clips play, and Stop lets the tails ring (checked live on macOS 27). The app still has to supply the sources. No notes yet. |
+| Put the playhead somewhere, and it stays there | seek | part | Audio clips only. |
 | Jump back to the start of the piece | seek | part | Audio clips only. |
 | Push and pull the tape: play a little faster or slower, by hand | set_tape_speed | no |  |
 | Hear a click on every count of the bar while the piece plays | set_time | no |  |
