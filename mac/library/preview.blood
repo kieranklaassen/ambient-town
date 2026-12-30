@@ -4,6 +4,7 @@ namespace town.library
 struct Preview {
     play_on_click: bool = true, db: f64 = 0.0
     generation: u64 = 0, row: Option<(Mode, u64)> = .None
+    take: Option<str> = .None
     frames: Option<town.sound.Frames> = .None, from: f64 = 0.0
     asking: Option<u64> = .None, playing: bool = false, notice: str = ""
     request: Option<town.desk.Errand> = .None, name: str = ""
@@ -14,6 +15,12 @@ fn stop(mut p: Preview, mut out: town.desk.Asks, explicit: bool = false) {
     if explicit || p.asking.is_some() || p.playing { let _ = out.ask(.Hush) }
     if p.request is .Some(req) { let _ = out.ask(.Reply { to: req.id, outcome: .Refused { why: "The preview was cancelled." } }) }
     p = Preview { play_on_click: p.play_on_click, db: p.db, generation: p.generation }
+}
+
+fn playing_row(p: Preview, b: BrowserState, ix: u64, desk: town.desk.Town) -> bool {
+    if p.row.is_none() || (p.playing && desk.heard_at.is_none()) { return false }
+    if p.take is .Some(url) { return b.source is .Takes && b.index is .Some(idx) && ix < idx.sounds.len() && idx.sounds[ix].url == url }
+    !(b.source is .Takes) && p.row == .Some((b.mode, ix))
 }
 
 fn audition(mut p: Preview, b: BrowserState, desk: town.desk.Town, bench: Bench, ix: u64, move sample: Option<(str, str)> = .None) -> bool {
@@ -43,7 +50,10 @@ fn audition(mut p: Preview, b: BrowserState, desk: town.desk.Town, bench: Bench,
             } else { job.recipe = .Some(dry_piano()) }
         }
     }
-    if job.recipe.is_none() {
+    if job.url.starts_with("take:") {
+        job.take = .Some(try take_asset(desk.piece, job.url))
+        p.take = .Some(job.url.clone())
+    } else if job.recipe.is_none() {
         job.shift = piece_transpose(desk.piece)
         job.bpm = piece_bpm(desk.piece)
         job.tuning = source_tuning(town.play.tunings_of(desk.piece.session.score), job.source)
@@ -79,6 +89,7 @@ fn finish_preview(mut p: Preview, desk: town.desk.Town, move result: Rendered, m
     match move result.outcome {
         .Err(err) => {
             let why = match err {
+                .Unreadable { .. } => if p.take.is_some() { "The recording cannot be read." } else { "The Mac could not play this sound." }
                 .NotYet { .. } | .InvalidVariation { .. } => err.message()
                 .LoadFailed { .. } | .MissingDevice { .. } => "The instrument or one of its effects could not be opened."
                 .RecordingFailed { .. } => err.message()
