@@ -1,17 +1,110 @@
 /// What a change to the piece means: applying it, and taking it back.
 namespace town.piece
 
-pub enum Refused { NotBuilt, DoesNotFit { why: str } }
+pub enum Refused { NothingToUndo, NothingToRedo, DoesNotFit { why: str } }
+
+priv fn refused(move why: str) -> Refused { .DoesNotFit { why } }
+
+/// The changes in a step face the direction in which it can next be taken.
+pub struct Step { pub label: str, changes: Vec<Change>, epochs: Vec<u64> = [] }
 
 /// The steps that can be taken back and done again.
-pub struct History { pub back: Vec<town.score.Edit>, pub forth: Vec<town.score.Edit> }
+pub struct History { pub back: Vec<Step>, pub forth: Vec<Step>, hand: Step, layers: Vec<Amendment> = [], epoch: u64 = 0 }
 
-pub fn History.new() -> town.piece.History { town.piece.History { back: [], forth: [] } }
+priv fn empty() -> Step { Step { label: "", changes: [] } }
+
+pub fn History.new() -> History { History { back: [], forth: [], hand: empty() } }
+
+pub fn History.is_moving(h: History) -> bool { !h.hand.changes.is_empty() }
+
+/// Exchange the last change first. If one no longer fits, turn back just those already made.
+priv fn turn(mut s: town.score.Score, mut changes: Vec<Change>) fails { Refused } {
+    let done: Vec<Change> = []
+    let i = changes.len()
+    while i > 0 {
+        i -= 1
+        let opposite = exchange(mut s, changes[i]) catch { e => {
+            while !done.is_empty() {
+                let last = done.pop() catch { _ => break }
+                let _ = exchange(mut s, last)?
+            }
+            fail e
+        } }
+        done.push(move opposite)
+    }
+    changes = move done
+}
+
+/// A frame stands or falls as one, including every child of a batch.
+priv fn frame(mut s: town.score.Score, operations: Vec<town.score.Operation>) -> Vec<Change> fails { Refused } {
+    let frame: Vec<Change> = []
+    for op in operations {
+        apply(mut s, mut frame, op) catch { e => { turn(mut s, mut frame)?; fail e } }
+    }
+    frame
+}
+
+/// An amendment stays on the piece on either side of an undo, including a cancelled drag.
+pub fn History.amends(mut h: History, mut s: town.score.Score, operations: Vec<town.score.Operation>) fails { Refused } {
+    let before = frame(mut s, operations)?
+    if before.is_empty() || (h.back.is_empty() && h.forth.is_empty() && !h.is_moving()) { return }
+    h.epoch += 1
+    h.layers.push(Amendment { operations: operations.clone(), before, epoch: h.epoch })
+}
+
+pub fn History.moves(mut h: History, mut s: town.score.Score, move edit: town.score.Edit) fails { Refused } {
+    let changes = frame(mut s, edit.operations)?
+    for change in move changes {
+        // Within a run of independent settings the first value is all undo needs.
+        // Turning the step around collects the actual final values for redo.
+        let keep = true
+        if key(change) is .Some(k) {
+            let i = h.hand.changes.len()
+            while i > 0 {
+                i -= 1
+                if h.hand.epochs[i] != h.epoch { break }
+                let .Some(prior) = key(h.hand.changes[i]) else { break }
+                if prior == k { keep = false; break }
+            }
+        }
+        if keep { h.hand.changes.push(move change); h.hand.epochs.push(h.epoch) }
+    }
+    h.hand.label = edit.label
+}
+
+pub fn History.cancels(mut h: History, mut s: town.score.Score) fails { Refused } {
+    across(mut s, mut h.hand, mut h.layers)?
+    h.hand = empty()
+    if h.back.is_empty() && h.forth.is_empty() { h.layers.clear() }
+}
+
+priv fn finish(mut h: History) {
+    if !h.is_moving() { return }
+    h.forth.clear()
+    if h.back.len() == 500 { let _ = h.back.remove(0) catch { _ => return } }
+    h.back.push(std.mem.replace(mut h.hand, empty()))
+    let oldest = h.back[0].epochs[0]
+    h.layers.retain { layer => layer.epoch > oldest }
+}
 
 /// Makes a change to the piece and keeps how to take it back.
-pub fn History.does(mut _h: town.piece.History, mut _score: town.score.Score, move _edit: town.score.Edit) fails { town.piece.Refused } { fail .NotBuilt }
+pub fn History.does(mut h: History, mut s: town.score.Score, move edit: town.score.Edit) fails { Refused } {
+    h.moves(mut s, move edit) catch { e => { h.cancels(mut s)?; fail e } }
+    finish(mut h)
+}
 
-/// Takes the last step back.
-pub fn History.undo(mut _h: town.piece.History, mut _score: town.score.Score) fails { town.piece.Refused } { fail .NotBuilt }
+priv fn transfer(mut s: town.score.Score, mut from: Vec<Step>, mut to: Vec<Step>, mut layers: Vec<Amendment>, move missing: Refused) fails { Refused } {
+    let step = from.pop() catch { _ => fail missing }
+    across(mut s, mut step, mut layers) catch { e => { from.push(move step); fail e } }
+    to.push(move step)
+}
 
-pub fn History.redo(mut _h: town.piece.History, mut _score: town.score.Score) fails { town.piece.Refused } { fail .NotBuilt }
+pub fn History.undo(mut h: History, mut s: town.score.Score) fails { Refused } {
+    finish(mut h)
+    transfer(mut s, mut h.back, mut h.forth, mut h.layers, .NothingToUndo)?
+}
+
+pub fn History.redo(mut h: History, mut s: town.score.Score) fails { Refused } {
+    finish(mut h)
+    transfer(mut s, mut h.forth, mut h.back, mut h.layers, .NothingToRedo)?
+}

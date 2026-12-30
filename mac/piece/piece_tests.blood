@@ -1,0 +1,330 @@
+namespace town.piece
+
+priv fn sample() -> town.score.Score fails { std.json.Bad } {
+    std.json.decode<town.score.Score>(r#"{
+        "format":3,"id":"p","name":"Rain","future":true,
+        "transport":{"loop":{"enabled":false,"lengthSec":null},"quantize":"bar","swing":3},
+        "tempo":[{"atSec":0,"bpm":100}],"master":{"level":1,"inserts":[]},
+        "sources":[{"id":"s","url":"rain.wav"}],
+        "tracks":[{"kind":"audio","id":"t","name":"Rain","color":"red","destination":{"kind":"group","id":"g"},
+          "strip":{"level":1,"pan":0,"inputGain":1,"mute":false,"solo":false,"soloSafe":false,"trim":4,
+            "inserts":[{"id":"d","deviceId":"eq","params":{},"bypass":false,"serial":8}],"sends":[{"target":"r","level":null,"pre":true}]},
+          "clips":[{"id":"a","sourceId":"s","startSec":0,"durationSec":1,"offsetSec":0,"gainDb":0,"fadeInSec":0,"fadeOutSec":0,"fadeCurve":"linear","ink":{"v":1}},
+                   {"id":"b","sourceId":"s","startSec":1,"durationSec":1,"offsetSec":0,"gainDb":0,"fadeInSec":0,"fadeOutSec":0,"fadeCurve":"linear"}]}],
+        "elementTracks":[{"id":"e","name":"Bed","destination":{"kind":"group","id":"g"},"clips":[]}],
+        "groups":[{"id":"g","name":"Bus","destination":{"kind":"master"},"strip":{"inserts":[],"sends":[]}}],
+        "returns":[{"id":"r","name":"Hall","destination":{"kind":"master"},"strip":{"inserts":[],"sends":[]},"device":{"id":"verb","deviceId":"reverb","params":{},"bypass":false}}],
+        "lanes":[{"id":"l","target":{"kind":"strip","owner":"t","param":"level"},"breakpoints":[{"timeSec":0,"value":1}]}],
+        "modulators":[{"id":"m","kind":"macro","value":0}],
+        "routes":[{"id":"z","source":"m","target":{"kind":"device","device":"d","param":"mix"},"depth":1,"polarity":"bipolar"}],
+        "scenes":[{"id":"one","name":"Start"}],"slots":[{"id":"cell","track":"t","scene":"one","clip":null,"launchMode":"gate","legato":false}]
+    }"#)?
+}
+
+priv fn edit(text: str) -> town.score.Edit fails { std.json.Bad } {
+    town.score.Edit { operations: [std.json.decode<town.score.Operation>(text)?], label: "Rain" }
+}
+
+test "taking a track away takes its automation and cells and undo puts them back" {
+    let s = sample()?
+    let start = s.clone()
+    let h = town.piece.History.new()
+    h.does(mut s, edit(r#"{"type":"track.remove","id":"t"}"#)?)?
+    assert s.tracks.is_empty() && s.lanes.is_empty() && s.routes.is_empty() && s.slots.is_empty()
+    h.undo(mut s)?
+    assert s == start
+    assert std.json.encode(s).contains("\"serial\":8")
+    h.redo(mut s)?
+    assert s.tracks.is_empty() && s.lanes.is_empty() && s.routes.is_empty() && s.slots.is_empty()
+}
+
+test "each edit can be taken back and made again without losing a field" {
+    let edits: Vec<str> = [
+        r#"{"type":"score.rename","name":"Snow"}"#,
+        r#"{"type":"score.setMeta","patch":{"year":2030}}"#,
+        r#"{"type":"score.setMeta","patch":{"year":null}}"#,
+        r#"{"type":"transport.loop","lengthSec":8}"#,
+        r#"{"type":"transport.loop","enabled":true}"#,
+        r#"{"type":"transport.seed","seed":7}"#,
+        r#"{"type":"transport.quantize","quantize":{"seconds":2}}"#,
+        r#"{"type":"tempo.set","segments":[{"atSec":4,"bpm":80},{"atSec":0,"bpm":95}]}"#,
+        r#"{"type":"source.add","source":{"id":"ice"}}"#,
+        r#"{"type":"source.update","id":"ice","patch":{"url":"ice.wav"}}"#,
+        r#"{"type":"source.remove","id":"ice"}"#,
+        r#"{"type":"track.add","track":{"kind":"live","id":"mic","name":"Mic","destination":{"kind":"master"},"strip":{"inserts":[],"sends":[]}}}"#,
+        r#"{"type":"track.move","id":"mic","index":0}"#,
+        r#"{"type":"track.remove","id":"mic"}"#,
+        r#"{"type":"track.loop","id":"t","lengthSec":4}"#,
+        r#"{"type":"elementTrack.add","track":{"id":"wind","name":"Wind","destination":{"kind":"master"},"clips":[]}}"#,
+        r#"{"type":"elementTrack.route","id":"wind","destination":{"kind":"group","id":"g"}}"#,
+        r#"{"type":"elementTrack.setClips","id":"wind","clips":[{"id":"a","sourceId":"s","startSec":0,"durationSec":1,"offsetSec":0,"gainDb":0,"fadeInSec":0,"fadeOutSec":0,"fadeCurve":"linear"}]}"#,
+        r#"{"type":"elementTrack.remove","id":"wind"}"#,
+        r#"{"type":"group.add","group":{"id":"gg","name":"All","destination":{"kind":"master"},"strip":{"inserts":[],"sends":[]}}}"#,
+        r#"{"type":"group.move","id":"gg","index":0}"#,
+        r#"{"type":"strip.route","id":"g","destination":{"kind":"group","id":"gg"}}"#,
+        r#"{"type":"group.remove","id":"g"}"#,
+        r#"{"type":"return.add","return":{"id":"rr","name":"Echo","destination":{"kind":"master"},"strip":{"inserts":[],"sends":[]},"device":{"id":"echo","deviceId":"delay","params":{}}}}"#,
+        r#"{"type":"return.move","id":"rr","index":0}"#,
+        r#"{"type":"send.add","owner":"t","target":"rr","level":null}"#,
+        r#"{"type":"send.remove","owner":"t","target":"rr"}"#,
+        r#"{"type":"send.set","owner":"t","target":"r","level":0.5}"#,
+        r#"{"type":"return.remove","id":"r"}"#,
+        r#"{"type":"strip.rename","id":"t","name":"Tree"}"#,
+        r#"{"type":"strip.set","owner":"t","param":"pan","value":2}"#,
+        r#"{"type":"strip.solo","owner":"t","solo":true}"#,
+        r#"{"type":"strip.mute","owner":"t","mute":true}"#,
+        r#"{"type":"strip.soloSafe","owner":"t","soloSafe":true}"#,
+        r#"{"type":"clip.add","track":"t","clip":{"id":"c","sourceId":"s","startSec":0,"durationSec":1,"offsetSec":0,"gainDb":0,"fadeInSec":0,"fadeOutSec":0,"fadeCurve":"linear"}}"#,
+        r#"{"type":"clip.remove","track":"t","id":"c"}"#,
+        r#"{"type":"clip.move","track":"t","id":"b","startSec":5}"#,
+        r#"{"type":"clip.trim","track":"t","id":"a","durationSec":2}"#,
+        r#"{"type":"clip.update","track":"t","id":"a","patch":{"pan":1,"loop":false,"chance":1,"turns":{"sourceIds":["s"],"every":1}}}"#,
+        r#"{"type":"clip.replaceFrom","track":"t","fromSec":4,"clips":[]}"#,
+        r#"{"type":"device.add","owner":"t","device":{"id":"d2","deviceId":"eq","params":{}}}"#,
+        r#"{"type":"device.move","id":"d2","index":0}"#,
+        r#"{"type":"device.remove","id":"d2"}"#,
+        r#"{"type":"device.setParam","device":"d","param":"cut","value":3}"#,
+        r#"{"type":"device.setParams","device":"d","params":{"cut":null,"mix":5}}"#,
+        r#"{"type":"device.preset","device":"d","preset":"soft"}"#,
+        r#"{"type":"device.bypass","device":"d","bypass":true}"#,
+        r#"{"type":"device.setState","device":"d","state":"opaque"}"#,
+        r#"{"type":"device.replace","id":"d","device":{"id":"d","deviceId":"filter","params":{}}}"#,
+        r#"{"type":"lane.add","lane":{"id":"pan","target":{"kind":"strip","owner":"t","param":"pan"},"breakpoints":[]}}"#,
+        r#"{"type":"lane.remove","id":"pan"}"#,
+        r#"{"type":"lane.addBreakpoint","id":"l","breakpoint":{"timeSec":2,"value":0}}"#,
+        r#"{"type":"lane.removeBreakpoint","id":"l","timeSec":0}"#,
+        r#"{"type":"lane.setBreakpoints","id":"l","breakpoints":[{"timeSec":1,"value":0},{"timeSec":1,"value":3,"curve":"linear"}]}"#,
+        r#"{"type":"modulator.add","modulator":{"id":"m2","kind":"macro","value":0}}"#,
+        r#"{"type":"modulator.update","id":"m","patch":{"value":1}}"#,
+        r#"{"type":"route.add","route":{"id":"z","source":"m","target":{"kind":"strip","owner":"t","param":"pan"},"depth":1,"polarity":"bipolar"}}"#,
+        r#"{"type":"route.update","id":"z","depth":-3}"#,
+        r#"{"type":"route.remove","id":"z"}"#,
+        r#"{"type":"modulator.remove","id":"m2"}"#,
+        r#"{"type":"scene.add","scene":{"id":"end","name":"End"}}"#,
+        r#"{"type":"scene.move","id":"end","index":0}"#,
+        r#"{"type":"scene.rename","id":"end","name":"Coda"}"#,
+        r#"{"type":"slot.add","slot":{"id":"stop","scene":"end","track":"t","clip":null,"launchMode":"trigger","legato":false}}"#,
+        r#"{"type":"slot.update","id":"stop","patch":{"legato":true}}"#,
+        r#"{"type":"slot.remove","id":"stop"}"#,
+        r#"{"type":"scene.remove","id":"one"}"#,
+        r#"{"type":"batch","ops":[{"type":"batch","ops":[{"type":"strip.set","param":"level","owner":"master","value":-2}]}]}"#
+    ]
+    let s = sample()?
+    let h = town.piece.History.new()
+    for x in edits {
+        let before = s.clone()
+        h.does(mut s, edit(x)?)?
+        let after = s.clone()
+        assert after != before
+        h.undo(mut s)?
+        assert s == before
+        h.redo(mut s)?
+        assert s == after
+    }
+    assert s.name == "Snow" && s.master.level == 0.0 && s.meta.is_none()
+    assert s.transport.brace.enabled && s.transport.brace.length_sec == .Some(8.0)
+    assert s.tempo[0].bpm == 95.0 && s.slots.is_empty()
+    assert s.lanes[0].breakpoints.len() == 1 && s.lanes[0].breakpoints[0].value == 3.0 && s.lanes[0].breakpoints[0].curve.is_none()
+    assert std.json.encode(s.element_tracks).contains("\"gg\"")
+    assert s.tracks[0] is .Audio { name: "Tree", destination: .Group { id: "gg", .. }, .. }
+    if s.tracks[0] is .Audio { clips, strip, .. } {
+        assert strip.pan == 1.0 && strip.sends.is_empty() && strip.mute && strip.solo && strip.solo_safe
+        assert clips.len() == 1 && clips[0].pan == .Some(1.0) && clips[0].duration_sec == 2.0
+        assert clips[0].looped.is_none() && clips[0].chance.is_none() && !std.json.encode(clips).contains("every")
+    }
+    let old = s.clone()
+    h.does(mut s, town.score.Edit { operations: [.Replace { score: sample()?, label: .None }], label: "Open" })?
+    assert s == sample()?
+    h.undo(mut s)?
+    assert s == old
+    h.redo(mut s)?
+    assert s == sample()?
+}
+
+priv fn drag(n: f64) -> town.score.Edit {
+    town.score.Edit { label: "Drag", operations: [
+        .SetStrip { owner: "t", param: "level", value: n },
+        .MoveClip { track: "t", id: "a", start_sec: n },
+        .MoveClip { track: "t", id: "b", start_sec: 100.0 - n }
+    ] }
+}
+
+test "a hundred moves of two crossing clips and a fader keep three changes" {
+    let s = sample()?
+    let before = s.clone()
+    let h = town.piece.History.new()
+    for i in 0..100 { h.moves(mut s, drag(i.to_f64()))? }
+    assert h.is_moving() && h.back.is_empty()
+    h.does(mut s, town.score.Edit { operations: [], label: "Cross" })?
+    assert !h.is_moving() && h.back.len() == 1 && h.back[0].label == "Cross" && h.back[0].changes.len() == 3
+    let after = s.clone()
+    if s.tracks[0] is .Audio { clips, strip, .. } {
+        assert clips[0].id == "b" && clips[1].start_sec == 99.0 && strip.level == 99.0
+    }
+    let saved = std.json.encode(s)
+    for field in ["future", "swing", "color", "trim", "serial", "pre", "ink"] { assert saved.contains(field) }
+    assert std.json.decode<town.score.Score>(saved)? == after
+    h.undo(mut s)?
+    assert s == before
+    h.moves(mut s, drag(5.0))?
+    h.cancels(mut s)?
+    assert s == before && !h.is_moving()
+    h.redo(mut s)?
+    assert s == after
+}
+
+test "a bad frame leaves the hand in place and a bad finish takes it back to the start" {
+    let s = sample()?
+    let start = s.clone()
+    let h = town.piece.History.new()
+    let bad = edit(r#"{"type":"batch","ops":[{"type":"track.remove","id":"t"},{"type":"batch","ops":[{"type":"group.remove","id":"g"},{"type":"track.remove","id":"t"}]}]}"#)?
+    assert try { h.moves(mut s, bad.clone())?; false } catch { _ => true }
+    assert s == start && !h.is_moving()
+    h.moves(mut s, drag(3.0))?
+    let frame = s.clone()
+    assert try { h.moves(mut s, drag(101.0))?; false } catch { _ => true }
+    assert s == frame && h.is_moving()
+    assert try { h.does(mut s, move bad)?; false } catch { _ => true }
+    assert s == start && !h.is_moving() && h.back.is_empty()
+    h.moves(mut s, drag(3.0))?
+    h.undo(mut s)?
+    assert s == start && h.forth.len() == 1
+    h.moves(mut s, drag(5.0))?
+    assert try { h.redo(mut s)?; false } catch { town.piece.Refused.NothingToRedo => true, _ => false }
+    assert !h.is_moving() && h.back.len() == 1 && h.forth.is_empty()
+}
+
+test "a missing track leaves an undo or redo on its stack and the other settings untouched" {
+    let s = sample()?
+    let h = town.piece.History.new()
+    h.does(mut s, town.score.Edit { label: "Together", operations: [
+        .Rename { name: "New" }, .Mute { owner: "t", mute: true }, .SetStrip { owner: "master", param: "level", value: 3.0 }
+    ] })?
+    let intact = s.clone()
+    s.tracks.clear()
+    let broken = s.clone()
+    assert try { h.undo(mut s)?; false } catch { _ => true }
+    assert s == broken && h.back.len() == 1 && h.forth.is_empty()
+    s = move intact
+    h.undo(mut s)?
+    s.tracks.clear()
+    let missing = s.clone()
+    assert try { h.redo(mut s)?; false } catch { _ => true }
+    assert s == missing && h.forth.len() == 1 && h.back.is_empty()
+}
+
+test "only the last five hundred steps can be taken back" {
+    let s = sample()?
+    let h = town.piece.History.new()
+    for i in 0..501 { h.does(mut s, town.score.Edit { operations: [.Rename { name: "$i" }], label: "$i" })? }
+    assert h.back.len() == 500 && h.back[0].label == "1"
+    for i in 0..500 { h.undo(mut s)? }
+    assert s.name == "0"
+}
+
+test "clips starting together put punctuation before digits and compare case last" {
+    let s = sample()?
+    let h = town.piece.History.new()
+    let c = std.json.decode<town.score.Clip>(r#"{"id":"x","sourceId":"s","startSec":0,"durationSec":1,"offsetSec":0,"gainDb":0,"fadeInSec":0,"fadeOutSec":0,"fadeCurve":"linear"}"#)?
+    for id in ["az", "A", "_", "AA", "2", "-", "/", "*", "aA", "aa", "Aa"] {
+        c.id = id.clone()
+        h.does(mut s, town.score.Edit { label: "Add", operations: [.AddClip { track: "t", clip: c.clone() }] })?
+    }
+    if s.tracks[0] is .Audio { clips, .. } {
+        let expected: Vec<str> = ["_", "-", "*", "/", "2", "a", "A", "aa", "aA", "Aa", "AA", "az", "b"]
+        assert clips.map({ x => x.id.clone() }) == expected
+    }
+}
+
+test "an edit that does not fit changes nothing" {
+    let s = sample()?
+    let start = s.clone()
+    let h = town.piece.History.new()
+    for x in [
+        r#"{"type":"track.move","id":"t","index":1}"#,
+        r#"{"type":"strip.route","id":"g","destination":{"kind":"group","id":"g"}}"#,
+        r#"{"type":"strip.set","owner":"master","param":"pan","value":1}"#,
+        r#"{"type":"send.add","owner":"t","target":"r","level":null}"#,
+        r#"{"type":"source.remove","id":"s"}"#,
+        r#"{"type":"clip.update","track":"t","id":"a","patch":{"chance":1.1}}"#,
+        r#"{"type":"clip.update","track":"t","id":"a","patch":{"turns":{"sourceIds":["gone"]}}}"#,
+        r#"{"type":"clip.update","track":"t","id":"a","patch":{"pan":1e999}}"#,
+        r#"{"type":"device.remove","id":"verb"}"#,
+        r#"{"type":"transport.quantize","quantize":{"seconds":0}}"#,
+        r#"{"type":"slot.update","id":"cell","patch":{"scene":"missing"}}"#,
+        r#"{"type":"modulator.update","id":"m","patch":{"seed":1}}"#
+    ] {
+        let e = edit(x)?
+        assert try { h.does(mut s, move e)?; false } catch { town.piece.Refused.DoesNotFit { why } => why != "", _ => false }
+        assert s == start && h.back.is_empty() && !h.is_moving()
+    }
+}
+
+priv fn prepare(id: str) -> Vec<town.score.Operation> {
+    [
+        .AddSource { source: town.score.Source { id: id.clone() }, index: .Some(0) },
+        .AddTrack { track: .Audio { id: id.clone(), name: id.clone(), destination: .Master {}, strip: town.score.Strip { inserts: [], sends: [] }, clips: [], lookahead_sec: .None, preload_sec: .None, stretch: .None, loop_length_sec: .None }, index: .Some(0) },
+        .AddLane { lane: town.score.Lane { id: id.clone(), target: .Strip { owner: id.clone(), param: "level" }, breakpoints: [] }, index: .Some(0) }
+    ]
+}
+
+test "the source track and lane of a take stay on both sides of a stroke" {
+    let s = sample()?
+    let h = town.piece.History.new()
+    h.does(mut s, edit(r#"{"type":"source.update","id":"s","patch":{"url":"new.wav"}}"#)?)?
+    h.amends(mut s, prepare("first"))?
+    h.does(mut s, edit(r#"{"type":"clip.add","track":"first","clip":{"id":"stroke","sourceId":"first","startSec":1,"durationSec":2,"offsetSec":0,"gainDb":0,"fadeInSec":0,"fadeOutSec":0,"fadeCurve":"linear"}}"#)?)?
+    h.amends(mut s, prepare("second"))?
+    h.does(mut s, edit(r#"{"type":"lane.addBreakpoint","id":"first","breakpoint":{"timeSec":1,"value":2}}"#)?)?
+    assert h.back.len() == 3
+    h.undo(mut s)?
+    h.undo(mut s)?
+    assert s.tracks[1] is .Audio { clips, .. } && clips.is_empty()
+    h.moves(mut s, drag(4.0))?
+    h.amends(mut s, prepare("third"))?
+    h.moves(mut s, drag(6.0))?
+    assert h.is_moving() && h.forth.len() == 2
+    h.cancels(mut s)?
+    h.amends(mut s, edit(r#"{"type":"source.update","id":"s","patch":{"durationSec":7}}"#)?.operations)?
+    h.undo(mut s)?
+    assert h.back.is_empty() && h.forth.len() == 3
+    assert s.tracks.len() == 4 && s.lanes.len() == 4 && s.sources.len() == 4
+    assert s.sources[3].url == .Some("rain.wav") && s.sources[3].duration_sec == .Some(7.0)
+    assert s.tracks[3] is .Audio { strip, clips, .. } && strip.level == 1.0 && clips[0].start_sec == 0.0
+    assert s.tracks[2] is .Audio { id: "first", clips, .. } && clips.is_empty()
+    h.redo(mut s)?
+    h.redo(mut s)?
+    h.redo(mut s)?
+    assert s.sources[3].url == .Some("new.wav") && s.sources[3].duration_sec == .Some(7.0)
+    assert s.tracks[2] is .Audio { id: "first", clips, .. } && clips.len() == 1 && clips[0].id == "stroke"
+    assert s.lanes[2].id == "first" && s.lanes[2].breakpoints.len() == 1
+}
+
+test "a track comes back in its place behind a take inserted at the front" {
+    let s = sample()?
+    let h = town.piece.History.new()
+    h.amends(mut s, prepare("first"))?
+    h.amends(mut s, prepare("second"))?
+    h.does(mut s, edit(r#"{"type":"track.remove","id":"t"}"#)?)?
+    h.amends(mut s, prepare("third"))?
+    let after = s.clone()
+    h.undo(mut s)?
+    assert track_id(s.tracks[0]) == "third" && track_id(s.tracks[3]) == "t" && s.lanes[3].id == "l"
+    h.redo(mut s)?
+    assert s == after
+}
+
+test "a failed amendment or a step that lost its track leaves everything where it was" {
+    let s = sample()?
+    let h = town.piece.History.new()
+    h.does(mut s, drag(3.0))?
+    let before = s.clone()
+    let bad = prepare("fourth")
+    bad.push(.RemoveTrack { id: "missing" })
+    assert try { h.amends(mut s, bad)?; false } catch { _ => true }
+    assert s == before && h.back.len() == 1
+    h.amends(mut s, [.RemoveTrack { id: "t" }])?
+    let after = s.clone()
+    assert try { h.undo(mut s)?; false } catch { _ => true }
+    assert s == after && h.back.len() == 1 && h.forth.is_empty()
+}
