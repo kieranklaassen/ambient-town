@@ -3,7 +3,7 @@ namespace town.field
 
 @derive(Eq)
 pub enum Msg {
-    Begin, Answer(town.desk.Answer), Do(town.desk.Errand), Placed(ui.Rect)
+    Begin, Answer(town.desk.Answer), Do(town.desk.Errand), Placed(ui.Rect), Marker(bool)
     Pointer(ui.InputEvent), Select, Paint, Toggle, Escape, Delete, Undo, Redo, Zoom(f32), Follow, Watch
 }
 
@@ -15,6 +15,7 @@ pub struct State {
     more: bool = false, held: bool = false, watching: bool = false
     playing: bool = false, at: f64 = 0.0
     pub cursor: ui.PointerCursor = .Default
+    ghost: Option<u64> = .None
     drag: Option<Drag> = .None
     pending: Option<u64> = .None
     deleting: Option<u64> = .None
@@ -38,8 +39,9 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
                     v.stack("pane", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                         grid(mut v, p, l, desk.piece.session.score)
                         strokes(mut v, p, l, desk)
+                        ghosts(mut v, p, l, desk, s.ghost)
                         v.stack("air", ui.Box { h: .Fill }) { mut v =>
-                            haze(mut v, p, l, desk.at.to_f32())
+                            haze(mut v, p, l, desk)
                         }
                     }
                 }
@@ -49,11 +51,13 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
     }
     v.on_input { move e =>
         match e.kind {
-            .Down { button: .Left, .. } | .Move | .Up { button: .Left } | .Cancel | .Leave | .Wheel { .. } => .Send(.Pointer(e)),
+            .Down { button: .Left, .. } | .Move | .Up { button: .Left } | .Mods | .Cancel | .Leave | .Wheel { .. } => .Send(.Pointer(e)),
             _ => .Pass
         }
     }
     let plain = ui.Mods {}
+    v.key(.Char { ch: ',' }, plain, .Marker(false))
+    v.key(.Char { ch: '.' }, plain, .Marker(true))
     v.key(.Char { ch: '1' }, plain, .Select)
     v.key(.Char { ch: '2' }, plain, .Paint)
     v.key(.Char { ch: 'b' }, plain, .Toggle)
@@ -96,13 +100,23 @@ pub fn paint(clip: town.score.Clip, name: str) -> Option<f64> {
 }
 
 pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<town.field.Msg>) {
+    if msg is .Watch {
+        if !s.watching { return }
+        s.watching = false
+        if !s.held { return }
+    }
     let playing = desk.playing is .Playing
     if !s.playing && (playing || s.at != desk.at) { s.held = false }
     if s.area is .Some(area) { s.scroll = scroll_at(s, desk, std.num.max(0.0f32, area.w - 40.0)) }
     s.playing = playing
     s.at = desk.at
     match move msg {
-        .Watch => s.watching = false
+        .Watch => {}
+        .Marker(next) => {
+            let list = markers(desk.piece.session.score)
+            if adjacent(list, desk, next) is .Some(i) { s.held = false; let _ = out.ask(.Seek { sec: list[i].sec }) }
+            else if !next { s.held = false; let _ = out.ask(.Seek { sec: 0.0 }) }
+        }
         .Follow => toggle_follow(mut s)
         .Placed(area) => s.area = .Some(area)
         .Pointer(e) => pointer(mut s, desk, e, mut out)

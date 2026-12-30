@@ -20,6 +20,8 @@ pub struct Town {
     pub at: f64 = 0.0
     /// Which round of the loop it is, counted from 0. Stop goes back to the first.
     pub pass: u64 = 0
+    /// How many seconds into it the sound is that `Hear` plays, while one sounds.
+    pub heard_at: Option<f64> = .None
     /// How far a bounce is, from 0 to 1, while one runs.
     pub bounce: Option<f64> = .None
     pub hand: town.desk.Hand = .Nothing
@@ -37,13 +39,28 @@ pub struct Town {
     pub side: town.desk.Side = .Library
     /// The first input and the second.
     pub inputs: [town.desk.Input; 2] = [.Off, .Off]
+    /// The names of the devices an input can open. None until the Mac has been asked.
+    pub input_devices: Option<Vec<str>> = .None
     pub output: town.desk.Output = town.desk.Output {}
     pub takes: town.desk.Takes = town.desk.Takes {}
     pub perform: town.desk.Perform
     /// The file the piece is on, if it is on one.
     pub file: Option<str> = .None
     pub unsaved: bool = false
+    /// What Undo would take back and Redo would do again, by name.
+    pub undo: Option<str> = .None
+    pub redo: Option<str> = .None
+    pub keys: town.desk.Keys = town.desk.Keys {}
+    /// How much of the time it has the audio thread uses, where 1 is all of it. None until the engine measures it.
+    pub load: Option<f64> = .None
 }
+
+/// Whether the computer's keys play notes, and which map is open. `play` says so with `Ask.Keys`. Others switch them with its errands `set_computer_keys`, with `on`, and `set_map_mode`.
+@derive(Copy, Eq)
+pub struct Keys { pub computer: bool = false, pub map: town.desk.Mapping = .Off }
+
+@derive(Copy, Eq)
+pub enum Mapping { Off, Key, Midi }
 
 /// The parts that are drawn or that ask for something.
 @derive(Copy, Eq)
@@ -88,6 +105,10 @@ pub struct Note { pub id: u32, pub hz: f32, pub force: f32 }
 @derive(Eq)
 pub enum From { Input, DryInput, Keys, Painted, Strip { owner: str }, Master }
 
+/// A key that went down or came up. `at` counts frames as `Heard.first` does.
+@derive(Copy, Eq)
+pub struct Pressed { pub id: u32, pub hz: f32, pub force: f32, pub at: u64, pub down: bool }
+
 /// A block of what is listened to. `first` counts frames since the listening began, so a gap in it is sound that was lost.
 @derive(Eq)
 pub struct Heard {
@@ -102,6 +123,8 @@ pub struct Heard {
     /// Rises when the piece stops, jumps, or changes its tempo or its loop.
     pub turn: u64
     pub frames: town.sound.Frames
+    /// The keys behind the sound, in a block of `Keys`.
+    pub notes: Vec<town.desk.Pressed> = []
 }
 
 /// How far a recording is.
@@ -170,13 +193,15 @@ pub enum Ask {
     /// How fast the tape runs, where 1 is as written.
     Tape { speed: f64 }
     Take(town.desk.Hand)
-    /// Plays a sound by its address beside the piece, or stops what is heard.
-    Hear { url: str }, Hush
+    /// Plays a sound beside the piece, from `from` seconds into it and with `gain` as a factor, or stops what is heard.
+    Hear { frames: town.sound.Frames, from: f64, gain: f64 }, Hush
     NoteOn { track: str, note: town.desk.Note }
     /// `slide` is how far up the key the finger is, from 0 to 1.
     Bend { track: str, id: u32, hz: f32, press: f32, slide: f32 = 0.0 }
     NoteOff { track: str, id: u32 }
     Lay(town.desk.Perform)
+    /// `play` says what the keys do now.
+    Keys(town.desk.Keys)
     /// What `takes` wants to hear from now on, in place of what it heard before. It comes as `Heard`, also while the piece stands still.
     Listen { from: Vec<town.desk.From> }
     /// Opens the input `slot`, 0 or 1, on a device by CoreAudio's name for it, or closes it when none is named.
@@ -189,6 +214,10 @@ pub enum Ask {
     Give { source: str, frames: town.sound.Frames }
     /// Keeps a take in the piece: its entry in the session's `takes`, its WAV under `file`, and the source, track and lane it needs, which `prepare` makes. None of it is a step to undo, so the take stays when the stroke that comes after it is taken back.
     Store { take: std.json.Value, file: str, wav: Vec<u8>, source: str, frames: town.sound.Frames, prepare: Vec<town.score.Operation> }
+    /// Takes a take out of the piece for good: its entry, its WAV, and with `remove` its source, track and lane. Refused while a stroke still plays it.
+    Forget { source: str, remove: Vec<town.score.Operation> }
+    /// Writes a file where the person chooses, such as a take or an instrument. `name` is what the Mac's window suggests.
+    SaveFile { name: str, bytes: Vec<u8> }
     /// `library` works these out, for every source of the piece.
     Shape { source: str, shape: town.desk.Shape }
     Brush(Option<town.score.Source>), Carry(Option<town.desk.Carried>)
@@ -217,9 +246,9 @@ pub enum Ask {
     Say { title: str, text: str }
 }
 
-/// What became of an ask. Every ask gets one. `Told` is done too, with what the agent's tool gives back.
+/// What became of an ask. Every ask gets one. `Told` is done too, with what the agent's tool gives back, and `Rendered` with the sound a `Render` made.
 @derive(Eq)
-pub enum Outcome { Done, Told(std.json.Value), Refused { why: str } }
+pub enum Outcome { Done, Told(std.json.Value), Rendered(town.sound.Frames), Refused { why: str } }
 
 @derive(Eq)
 pub struct Answer { pub id: u64, pub outcome: town.desk.Outcome }

@@ -20,7 +20,9 @@ pub fn face_for(weight: town.pro.Weight) -> u8 {
     }
 }
 
+/// A colour by its number, such as 0x3a423e.
 pub fn ink(hex: u32) -> ui.Color { ui.Color.srgb((hex >> 16).to_u8(), ((hex >> 8) & 255).to_u8(), (hex & 255).to_u8(), 1.0) }
+
 priv fn rgb(r: u8, g: u8, b: u8) -> ui.Color { ui.Color.srgb(r, g, b, 1.0) }
 
 @derive(Copy)

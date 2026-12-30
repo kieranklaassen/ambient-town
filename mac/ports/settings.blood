@@ -35,8 +35,7 @@ fn State.restore(mut s: State) needs { std.sys.Env, std.sys.Fs } {
 }
 
 fn check(settings: Settings, most: u64) -> Option<str> {
-    if settings.format == "mp3" || settings.format == "both" { return .Some("The Mac app cannot write MP3 yet.") }
-    if settings.format != "wav" { return .Some("Choose WAV for the export.") }
+    if settings.format != "wav" && settings.format != "mp3" && settings.format != "both" { return .Some("Choose WAV, MP3 or both for the export.") }
     if settings.fade_in == "layers" { return .Some("The Mac app cannot fade in by layer yet.") }
     if settings.fade_in != "off" && settings.fade_in != "whole" { return .Some("Choose off or whole for the fade in.") }
     if settings.shape != "one-shot" && settings.shape != "loop" && settings.shape != "fade-out" { return .Some("Choose a one shot, a loop or a fade out.") }

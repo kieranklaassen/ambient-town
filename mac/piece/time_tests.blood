@@ -1,0 +1,59 @@
+namespace town.piece
+
+priv fn counted() -> town.score.Score fails { std.json.Bad, Refused } {
+    let s = sample()?
+    let group = s.groups[0].clone()
+    group.id = "clips"
+    s.groups.push(move group)
+    s.tempo[0].bpm = 120.0
+    let pulse = town.score.Source { id: "1000000234", duration_sec: .Some(4.0) }
+    let rain = town.score.Source { id: "7", duration_sec: .Some(40.0) }
+    let a = Stroke.new("pulse", pulse, 1.0, .Some(4.0), 8, 2)
+    let b = Stroke.new("rain", rain, 20.0, .Some(12.0), 4, 2)
+    let h = History.new()
+    let e = paint(s, [a, b], [pulse, rain], "Paint")?
+    h.does(mut s, move e)?
+    s
+}
+
+test "dragging the end back out restores a cropped stroke, a lost stroke and a marker" {
+    let s = counted()?
+    let h = History.new()
+    let mark = markers(s, [Marker { id: "end", sec: 30.0 }], "Mark")?
+    h.does(mut s, move mark)?
+    let base = length_base(s)
+    let cut = bars(s, .Some(base.clone()), 1)?
+    h.moves(mut s, move cut)?
+    assert strokes(s).len() == 1 && strokes(s)[0].duration_sec == 1.0 && length_base(s).markers.is_empty()
+    let back = bars(s, .Some(base.clone()), 16)?
+    h.does(mut s, move back)?
+    assert strokes(s) == base.strokes && length_base(s).markers == base.markers
+}
+
+test "a slower tempo moves both strokes on their beats but only stretches the pulse" {
+    let s = counted()?
+    let h = History.new()
+    let e = tempo(s, 60.0)?
+    h.does(mut s, move e)?
+    let all = strokes(s)
+    assert all[0].start_sec == 2.0 && all[0].duration_sec == 8.0 && all[0].source_duration_sec == .Some(8.0)
+    assert all[1].start_sec == 40.0 && all[1].duration_sec == 12.0 && all[1].source_duration_sec == .Some(40.0)
+}
+
+test "each change to the whole piece comes back in one undo" {
+    let s = counted()?
+    let h = History.new()
+    let brace = loop_around(s, 1.0, 3.0)?
+    h.does(mut s, move brace)?
+    let start = s.clone()
+    let edits: Vec<town.score.Edit> = [tempo(s, 80.0)?, bars(s, .None, 3)?, duplicate_loop(s, ["p2", "r2"])?,
+        extend_to_hold(s, "rain")?, signature(s, Signature { beats: 3, unit: 4 }, .None)?, time_base(s, .Bpm)?,
+        markers(s, [Marker { id: "a", sec: 2.0 }], "Mark")?, loop_on(s, false)?, loop_around(s, 0.0, 2.0)?,
+        loop_whole(s)?, depth(s, 0.25)?, age_rows(s, 2)?, realign(s, .Never)?, seed(s, 42)?]
+    for e in move edits {
+        h.does(mut s, move e)?
+        assert s != start
+        h.undo(mut s)?
+        assert s == start
+    }
+}
