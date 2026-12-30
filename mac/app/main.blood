@@ -146,7 +146,12 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
         .NoteOff { track, id } => s.engine.note_off(track, id)
         .Lay(perform) => { s.engine.lay(perform); s.town.perform = move perform }
         .Keys(keys) => s.town.keys = keys
-        .Hush => s.engine.hush()
+        .Hear { frames, from, gain } => {
+            s.engine.hear(move frames, from, gain)
+            s.town.heard_at = s.engine.heard_at()
+            wake(mut s, mut cmds)
+        }
+        .Hush => { s.engine.hush(); s.town.heard_at = .None }
         .Take(hand) => s.town.hand = move hand
         .Show(sheet) => {
             s.town.sheet = sheet
@@ -499,7 +504,8 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
             if s.awake > 0 { s.awake -= 1 }
             s.engine.levels(mut s.town.levels)
             cmds.send(Msg.Panels(.WatchPeaks))
-            let sounds = s.town.playing is .Playing || !quiet || s.town.bounce is .Some(_) || s.awake > 0
+            s.town.heard_at = s.engine.heard_at()
+            let sounds = s.town.playing is .Playing || !quiet || s.town.heard_at.is_some() || s.town.bounce is .Some(_) || s.awake > 0
             s.town.levels.for_each { _, level => if level.left > 0.001 || level.right > 0.001 { sounds = true } }
             if !sounds && !s.listening { return }
             let blocks = s.engine.heard()

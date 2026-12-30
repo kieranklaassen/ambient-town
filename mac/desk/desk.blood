@@ -242,6 +242,7 @@ pub enum Ask {
     Bend { track: str, id: u32, hz: f32, press: f32, slide: f32 = 0.0 }
     NoteOff { track: str, id: u32 }
     Lay(town.desk.Perform)
+    Cue { source: str }
     /// `play` says what the keys do now.
     Keys(town.desk.Keys)
     /// What `takes` wants to hear from now on, in place of what it heard before. It comes as `Heard`, also while the piece stands still.
