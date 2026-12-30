@@ -161,6 +161,7 @@ pub enum Msg {
     PickMode(town.library.Mode)
     PickVisuals
     Say(town.pro.Info)
+    PointRow { info: town.pro.Info, view_h: f32 }
     ReadIndex
     Query(str), ClearQuery, PickSource(SourceTab), TogglePackMenu, PickPack(str)
     PickScope(Scope), PickKind(Option<str>), MoreKinds, ToggleFold(str), ToggleStar(str)
@@ -199,6 +200,7 @@ pub struct State {
     pub failed: Map<str, str> = Map.new()
     priv done: Map<str, DoneRender> = Map.new()
     priv in_flight: Map<str, Flight> = Map.new()
+    priv brush_requests: Map<u64, u64> = Map.new()
     priv pending: u64 = 0
     priv checking: bool = false
 }
@@ -376,11 +378,20 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
             s.silent = silent_line(s, desk)
             schedule_check(mut s, mut cmds)
         }
-        .Answer(answer) => preview_answer(mut s.browser, answer)
+        .Answer(answer) => {
+            if s.brush_requests.remove(answer.id) is .Some(to) {
+                let _ = out.ask(.Reply { to, outcome: move answer.outcome })
+            } else { preview_answer(mut s.browser, answer) }
+        }
         .Do(errand) => {
-            let outcome = if errand.tool == "set_brush" { set_brush(mut s.browser, desk, errand.with, mut out) }
-                else { town.desk.Outcome.Refused { why: "The new app cannot do this yet." } }
-            let _ = out.ask(.Reply { to: errand.id, outcome: move outcome })
+            let refusal: Option<str> = if errand.tool == "set_brush" { prepare_brush(mut s.browser, desk, errand.with, mut out) }
+                else { .Some("The new app cannot do this yet.") }
+            if refusal is .Some(why) {
+                let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why } })
+            } else {
+                let id = out.ask(.Have { part: .Field, tool: "set_brush", with: move errand.with })
+                let _ = s.brush_requests.insert(id, errand.id)
+            }
         }
         other => {
             if on_samples(mut s.browser, desk, bench, move other, mut out, mut cmds) {
