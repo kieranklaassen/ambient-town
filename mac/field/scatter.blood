@@ -67,7 +67,7 @@ fn scatter_answer(mut s: State, desk: town.desk.Town, answer: town.desk.Answer, 
             s.scatter.last = .Some(desk.edits)
             s.part = .None; s.mark = ""
             let _ = out.ask(.Take(.Nothing))
-            if desk.playing is .Stopped { s.scatter.pending = .Some((out.ask(.Play), .Play)) }
+            if !(desk.playing is .Playing) { s.scatter.pending = .Some((out.ask(.Play), .Play)) }
             else { finish_throw(mut s.scatter, desk, mut out) }
         }
         .Play => finish_throw(mut s.scatter, desk, mut out)

@@ -29,7 +29,7 @@ fn markers(score: town.score.Score) -> Vec<town.piece.Marker> {
     found
 }
 
-fn seek_at(score: town.score.Score, sec: f64) -> f64 {
+pub fn seek_at(score: town.score.Score, sec: f64) -> f64 {
     if score.transport.brace.enabled && brace_seconds(score) is .Some((a, b)) {
         if sec < a || sec >= b - 1e-6 { return a }
     }
@@ -124,7 +124,7 @@ fn go_marker(mut s: State, desk: town.desk.Town, args: std.json.Value, mut out: 
         at = seek_at(desk.piece.session.score, at)
         s.held = false; let _ = out.ask(.Seek { sec: at })
     }
-    if play && desk.playing is .Stopped { let _ = out.ask(.Play) }
+    if play && !(desk.playing is .Playing) { let _ = out.ask(.Play) }
     let answer = std.json.object()
     answer.push("went", .Str { value: went })
     answer.push("positionSec", number(hundredths(at)))
