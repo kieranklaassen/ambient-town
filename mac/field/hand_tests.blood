@@ -39,7 +39,8 @@ fn scene(a: FieldTest) -> ui.Scene<Msg> {
 }
 
 fn host_pointer(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut a: FieldTest, kind: u32, mods: u32, x: i32) needs { ui.WindowHost } {
-    let ev = ui.engine.HostEvent { kind, mods, a: x * 16, b: 130 * 16, t_ns: a.asks.next * 1000000 }
+    // Below the top ten points where a press takes a fade instead of a trim.
+    let ev = ui.engine.HostEvent { kind, mods, a: x * 16, b: 135 * 16, t_ns: a.asks.next * 1000000 }
     assert sh.route_event_with(ev, mut w, mut a, show_field, tell_field)
     let _ = w.step_with(a, mut sh, ui.OutlineText {}, show_field)
 }
@@ -171,14 +172,55 @@ test "a left trim keeps the sound in time and the right trim leaves its entry al
     provide { std.sys.Host } {
         let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
         let w = scene(a)
-        w.input_with(mut a, .Down { x: 162.0, y: 130.0 }, show_field, tell_field)
+        w.input_with(mut a, .Down { x: 162.0, y: 135.0 }, show_field, tell_field)
         w.input_with(mut a, .Up { x: 192.0, y: 130.0 }, show_field, tell_field)
         let left = first_wind(a)
         assert left.start_sec == 5.0 && left.duration_sec == 9.0 && left.offset_sec == 1.0
-        w.input_with(mut a, .Down { x: 458.0, y: 130.0 }, show_field, tell_field)
+        w.input_with(mut a, .Down { x: 458.0, y: 135.0 }, show_field, tell_field)
         w.input_with(mut a, .Up { x: 428.0, y: 130.0 }, show_field, tell_field)
         let right = first_wind(a)
         assert right.start_sec == 5.0 && right.duration_sec == 8.0 && right.offset_sec == 1.0
+    }
+}
+
+test "the top grips fade without trimming and a twelve point fall takes six dB off" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        for (x, y, end, bottom) in [(170.0f32, 125.0f32, 230.0f32, 125.0f32), (450.0, 125.0, 420.0, 125.0), (309.0, 126.0, 309.0, 138.0)] {
+            w.input_with(mut a, .Down { x, y }, show_field, tell_field)
+            w.input_with(mut a, .Move { x: end, y: bottom }, show_field, tell_field)
+            w.input_with(mut a, .Up { x: end, y: bottom }, show_field, tell_field)
+        }
+        let c = first_wind(a)
+        assert c.start_sec == 4.0 && c.duration_sec == 10.0 && c.gain_db == -6.0
+        assert (c.fade_in_sec - 2.0).abs() < 0.00001 && (c.fade_out_sec - 1.0).abs() < 0.00001
+        assert a.history.back.len() == 3
+    }
+}
+
+test "a level point follows the hand and one undo puts it back" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        ui.dispatch_with(mut w, mut a, .Automate, show_field, tell_field)
+        for (x, y, end, bottom) in [(237.0f32, 130.0f32, 237.0f32, 130.0f32), (310.0, 127.0, 310.0, 127.0), (310.0, 127.0, 383.0, 133.0)] {
+            w.input_with(mut a, .Down { x, y }, show_field, tell_field)
+            w.input_with(mut a, .Move { x: end, y: bottom }, show_field, tell_field)
+            w.input_with(mut a, .Up { x: end, y: bottom }, show_field, tell_field)
+        }
+        let points = first_wind(a).automation
+        assert points.len() == 2 && points[0].t == 0.25 && points[0].value == 0.5
+        assert (points[1].t - 0.75).abs() < 0.00001 && (points[1].value - 0.2).abs() < 0.00001
+        assert a.history.back.len() == 3
+        a.history.undo(mut a.desk.piece.session.score)?
+        assert first_wind(a).automation[1].t == 0.5
+        let sh = ui.Window.headless(.Dark)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_DOWN, 4, 237)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_UP, 0, 237)
+        assert first_wind(a).automation.len() == 1 && first_wind(a).automation[0].t == 0.5
+        ui.dispatch_with(mut w, mut a, .Act(.ClearAuto), show_field, tell_field)
+        assert first_wind(a).automation.is_empty()
     }
 }
 
@@ -267,6 +309,23 @@ fn FieldTest.after_pending(a: FieldTest) -> Option<u64> {
     .None
 }
 
+test "Control-click splits at the menu's time instead of the playhead" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        let sh = ui.Window.headless(.Dark)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_DOWN, 8, 280)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_UP, 0, 280)
+        let .Some(m) = a.state.menu else { assert false; return }
+        let .Some(i) = m.rows.find_index({ name => name == "Split here" }) else { assert false; return }
+        let y = m.y + 6.0 + (i.to_f32() + 0.5) * m.step
+        w.input_with(mut a, .Down { x: 300.0, y }, show_field, tell_field)
+        w.input_with(mut a, .Up { x: 300.0, y }, show_field, tell_field)
+        assert a.history.back.len() == 1 && a.state.menu.is_none()
+        assert first_wind(a).duration_sec == 4.0
+    }
+}
+
 test "Option changes a move to a copy and back without adding an undo step" {
     provide { std.sys.Host, ui.WindowHost } {
         let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
@@ -334,6 +393,21 @@ test "the drone and pad stop together at both corners, and undo as a pair" {
         assert a.history.back.len() == 1
         a.history.undo(mut a.desk.piece.session.score)?
         assert chosen(a.desk)[0].row == 18 && chosen(a.desk)[1].row == 11
+    }
+}
+
+test "changing the space on a painted piece and going plain keep the current key and seed" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        let before = ask_field(mut w, mut a, "set_start", std.json.Value.parse("{}")?)
+        let hall = ask_field(mut w, mut a, "set_start", std.json.Value.parse(r#"{"space":"hall","size":0.5}"#)?)
+        assert hall.get("was")? == before.get("start")?
+        assert hall.get("start")?.get("text")?.as_str() == .Some("A minor, a medium Hall, seed 8879")
+        let plain = ask_field(mut w, mut a, "set_start", std.json.Value.parse(r#"{"plain":true}"#)?)
+        assert plain.get("was")? == hall.get("start")? && plain.get("start")?.is_null()
+        assert plain.get("key")? == before.get("key")? && plain.get("seed")? == before.get("seed")?
+        assert a.history.back.len() == 2
     }
 }
 

@@ -1,0 +1,56 @@
+namespace town.field
+
+struct Menu { x: f32, y: f32, step: f32, sec: f64, rows: Vec<str>, hover: str = "" }
+
+fn open_menu(mut s: State, desk: town.desk.Town, e: ui.InputEvent, sec: f64) {
+    let rows: Vec<str> = ["Reverse", "Mute", "Vary again"]
+    if meter(desk.piece.session.score).bpm { rows.push("Quantize") }
+    rows.append_move(["Split here", "Loop this stroke", "Merge", "Delete", "Chords", "Way", "Randomize", "Passes", "Clean audio", "Pull instrument"])
+    let step = std.num.min(24.0f32, (e.rect.h - 12.0) / rows.len().to_f32())
+    let x = std.num.max(0.0f32, std.num.min(e.x, e.rect.w - 280.0))
+    let y = std.num.max(0.0f32, std.num.min(e.y, e.rect.h - 12.0 - step * rows.len().to_f32()))
+    s.more = false
+    s.mark = ""
+    s.menu = .Some(Menu { x, y, step, sec, rows })
+}
+
+fn menu_item(name: str) -> (bool, str, str) {
+    match name {
+        "Reverse" => (true, "R", "Plays the selected strokes backwards, or forwards again.")
+        "Mute" => (true, "0", "Silences the selected strokes, or brings them back.")
+        "Quantize" => (true, "⌘U", "Puts both ends of each selected stroke on the grid.")
+        "Split here" => (true, "", "Splits the selected strokes at this position, leaving the sound in time.")
+        "Loop this stroke" => (true, "⌘L", "Puts the loop brace around the selection.")
+        "Delete" => (true, "Delete", "Removes the selected strokes.")
+        "Merge" => (false, "⌘J", "Piece cannot merge strokes yet.")
+        _ => (false, "", "$name is not built in the stroke menu yet.")
+    }
+}
+
+fn menu_draw(mut v: ui.View<Msg>, m: Menu, l: town.pro.Look) {
+    rect(mut v, m.x, m.y, 280.0, m.step * m.rows.len().to_f32() + 12.0, l.raised, 8.0)
+    for i in 0..m.rows.len() {
+        let name = m.rows[i]
+        let (live, key, _) = menu_item(name)
+        let y = m.y + 6.0 + i.to_f32() * m.step
+        v.stack(name, ui.Box { h: .Fill }) { mut v =>
+            if live && m.hover == name { rect(mut v, m.x + 5.0, y, 270.0, m.step, l.accent.with_alpha(0.25), l.radius) }
+            words(mut v, "title", m.x + 14.0, y + m.step / 2.0 - 8.0, name, l.words(if live { l.text } else { l.off }, l.text_size))
+            if key != "" { words(mut v, "key", m.x + 265.0 - key.len().to_f32() * 7.0, y + m.step / 2.0 - 8.0, key, l.words(l.muted, l.label_size)) }
+        }
+    }
+}
+
+fn menu_pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.desk.Asks) {
+    let .Some(m) = s.menu.take() else { return }
+    let y = e.y - m.y - 6.0
+    let name = if e.x >= m.x && e.x < m.x + 280.0 && y >= 0.0 && y < m.step * m.rows.len().to_f32() { m.rows[(y / m.step).to_u64()].clone() } else { "" }
+    let (live, _, text) = menu_item(name)
+    if m.hover != name && name != "" { let _ = out.ask(.Say { title: name.clone(), text }) }
+    if !(e.kind is .Down { .. }) || (!live && name != "") { m.hover = name; s.menu = .Some(move m); return }
+    if name == "Loop this stroke" { timeline(mut s, desk, .Loop, mut out); return }
+    let action: Action = match name { "Reverse" => .Reverse, "Mute" => .Mute, "Delete" => .Delete, "Quantize" => .Quantize, "Split here" => .Split, _ => return }
+    if action == .Split { s.menu = .Some(move m) }
+    act(mut s, desk, action, mut out) catch { err => say_refusal(mut out, err) }
+    s.menu = .None
+}

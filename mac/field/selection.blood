@@ -1,10 +1,11 @@
 namespace town.field
 
 @derive(Copy, Eq)
-pub enum Action { Copy, Cut, Paste, Duplicate, Nudge(i64, i64), Mute, Reverse, Quantize, Split, Size(u64), Delete }
+pub enum Action { Copy, Cut, Paste, Duplicate, Nudge(i64, i64), Mute, Reverse, Quantize, Split, Size(u64), Delete, ClearAuto }
 
 struct After {
     id: u64, hand: Option<town.desk.Hand> = .None, seek: Option<f64> = .None
+    was: Option<std.json.Value> = .None
     job: Option<town.desk.Errand> = .None, ids: Vec<str> = [], before: Vec<str> = []
 }
 
@@ -90,7 +91,8 @@ fn act(mut s: State, desk: town.desk.Town, action: Action, mut out: town.desk.As
         .Split => {
             let all = town.piece.strokes(score)
             let ids = if group.is_empty() { stroke_ids(all) } else { stroke_ids(group) }
-            let (next, right) = split_at(all, ids, desk.at, out.next)
+            let at = if s.menu is .Some(m) { m.sec } else { desk.at }
+            let (next, right) = split_at(all, ids, at, out.next)
             if right.is_empty() { return }
             if !group.is_empty() { after.hand = .Some(in_hand(right)) }
             town.piece.arrange(score, next, [], "Split strokes")?
@@ -109,6 +111,7 @@ fn act(mut s: State, desk: town.desk.Town, action: Action, mut out: town.desk.As
                 match action {
                     .Mute => { let x = c.clone(); x.muted = muted; changed.push(move x) }
                     .Reverse => changed.push(c.reverse())
+                    .ClearAuto => { let x = c.clone(); x.automation = []; changed.push(move x) }
                     .Size(n) => changed.push(c.resize(c.row, n))
                     .Quantize => { if !meter(score).bpm { return }; changed.push(c.quantize(grid.step, length)) }
                     _ => return

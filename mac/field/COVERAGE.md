@@ -4,13 +4,14 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 Agent owns the stroke list and arrangement tools, tempo, length, loop on/off, depth, age and seed. This checkout still lists `set_depth`, `set_age` and `set_seed` as unbuilt in Agent. Library owns `set_brush`. Field handles selection, view, paint tool, time, markers, loop brace and erasing. Agent tools: Not checked on a Mac.
 
-The previous 19 field tests passed on a Mac. In the merged app there, a click on the brace sought 8 s and a click outside it sought 4 s. A flag set after a ruler click stayed at 4.036 s. Cross-sound selections and edits, the grid changes, piece controls, erasing and label placement after a crossfade: Not checked on a Mac.
+The previous 23 field tests and 4 panels tests passed on a Mac, and town.main built there. In the merged app a click on the brace sought 8 s and a click outside it sought 4 s. A flag set after a ruler click stayed at 4.036 s. Grid changes, Seed, label placement after a crossfade and this round's handles, numeric fields, automation, menu and start tool: Not checked on a Mac.
 
 ## Session and layout
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
 | Enter focus mode, the field alone with a hand of five sounds under it, and leave it | set_layout | no |  |
+| Read the start, draw another or go back to plain | set_start | part | Field answers directly. Agent still needs to route it. Built-in spaces only: Field has no list of loaded reverbs. No empty-field note yet. Not checked on a Mac. |
 
 ## Transport and history
 
@@ -29,7 +30,7 @@ The previous 19 field tests passed on a Mac. In the merged app there, a click on
 | Read the piece by time, in seconds, or by BPM, in bars and beats on a grid | set_time | part | Ruler, grid, bar count and tool. The Settings and status bar controls belong outside the field. No metronome. Not checked on a Mac. |
 | Set the time signature | set_time | part | Tool only. Not checked on a Mac. |
 | Set the grid of the field: how far apart its lines are, triplets, and whether what is placed lands on it | set_time | part | Command-1 through 4 and tool. Grid stays in field State and is not saved. Not checked on a Mac. |
-| Set Depth, Age and Seed | set_depth, set_age, set_seed | part | Depth slider and reset, Age rate, Seed entry, stepping and die. No number scrubbing. Applying Age on playback is up to the player. Not checked on a Mac. |
+| Set Depth, Age and Seed | set_depth, set_age, set_seed | part | Depth at 48% and Age 4 checked on a Mac, each one undo step. No number scrubbing. Applying Age on playback is up to the player. Seed entry, stepping and die: Not checked on a Mac. |
 
 ## Painting
 
@@ -37,37 +38,37 @@ The previous 19 field tests passed on a Mac. In the merged app there, a click on
 |---|---|---|---|
 | Read the field, and where each row sits in its depth | list_strokes | part | Uses the brush track for the sound and Town.shapes for the wave. Visible strokes stack by paint.z then id, as for a press. Lists timing, selection and place, filtered by sound and time. The panel continues below row 24. Passes, ways and chords are missing. Stacking and sizing: Not checked on a Mac. |
 | See whether a stroke plays the same every pass or its passes differ, how many different passes it has, and which one sounds now | list_strokes, list_sounds | no |  |
-| Pick the tool: select, paint, erase, automate, sketch | set_paint_tool | part | Select, Paint and Erase by button, key or tool. No Automate, Sketch or pen input. |
+| Pick the tool: select, paint, erase, automate, sketch | set_paint_tool | part | Select, Paint, Erase and Automate by button, key or tool. No Sketch or pen input. |
 | Have a pen paint whatever tool is picked while a finger selects, or have both use the tool | set_paint_tool | no |  |
 | Pick the brush and its size | set_brush | part | Size 1–4 in the row. No vary. Not checked on a Mac. |
 | Set how often a new stroke plays another chord | set_brush, add_strokes, list_strokes | no |  |
 | Set how far a new stroke's pace varies | set_brush, add_strokes, list_strokes | no |  |
 | Set how much a new stroke's pattern changes | set_brush, add_strokes, list_strokes | no |  |
 | Set how far a new stroke's touch varies | set_brush, add_strokes, list_strokes | no |  |
-| Open a stroke's menu | select_stroke, vary_strokes, update_strokes, remove_strokes, merge_strokes, split_strokes, set_stroke_chords, list_stroke_ways, set_stroke_way, list_stroke_passes, play_stroke_pass, set_stroke_stay, clean_sound, pull_instrument | no |  |
+| Open a stroke's menu | select_stroke, vary_strokes, update_strokes, remove_strokes, merge_strokes, split_strokes, set_stroke_chords, list_stroke_ways, set_stroke_way, list_stroke_passes, play_stroke_pass, set_stroke_stay, clean_sound, pull_instrument | part | Control-click or Menu in the row. Reverse, mute, split, loop, delete and BPM quantize work. No merge in Piece. Vary, chords, way, randomize, passes, clean and pull are dimmed. Menu fits inside the field. Not checked on a Mac. |
 | Open the menu of a sample in the list | set_brush, show_channel, clean_sound, pull_instrument | no |  |
-| Paint a stroke; drop a sound on the field | add_strokes | part | In the real Mac app, painting Low drone A from 16.04 to 28.04 s filled 16–28.5 s in row 2, with its own wave. One undo removed the stroke and its source. Nobody listened to it. Library preview and drop use window points. The app must forward a dropped Carry as Field.Carried. No floating preview outside the field, brush audition or loop offer. Drop: Not checked on a Mac. |
+| Paint a stroke; drop a sound on the field | add_strokes | part | In the real Mac app, painting Low drone A from 16.04 to 28.04 s filled 16–28.5 s in row 2, with its own wave. One undo removed the stroke and its source. Nobody listened to it. A local Mac trial with Library 1e363f42 and the app forwarding a dropped Carry as Field.Carried landed at 8 s, 16 s long in row 2, selected. One undo removed it. No floating preview outside the field, brush audition or loop offer. |
 | Lay a sound as one stroke across the whole piece | add_strokes | no |  |
 | Answer the offer to extend the loop when a sound dropped on the field is longer than it: Extend the loop, or Keep the loop | answer_loop_offer, get_state | no |  |
-| Select a stroke | select_stroke | part | Click or name a stroke. Escape or the open field clears it. The row now shows the stroke and More; level, fades, chords and Clean are disabled. Not checked on a Mac. |
-| Select several strokes together | select_stroke | yes | Shift-click adds or removes across sounds; the tool can add. Not checked on a Mac. |
-| Split a stroke in two at a place, or every stroke that lies there | split_strokes | part | Command-E at 8 s on the Mac gave 4/4 and 8/6 with offset 4. No menu. Tool: Not checked on a Mac. |
+| Select a stroke | select_stroke | part | Click or name a stroke. Escape or the open field clears it. Chords and Clean are disabled. |
+| Select several strokes together | select_stroke | yes | Shift-click adds or removes across sounds; the tool can add. Hill wind and Warm pad together showed None picked in Sound on a Mac. |
+| Split a stroke in two at a place, or every stroke that lies there | split_strokes | part | Command-E at 8 s on the Mac gave 4/4 and 8/6 with offset 4. Menu and tool: Not checked on a Mac. |
 | Select a part of strokes: the time between two places, on the strokes it was dragged across | select_span | no |  |
 | Copy, cut, paste, delete, duplicate, split, crop, mute or reverse a part of strokes | edit_span | no |  |
 | Carry a part of strokes somewhere else, or a copy of it; nudge it a step | edit_span | no |  |
-| Move, copy, cut, paste, duplicate or nudge several selected strokes together | update_strokes, duplicate_strokes, remove_strokes | part | Clipboard local to the field. On a Mac, Right moved 14 to 14.5 s, Left back to 14. Up and Down do not move strokes. Across sounds: Not checked on a Mac. |
+| Move, copy, cut, paste, duplicate or nudge several selected strokes together | update_strokes, duplicate_strokes, remove_strokes | part | Clipboard local to the field. On a Mac, Right moved 14 to 14.5 s, Left back to 14. Hill wind and Warm pad moved by 2 s and 2 rows to 6 s row 6 and 2 s row 13. The pad at 0 blocked a left drag. Duplicate gave 18 and 14 s. Each edit took one undo. |
 | Move, resize, repeat, trim a stroke; on or off the grid | update_strokes | part | Command frees a move; Option frees a trim or paint. Move and trim checked on a Mac. X11 does not send modifier changes during the drag. Size in the row and custom grids: Not checked on a Mac. |
-| Fade in and out; crossfade two strokes of a sound | update_strokes | part | Tool only, no crossfade control. Not checked on a Mac. |
-| Set a stroke's own level | update_strokes | part | Tool only. Not checked on a Mac. |
-| Mute, reverse | update_strokes | part | Both keys checked in a saved piece on a Mac. No menu. Row buttons, tool, mirrored wave and muted styling: Not checked on a Mac. |
+| Fade in and out; crossfade two strokes of a sound | update_strokes | part | Drag the top grips or type seconds in the row. No separate crossfade control. Not checked on a Mac. |
+| Set a stroke's own level | update_strokes | part | Drag the grip on the line or type dB in the row. The grip position uses estimated label width. Not checked on a Mac. |
+| Mute, reverse | update_strokes | part | Both keys checked in a saved piece on a Mac. Menu, row buttons, tool, mirrored wave and muted styling: Not checked on a Mac. |
 | Quantize a stroke, or every selected one: put its start and its end on the grid | update_strokes | part | Command-U in BPM mode. Not checked on a Mac. |
 | Leave a stroke to chance: it sounds on some passes of the loop and sits the others out | update_strokes, add_strokes | part | Tools and a label on the stroke, no menu. Not checked on a Mac. |
-| Draw, move and clear level automation | update_strokes, add_strokes | no |  |
+| Draw, move and clear level automation | update_strokes, add_strokes | part | Key 4. Click, drag, Option-click to remove, Clear auto in the row. A stroke keeps its line outside Automate. Not checked on a Mac. |
 | Duplicate | duplicate_strokes | part | Command-D gave start 14 s and length 10 s on the Mac. No menu. Row button and tool: Not checked on a Mac. |
-| Drag a copy of a stroke somewhere else, and leave the stroke where it is | duplicate_strokes | part | Option-drag copies the selection. A modifier change switches between move and copy where the host sends it. Not checked on a Mac. |
+| Drag a copy of a stroke somewhere else, and leave the stroke where it is | duplicate_strokes | part | Option-drag on a Mac left Hill wind at 4 s with a selected copy at 6 s. One undo. A modifier change switches between move and copy where the host sends it. |
 | Cut, copy and paste a stroke | duplicate_strokes, remove_strokes | part | Cut, paste at 2 s and undo back to the start checked on the Mac. Clipboard stays in the field. No menu. Copy key and tools: Not checked on a Mac. |
-| Delete | remove_strokes | part | Delete checked on a Mac. The app forwards Delete and Backspace. No menu. |
-| Erase part of a stroke | erase_span | part | Key 3, click the top stroke or drag along one row, one undo. Tool reports cuts and splits without all stroke properties. Not checked on a Mac. |
+| Delete | remove_strokes | part | Delete checked on a Mac. The app forwards Delete and Backspace. Menu: Not checked on a Mac. |
+| Erase part of a stroke | erase_span | part | Key 3. On a Mac, 6–8 s on row 4 left 4/2 and 8/6 with offset 4. A click removed the pad. One undo each. Tool reports cuts and splits without all stroke properties. Tool: Not checked on a Mac. |
 | Clear the field | clear_strokes | part | Tool only. Not checked on a Mac. |
 | Sketch a sound that does not exist yet: draw where it should be and how loud along the way | sketch_sound | no |  |
 | See the sketches on the field: what was drawn, what was said of each and how far its sound is | list_sketches | no |  |
