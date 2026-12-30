@@ -1,0 +1,240 @@
+namespace town.engine
+
+@derive(Copy)
+enum Curve { Linear, Step, Smooth, Exponential }
+
+@derive(Copy)
+struct Point { at: f64, value: f64, curve: Curve = .Linear }
+
+@derive(Copy)
+struct Line {
+    base: f64, lo: f64, hi: f64, points: u64 = 0, count: u64 = 0, routes: u64 = 0
+    log: bool = false, steps: bool = false, scale: f64 = 1.0, db: bool = false
+    values: u64 = 0, choices: u64 = 0, index: u64 = 0, next: u64 = 0
+}
+
+fn between(a: Point, b: Point, at: f64) -> f64 {
+    let u = (at - a.at) / (b.at - a.at)
+    match a.curve {
+        .Step => a.value
+        .Smooth => a.value + (b.value - a.value) * ((1.0 - std.f64.cos(std.f64.PI * u)) * 0.5)
+        .Exponential => if a.value * b.value > 0.0 { a.value * std.f64.pow(b.value / a.value, u) } else { a.value + (b.value - a.value) * u }
+        .Linear => a.value + (b.value - a.value) * u
+    }
+}
+
+priv fn trim_gain(db: f64) -> f64 { if db <= -60.0 { 0.0 } else { std.f64.pow(10.0, db / 20.0) } }
+
+/// Like LaneWriter, schedule a smooth segment in sixteen legs. Utility
+/// converts each arrival to gain before the linear ramp between arrivals.
+priv fn pack(mut h: Heap, mut line: Line, lane: town.score.Lane, scheduled: bool, trim: bool) needs { std.Unsafe, town.sound.Library } {
+    let order: Vec<u64> = []
+    for i in 0..lane.breakpoints.len() { if std.f64.is_finite(lane.breakpoints[i].time_sec) { order.push(i) } }
+    order.sort_by { a, b =>
+        let x = lane.breakpoints[a].time_sec; let y = lane.breakpoints[b].time_sec
+        if x < y { .Less } else if x > y { .Greater } else { a.cmp(b) }
+    }
+    let points: Vec<Point> = []
+    for j in 0..order.len() {
+        let b = lane.breakpoints[order[j]]
+        if j + 1 < order.len() && lane.breakpoints[order[j + 1]].time_sec == b.time_sec { continue }
+        let p = Point { at: b.time_sec * RATE, value: if std.f64.is_finite(b.value) { std.num.clamp(b.value, line.lo, line.hi) } else { line.base } }
+        if b.curve is .Some(c) {
+            if c == "step" { p.curve = .Step }
+            if c == "smooth" { p.curve = .Smooth }
+            if c == "exponential" { p.curve = .Exponential }
+        }
+        if !points.is_empty() {
+            let i = points.len() - 1; let a = points[i]
+            if a.curve is .Exponential && a.value * p.value <= 0.0 { points[i].curve = .Linear }
+            if scheduled && a.curve is .Smooth {
+                points[i].curve = .Linear
+                for k in 1..16u64 {
+                    let at = a.at + (p.at - a.at) * k.to_f64() / 16.0
+                    points.push(Point { at, value: between(a, p, at) })
+                }
+            }
+        }
+        points.push(p)
+    }
+    if trim { line.base = trim_gain(line.base) }
+    line.count = points.len()
+    if line.count == 0 { return }
+    line.points = h.space(line.count, std.mem.size_of<Point>())
+    let ptr = std.ffi.MutPtr.from_raw<Point>(line.points)
+    for i in 0..line.count {
+        let p = points[i]
+        if trim { p.value = trim_gain(p.value) }
+        ptr.write_at(i, p)
+    }
+}
+
+fn value_at(line: Line, at: f64) -> f64 needs { std.Unsafe } {
+    if line.count == 0 { return line.base }
+    let ptr = std.ffi.MutPtr.from_raw<Point>(line.points)
+    let lo: u64 = 0; let hi = line.count
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if ptr.read_at(mid).at <= at { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { return ptr.read().value }
+    let a = ptr.read_at(lo - 1)
+    if lo == line.count { return a.value }
+    between(a, ptr.read_at(lo), at)
+}
+
+priv fn targets(t: town.score.Target, strip: bool, id: str, key: str) -> bool {
+    match t {
+        .Strip { owner, param, .. } => strip && id == owner && param == key
+        .Device { device, param, .. } => !strip && id == device && param == key
+    }
+}
+
+/// Only bindings with work to do reach the callback. A lane replaces the
+/// static base; every route contributes to one offset along the knob.
+priv fn bind(mut h: Heap, score: town.score.Score, strip: bool, id: str, key: str, mut line: Line, trim: bool) -> bool needs { std.Unsafe, town.sound.Library } {
+    for i in 0..score.routes.len() {
+        let r = score.routes[score.routes.len() - i - 1]
+        if !targets(r.target, strip, id, key) { continue }
+        let .Some(m) = modulation(h, score, r) else { continue }
+        m.next = line.routes
+        line.routes = h.space(1, std.mem.size_of<Mod>())
+        std.ffi.MutPtr.from_raw<Mod>(line.routes).write(m)
+    }
+    for i in 0..score.lanes.len() {
+        let l = score.lanes[score.lanes.len() - i - 1]
+        if !targets(l.target, strip, id, key) { continue }
+        let base = std.num.clamp(l.default_value ?? 0.0, line.lo, line.hi)
+        if line.routes == 0 && l.breakpoints.is_empty() && base == line.base { return false }
+        line.base = base
+        pack(mut h, mut line, l, (strip || trim) && line.routes == 0, trim && line.routes == 0)
+        return true
+    }
+    line.routes != 0
+}
+
+priv fn save_line(mut h: Heap, line: Line) -> u64 needs { std.Unsafe, town.sound.Library } {
+    let p = h.space(1, std.mem.size_of<Line>())
+    std.ffi.MutPtr.from_raw<Line>(p).write(line)
+    p
+}
+
+fn strip_line(mut h: Heap, score: town.score.Score, id: str, key: str, base: f64) -> u64 needs { std.Unsafe, town.sound.Library } {
+    let line = Line { base, lo: if key == "pan" { -1.0 } else { 0.0 }, hi: if key == "pan" { 1.0 } else { 1e30 } }
+    if !bind(mut h, score, true, id, key, mut line, false) { return 0 }
+    if line.routes != 0 && key != "pan" { line.hi = 2.0 }
+    save_line(mut h, line)
+}
+
+fn bind_knobs(mut h: Heap, score: town.score.Score, d: town.score.Device, catalog: town.sound.Catalog, at: u64) needs { town.sound.Library, std.Unsafe } {
+    if at == 0 || (score.routes.is_empty() && score.lanes.is_empty()) { return }
+    let ptr = std.ffi.MutPtr.from_raw<Insert>(at); let node = ptr.read()
+    if node.settings == 0 { return }
+    let entry = catalog.find(d.device_id)
+    if node.plug is .Some && catalog.find(d.id) is .Some(a) { entry = .Some(a) }
+    if d.device_id == "zone-sampler" && catalog.zone_sampler is .Some(a) { entry = .Some(a) }
+    let .Some(a) = entry else { return }
+    for k in a.knobs {
+        let trim = d.device_id == "utility" && k.key == "gainDb"
+        let line = Line { base: d.params.get_cloned(k.key) ?? k.start, lo: k.least, hi: k.most, scale: k.scale, db: k.decibels, log: k.taper == "log", steps: !k.choices.is_empty() }
+        if !bind(mut h, score, false, d.id, k.key, mut line, trim) { continue }
+        // A native insert normally sends explicit knobs only. A binding
+        // owns the knob even when it starts at the plug-in's default.
+        if node.plug is .Some && !d.params.contains(k.key) && node.count < a.knobs.len() {
+            put(node.settings, 2 * node.count, h.space(1, 8))
+            put(node.settings, 2 * node.count + 1, k.index.to_u64() << 32)
+            node.count += 1
+        }
+        for i in 0..node.count {
+            let slot = if node.plug is .Some { 2 * i + 1 } else { i }
+            if word(node.settings, slot) >> 32 != k.index.to_u64() { continue }
+            if trim && line.routes == 0 {
+                put(node.settings, slot, (k.index.to_u64() << 32) | std.f32.to_bits(k.real(0.0).to_f32()).to_u64())
+                node.trim = h.space(1, std.mem.size_of<Trim>())
+                std.ffi.MutPtr.from_raw<Trim>(node.trim).write(Trim { line })
+                break
+            }
+            line.choices = k.values.len()
+            if line.choices > 0 {
+                line.values = h.space(line.choices, 8)
+                for j in 0..line.choices { put(line.values, j, std.f64.to_bits(k.values[j])) }
+            }
+            line.index = i; line.next = node.lines
+            node.lines = save_line(mut h, line)
+            break
+        }
+    }
+    ptr.write(node)
+}
+
+@derive(Copy)
+struct Times { at: f64, speed: f64, seconds: f64, cycle: u64 = 0 }
+
+@derive(Copy)
+struct Trim {
+    line: Line, next: f64 = -1.0, start: f64 = 0.0, end: f64 = 0.0, from: f64 = 0.0, to: f64 = 0.0
+}
+
+priv fn Trim.gain(t: Trim, at: f64) -> f64 needs { std.Unsafe } {
+    if at < t.end { return t.from + (t.to - t.from) * ((at - t.start) / (t.end - t.start)) }
+    value_at(t.line, at)
+}
+
+/// A seek or wrap joins the previous gain to the line 50 ms ahead.
+/// Leave a continuous wrap alone, including a short loop under the ramp.
+fn trim_block(p: u64, time: Times, l: u64, r: u64, n: u64) needs { std.Unsafe } {
+    let ptr = std.ffi.MutPtr.from_raw<Trim>(p); let t = ptr.read()
+    if t.next >= 0.0 && std.f64.abs(time.at - t.next) > 1e-6 {
+        let cycle = time.cycle.to_f64()
+        let wrap = cycle > 0.0 && std.f64.abs(time.at + cycle - t.next) < 1e-6
+        let last = t.gain(if wrap { cycle } else { t.next })
+        t.end = 0.0
+        t.start = if wrap { 0.0 } else { time.at }
+        if last != value_at(t.line, t.start) && time.speed > 0.0 {
+            t.end = t.start + RATE * 0.05
+            if cycle > t.start { t.end = std.f64.min(t.end, (cycle + t.start) * 0.5) }
+            t.from = last; t.to = value_at(t.line, t.end)
+        }
+    }
+    for i in 0..n {
+        let gain = t.gain(time.at + i.to_f64() * time.speed).to_f32()
+        write(l, i, read(l, i) * gain); write(r, i, read(r, i) * gain)
+    }
+    t.next = time.at + n.to_f64() * time.speed
+    ptr.write(t)
+}
+
+fn automated(line: Line, time: Times, i: u64) -> f64 needs { std.Unsafe } {
+    let x = value_at(line, time.at + i.to_f64() * time.speed)
+    if line.routes == 0 { return x }
+    let p = line.routes; let by = 0.0
+    while p != 0 {
+        let m = std.ffi.MutPtr.from_raw<Mod>(p).read()
+        let seconds = time.seconds
+        if m.anchor != 0 {
+            let a = std.ffi.MutPtr.from_raw<Anchor>(m.anchor).read()
+            m.phase = a.phase; m.rate = a.rate; seconds -= a.at
+        }
+        by += offset(m, seconds)
+        p = m.next
+    }
+    moved(x, by, line.lo, line.hi, line.log, line.steps)
+}
+
+fn drive(mut node: Insert, time: Times) needs { std.Unsafe } {
+    let p = node.lines
+    while p != 0 {
+        let line = std.ffi.MutPtr.from_raw<Line>(p).read()
+        let x = automated(line, time, 0)
+        if line.choices != 0 {
+            let i = std.num.clamp(x.round(), 0.0, (line.choices - 1).to_f64()).to_u64()
+            x = std.f64.from_bits(word(line.values, i))
+        } else if line.db { x = std.f64.pow(10.0, x / 20.0) } else { x *= line.scale }
+        if node.mix == line.index + 1 { node.composed = x }
+        let slot = if node.plug is .Some { 2 * line.index + 1 } else { line.index }
+        let old = word(node.settings, slot)
+        let next = (old & 0xffffffff00000000) | std.f32.to_bits(x.to_f32()).to_u64()
+        if next != old { put(node.settings, slot, next); node.count = std.num.max(node.count, line.index + 1) }
+        p = line.next
+    }
+}
