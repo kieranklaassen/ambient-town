@@ -1,0 +1,127 @@
+namespace town.play
+
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+struct StrokeArgs {
+    stroke_id: str = "", stroke_ids: Vec<str> = [], steps: Vec<i64> = [], every: u64 = 4, random: bool = false
+    way: Option<str> = .None, far: Option<f64> = .None, order: Option<town.piece.WayOrder> = .None
+    holds: Option<u64> = .None, seed: Option<u32> = .None, pass: Option<u64> = .None, stay: bool = true
+}
+
+fn stroke_args(tool: str, args: std.json.Value) -> StrokeArgs fails { DeckError } {
+    let .Ok(a) = try std.json.decode<StrokeArgs>(args.encode()) else { fail .Invalid("Check the stroke settings and their types.") }
+    let many = true
+    match tool {
+        "set_stroke_chords" => {
+            let _ = fields(args,["strokeIds","steps","every","random"])?
+            if a.every < 1 || a.every > 64 || a.steps.len() > 8 { fail .Invalid("Give at most eight chords, lasting 1 to 64 passes.") }
+            if a.random && !a.steps.is_empty() { fail .Invalid("Give steps or random, not both.") }
+            for step in a.steps { if step < -3 || step > 3 { fail .Invalid("A chord can move up or down at most three steps.") } }
+        }
+        "set_stroke_way" => {
+            let count = fields(args,["strokeIds","way","far","order","holds","seed"])?
+            if a.way == .Some("none") && count != 2 { fail .Invalid("Give none without any other way settings.") }
+            if a.way.is_none() && a.far.is_none() && a.order.is_none() && a.holds.is_none() && a.seed.is_none() { fail .Invalid("Choose a way or a setting to change.") }
+            if a.far is .Some(n) && (n < 0.0 || n > 1.0) { fail .Invalid("How far runs from 0 to 1.") }
+            if a.holds is .Some(n) && (n == 0 || n > 64) { fail .Invalid("A place lasts 1 to 64 passes.") }
+        }
+        "vary_strokes" => { let _ = fields(args,["strokeIds"])? }
+        "set_stroke_stay" => {
+            let _ = fields(args,["strokeIds","pass","stay"])?
+            if !a.stay && a.pass.is_some() { fail .Invalid("Leave pass out to let the stroke move.") }
+        }
+        "play_stroke_pass" => { many = false; let _ = fields(args,["strokeId","pass"])? }
+        _ => { many = false; let _ = fields(args,["strokeId"])? }
+    }
+    if a.pass is .Some(p) && (p == 0 || p > 9007199254740991) { fail .Invalid("Passes count from 1.") }
+    if !many { a.stroke_ids = [a.stroke_id.clone()] }
+    if a.stroke_ids.is_empty() || a.stroke_ids.len() > 64 { fail .Invalid("Give 1 to 64 strokeIds.") }
+    a
+}
+
+fn stroke_way(mut x: town.piece.Stroke, args: StrokeArgs, w: Written, seed: u32) -> str {
+    if args.way == .Some("none") {
+        if x.way.is_none() { return "The stroke has no way." }
+        give_way(mut x,.None)
+        return ""
+    }
+    if x.chords is .Some(c) && c.steps.len() > 1 { return "Keep one chord before giving this stroke a way." }
+    let old = x.way.clone() ?? town.piece.Way { id: "", seed, far: 0, order: .InTurn, takes: 0, round: [] }
+    let id = args.way.clone() ?? old.id.clone()
+    if id == "" { return "Choose a way first." }
+    let next = old.clone()
+    if args.way.is_some() || args.far.is_some() || args.seed.is_some() {
+        let r = way_notes(x,w)
+        if id == "another" {
+            let .Some(other) = another_way(r,seed,old.id) else { return "No other way plays two different passes here." }
+            id = other.clone()
+        }
+        let rows = way_specs()
+        let .Some(i) = rows.find_index({ row => row.id == id }) else { return "Unknown way: $id." }
+        next.id = id.clone()
+        next.seed = args.seed ?? (if old.id == id { old.seed } else { seed })
+        next.far = if args.far is .Some(f) { js_round(f*100.0).to_u64() } else if old.id == id { old.far } else { rows[i].far }
+        let takes = count_takes(r,id,next.seed,next.far.to_f64()/100.0)
+        if takes.why != "" { return takes.why.clone() }
+        next.takes = takes.passes.len()
+        next.round = takes.round.clone()
+    }
+    next.order = args.order ?? old.order
+    next.holds = args.holds ?? old.holds
+    if town.score.places(way_order(next)).len() > 64 { return "This order needs more than 64 turns." }
+    give_way(mut x,.Some(move next))
+    ""
+}
+
+fn stroke_chords(mut x: town.piece.Stroke, args: StrokeArgs, w: Written, seed: f64) -> str {
+    let choices = stroke_choices(w)
+    let steps = if args.random { random_steps(x,choices,seed,args.every) } else { args.steps.clone() }
+    if args.random && steps.is_empty() { return "The sound has no other chord to draw." }
+    let same = true
+    for step in steps {
+        if step != steps[0] { same = false }
+        if !choices.contains(step) {
+            if x.chords is .Some(c) && c.steps.contains(step) && named_steps(w,step.to_i32()).is_some() { continue }
+            return "The sound cannot play this chord."
+        }
+    }
+    if same && !steps.is_empty() { steps.truncate(1) }
+    if steps.len() > 1 && x.way.is_some() { return "Take the way off before giving the stroke chords in turn." }
+    let own = 0i64
+    if x.variant is .Some(id) && variation_of(town.score.audio_url(x.source,x.url,id)) is .Some(v) {
+        let hits: Vec<Hit> = []
+        for n in w.phrase.notes { hits.push(Hit { at: n.at_sec, note: n.note, dur: n.dur_sec, gain: n.gain, pitch: 0, origin: 0 }) }
+        own = draw_chord(hits,v).to_i64()
+    }
+    let every = if same { 1u64 } else { args.every }
+    let plain = steps.is_empty() || (same && steps[0] == own)
+    if x.stay is .Some(p) && x.way.is_none() {
+        let pass = 0u64
+        if !plain && x.chords is .Some(c) {
+            let turn = std.num.min(p/c.every % c.steps.len(),steps.len()-1)
+            pass = turn*every + std.num.min(p%c.every,every-1)
+        }
+        x.stay = if steps.len() > 1 || x.chance < 1.0 { .Some(pass) } else { .None }
+    }
+    x.chords = if plain { .None } else { .Some(town.piece.Chords { steps, every }) }
+    ""
+}
+
+fn stroke_room(all: Vec<town.piece.Stroke>) -> (u64,u64) {
+    let chords: Set<str> = Set.new()
+    let ways: Map<str,u64> = Map.new()
+    for x in all {
+        if x.chords.is_some() {
+            let v = stroke_voice(x)
+            v.way = .None
+            v.stay = x.stay
+            for id in town.score.audio_for(v).ids { let _ = chords.insert(id.clone()) }
+        }
+        if x.way is .Some(w) {
+            let key = "${chord_base(x)} ${w.id} ${w.seed} ${w.far}"
+            let _ = ways.insert(key.clone(),std.num.max(w.takes,ways.get_cloned(key.clone()) ?? 0))
+        }
+    }
+    let total = 0u64
+    for n in ways.values() { total += n }
+    (chords.len(), total)
+}

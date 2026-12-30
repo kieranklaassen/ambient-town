@@ -1,0 +1,205 @@
+namespace town.play
+
+fn TuningId.laid(t: TuningId) -> Option<Vec<i32>> {
+    if t == .Hijaz { return .Some([0, 1, 4, 5, 7, 8, 10]) }
+    if t == .Saba { return .Some([0, 2, 3, 4, 7, 8, 10]) }
+    if t.laid_keys() is .Some(keys) { return .Some(keys.clone()) }
+    if t.scale() is .Some(scale) { return .Some(scale.steps()) }
+    .None
+}
+
+fn TuningId.offset(t: TuningId, step: i32) -> f64 {
+    let key = 60.0 + step.to_f64()
+    (tune_key(key, KeyTuning { tuning: t, root: 0, chord_root: .None }) - key) * 100.0
+}
+
+fn describe_pitch(mut o: std.json.ObjectBuilder, t: TuningId, root: i32) {
+    o.push("tuning", maker_json(t.id())); o.push("tuningName", maker_json(t.label()))
+    if t != .Equal { o.push("root", maker_json(root)); o.push("rootName", maker_json(note_name(root))) }
+}
+
+priv fn tuning_row(t: TuningId) -> std.json.Value {
+    let row = std.json.object()
+    row.push("tuning", maker_json(t.id())); row.push("name", maker_json(t.label()))
+    row.push("kind", maker_json(t.kind().label())); row.push("about", maker_json(t.about()))
+    if t.scale() is .Some(scale) { row.push("setsScale", maker_json(scale.id())) }
+    let offsets: Vec<f64> = []
+    for step in 0i32..12i32 { offsets.push(js_round(t.offset(step) * 10.0) / 10.0) }
+    row.push("centsFromEqual", maker_json(offsets))
+    if t.laid() is .Some(keys) { row.push("itsKeys", maker_json(keys)) }
+    row.finish()
+}
+
+struct TuneTarget {
+    holder: str, name: str, tunes: Tunes = .Notes, device: Option<town.score.Device> = .None
+    made_in: Option<TuningId> = .None
+}
+
+fn TuneTarget.reason(target: TuneTarget) -> str {
+    match target.tunes {
+        .Notes => ""
+        .Drums => "The keys of ${target.name} are drums, which no tuning moves."
+        .WholeKeys => "${target.name} plays whole keys: each note goes to the key nearest its pitch."
+        .None => "${target.name} has no notes a tuning could move."
+    }
+}
+
+fn tune_target(desk: town.desk.Town, holder: str) -> TuneTarget fails { PlayingError } {
+    let score = desk.piece.session.score
+    if holder == "piece" || holder == KEYS_TUNED {
+        let id = instrument_id_of(score)
+        return TuneTarget { holder: holder.clone(), name: if holder == "piece" { "Piece" } else { "The instrument" }, device: instrument_of(score), tunes: tunes_instrument(id, id.starts_with("native:")) }
+    }
+    if !holder.starts_with("brush-") { fail .Bad("Choose the piece, Keys or a sound.") }
+    let id = holder[6..holder.len()]
+    let .Some(name) = source_name(score, id) else { fail .Bad("There is no sound $id in this piece.") }
+    let target = TuneTarget { holder: holder.clone(), name: name.clone(), tunes: .None }
+    if desk.piece.session.made is .List { items } {
+        for i in 0u64..items.len() {
+            let made = items[i]
+            if field_of(made, "sampleId").encode() != id { continue }
+            let patch = field_of(made, "patch")
+            target.made_in = TuningId.from_id(field_of(patch, "tuning").as_str() ?? "")
+            let .List { items: notes } = field_of(made, "notes") else { return target }
+            if notes.len() == 0 || field_of(field_of(made, "generated"), "pitched").as_bool() == .Some(false) { return target }
+            let instrument = field_of(patch, "instrument")
+            let .Some(device) = field_of(instrument, "deviceId").as_str() else { return target }
+            target.tunes = tunes_instrument(device, false)
+            let params = std.json.decode<Map<str, f64>>(field_of(instrument, "params").encode()) catch { _ => Map.new() }
+            target.device = .Some(town.score.Device { id: "preview:$id", device_id: device.clone(), params, preset: field_of(instrument, "preset").as_str() })
+            return target
+        }
+    }
+    for source in score.sources {
+        if source.id != id { continue }
+        if source.url is .Some(url) && !url.starts_with("factory:") { return target }
+        target.tunes = .Notes
+        if source.meta is .Some(meta) {
+            let kind = field_of(meta, "kind").as_str() ?? ""
+            if kind == "kit" || kind == "drums" { target.tunes = .Drums }
+            if kind == "weather" { target.tunes = .None }
+        }
+    }
+    target
+}
+
+priv fn pitch_of_piece(score: town.score.Score) -> std.json.Value {
+    let o = std.json.object()
+    let piece = tunings_of(score).piece
+    describe_pitch(mut o, piece.tuning, piece.root)
+    if piece.tuning != .Equal {
+        o.push("rootFollowsTheKey", maker_json(piece_tuning_root_of(score) is .None))
+        o.push("key", maker_json(note_name(key_of(score).root)))
+    }
+    o.finish()
+}
+
+priv fn pitch_of_target(score: town.score.Score, target: TuneTarget) -> std.json.Value {
+    let o = std.json.object()
+    let ts = tunings_of(score)
+    if target.holder == KEYS_TUNED { o.push("instrument", maker_json(instrument_id_of(score))) }
+    else { sound_field(mut o, target.holder); o.push("name", maker_json(target.name)) }
+    let own = ts.own.get_cloned(target.holder.clone())
+    o.push("own", maker_json(own.is_some()))
+    if own is .Some(t) {
+        describe_pitch(mut o, t.tuning, t.root ?? ts.piece.root)
+        if t.root is .None && t.tuning != .Equal { o.push("rootFollowsThePiece", maker_json(true)) }
+        if t.preset { o.push("cameWithThePreset", maker_json(true)) }
+    } else if target.made_in is .Some(id) { o.push("madeIn", maker_json(id.id())) }
+    if target.tunes != .Notes {
+        o.push("tunes", maker_json(match target.tunes { .WholeKeys => "whole-keys", .Drums => "drums", _ => "none" }))
+        o.push("note", maker_json(target.reason()))
+    }
+    o.finish()
+}
+
+fn tuning_holder(args: std.json.Value, place: str) -> str fails { PlayingError } {
+    if place == "sound" {
+        let .Some(id) = field_of(args, "soundId").as_i64() else { fail .Bad("Give soundId: the sound to tune.") }
+        return "brush-$id"
+    }
+    if has(args, "soundId") { fail .Bad("soundId goes with sound only.") }
+    if place == "keys" { return KEYS_TUNED }
+    if place == "piece" { return "piece" }
+    fail .Bad("Choose piece, keys or sound.")
+}
+
+fn tuning_root(args: std.json.Value) -> Option<i32> fails { PlayingError } {
+    if field_of(args, "root") is .Null { return .None }
+    let root = pitch_class_from(args.get_view("root"))
+    if root is .None { fail .Bad("Give root from 0 to 11, or null to follow.") }
+    root
+}
+
+fn take_tuning(desk: town.desk.Town, target: TuneTarget, tuning: Option<TuningId>, root: Option<Option<i32>>, mut out: town.desk.Asks) -> std.json.Value fails { PlayingError } {
+    let score = desk.piece.session.score.clone()
+    let edit: Option<town.score.Edit> = .None
+    let piece = target.holder == "piece"
+    if root is .Some(.Some(_)) && (tuning is .None || tuning == .Some(.Equal)) { fail .Bad("Equal and As the piece have no root of their own.") }
+    if piece {
+        let .Some(t) = tuning else { fail .Bad("The piece follows nothing: give it a tuning, equal for the usual one.") }
+        edit = set_tuning_edit(score, t, root)
+    } else {
+        let own: Option<OwnTuning> = .None
+        if tuning is .Some(t) {
+            if target.tunes == .Drums || target.tunes == .None { fail .Bad(target.reason()) }
+            let before = tunings_of(score).own.get_cloned(target.holder.clone()) ?? OwnTuning {}
+            own = .Some(OwnTuning { tuning: t, root: if t == .Equal { .None } else { root ?? before.root } })
+        }
+        edit = set_own_tuning_edit(score, target.holder, own)
+    }
+    if edit is .Some(e) {
+        if e.operations[0] is .SetMeta { patch } { score.meta = meta_with_patch(score.meta, patch) }
+        let _ = out.ask(.Edit(move e))
+    }
+    let result = std.json.object()
+    result.push("piece", pitch_of_piece(score))
+    if piece { result.push("scale", maker_json(key_of(score).scale.id())) }
+    else { result.push(if target.holder == KEYS_TUNED { "keys" } else { "sound" }, pitch_of_target(score, target)) }
+    result.finish()
+}
+
+priv fn tuning_tool(mut s: State, desk: town.desk.Town, tool: str, args: std.json.Value, mut out: town.desk.Asks) -> std.json.Value fails { PlayingError } {
+    let score = desk.piece.session.score
+    let ts = tunings_of(score)
+    if tool == "stop_audition" {
+        arguments(args, [])?
+        s.preview.stop(desk, mut out)
+        return one_arg("stopped", maker_json(true))
+    }
+    if tool == "audition_tuning" { return audition(mut s.preview, desk, args, s.chords.clock_ns.to_f64() / 1e9, mut out)? }
+    if tool == "set_tuning" {
+        arguments(args, ["of", "soundId", "tuning", "root"])?
+        if !has(args, "tuning") && !has(args, "root") { fail .Bad("Give tuning, root or both.") }
+        let holder = tuning_holder(args, field_of(args, "of").as_str() ?? "")?
+        let target = tune_target(desk, holder)?
+        let tuning: Option<TuningId> = .None
+        if has(args, "tuning") {
+            let word = field_of(args, "tuning").as_str() ?? ""
+            tuning = TuningId.from_id(word)
+            if tuning is .None && word != "as-piece" { fail .Bad("Choose a tuning from list_tunings.") }
+        } else if holder == "piece" { tuning = .Some(ts.piece.tuning) }
+        else if ts.own.get_cloned(holder.clone()) is .Some(t) { tuning = .Some(t.tuning) }
+        else { fail .Bad("There is no tuning of its own whose root could change. Give tuning too.") }
+        let root: Option<Option<i32>> = if has(args, "root") { .Some(tuning_root(args)?) } else { .None }
+        return take_tuning(desk, target, tuning, root, mut out)?
+    }
+    arguments(args, ["soundId"])?
+    let result = std.json.object()
+    result.push("piece", pitch_of_piece(score))
+    result.push("keys", pitch_of_target(score, tune_target(desk, KEYS_TUNED)?))
+    let sounds: Vec<std.json.Value> = []
+    for track in painted(score) {
+        if ts.own.contains(track.clone()) { sounds.push(pitch_of_target(score, tune_target(desk, track)?)) }
+    }
+    result.push("soundsWithTheirOwn", maker_json(sounds))
+    if has(args, "soundId") { result.push("sound", pitch_of_target(score, tune_target(desk, tuning_holder(args, "sound")?)?)) }
+    let rows: Vec<std.json.Value> = []
+    for t in ALL_TUNINGS { rows.push(tuning_row(t)) }
+    result.push("tunings", maker_json(rows))
+    result.finish()
+}
+
+fn tuning_errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) -> town.desk.Outcome {
+    try { .Told(tuning_tool(mut s, desk, e.tool, e.with, mut out)?) } catch { PlayingError.Bad(why) => .Refused { why: why.clone() } }
+}

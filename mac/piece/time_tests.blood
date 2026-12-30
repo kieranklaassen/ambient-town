@@ -73,3 +73,30 @@ test "each change to the whole piece comes back in one undo" {
         assert s == start
     }
 }
+
+test "a vibe keeps the amount and undo separates the choice from the adjustments" {
+    let s = plain_score()
+    let h = History.new()
+    assert town.score.vibe(s) == town.score.Vibe { id: "clean", amount: 0.7 }
+    assert set_vibe(s, .Some("clean"), .None)?.operations.is_empty()
+    assert set_vibe(s, .Some("vaporwave"), .Some(1.0))?.operations.is_empty()
+    h.amends(mut s, [setting(s, "vibe", "future", .Bool { value: true })])?
+    let start = s.clone()
+    let tape = set_vibe(s, .Some("tape"), .Some(1.4))?
+    h.does(mut s, move tape)?
+    assert town.score.vibe(s).amount == 1.0
+    for n in [0.5f64, 0.125f64] {
+        let amount = set_vibe(s, .None, .Some(n))?
+        h.does(mut s, move amount)?
+    }
+    let fog = set_vibe(s, .Some("fog"), .None)?
+    h.does(mut s, move fog)?
+    assert town.score.vibe(s) == town.score.Vibe { id: "fog", amount: 0.13 }
+    assert marked(entry(s.meta, "vibe"), "future")
+    h.undo(mut s)?
+    assert town.score.vibe(s) == town.score.Vibe { id: "tape", amount: 0.13 }
+    h.undo(mut s)?
+    assert town.score.vibe(s).amount == 1.0
+    h.undo(mut s)?
+    assert s == start
+}

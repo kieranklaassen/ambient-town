@@ -125,6 +125,7 @@ pub enum Sheet {
 pub enum Scheme { Graphite, Water, Dusk, Night, Paper, Sand, Groovebox, Chalk, Mist }
 
 /// An instrument that hands play beside the piece's own. `id` stands where a track's id does in `NoteOn`. It keeps its notes when only the settings of its device change.
+@derive(Eq)
 pub struct Voice { pub id: str, pub device: town.score.Device }
 
 /// What a performance lays over the piece. Nothing of it is saved with the piece.
@@ -198,6 +199,7 @@ pub struct Ghost { pub from: town.desk.Kept, pub at: f64, pub sec: f64, pub row:
 /// What `takes` shows the other parts.
 @derive(Eq)
 pub struct Takes {
+    pub plays_keys: bool = false
     pub recording: town.desk.Taking = .Off, pub keep_from: town.desk.Kept = .Played, pub ghosts: Vec<town.desk.Ghost> = []
     pub with_effects: bool = true, pub layer_fade_db: f64 = 0.0, pub moved_earlier_ms: Option<f64> = .None
 }

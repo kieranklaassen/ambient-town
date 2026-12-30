@@ -32,6 +32,8 @@ pub enum Msg {
     Menu(town.pro.MenuEvent)
     Notes(town.play.MakerAction)
     Perform(town.play.DeckAction)
+    Stroke { action: str, value: str = "", amount: i64 = 0 }
+    Tune(town.play.TuneAction)
     SetKeyRoot { root: i32 }
     SetScale { scale: town.play.ScaleId }
     SetTuning { tuning: town.play.TuningId }
@@ -49,6 +51,11 @@ pub struct State {
     pub chords: town.play.ChordLoop = town.play.ChordLoop {}
     pub mapping: town.desk.Mapping = .Off
     deck: Deck = Deck {}
+    strokes: StrokeDesk = StrokeDesk {}
+    midi: MidiHands = MidiHands {}
+    agent: AgentKeys = AgentKeys {}
+    preview: TuningPreview = TuningPreview {}
+    browser: TuningBrowser = TuningBrowser {}
     makers: Map<str, MakerSpec> = maker_catalog()
     maker: KeysMaker = KeysMaker {}
     setting: MakerEntry = MakerEntry { maker_id: "" }
@@ -196,6 +203,12 @@ pub fn on(
     // The 5 ms request wakes the player; a frame can deliver it much later.
     s.chords.clock_ns = std.sys.Clock.now()
     if s.keys.menu_turn != desk.turns { s.keys.menu.take(.Close) }
+    let reset = s.chords.document != .Some(desk.piece.number) || s.router.instrument != .Some(instrument_id_of(desk.piece.session.score))
+    if reset {
+        let sounds: Vec<Sound> = []
+        let _ = s.agent.stop(mut s.router, mut sounds)
+        emit_sounds(mut s, desk, move sounds, mut out)
+    }
     change_field(mut s, desk, mut out, mut cmds)
     let now = s.chords.clock_ns.to_f64() / 1000000000.0
     // A Lay is answered too. Let the timer, not its own answer, advance a morph.
@@ -208,6 +221,10 @@ pub fn on(
     s.maker.scale = INSTRUMENT_KEY_GAIN / key_gain_of(score)
     s.maker.tuning = s.router.tuning
     follow_maker(mut s, desk, now, changed, mut out)
+    if reset || (s.browser.open && (desk.tab != .Keys || desk.sheet != .None)) {
+        s.browser.open = false
+        s.preview.stop(desk, mut out)
+    }
     send_made(mut s, mut out)
     if changed {
         let sounds: Vec<Sound> = []
@@ -216,7 +233,7 @@ pub fn on(
     }
     dispatch(mut s, desk, move msg, mut out, mut cmds)
     s.deck.rig.publish(desk, mut out)
-    if !s.player.playing && !s.maker.waiting() && !s.deck.rig.ticking() { s.pending = false }
+    if !s.player.playing && !s.maker.waiting() && !s.deck.rig.ticking() && s.agent.phrase.is_empty() && s.preview.steps.is_empty() { s.pending = false }
     else if !s.pending {
         s.pending = true
         s.chords.timer += 1
@@ -231,14 +248,22 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
             s.ready = true
             let _ = out.ask(.Keys(keys_status(s)))
         }
-        .Answer(_) => {}
+        .Answer(a) => stroke_answer(mut s.strokes,desk,a,mut out)
+        .Stroke { action, value, amount } => stroke_action(mut s.strokes,desk,action,value,amount,mut out)
         .ToggleKeyboard => s.keyboard = !s.keyboard
         .Chord(action) => chord_action(mut s, desk, action, mut out, mut cmds)
         .Notes(action) => maker_action(mut s, desk, action, mut out)
         .Perform(action) => deck_action(mut s.deck, desk, action, mut out)
+        .Tune(action) => tune_action(mut s, desk, action, mut out)
         .ChordTick(id) => {
             if !s.pending || id != s.chords.timer { return }
             s.pending = false
+            if !s.preview.steps.is_empty() { s.preview.tick(desk, s.chords.clock_ns.to_f64() / 1e9, mut out) }
+            if !s.agent.phrase.is_empty() {
+                let sounds: Vec<Sound> = []
+                s.agent.tick(mut s.router, s.chords.clock_ns.to_f64() / 1e9, mut sounds)
+                emit_sounds(mut s, desk, move sounds, mut out)
+            }
             if s.player.playing { tick_chords(mut s, desk, chords_of(desk.piece.session.score), mut out) }
             if s.maker.waiting() {
                 s.maker.tick(s.chords.clock_ns.to_f64() / 1000000000.0)
@@ -246,7 +271,13 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
             }
         }
         .Do(errand) => {
+            if stroke_tool(errand.tool) {
+                ask_stroke(mut s.strokes,desk,errand.tool,errand.with,.Some(errand.id),mut out)
+                return
+            }
             let outcome = match errand.tool {
+                "list_tunings" | "set_tuning" | "audition_tuning" | "stop_audition" => tuning_errand(mut s, desk, errand, mut out)
+                "note_on" | "note_off" | "bend_note" | "play_notes" => note_errand(mut s, desk, errand, mut out)
                 "get_perform" | "go_to_scene" | "set_sound_in" | "set_dial" | "play_cue" | "reset_performance"
                 | "capture_scene" | "edit_scene" | "remove_scene" | "add_cue" | "remove_cue" | "set_perform_options" => perform_errand(mut s.deck, desk, errand.tool, errand.with, mut out)
                 "list_note_makers" | "set_note_maker" => maker_errand(s, desk, errand, mut out)
@@ -256,7 +287,16 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
             s.deck.rig.publish(desk, mut out)
             let _ = out.ask(.Reply { to: errand.id, outcome: move outcome })
         }
-        .Midi { .. } | .MidiGone { .. } => {}
+        .Midi { port, bytes } => {
+            let notes: Vec<Sound> = []
+            s.midi.read(port,bytes,mut s.router,mut notes)
+            emit_sounds(mut s,desk,move notes,mut out)
+        }
+        .MidiGone { port } => {
+            let notes: Vec<Sound> = []
+            s.midi.gone(port,mut s.router,mut notes)
+            emit_sounds(mut s,desk,move notes,mut out)
+        }
         .ComputerKeyDown { letter } => {
             let lo = lower_ascii(letter)
             if s.keys.held_keys.contains(lo) { return }
@@ -372,6 +412,7 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
 
 /// Hears the keys of the whole window, unless a text field has them. It answers at once: `.Pass` leaves the key to the shortcuts.
 pub fn hears(s: town.play.State, desk: town.desk.Town, move event: ui.InputEvent) -> ui.Reply<town.play.Msg> {
+    if s.browser.open && !(event.kind is .KeyUp { .. }) { return .Pass }
     if s.mapping != .Off && desk.sheet == .None && event.kind is .Key { key: .Escape, .. } {
         return .Send(.LeaveMap)
     }

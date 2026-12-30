@@ -57,10 +57,13 @@ fn prepare(mut c: Call, desk: town.desk.Town, serial: u64, mut offers: Offers) -
         if edit.operations.is_empty() { return .None }
         return .Some(.Edit(move edit))
     }
+    if c.name == "set_vibe" && c.args.get_view("id") is .None && c.args.get_view("amount") is .None {
+        fail Refusal { why: "Give id, amount or both." }
+    }
     let ops: Vec<town.score.Operation> = []
     let label = match c.name {
         "get_state" => return .Some(.Have { part: .Field, tool: "get_loop_offer", with: json("{}") })
-        "get_mix" | "list_strokes" | "list_sounds" | "get_sound" => return .None
+        "get_mix" | "list_strokes" => return .None
         "set_agent_key" | "set_agent_model" | "set_outside_agent" => return .Some(.Have { part: .Agent, tool: c.name.clone(), with: c.args.clone() })
         "set_theme" => return .Some(.Dress(scheme(text(c.args, "theme"))?))
         "new_session" => return .Some(.New)
@@ -72,10 +75,6 @@ fn prepare(mut c: Call, desk: town.desk.Town, serial: u64, mut offers: Offers) -
         "set_tape_speed" => {
             if !(desk.takes.recording is .Off) { fail Refusal { why: "The tape stays at its own speed while a take is being recorded and until that take has played through once. Stop the recording, or ask again when the loop has come round." } }
             fail Refusal { why: "The Mac audio engine cannot change tape speed yet." }
-        }
-        "set_vibe" => {
-            if c.args.get_view("id") is .None && c.args.get_view("amount") is .None { fail Refusal { why: "Give id, amount or both." } }
-            fail Refusal { why: "The Mac app cannot set the room and medium of a vibe yet." }
         }
         "open_session_file" => {
             if c.args.get_view("path") is .Some(value) {
@@ -139,9 +138,24 @@ const LOOP_OFFER_HINT: str = "A sound dropped on the field is longer than the lo
 
 /// Both agents wait for Field to choose the last whole sound that needs a longer loop.
 fn Call.complete(mut c: Call, answer: town.desk.Outcome, desk: town.desk.Town, mut out: town.desk.Asks) -> Option<str> {
+    // A file can carry a source missing from Library. Never mask other refusals.
+    if c.name == "get_sound" && answer is .Refused { why } && why.starts_with("There is no sound ") && !flag(c.args, "analyze") {
+        if field(c.args, "soundId").as_i64() is .Some(id) {
+            let rows = sounds(desk.piece.session.score, .Some(id))
+            if !rows.is_empty() { return .Some(outcome(rows[0], false)) }
+        }
+    }
     if c.name == "get_state" {
-        if answer is .Told(offer) && offer is .Object { .. } { c.body = offer.encode() }
-        return .Some(result(c, desk))
+        if c.body.is_empty() {
+            c.body = if answer is .Told(offer) && offer is .Object { .. } { offer.encode() } else { "null" }
+            c.ask = out.ask(.Have { part: .Cloud, tool: "get_cloud_state", with: json("{}") })
+            return .None
+        }
+        let cloud = if answer is .Told(value) { value.clone() } else { std.json.Value.Null }
+        if flag(cloud, "following") {
+            return .Some(outcome("{\"station\":${field(cloud, "station").encode()}}", false))
+        }
+        return .Some(outcome(snapshot(desk, c.waiting, json(c.body), cloud), false))
     }
     if c.name == "add_strokes" {
         // Keep the result as it was when the edit landed, even if Field cannot answer.
@@ -167,31 +181,44 @@ fn Call.complete(mut c: Call, answer: town.desk.Outcome, desk: town.desk.Town, m
     }
 }
 
+fn snapshot(desk: town.desk.Town, waiting: u64, loop_offer: std.json.Value, cloud: std.json.Value) -> str {
+    let score = desk.piece.session.score
+    let rows = sounds(score, .None)
+    let offer = if loop_offer.is_null() { "" } else { ",\"loopOffer\":${loop_offer.encode()}" }
+    let hints = if loop_offer.is_null() { "" } else { ",\"hints\":[${quote(LOOP_OFFER_HINT)}]" }
+    let session = field(cloud, "session")
+    let link = field(session, "saved")
+    let saved = std.json.object()
+    for key in ["sessionId", "name", "changedSinceSaved", "accountBehind", "sharedWithCount"] {
+        if link.get_view(key) is .Some(value) { saved.push(key, value) }
+    }
+    // Only a confirmed local station may include paths, never the automatic chat context.
+    let local = field(cloud, "following").as_bool() == .Some(false)
+    if local && desk.file is .Some(path) {
+        saved.push("file", json(quote(path)))
+        if link.is_null() {
+            saved.push("name", json(quote(desk.piece.session.name)))
+            saved.push("changedSinceSaved", json(std.json.encode(desk.unsaved)))
+        }
+    }
+    let details = std.json.object()
+    details.push("name", json(quote(score.name)))
+    details.push("unsavedChanges", json(std.json.encode(desk.unsaved)))
+    details.push("saved", if link.is_null() && (!local || desk.file is .None) { .Null } else { saved.finish() })
+    if local && !desk.recent.is_empty() { details.push("recentFiles", json(std.json.encode(desk.recent))) }
+    for key in ["account", "accountName", "canSignIn", "whose", "ended", "newerInAccount"] {
+        if session.get_view(key) is .Some(value) { details.push(key, value) }
+    }
+    let more = ""
+    for key in ["station", "kept"] {
+        if cloud.get_view(key) is .Some(value) { more = "$more,${quote(key)}:${value.encode()}" }
+    }
+    "{\"transport\":${transport(desk, "")},\"timeline\":{\"revision\":\"${revision(score)}\",\"strokes\":${count(score)},\"proposals\":$waiting,\"canUndo\":${desk.undo.is_some()},\"canRedo\":${desk.redo.is_some()},\"fieldRows\":24,\"sounds\":${array(rows)}$offer},\"session\":${details.finish().encode()}$more$hints}"
+}
+
 fn result(c: Call, desk: town.desk.Town) -> str {
     let score = desk.piece.session.score
     let body = match c.name {
-        "get_state" => {
-            let rows = sounds(score, .Null, false)
-            let offer = if c.body.is_empty() { "" } else { ",\"loopOffer\":${c.body}" }
-            let hints = if c.body.is_empty() { "" } else { ",\"hints\":[${quote(LOOP_OFFER_HINT)}]" }
-            let saved = if desk.file is .Some(path) { "{\"file\":${quote(path)},\"name\":${quote(desk.piece.session.name)},\"changedSinceSaved\":${desk.unsaved}}" } else { "null" }
-            let recent = if desk.recent.is_empty() { "" } else { ",\"recentFiles\":${std.json.encode(desk.recent)}" }
-            "{\"transport\":${transport(desk, "")},\"timeline\":{\"revision\":\"${revision(score)}\",\"strokes\":${count(score)},\"proposals\":${c.waiting},\"canUndo\":${desk.undo.is_some()},\"canRedo\":${desk.redo.is_some()},\"fieldRows\":24,\"sounds\":${array(rows)}$offer},\"session\":{\"name\":${quote(score.name)},\"unsavedChanges\":${desk.unsaved},\"saved\":$saved$recent}$hints}"
-        }
-        "list_sounds" | "get_sound" => {
-            if flag(c.args, "analyze") { return outcome(MISSING, true) }
-            for key in ["source", "family", "pack", "tag"] { if !field(c.args, key).is_null() { return outcome(MISSING, true) } }
-            let rows = sounds(score, c.args, true)
-            if c.name == "get_sound" {
-                if rows.is_empty() { return outcome("That sound is not in the piece.", true) }
-                return outcome(rows[0], false)
-            }
-            let offset = field(c.args, "offset").as_u64() ?? 0
-            let limit = field(c.args, "limit").as_u64() ?? 60
-            let page: Vec<str> = []
-            for i in offset..rows.len() { if page.len() >= limit { break }; page.push(rows[i].clone()) }
-            "{\"total\":${rows.len()},\"offset\":$offset,\"sounds\":${array(page)}}"
-        }
         "undo" | "redo" => {
             let bpm = tempo(score)
             let changed = if bpm == c.before { "" } else { ",\"bpm\":$bpm,\"loopLengthSec\":${(length(score)*10000.0).round()/10000.0},\"beatSec\":${(600000.0/bpm).round()/10000.0}" }
@@ -199,7 +226,7 @@ fn result(c: Call, desk: town.desk.Town) -> str {
         }
         "save_now" => r#"{"save":"saved"}"#
         "open_session_file" | "save_session_file" => {
-            let more = if c.name == "open_session_file" { ",\"strokes\":${count(score)},\"sounds\":${sounds(score, .Null, false).len()}" } else { "" }
+            let more = if c.name == "open_session_file" { ",\"strokes\":${count(score)},\"sounds\":${sounds(score, .None).len()}" } else { "" }
             "{\"name\":${quote(desk.piece.session.name)},\"file\":${std.json.encode(desk.file)}$more}"
         }
         "list_proposals" | "propose_strokes" => c.body.clone()
@@ -216,20 +243,17 @@ fn result(c: Call, desk: town.desk.Town) -> str {
     outcome(body, false)
 }
 
-fn sounds(score: town.score.Score, args: std.json.Value, detail: bool) -> Vec<str> {
+fn sounds(score: town.score.Score, only: Option<i64>) -> Vec<str> {
     let rows: Vec<str> = []
     let all = town.piece.strokes(score)
     for source in score.sources {
         let id = std.text.parse_i64(source.id) catch { _ => continue }
-        if (field(args, "soundId").as_i64() ?? id) != id { continue }
+        if only is .Some(wanted) && wanted != id { continue }
         let name = text(source.meta ?? .Null, "name")
         let kind = field(source.analysis ?? .Null, "kind")
-        if !std.text.lower(name).contains(std.text.lower(text(args, "query"))) { continue }
-        if !field(args, "kind").is_null() && field(args, "kind") != kind { continue }
         let strokes: u64 = 0
         for stroke in all { if stroke.source == source.id { strokes += 1 } }
-        if field(args, "onTimeline").as_bool() is .Some(on) && on != (strokes > 0) { continue }
-        let more = if detail { ",\"kind\":${kind.encode()},\"durationSec\":${std.json.encode(source.duration_sec)}" } else { "" }
+        let more = if only.is_some() { ",\"kind\":${kind.encode()},\"durationSec\":${std.json.encode(source.duration_sec)}" } else { "" }
         rows.push("{\"soundId\":$id,\"name\":${quote(name)},\"strokes\":$strokes$more}")
     }
     rows

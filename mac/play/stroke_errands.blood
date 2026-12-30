@@ -1,0 +1,172 @@
+namespace town.play
+
+// Library owns the bank. Keep only the requested recipes while the errand
+// is in flight, then check the affected strokes again before a single edit.
+struct StrokeJob {
+    document: u64, to: Option<u64>, tool: str, args: StrokeArgs
+    originals: Vec<town.piece.Stroke> = [], waiting: Map<u64,str> = Map.new()
+    recipes: Map<str,Written> = Map.new()
+    result: std.json.Value = .Null, finishing: Option<u64> = .None
+}
+
+struct StrokeDesk {
+    jobs: Vec<StrokeJob> = [], sheet: str = "", id: str = "", number: u64 = 0
+    base: Option<Written> = .None, steps: Vec<i64> = [], every: u64 = 4, notice: str = ""
+}
+
+fn stroke_tool(tool: str) -> bool {
+    match tool {
+        "set_stroke_chords" | "set_stroke_way" | "set_stroke_stay" | "list_stroke_ways" | "list_stroke_passes"
+        | "vary_strokes" | "play_stroke_pass" | "open_stroke_passes" | "open_stroke_chords" | "open_stroke_randomize" | "open_stroke_way" => true
+        _ => false
+    }
+}
+
+priv fn finish_stroke(mut d: StrokeDesk, to: Option<u64>, move outcome: town.desk.Outcome, mut out: town.desk.Asks) {
+    if to is .Some(id) { let _ = out.ask(.Reply { to: id, outcome: move outcome }); return }
+    d.notice = ""
+    if outcome is .Refused { why } { d.notice = why.clone() }
+    if outcome is .Told(v) && field_of(v,"unchanged") is .List { items } && items.len() > 0 {
+        d.notice = field_of(items[0],"why").as_str() ?? "Nothing changed."
+    }
+}
+
+fn ask_stroke(mut d: StrokeDesk, desk: town.desk.Town, tool: str, with: std.json.Value, to: Option<u64>, mut out: town.desk.Asks) {
+    let args = stroke_args(tool,with) catch { DeckError.Invalid(why) => { finish_stroke(mut d,to,.Refused { why },mut out); return } }
+    let job = StrokeJob { document: desk.piece.number, to, tool: tool.clone(), args: args.clone() }
+    let all = town.piece.strokes(desk.piece.session.score)
+    let ids: Vec<str> = []
+    for id in args.stroke_ids {
+        if ids.contains(id) { continue }
+        let .Some(i) = all.find_index({ x => x.id == id }) else { finish_stroke(mut d,to,.Refused { why: "There is no stroke $id here." },mut out); return }
+        ids.push(id.clone())
+        job.originals.push(all[i].clone())
+    }
+    if tool != "set_stroke_stay" && tool != "play_stroke_pass" && tool != "list_stroke_passes" && tool != "open_stroke_passes" && args.way != .Some("none") {
+        let asked: Vec<str> = []
+        for x in job.originals {
+            if !x.url.starts_with("factory:") || asked.contains(x.url) { continue }
+            asked.push(x.url.clone())
+            let id = out.ask(.Have { part: .Library, tool: "get_factory_recipe", with: one_arg("url",maker_json(x.url)) })
+            let _ = job.waiting.insert(id,x.url.clone())
+        }
+    }
+    if job.waiting.is_empty() { run_stroke(mut d,desk,move job,mut out) }
+    else { d.jobs.push(move job) }
+}
+
+fn stroke_answer(mut d: StrokeDesk, desk: town.desk.Town, answer: town.desk.Answer, mut out: town.desk.Asks) {
+    for i in 0u64..d.jobs.len() {
+        if d.jobs[i].finishing == .Some(answer.id) {
+            let job = d.jobs.remove(i) catch { _ => return }
+            let outcome = if answer.outcome is .Refused { .. } { answer.outcome.clone() } else { town.desk.Outcome.Told(job.result.clone()) }
+            if job.to.is_none() && job.tool == "set_stroke_chords" && job.args.stroke_ids.contains(d.id) && outcome is .Told(_) {
+                d.steps.clear()
+                for x in town.piece.strokes(desk.piece.session.score) {
+                    if x.id == d.id && x.chords is .Some(c) { d.steps = c.steps.clone(); d.every = c.every }
+                }
+            }
+            finish_stroke(mut d,job.to,move outcome,mut out)
+            return
+        }
+        let .Some(url) = d.jobs[i].waiting.shift_remove(answer.id) else { continue }
+        if answer.outcome is .Told(base) {
+            let parsed = try std.json.decode<Written>(base.encode())
+            if parsed is .Ok(w) && url == "factory:${w.id}" { let _ = d.jobs[i].recipes.insert(url.clone(),w.clone()) }
+        }
+        if d.jobs[i].waiting.is_empty() {
+            let job = d.jobs.remove(i) catch { _ => return }
+            run_stroke(mut d,desk,move job,mut out)
+        }
+        return
+    }
+}
+
+priv fn run_stroke(mut d: StrokeDesk, desk: town.desk.Town, move job: StrokeJob, mut out: town.desk.Asks) {
+    let outcome = do_stroke(mut d,desk,mut job,mut out) catch { DeckError.Invalid(why) => town.desk.Outcome.Refused { why } }
+    if job.finishing.is_some() { d.jobs.push(move job) }
+    else { finish_stroke(mut d,job.to,move outcome,mut out) }
+}
+
+priv fn do_stroke(mut d: StrokeDesk, desk: town.desk.Town, mut job: StrokeJob, mut out: town.desk.Asks) -> town.desk.Outcome fails { DeckError } {
+    if job.document != desk.piece.number { fail .Invalid("The piece changed while the notes were being read.") }
+    let score = desk.piece.session.score
+    let seed = seed_of(score)
+    let all = town.piece.strokes(score)
+    let given: Vec<std.json.Value> = []
+    let refused: Vec<std.json.Value> = []
+    let tool = job.tool
+    let args = job.args
+    for before in job.originals {
+        let row = std.json.object()
+        row.push("strokeId",maker_json(before.id)); row.push("name",maker_json(before.name))
+        let at = all.find_index({ item => item.id == before.id })
+        if at.is_none() || all[at ?? 0] != before {
+            row.push("why",maker_json("The stroke changed while its notes were being read.")); refused.push(row.finish()); continue
+        }
+        let index = at ?? 0
+        let x = before.clone()
+        let base = job.recipes.get_cloned(x.url.clone())
+        let w = base.clone() ?? Written { id: "", duration_sec: 0.0, phrase: WrittenPhrase { notes: [] } }
+        let pass = if args.pass is .Some(p) { p-1 } else { lane_pass(desk,x) }
+        if tool.starts_with("open_stroke_") {
+            d.id = x.id.clone(); d.sheet = tool.clone(); d.number = desk.piece.number; d.notice = ""; d.base = base.clone()
+            d.steps = []; d.every = 4
+            if x.chords is .Some(c) { d.steps = c.steps.clone(); d.every = c.every }
+            return .Done
+        }
+        if tool == "list_stroke_passes" { return .Told(stroke_pass_list(x,pass,seed)) }
+        if tool == "list_stroke_ways" { return .Told(stroke_way_list(x,w,normalise_seed(seed))) }
+        if tool == "play_stroke_pass" {
+            if !plays_on(x,pass,seed) { fail .Invalid("The stroke sits this pass out.") }
+            let a = town.score.audio_for(stroke_voice(x))
+            let id = a.ids[pass/a.every % a.ids.len()]
+            let url = a.urls.get_cloned(id.clone()) ?? town.score.audio_url(x.source,x.url,id)
+            let request = std.json.object()
+            request.push("soundId",sound_number(id)); request.push("url",maker_json(url))
+            if !x.reversed && x.offset_sec > 0.0 { request.push("fromSec",maker_json(x.offset_sec)); row.push("fromSec",maker_json(x.offset_sec)) }
+            row.push("pass",maker_json(pass+1)); row.push("playing",maker_json(x.name))
+            pass_description(mut row,pass_cells(x,pass,seed)[0])
+            job.result = row.finish()
+            job.finishing = .Some(out.ask(.Have { part: .Library, tool: "play_sample", with: request.finish() }))
+            return .Done
+        }
+        let why = ""
+        if tool == "set_stroke_stay" { why = set_stay(mut x,if args.stay { .Some(pass) } else { .None },seed) }
+        else if tool == "set_stroke_way" { why = stroke_way(mut x,args,w,normalise_seed(seed)) }
+        else if base.is_none() && (tool != "set_stroke_chords" || !args.steps.is_empty() || args.random) { why = "No factory notes are available for this stroke." }
+        else if tool == "set_stroke_chords" { why = stroke_chords(mut x,args,w,seed) }
+        else if vary_again(x,all,w,normalise_seed(seed)) is .Some(id) { x.variant = .Some(id.clone()) }
+        else { why = "There is no other variant for this sound." }
+        if why == "" && (tool == "set_stroke_chords" || tool == "vary_strokes") && x.way is .Some(current) {
+            let way = current.clone()
+            let t = count_takes(way_notes(x,w),way.id,way.seed,way.far.to_f64()/100.0)
+            if t.why != "" { give_way(mut x,.None); row.push("wayTakenOff",maker_json(t.why)) }
+            else { way.takes = t.passes.len(); way.round = t.round.clone(); give_way(mut x,.Some(way)) }
+        }
+        if why == "" && x == before { why = "The stroke is already set that way." }
+        if why == "" {
+            let limits = stroke_room(all)
+            all[index] = x.clone()
+            let used = stroke_room(all)
+            if used.0 > std.num.max(32u64,limits.0) { why = "The piece already holds 32 chord sounds." }
+            if used.1 > std.num.max(48u64,limits.1) { why = "The piece already holds 48 passes of ways." }
+            if why != "" { all[index] = before.clone() }
+        }
+        if why != "" { row.push("why",maker_json(why)); refused.push(row.finish()); continue }
+        describe_stroke(mut row,x)
+        given.push(row.finish())
+    }
+    let reply = std.json.object()
+    reply.push(if tool == "vary_strokes" { "varied" } else { "strokes" },maker_json(given))
+    reply.push("unchanged",maker_json(refused))
+    if given.is_empty() { return .Told(reply.finish()) }
+    let label = match tool { "set_stroke_chords" => "Stroke chords", "vary_strokes" => "Vary strokes", "set_stroke_way" => "Stroke way", _ => "Stay" }
+    let edit = town.piece.arrange(score,all,[],label) catch {
+        town.piece.Refused.DoesNotFit { why } => fail .Invalid(why)
+        _ => fail .Invalid("The stroke could not be changed.")
+    }
+    job.result = reply.finish()
+    job.finishing = .Some(out.ask(.Edit(move edit)))
+    .Done
+}

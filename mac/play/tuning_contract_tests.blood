@@ -1,0 +1,166 @@
+namespace town.play
+
+priv fn told(out: town.desk.Asks) -> std.json.Value {
+    let .Reply { to: 71, outcome: .Told(v) } = out.all[out.all.len() - 1].ask else { assert false; return .Null }
+    v.clone()
+}
+
+priv fn patched(mut desk: town.desk.Town, out: town.desk.Asks) {
+    let .Edit(edit) = out.all[0].ask else { assert false; return }
+    assert edit.operations.len() == 1
+    let .SetMeta { patch } = edit.operations[0] else { assert false; return }
+    desk.piece.session.score.meta = meta_with_patch(desk.piece.session.score.meta, patch)
+}
+
+test "Tunings list cents, piece scale, own roots and following, without replacing other holders" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town("pluck", .Some(r#"{"other":5,"tunings":{"unknown":{"abc":4}}}"#))?
+        desk.piece.session.score.sources.push(town.score.Source { id: "17" })
+        desk.piece.session.made = std.json.Value.parse(r#"[{"sampleId":17,"patch":{"instrument":{"deviceId":"pluck"},"tuning":"just"},"notes":[{"note":60}]}]"#)?
+        let s = State {}
+        let list = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, errand("list_tunings", r#"{"soundId":17}"#)?, mut list)
+        let result = told(list)
+        let .List { items } = field_of(result, "tunings") else { assert false; return }
+        assert items.len() == 24 && field_of(field_of(result, "sound"), "madeIn").as_str() == .Some("just")
+        for i in 0u64..items.len() {
+            let .List { items: cents } = field_of(items[i], "centsFromEqual") else { assert false; return }
+            assert cents.len() == 12
+            if field_of(items[i], "tuning").as_str() == .Some("just") { assert cents[4].as_f64() == .Some(-13.7) }
+        }
+        for args in [r#"{"of":"piece","tuning":"slendro","root":4}"#, r#"{"of":"sound","soundId":17,"tuning":"equal"}"#, r#"{"of":"keys","tuning":"just","root":2}"#, r#"{"of":"keys","root":null}"#] {
+            let out = town.desk.Asks.new(.Play, 1)
+            send_msg(mut s, desk, errand("set_tuning", args)?, mut out)
+            assert field_of(field_of(told(out), "piece"), "root").as_i64() == .Some(4)
+            patched(mut desk, out)
+        }
+        let score = desk.piece.session.score
+        assert key_of(score).scale == .MajorPentatonic
+        let ts = tunings_of(score)
+        assert tuned_as(ts, KEYS_TUNED).root == 4 && tuned_as(ts, KEYS_TUNED).tuning == .Just
+        assert tuned_as(ts, "brush-17").tuning == .Equal
+        let clear = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, errand("set_tuning", r#"{"of":"keys","tuning":"as-piece"}"#)?, mut clear)
+        patched(mut desk, clear)
+        let after = desk.piece.session.score
+        assert tuned_as(tunings_of(after), KEYS_TUNED).tuning == .Slendro
+        let .Some(meta) = after.meta else { assert false; return }
+        assert has(field_of(meta,"tunings"), "unknown") && has(meta,"other")
+    }
+}
+
+test "Bad note, tuning and audition requests refuse once before touching any voice or score" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town("drum-kit", .None)?
+        let s = State {}
+        for (tool, args) in [("note_on", r#"{"notes":[50,128]}"#), ("note_off", r#"{"notes":false}"#), ("bend_note", r#"{"note":60,"slide":0.5}"#), ("play_notes", r#"{"notes":[{"note":48,"durSec":1},{"note":50,"durSec":0}]}"#), ("set_tuning", r#"{"of":"keys","tuning":"just"}"#), ("set_tuning", r#"{"of":"piece","tuning":"equal","root":1}"#), ("set_tuning", r#"{"of":"piece","tuning":"just","root":12}"#), ("list_tunings", r#"{"soundId":55}"#), ("audition_tuning", r#"{"tuning":"just","on":"sound"}"#)] {
+            let out = town.desk.Asks.new(.Play, 1)
+            send_msg(mut s, desk, errand(tool, args)?, mut out)
+            assert out.all.len() == 1 && out.all[0].ask is .Reply { to: 71, outcome: .Refused { .. } }
+        }
+        assert !s.pending && s.agent.held.is_empty()
+    }
+}
+
+test "Agent notes hold across a phrase, bend independently, and cancel future attacks" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town("pluck", .None)?
+        let s = State {}
+        let out = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, errand("note_on", r#"{"notes":[60],"gain":0.5}"#)?, mut out)
+        assert field_of(told(out), "holding").encode() == "[60]"
+        send_msg(mut s, desk, errand("bend_note", r#"{"note":60,"press":0.4,"slide":0.8,"bend":1}"#)?, mut out)
+        let .Bend { hz: frequency, press, slide, .. } = out.all[out.all.len()-2].ask else { assert false; return }
+        assert press == 0.4f32 && slide == 0.8f32 && frequency == hz(61.0).to_f32()
+        let notes = r#"{"notes":[{"note":60,"durSec":0.25},{"note":60,"durSec":1,"fingers":{"slide":[[1,1],[0,0]]}},{"note":67,"atSec":119,"durSec":2}]}"#
+        send_msg(mut s, desk, errand("play_notes", notes)?, mut out)
+        assert field_of(told(out), "lengthSec").as_f64() == .Some(120.0)
+        std.sys.Clock.TestControl.advance(std.time.millis(500))
+        let tick = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .ChordTick(s.chords.timer), mut tick)
+        assert tick.all.len() == 1 && tick.all[0].ask is .Bend { id, slide: y, .. } && id >= FINGER_NOTE_BASE && y == 0.5f32
+        let stop = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, errand("note_off", "{}")?, mut stop)
+        assert field_of(told(stop), "released").as_i64() == .Some(2) && note_events(stop).len() == 2 && !s.pending
+    }
+}
+
+test "Releasing a key ends its old presses, not a later retrigger or another hand" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
+        let s = State {}
+        let out = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .PointerKeyDown { index: 0 }, mut out)
+        send_msg(mut s, desk, errand("play_notes", r#"{"notes":[{"note":60,"durSec":8},{"note":60,"atSec":1,"durSec":1}]}"#)?, mut out)
+        send_msg(mut s, desk, errand("bend_note", r#"{"note":60,"slide":0.6}"#)?, mut out)
+        assert field_of(told(out), "heard").as_bool() == .Some(true)
+        send_msg(mut s, desk, errand("note_off", r#"{"notes":[60,60]}"#)?, mut out)
+        assert field_of(told(out), "released").as_i64() == .Some(1)
+        for i in 0u64..2 {
+            std.sys.Clock.TestControl.advance(std.time.millis(1000))
+            let tick = town.desk.Asks.new(.Play, 1)
+            send_msg(mut s, desk, .ChordTick(s.chords.timer), mut tick)
+            assert note_events(tick).len() == 1 && s.agent.held.contains(60) == (i == 0)
+        }
+        assert s.router.holds("pointer", 48) && !s.pending
+    }
+}
+
+test "Audition lays a separate instrument alongside the maker and stops before the next preview" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town("pluck", .Some(r#"{"maker":{"makerId":"mirror-on-d","parts":{"mirror":{"deviceId":"pluck"}}}}"#))?
+        desk.catalog.sounds.push(town.sound.About { id: "pluck", name: "Pluck", notes: true, floats: 0, kind: "instrument", category: "", knobs: [], presets: [], samples: [], library: "pluck" })
+        let s = State {}
+        let out = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, errand("audition_tuning", r#"{"tuning":"by-ear"}"#)?, mut out)
+        let .Lay(p) = out.all[1].ask else { assert false; return }
+        assert p.voices.len() == 2 && p.voices[0].id.starts_with("maker:")
+        assert out.all[2].ask is .NoteOn { track, .. } && track == p.voices[1].id && track.starts_with("maker:")
+        desk.perform = p.clone()
+        let again = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, errand("audition_tuning", r#"{"tuning":"just","on":"plain","heard":"scale"}"#)?, mut again)
+        assert again.all[0].ask is .NoteOff { .. }
+        assert again.all[1].ask is .Lay(next) && next.voices.len() == 1 && next.voices[0].id == p.voices[0].id
+        let .Lay(plain) = again.all[2].ask else { assert false; return }
+        assert plain.voices.len() == 2 && plain.voices[1].device.device_id == "sine"
+        assert again.all[3].ask is .NoteOn { track, .. } && track == plain.voices[1].id
+        desk.perform = plain.clone()
+        let stop = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, errand("stop_audition", "{}")?, mut stop)
+        assert stop.all[0].ask is .NoteOff { track, .. } && track == plain.voices[1].id && !s.pending
+    }
+}
+
+priv fn show_tunings(s: State, mut v: ui.View<Msg>) {
+    let desk = make_town("pluck", .None) catch { _ => return }
+    v.stack("window", ui.Box { h: .Fill }) { mut v => menus(s, desk, mut v) }
+}
+
+test "The browser draws in the window, searches and filters, and changes nothing before Take" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town("pluck", .None)?
+        let s = State {}
+        let out = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .Tune(.Open(KEYS_TUNED)), mut out)
+        let shell = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(1024, 1280.0, 720.0)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, show_tunings)
+        let panel = ui.key("window").child("tunings").child("center").child("browser")
+        let .Some(i) = w.slab.shown.find(panel) else { assert false; return }
+        let bounds = w.slab.shown.presented[i]
+        assert bounds.x * 2.0 + bounds.w == 1280.0 && bounds.y * 2.0 + bounds.h == 720.0
+        let .Some(j) = w.slab.shown.find(panel.child("browse").child("detail").child("take").child("take").child("action")) else { assert false; return }
+        let button = w.slab.shown.presented[j]
+        assert button.y + button.h < bounds.y + bounds.h
+        assert w.slab.shown.find(panel.child("browse").child("detail").child("shape")).is_some()
+        send_msg(mut s, desk, .Tune(.Kind(.Some(.Pure))), mut out)
+        send_msg(mut s, desk, .Tune(.Search { value: "JUST", anchor: 4, caret: 4 }), mut out)
+        assert s.browser.pick == .Some(.Just) && s.browser.matches().len() < 24
+        send_msg(mut s, desk, .Tune(.Root(.Some(4))), mut out)
+        assert out.all.is_empty()
+        send_msg(mut s, desk, .Tune(.Take { stay: true }), mut out)
+        assert s.browser.open && out.all.len() == 1
+        patched(mut desk, out)
+        assert tuned_as(tunings_of(desk.piece.session.score), KEYS_TUNED).root == 4
+    }
+}

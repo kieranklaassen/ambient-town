@@ -1,0 +1,179 @@
+namespace town.play
+
+priv fn reach(cents: f64) -> f32 {
+    let distance = std.f64.sqrt(std.f64.min(1.0, std.f64.abs(cents) / 145.0)).to_f32()
+    if cents < 0.0 { -distance } else { distance }
+}
+
+priv fn picture_line(mut c: ui.canvas.Ctx, x: f32, y: f32, end: f32, width: f32, ink: ui.Color) {
+    c.line(ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(x, end), ui.canvas.StrokeStyle { width, ink })
+}
+
+priv fn shape(mut v: ui.View<Msg>, t: TuningId, lit: Vec<i32>, small: bool, l: town.pro.Look) {
+    let pitch = if small { 5.0f32 } else { 28.0 }
+    let middle = if small { 8.0f32 } else { 43.0 }
+    let span = middle - (if small { 0.5 } else { 5.0 })
+    let keys = t.laid()
+    v.canvas("shape", ui.Size { w: pitch * 12.0, h: middle * 2.0 }) { mut c, _ =>
+        for cents in [0.0f64, -50.0, 50.0] {
+            if small && cents != 0.0 { continue }
+            let y = middle - reach(cents) * span
+            c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(pitch * 12.0, y), ui.canvas.StrokeStyle { width: 1.0, ink: if cents == 0.0 { l.edge } else { l.line } })
+        }
+        for i in 0i32..12i32 {
+            let x = (i.to_f32() + 0.5) * pitch
+            let y = middle - reach(t.offset(i)) * span
+            let ink = if lit.contains(i) { l.note } else if keys is .Some(laid) && !laid.contains(i) { l.off } else { l.text }
+            picture_line(mut c, x, middle, y, 1.5, ink)
+            let r = if small { 1.0f32 } else if lit.contains(i) { 4.0 } else { 2.5 }
+            picture_line(mut c, x, y - r, y + r, r * 2.0, ink)
+        }
+    }
+}
+
+priv fn distances(s: State, desk: town.desk.Town, t: TuningId, root: i32, l: town.pro.Look, mut v: ui.View<Msg>) {
+    let lit: Vec<i32> = []
+    if s.preview.tuning == t && s.preview.root == root {
+        for step in s.preview.steps { if step.on { lit.push(mod12((step.key - root).to_i64())) } }
+    }
+    shape(mut v, t, lit, false, l)
+    hover_info(mut v, desk.info, "Cents from Equal", "The twelve keys from the root up. Small distances are drawn larger than large ones. A key drawn faint is not one of the tuning’s own.")
+    v.row("distances", ui.Box { h: .Hug }) { mut v =>
+        for i in 0i32..12i32 {
+            let n = js_round(t.offset(i)).to_i32()
+            let name = note_name(mod12((root + i).to_i64()))
+            let ink = if lit.contains(i) { l.note } else if t.laid() is .Some(keys) && !keys.contains(i) { l.off } else { l.text }
+            v.col("step-$i", ui.Box { w: .Fixed(28.0), align: .Center }) { mut v =>
+                v.text("cents", if n > 0 { "+$n" } else { "$n" }, v.style(l.words(ink, l.hint_size)))
+                v.text("name", name, v.style(l.words(ink, l.text_size)))
+            }
+            hover_info(mut v, desk.info, name, if i == 0 { "$name is the root." } else { "$name lies ${100 * i + n} cents above ${note_name(root)}, $n cents from Equal." })
+        }
+    }
+}
+
+priv fn tuning_list(s: State, rows: Vec<TuningId>, target: TuneTarget, score: town.score.Score, l: town.pro.Look, mut v: ui.View<Msg>) {
+    let b = s.browser
+    let ts = tunings_of(score)
+    let loaded: Option<TuningId> = if b.holder == "piece" { .Some(ts.piece.tuning) } else if ts.own.get_cloned(b.holder.clone()) is .Some(own) { .Some(own.tuning) } else { .None }
+    if b.holder != "piece" {
+        town.pro.switch(mut v, "follow", if target.made_in.is_some() { "As made" } else { "As the piece" }, town.pro.Press { on: b.pick is .None }, info_of("Follow", "Give up the tuning of its own. A recipe naming a tuning plays in that one again."), l, say, .Tune(.Pick(.None)))
+    }
+    let kind: Option<TuningKind> = .None
+    for t in rows {
+        if kind != .Some(t.kind()) {
+            kind = .Some(t.kind())
+            v.text(t.kind().id(), t.kind().label(), v.style(l.words(l.muted, l.label_size)))
+        }
+        v.row("pick-${t.id()}", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+            town.pro.switch(mut v, "name", t.label(), town.pro.Press { on: b.pick == .Some(t) }, info_of(t.label(), t.about()), l, say, .Tune(.Pick(.Some(t))))
+            v.spacer("space", .Fill, .Hug)
+            if loaded == .Some(t) { v.text("used", "in use", v.style(l.words(l.muted, l.hint_size))) }
+            shape(mut v, t, [], true, l)
+            if !s.preview.steps.is_empty() && s.preview.tuning == t && !s.preview.scale {
+                small_button(mut v, "hear", "■", l, "Stop", "Stops it. Nothing else changes.", .Tune(.Stop))
+            } else {
+                small_button(mut v, "hear", "▶", l, "Play a chord", "Hear ${t.label()} without taking it.", .Tune(.Hear { tuning: t, scale: false, row: true }))
+            }
+        }
+    }
+    if rows.is_empty() { v.text("empty", "No tunings found", v.style(l.words(l.muted, l.text_size))) }
+}
+
+priv fn description(mut v: ui.View<Msg>, text: str, l: town.pro.Look) {
+    let line = ""
+    let i = 0u64
+    for word in text.split(" ") {
+        let next = if line == "" { word.clone() } else { "$line $word" }
+        if v.measure_text(next, l.font(l.text_size)) > 338.0 {
+            v.text("about-$i", line, v.style(l.words(l.text, l.text_size)))
+            i += 1; line = word.clone()
+        } else { line = move next }
+    }
+    v.text("about-$i", line, v.style(l.words(l.text, l.text_size)))
+}
+
+priv fn tuning_detail(s: State, desk: town.desk.Town, target: TuneTarget, l: town.pro.Look, mut v: ui.View<Msg>) {
+    let b = s.browser
+    let score = desk.piece.session.score
+    let t = b.pick ?? (target.made_in ?? tunings_of(score).piece.tuning)
+    let root = if b.pick is .None { b.home(score) } else { b.root ?? b.home(score) }
+    v.text("title", tuning_name(t, .Some(root)), v.style(l.words(l.text, l.title_size)))
+    description(mut v, t.about(), l)
+    if t.scale() is .Some(scale) && b.holder == "piece" { v.text("sets", "Sets the scale to ${scale.label()}.", v.style(l.words(l.muted, l.label_size))) }
+    distances(s, desk, t, root, l, mut v)
+    v.text("caption", if t == .ByEar { "Cents from Equal, over the root of each chord" } else { "Cents from Equal" }, v.style(l.words(l.muted, l.label_size)))
+    v.row("hear", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+        small_button(mut v, "chord", "Chord", l, "Play a chord", "Plays a chord in ${t.label()} over ${note_name(root)}, without taking it: listen whether it stands still or beats.", .Tune(.Hear { tuning: t, scale: false }))
+        small_button(mut v, "scale", "Scale", l, "Play a scale", "Plays the keys up and down over a low ${note_name(root)}. The picture lights each as it sounds.", .Tune(.Hear { tuning: t, scale: true }))
+        small_button(mut v, "stop", "Stop", l, "Stop", "Stop the chord or scale that is playing.", .Tune(.Stop))
+        let forced = quick_device(desk, target, false) is .None
+        town.pro.tick(mut v, "plain", "Plain tone", town.pro.Press { on: forced || b.plain, off: forced }, info_of("Plain tone", "A plain held tone, where a wide third beats and a pure one stands still."), l, say, .Tune(.Plain))
+    }
+    if target.tunes != .Notes { v.text("reach", target.reason(), v.style(l.words(l.muted, l.hint_size))) }
+    if t != .Equal && b.pick.is_some() {
+        let label = match b.root { .Some(r) => note_name(r), .None => b.follow(score) }
+        dropdown_cell(mut v, "tune-root", "Root: $label", s.keys.menu, l, "Root", "The note the tuning is built on: the picture starts there, and chords near it are the purest.")
+    }
+    v.row("take", ui.Box { gap: 4.0 }) { mut v =>
+        small_button(mut v, "take", "Take", l, "Take", "Return takes this tuning. Nothing changes until then.", .Tune(.Take { stay: false }))
+        small_button(mut v, "stay", "Take and keep open", l, "Take and keep open", "Shift+Return takes what the cursor is on and leaves the panel open, to try another after it.", .Tune(.Take { stay: true }))
+    }
+}
+
+fn tuning_browser(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    let b = s.browser
+    let target = tune_target(desk, b.holder) catch { _ => return }
+    let rows = b.matches()
+    let base = town.pro.Look.of(desk.scheme)
+    let l = base.over(base.raised)
+    let height = std.f32.min(492.0, v.height() - 24.0)
+    let shade = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0,0,0,0.28)) })
+    v.stack("tunings", ui.Box { h: .Fill, style: shade }) { mut v =>
+        v.rect("outside", ui.Box.fill()); v.on_click(.Tune(.Close)); v.decorative()
+        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let panel = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(l.raised), radius: l.panel_radius, pad: ui.Insets.all(12.0), border_w: 1.0, border: .Some(l.edge) })
+            v.col("browser", ui.Box { w: .Fixed(700.0), h: .Fixed(height), gap: 8.0, style: panel }) { mut v =>
+            v.describe_dialog()
+            if !s.keys.menu.walk.open { v.key(.Escape, ui.Mods {}, .Tune(.Close)) }
+            v.row("search", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.text("title", "Tune", v.style(l.words(l.text, l.title_size)))
+                dropdown_cell(mut v, "tune-holder", if b.holder == KEYS_TUNED { "Keys" } else { target.name.clone() }, s.keys.menu, l, "Tune", "Tune the piece or one instrument alone.")
+                v.text("label", "Search", v.style(l.words(l.muted, l.label_size)))
+                let style = l.words(l.text, l.text_size); style.bg = .Some(l.sunken)
+                let query = b.query.clone()
+                v.text_field("query", "Search tunings", query, ui.FieldSpec { w: .Fill, h: .Fixed(24.0), style: v.style(style) }, { move change =>
+                    let next = query.clone(); let _ = next.apply_change(change)
+                    Msg.Tune(.Search { value: next.value.clone(), anchor: next.selection.anchor, caret: next.selection.caret })
+                })
+                hover_info(mut v, desk.info, "Search", "Narrow the list by name, kind or words from the description.")
+                v.text("count", "${rows.len()} / 24", v.style(l.words(l.muted, l.label_size)))
+                small_button(mut v, "close", "Close", l, "Close", "Escape or a press outside closes the list without taking a tuning.", .Tune(.Close))
+            }
+            v.row("kinds", ui.Box { gap: 4.0 }) { mut v =>
+                town.pro.switch(mut v, "all", "All", town.pro.Press { on: b.kind is .None }, info_of("All", "Show every kind of tuning."), l, say, .Tune(.Kind(.None)))
+                for k in ALL_TUNING_KINDS { town.pro.switch(mut v, k.id(), k.short_label(), town.pro.Press { on: b.kind == .Some(k) }, info_of(k.label(), k.about()), l, say, .Tune(.Kind(.Some(k)))) }
+            }
+            v.row("browse", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+                v.scroll("rows", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v => tuning_list(s, rows, target, desk.piece.session.score, l, mut v) }
+                v.scroll("detail", ui.Box { w: .Fixed(356.0), h: .Fill, gap: 5.0 }) { mut v =>
+                    if !rows.is_empty() || b.pick is .None { tuning_detail(s, desk, target, l, mut v) }
+                }
+            }
+            if !s.keys.menu.walk.open && (!rows.is_empty() || b.pick is .None) {
+                v.key(.Enter, ui.Mods {}, .Tune(.Take { stay: false }))
+                v.key(.Enter, ui.Mods { shift: true }, .Tune(.Take { stay: true }))
+                if !desk.typing && !rows.is_empty() {
+                    for i in 0u64..rows.len() {
+                        if b.pick != .Some(rows[i]) { continue }
+                        if i > 0 { v.key(.Up, ui.Mods {}, .Tune(.Pick(.Some(rows[i-1])))) }
+                        else if b.holder != "piece" { v.key(.Up, ui.Mods {}, .Tune(.Pick(.None))) }
+                        if i+1 < rows.len() { v.key(.Down, ui.Mods {}, .Tune(.Pick(.Some(rows[i+1])))) }
+                    }
+                    if b.pick is .None { v.key(.Down, ui.Mods {}, .Tune(.Pick(.Some(rows[0])))) }
+                }
+            }
+            }
+        }
+    }
+}

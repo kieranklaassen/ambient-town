@@ -62,6 +62,50 @@ priv fn on_meter_test(mut s: MeterTest, move msg: MeterMsg, move cmds: ui.Cmds<M
     cmds
 }
 
+priv fn draw_flat_test(s: MeterTest, mut v: ui.View<MeterMsg>) {
+    town.pro.horizontal_meter(mut v, "output", s.m, town.pro.Info { title: "Level", text: "Master peak." },
+        town.pro.Look.own(), { move i => MeterMsg.Say(move i) })
+}
+
+test "the flat peak changes the whole fill only above -6 and keeps a mark even below the floor" {
+    let l = town.pro.Look.own()
+    assert flat_ink(-9.0, l) == l.meter && flat_ink(-6.0, l) == l.meter
+    assert flat_ink(-5.9, l) == l.meter_hot && flat_ink(1.0, l) == l.meter_hot
+    let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 36.0, 6.0), 0u64)
+    let m = town.pro.Meter {}
+    paint_flat(mut c, m, 36.0, l)
+    assert c.len() == 1
+    m.read(-80.0, -90.0, 0)
+    c.begin()
+    paint_flat(mut c, m, 36.0, l)
+    assert c.len() == 2
+    m.read(1.0, -9.0, 10)
+    m.read(-9.0, -12.0, 20)
+    c.begin()
+    paint_flat(mut c, m, 36.0, l)
+    assert c.len() == 3 && m.held == 1.0 && meter_place(m.peak) == 0.85
+}
+
+test "the speaker and horizontal peak share one info entry and do not clear the hold" {
+    let s = MeterTest {}
+    s.m.read(-2.0, -12.0, 0)
+    let w = ui.Scene.open<MeterMsg>(32, 80.0, 40.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_flat_test)
+    let id = ui.key("output")
+    assert w.rect_of(id.child("peak")) is .Some(r) && r.x == 15.0 && r.w == 36.0 && r.h == 6.0
+    w.input_with(mut s, .Move { x: 5.0, y: 12.0 }, draw_flat_test, on_meter_test)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_flat_test)
+    w.input_with(mut s, .Move { x: 30.0, y: 12.0 }, draw_flat_test, on_meter_test)
+    assert s.entries == 1
+    w.input_with(mut s, .Key { key: .Tab }, draw_flat_test, on_meter_test)
+    assert w.focused() == id && s.entries == 2
+    w.input_with(mut s, .Down { x: 30.0, y: 12.0 }, draw_flat_test, on_meter_test)
+    w.input_with(mut s, .Up { x: 30.0, y: 12.0 }, draw_flat_test, on_meter_test)
+    assert s.m.held == -2.0 && s.clicks == 0
+}
+
 test "0 dB latches the lamp until one click clears it and the held peak, not the bars" {
     let s = MeterTest {}
     s.m.read(-0.1, -6.0, 0u64)

@@ -60,6 +60,7 @@ pub fn Engine.show(mut e: town.engine.Engine, score: town.score.Score, catalog: 
     e.catalog = catalog.clone()
     open_tone(e.clock, e.catalog, e.folder)
     let next = build(score, [], e.folder, e.catalog, e.sources, e.plugs, mut e.graph)
+    metronome(mut next, mut e.graph, score, e.catalog, e.folder)
     e.shown = .Some(score.clone())
     set_levels(next, e.trims)
     tell(e.clock, NEXT, next.root)

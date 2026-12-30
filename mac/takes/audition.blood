@@ -1,0 +1,47 @@
+namespace town.takes
+
+// Like instrumentPhrase on the page, strike at most eight roots including
+// both ends of the keyboard. Release each before the next note starts.
+fn preview_instrument(folder: str, catalog: town.sound.Catalog, move sheet: Sheet) -> Option<town.sound.Frames> needs { std.Unsafe, town.sound.Library, town.sound.Dsp } {
+    let roots: Vec<f64> = []
+    for z in sheet.map.zones { if !roots.contains(z.root) { roots.push(z.root) } }
+    if roots.is_empty() { return .None }
+    roots.sort()
+    let n = std.num.min(8u64, roots.len())
+    let step = std.f64.min(1.2, 6.5 / n.to_f64()) * 48000.0
+    let gate = (step * 0.9).round().to_u64()
+    let params: Map<str, f64> = Map.new()
+    params.insert("attack", sheet.map.attack); params.insert("release", sheet.map.release)
+    let device = town.score.Device { id: "preview", device_id: "zone-sampler", params }
+    let score = town.score.Score {
+        id: "preview", name: "Preview", transport: town.score.Transport { brace: town.score.Loop { enabled: false, length_sec: .Some(8.0) }, quantize: .Null }
+        tempo: [town.score.Tempo { at_sec: 0.0, bpm: 120.0 }], master: town.score.Master { level: 1.0, inserts: [] }
+        tracks: [.Instrument { id: "synth", name: "Keys", destination: .Master, strip: town.score.Strip { inserts: [], sends: [] }, device }]
+        sources: [], element_tracks: [], groups: [], returns: [], lanes: [], modulators: [], routes: [], scenes: [], slots: []
+        meta: .Some(std.json.Value.parse(r#"{"instrument":{"id":"preview"}}"#) catch { _ => { return .None } })
+    }
+    let e = town.engine.Engine.offline(folder, catalog)
+    defer e.finish()
+    e.zone("preview", move sheet.map, move sheet.frames) catch { _ => { return .None } }
+    e.show(score, catalog)
+    let audio = town.sound.Frames { rate: 48000.0, left: [], right: [] }
+    for i in 0..n {
+        let index = if roots.len() <= 8 { i } else { (i * (roots.len()-1) + 3) / 7 }
+        let hz = 440.0 * std.f64.pow(2.0, (roots[index] - 69.0)/12.0)
+        let id = (i+1).to_u32()
+        e.note_on("synth", town.desk.Note { id, hz: hz.to_f32(), force: 0.8 })
+        let held = e.read(gate)
+        e.note_off("synth", id)
+        let rest = e.read((if i+1 == n { 72000u64 } else { step.round().to_u64() }) - gate)
+        audio.left.append_move(move held.left); audio.right.append_move(move held.right)
+        audio.left.append_move(move rest.left); audio.right.append_move(move rest.right)
+    }
+    let high = peak(audio)
+    if high <= 0.0 { return .None }
+    let gain = std.f64.pow(10.0, -6.0/20.0) / high
+    for i in 0..audio.left.len() {
+        let g = (gain * std.f64.min(1.0, (audio.left.len()-1-i).to_f64()/12000.0)).to_f32()
+        audio.left[i] *= g; audio.right[i] *= g
+    }
+    .Some(move audio)
+}

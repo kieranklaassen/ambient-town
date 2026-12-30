@@ -83,6 +83,54 @@ pub fn describe_newer_json(newer: NewerSave) -> std.json.Value {
     b.finish()
 }
 
+// The agent joins this with its local file state. Never include a request,
+// server address, download path or any local session while following.
+fn cloud_state(s: State) -> std.json.Value {
+    let b = std.json.object()
+    b.push("following", flag(s.line.following))
+    if s.account is .Some(_) || s.line.following { b.push("station", field(roster(s.line), "station")) }
+    if s.line.following { return b.finish() }
+    let kept = std.json.object()
+    kept.push("state", word(if s.server is .None { "no-server" } else if s.account is .None { "signed-out" } else if s.kept.on { "ready" } else { "off" }))
+    let files = std.buf.new<std.json.Value>()
+    for f in s.kept.files {
+        if f.round == s.kept.round && f.state != "local" && !export_format(f.file.name).is_empty() {
+            files.push(wire([("file", word(f.file.name)), ("state", word(f.state))]))
+        }
+    }
+    if files.len() > 0 { kept.push("lastExport", .List { items: move files }) }
+    if !s.kept.limits.is_null() { kept.push("files", num(count_at(s.kept.used, "files"))) }
+    b.push("kept", kept.finish())
+    let session = std.json.object()
+    if s.account is .Some(a) {
+        session.push("account", word(a.email))
+        let sharing = !s.shared.is_empty()
+        for row in s.sessions { if row.shared_with > 0 { sharing = true } }
+        if sharing { session.push("accountName", if a.name is .Some(name) { word(name) } else { .Null }) }
+        if s.link is .Some(link) && link.id is .Some(id) && link.account == a.id {
+            let saved = std.json.object()
+            saved.push("sessionId", num(id))
+            saved.push("name", word(link.name))
+            saved.push("changedSinceSaved", flag(link.edited))
+            if link.behind { saved.push("accountBehind", flag(true)) }
+            for row in s.sessions { if row.id == id && row.shared_with > 0 { saved.push("sharedWithCount", num(row.shared_with)) } }
+            session.push("saved", saved.finish())
+            if link.shared_by is .Some(by) { session.push("whose", word(by)) }
+        }
+        if s.ended is .Some(e) { session.push("ended", wire([("by", word(e.by)), ("name", word(e.name))])) }
+        if s.newer is .Some(n) {
+            let newer = describe_newer_json(n)
+            if n.named { newer = set_json_key(newer, "sameNameOnly", flag(true)) }
+            session.push("newerInAccount", newer)
+        }
+    } else {
+        session.push("account", .Null)
+        if s.server is .Some(_) { session.push("canSignIn", flag(true)) }
+    }
+    b.push("session", session.finish())
+    b.finish()
+}
+
 /// Counts strokes (clips across audio tracks) and sources in a `town.score.Score`.
 pub fn score_counts(score: town.score.Score) -> (u64, u64) {
     let strokes: u64 = 0u64

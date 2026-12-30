@@ -11,7 +11,7 @@ priv fn message(id: u64, name: str, args: str) -> std.json.Value {
 
 test "every tool has one home or a named refusal" {
     let tools = json(TOOLS)
-    let names = std.text.split("find_tools get_guide get_notes set_outside_agent get_mix get_sound get_state list_sounds list_strokes new_session open_session_file redo save_now save_session_file seek set_channel_mix set_control render_audio_preview set_sound_mix set_theme set_transport undo $SETTINGS $ARRANGEMENT $UNBUILT", " ")
+    let names = std.text.split("find_tools get_guide get_notes set_outside_agent get_mix get_state list_strokes new_session open_session_file redo save_now save_session_file seek set_channel_mix set_control render_audio_preview set_sound_mix set_theme set_transport undo $SETTINGS $ARRANGEMENT $UNBUILT", " ")
     for (part, group) in errands() {
         assert !(part is .App) && !(part is .Agent)
         for name in std.text.split(group, " ") { names.push(name.clone()) }
@@ -47,6 +47,9 @@ test "an errand keeps its arguments and the three kinds of answer" {
         let dial = r#"{"dial":"energy","value":73}"#
         s.receive(desk, message(5, "set_dial", dial), mut out, 0)
         assert out.all[4].ask is .Have { part: .Play, tool: "set_dial", with } && with == json(dial)
+        let vibe = r#"{"amount":0.25}"#
+        s.receive(desk, message(6, "set_vibe", vibe), mut out, 0)
+        assert out.all[5].ask is .Have { part: .Field, tool: "set_vibe", with } && with == json(vibe)
     }
 }
 
@@ -224,17 +227,37 @@ test "the window answers from the open piece" {
     provide { std.sys.Host } {
         let desk = sample()?
         let out = town.desk.Asks.new(.Agent, 1)
-        for (name, key) in [("list_sounds", "sounds"), ("get_sound", "name"), ("list_strokes", "strokes"), ("get_mix", "controls")] {
+        for (name, key) in [("list_strokes", "strokes"), ("get_mix", "controls")] {
             let s = State {}
-            let args = if name == "get_sound" { r#"{"soundId":1000000101}"# } else { "{}" }
-            s.receive(desk, message(1, name, args), mut out, 0)
+            s.receive(desk, message(1, name, "{}"), mut out, 0)
             let reply = std.json.Value.parse_bytes(s.wire.output)?.get("result")?
             assert !flag(reply, "isError")
             let body = std.json.Value.parse(reply.get("content")?.at(0)?.get("text")?.as_str() ?? "")?
             assert body.get_view(key) is .Some
             if name == "list_strokes" { assert field(body, key).len() == count(desk.piece.session.score) }
-            if name == "get_sound" { assert text(body, key) == "Low drone D" }
         }
+    }
+}
+
+test "Library lists sounds and the open piece can describe a missing id" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        let out = town.desk.Asks.new(.Agent, 1)
+        let s = State {}
+        let args = r#"{"source":"take","limit":2,"offset":1}"#
+        s.receive(desk, message(1, "list_sounds", args), mut out, 0)
+        assert out.all[0].ask is .Have { part: .Library, tool: "list_sounds", with } && with == json(args)
+        let page = json(r#"{"total":2,"offset":1,"sounds":[{"soundId":3000000007}]}"#)
+        s.answered(desk, town.desk.Answer { id: 1, outcome: .Told(page.clone()) }, mut out)
+        assert read_answer(mut s) == page
+        let one = r#"{"soundId":1000000101}"#
+        s.receive(desk, message(2, "get_sound", one), mut out, 0)
+        assert out.all[1].ask is .Have { part: .Library, tool: "get_sound", with } && with == json(one)
+        s.answered(desk, town.desk.Answer { id: 2, outcome: .Refused { why: "There is no sound 1000000101. Call list_sounds for the ids there are." } }, mut out)
+        assert text(read_answer(mut s), "name") == "Low drone D"
+        s.receive(desk, message(3, "get_sound", one), mut out, 0)
+        s.answered(desk, town.desk.Answer { id: 3, outcome: .Refused { why: "Still reading the sounds." } }, mut out)
+        assert s.wire.output.to_str()?.contains("Still reading the sounds.")
     }
 }
 
@@ -273,6 +296,8 @@ test "the model asks Field about whole strokes last first and reads its standing
         c.answer(town.desk.Answer { id: 22, outcome: .Told(offer.clone()) }, desk, mut out)
         assert out.all.len() == 4 && out.all[3].ask is .Have { part: .Field, tool: "get_loop_offer", with } && with == json("{}")
         c.answer(town.desk.Answer { id: 23, outcome: .Told(offer.clone()) }, desk, mut out)
+        assert out.all[4].ask is .Have { part: .Cloud, tool: "get_cloud_state", .. }
+        c.answer(town.desk.Answer { id: 24, outcome: .Told(json(r#"{"following":false,"session":{"account":null,"canSignIn":true}}"#)) }, desk, mut out)
         let results = json(c.history[1]).get("content")?
         let added = json(text(results.at(0)?, "content"))
         let painted = added.get("painted")?
@@ -280,6 +305,7 @@ test "the model asks Field about whole strokes last first and reads its standing
         assert out.all[1].ask is .Have { with, .. } && text(with, "strokeId") == text(painted.at(1)?, "strokeId")
         assert added.get("loopOffer")? == offer && text(added, "ask").contains("answer_loop_offer")
         let state = json(text(results.at(1)?, "content"))
+        assert flag(state.get("session")?, "canSignIn")
         assert state.get("timeline")?.get("loopOffer")? == offer && state.get("hints")?.at(0)? == added.get("ask")?
         assert h.back.len() == 1
     }
@@ -311,6 +337,7 @@ test "the door keeps the painted result when Field has no offer or refuses the l
             s.receive(desk, message(3, "get_state", "{}"), mut out, 0)
             assert out.all[3].ask is .Have { part: .Field, tool: "get_loop_offer", .. }
             s.answered(desk, town.desk.Answer { id: 13, outcome: move answer }, mut out)
+            s.answered(desk, town.desk.Answer { id: 14, outcome: .Refused { why: "Unavailable" } }, mut out)
             let timeline = read_answer(mut s).get("timeline")?
             assert timeline.get_view("loopOffer") is .None && timeline.get("strokes")?.as_u64() == .Some(total - 1)
         }
@@ -692,9 +719,33 @@ test "only an exact recent path bypasses the picker and closing the picker cance
         assert text(read_answer(mut s), "file") == "/Rain study.ambient"
         s.receive(desk, message(5, "get_state", "{}"), mut out, 0)
         s.answered(desk, town.desk.Answer { id: 4, outcome: .Told(.Null) }, mut out)
+        s.answered(desk, town.desk.Answer { id: 5, outcome: .Told(json(r#"{"following":false}"#)) }, mut out)
         let session = read_answer(mut s).get("session")?
         assert text(session.get("saved")?, "file") == "/Rain study.ambient"
         assert session.get("recentFiles")? == json(r#"["/file.ambient","/Rain study.ambient"]"#)
+    }
+}
+
+test "a linked file and its account share one saved entry, and a follower sees only the station" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        desk.file = .Some("/Rain.ambient")
+        desk.recent = ["/Rain.ambient"]
+        let s = State {}
+        let out = town.desk.Asks.new(.Agent, 1)
+        let cloud = json(r#"{"following":false,"station":{"name":"Studio"},"kept":{"state":"ready","lastExport":[{"file":"rain.wav","state":"kept"}]},"session":{"account":"a@example.org","token":"private","saved":{"sessionId":12,"name":"Rain","changedSinceSaved":true,"accountBehind":true}}}"#)
+        s.receive(desk, message(1, "get_state", "{}"), mut out, 0)
+        s.answered(desk, town.desk.Answer { id: 1, outcome: .Told(.Null) }, mut out)
+        s.answered(desk, town.desk.Answer { id: 2, outcome: .Told(cloud.clone()) }, mut out)
+        let state = read_answer(mut s)
+        assert state.get("station")? == cloud.get("station")? && state.get("kept")? == cloud.get("kept")?
+        let session = state.get("session")?
+        assert text(session, "account") == "a@example.org" && !state.encode().contains("private")
+        assert session.get("saved")? == json(r#"{"sessionId":12,"name":"Rain","changedSinceSaved":true,"accountBehind":true,"file":"/Rain.ambient"}"#)
+        s.receive(desk, message(2, "get_state", "{}"), mut out, 0)
+        s.answered(desk, town.desk.Answer { id: 3, outcome: .Told(.Null) }, mut out)
+        s.answered(desk, town.desk.Answer { id: 4, outcome: .Told(json(r#"{"following":true,"station":{"name":"Remote"}}"#)) }, mut out)
+        assert read_answer(mut s) == json(r#"{"station":{"name":"Remote"}}"#)
     }
 }
 

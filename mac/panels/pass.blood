@@ -1,0 +1,106 @@
+namespace town.panels
+
+fn set_pass(mut s: State, errand: town.desk.Errand, mut out: town.desk.Asks) {
+    if errand.with.get_view("pass") is .Some(value) && value.as_f64() is .Some(n) && n >= 1.0 && n <= 9999.0 && n.floor() == n {
+        let id = out.ask(.Round { pass: n.to_u64() - 1 })
+        s.rounds.insert(id, errand.id)
+        return
+    }
+    let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "Give pass as a whole number from 1 to 9999." } })
+}
+
+priv fn chance_words(n: f64) -> str {
+    for (value, label) in [(1.0f64, "every pass"), (0.75, "3 in 4"), (2.0/3.0, "2 in 3"), (0.5, "1 in 2"), (1.0/3.0, "1 in 3"), (0.25, "1 in 4")] {
+        if (n-value).abs() < 1e-6 { return label.clone() }
+    }
+    "${(n*100.0).round().to_u64()}%"
+}
+
+priv fn pass_report(desk: town.desk.Town) -> std.json.Value {
+    let score = desk.piece.session.score
+    let (bpm, beats, unit, _, written) = timing(score)
+    let beat = 60.0/bpm
+    let bar = beats.to_f64()*4.0/unit.to_f64()
+    let length = score.transport.brace.length_sec ?? (written*4.0*beat)
+    let seed = score.transport.seed ?? 0.0
+    let lanes: Map<str, u64> = Map.new()
+    let elapsed = desk.pass.to_f64()*length + desk.at
+    for t in score.tracks {
+        if t is .Audio { id, loop_length_sec: .Some(sec), .. } && sec > 0.0 && sec != length {
+            let pass = (elapsed/sec).floor()
+            lanes.insert(id.clone(), (pass + if (pass+1.0)*sec - elapsed <= 1e-9 { 1.0 } else { 0.0 }).to_u64())
+        }
+    }
+    let sitting = std.buf.new<std.json.Value>()
+    let count: u64 = 0
+    for stroke in town.piece.strokes(score) {
+        if stroke.chance >= 1.0 { continue }
+        count += 1
+        let pass = lanes.get_cloned("brush-${stroke.source}") ?? desk.pass
+        if stroke.stay.is_some() || town.score.sounds_on(seed, stroke.id, stroke.chance, pass) { continue }
+        let row = std.json.object()
+        row.push("strokeId", .Str { value: stroke.id.clone() })
+        row.push("name", .Str { value: stroke.name.clone() })
+        row.push("chance", .Str { value: chance_words(stroke.chance) })
+        sitting.push(row.finish())
+    }
+    let report = std.json.object()
+    report.push("state", .Str { value: if desk.playing is .Playing { "playing" } else { "stopped" } })
+    report.push("positionSec", std.json.Value.from_f64((desk.at*100.0).round()/100.0))
+    report.push("loop", .Bool { value: score.transport.brace.enabled })
+    report.push("loopBrace", .Null)
+    report.push("bpm", std.json.Value.from_f64(bpm))
+    report.push("bars", std.json.Value.from_f64((length/(beat*bar)).round()))
+    report.push("loopLengthSec", std.json.Value.from_f64((length*10000.0).round()/10000.0))
+    report.push("beatSec", std.json.Value.from_f64((beat*10000.0).round()/10000.0))
+    report.push("seed", std.json.Value.from_f64(seed))
+    report.push("pass", std.json.Value.from_u64(desk.pass+1))
+    report.push("strokesLeftToChance", std.json.Value.from_u64(count))
+    report.push("sittingOutThisPass", .List { items: move sitting })
+    report.finish()
+}
+
+fn answer_pass(desk: town.desk.Town, to: u64, answer: town.desk.Answer, mut out: town.desk.Asks) {
+    let outcome: town.desk.Outcome = if answer.outcome is .Done { .Told(pass_report(desk)) } else { answer.outcome.clone() }
+    let _ = out.ask(.Reply { to, outcome: move outcome })
+}
+
+test "set_pass 7 asks for round 6 and reports the draws on each lane after the answer" {
+    provide { std.sys.Host } {
+        let session = town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
+        let desk = town.desk.Town { piece: town.score.Document { session, assets: Map.new() }, catalog: town.sound.Catalog { sounds: [] }, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
+        desk.piece.session.score.transport.seed = .Some(7.0)
+        desk.piece.session.score.transport.brace.length_sec = .Some(32.0)
+        desk.piece.session.score.tracks = []
+        // live-mix soundsOnPass: with seed 7, a sounds on round 3 but not 6; b sits out both.
+        for (id, source, sec) in [("a", "1", 64.0f64), ("b", "2", 32.0)] {
+            let clip = town.score.Clip { id: id.clone(), source_id: source.clone(), start_sec: 0.0, duration_sec: 1.0, offset_sec: 0.0, fade_in_sec: 0.0, fade_out_sec: 0.0, fade_curve: "linear", gain_db: 0.0, chance: .Some(0.5) }
+            desk.piece.session.score.tracks.push(.Audio { id: "brush-$source", name: source.clone(), destination: .Master, strip: town.score.Strip { inserts: [], sends: [] }, lookahead_sec: .None, preload_sec: .None, stretch: .None, loop_length_sec: .Some(sec), clips: [clip] })
+        }
+        let s = State {}
+        let cmds = ui.Cmds.new<Msg>()
+        let out = town.desk.Asks.new(.Panels, 41)
+        let errand = town.desk.Errand { id: 24, tool: "set_pass", with: std.json.Value.parse(r#"{"pass":7}"#) ?? .Null }
+        on(mut s, desk, .Do(errand), mut out, mut cmds)
+        assert out.all.len() == 1 && out.all[0].ask is .Round { pass: 6 }
+        desk.pass = 6
+        on(mut s, desk, .Answer(town.desk.Answer { id: 41, outcome: .Done }), mut out, mut cmds)
+        let .Reply { to: 24, outcome: .Told(report) } = out.all[1].ask else { assert false; return }
+        assert report.get_view("pass") is .Some(p) && p.as_u64() == .Some(7)
+        assert report.get_view("strokesLeftToChance") is .Some(n) && n.as_u64() == .Some(2)
+        let .Some(.List { items }) = report.get_view("sittingOutThisPass") else { assert false; return }
+        assert items.len() == 1 && items[0].get_view("strokeId") is .Some(id) && id.as_str() == .Some("b")
+        assert items[0].get_view("chance") is .Some(label) && label.as_str() == .Some("1 in 2")
+    }
+}
+
+test "set_pass refuses invalid pass numbers without moving" {
+    let s = State {}
+    for n in [0.0f64, 1.5, 10000.0] {
+        let out = town.desk.Asks.new(.Panels, 1)
+        let with = std.json.object()
+        with.push("pass", std.json.Value.from_f64(n))
+        set_pass(mut s, town.desk.Errand { id: 2, tool: "set_pass", with: with.finish() }, mut out)
+        assert out.all.len() == 1 && out.all[0].ask is .Reply { to: 2, outcome: .Refused { .. } }
+    }
+}
