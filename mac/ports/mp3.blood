@@ -108,6 +108,15 @@ priv fn Encoder.frame(mut e: Encoder, sound: town.sound.Frames, at: u64, mut b: 
     b.bytes.resize(size, 0)
 }
 
+/// Convert a saved 24-bit Town export on a worker. Never replace an existing file.
+pub fn wav_to_mp3(wav: str, mp3: str) -> Option<u64> needs { std.sys.Fs } {
+    let sound = read_render(wav, .Pcm24)?
+    let fd = std.sys.Fs.open(mp3, .CreateNew) catch { _ => { return .None } }
+    let bytes = write_mp3(move fd, sound)
+    if bytes is .None { discard_render(mp3) }
+    bytes
+}
+
 /// Takes ownership of the newly opened file. No tag or Info frame precedes the sound.
 pub fn write_mp3(move fd: std.os.Fd, sound: town.sound.Frames) -> Option<u64> needs { std.sys.Fs } {
     let .Some(index) = rate_index(sound.rate) else { std.sys.Fs.close_quiet(move fd); return .None }

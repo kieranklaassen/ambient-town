@@ -434,7 +434,7 @@ pub fn on(
     if s.line.following {
         match msg {
             .Close | .Hover { .. } | .Control(_) | .Kept(.Back) => {}
-            .Do(e) => if e.tool != "get_stations" && e.tool != "set_station" { refuse_errand(mut out, e.id, "Play here before working on this Mac's account."); return }
+            .Do(e) => if e.tool != "get_stations" && e.tool != "set_station" && e.tool != "get_cloud_state" { refuse_errand(mut out, e.id, "Play here before working on this Mac's account."); return }
             .Look => {
                 s.polling = false
                 poll_bench(mut s, desk, bench, mut out, mut cmds)
@@ -1090,6 +1090,10 @@ priv fn handle_errand(
     let tool = errand.tool
     let with = errand.with
 
+    if tool == "get_cloud_state" {
+        tell_errand(mut out, eid, cloud_state(s))
+        return
+    }
     if tool == "get_kept_exports" || tool == "set_keep_exports" || tool == "save_kept_export" || tool == "delete_kept_export" {
         kept_tool(mut s, .Some(eid), tool, with, bench, mut out, mut cmds)
         return

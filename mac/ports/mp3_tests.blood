@@ -42,6 +42,27 @@ test "44.1 kHz pads 44 of every 49 frames and repeats the same bytes" {
     }
 }
 
+test "Square converts a saved stereo export across a chunk boundary without replacing files" {
+    provide { std.sys.MemFs } {
+        let sound = town.sound.Frames { rate: 48000.0, left: std.Vec.filled(33000, 0.0f32), right: std.Vec.filled(33000, 0.0f32) }
+        sound.left[100] = -0.75
+        sound.right[32800] = 0.5
+        let saved = std.sys.Fs.open("/saved", .CreateNew)?
+        assert write_frames(move saved, sound, false)
+        let wav = std.sys.Fs.read("/saved")?
+        let fd = std.sys.Fs.open("/direct", .CreateNew)?
+        assert write_mp3(move fd, sound) is .Some(_)
+        let direct = std.sys.Fs.read("/direct")?
+        assert wav_to_mp3("/saved", "/copy") == .Some(direct.len())
+        assert std.bytes.eq(std.sys.Fs.read("/copy")?, direct)
+        assert wav_to_mp3("/saved", "/saved") is .None
+        assert std.bytes.eq(std.sys.Fs.read("/saved")?, wav)
+        std.sys.Fs.write("/bad", [1, 2])?
+        assert wav_to_mp3("/bad", "/failed") is .None
+        assert !std.sys.Fs.exists("/failed")?
+    }
+}
+
 test "an existing MP3 moves both files to the same free name from one bounce" {
     let session = provide { std.sys.Host } { town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)? }
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Test } {
