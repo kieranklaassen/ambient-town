@@ -1,0 +1,119 @@
+namespace town.piece
+
+test "changing desks keeps a strip off and another bypassed and converts the hiss" {
+    let s = plain_score()
+    let h = History.new()
+    h.amends(mut s, [setting(s, "desk", "future", .Bool { value: true })])?
+    let before = s.clone()
+    assert mix_desk(s) == MixDesk {}
+    let first = put_on_desk(s, .Some("iron-desk"), .Some(1.5), .Some(0.25))?
+    assert first.label == "Mix on Iron Desk"
+    h.does(mut s, move first)?
+    assert mix_desk(s) == MixDesk { desk: .Some("iron-desk"), amount: 1.5, hiss: 0.25, strips: 2, last: .Plain }
+    let sum = s.master.inserts[0]
+    assert sum.id == "desk:master" && sum.params.get("strip")? == 1.0 && sum.params.get("place")? == 2.0
+    let keys = strip(s, "synth")?.inserts[0]
+    assert keys.params.get("strip")? == 1.0 && keys.params.get("place")? == 0.0
+    assert strip(s, "input")?.inserts[0].params.get("strip")? == 2.0
+    assert marked(entry(s.meta, "desk"), "future")
+    let off = take_off_desk(s, "input")
+    h.does(mut s, move off)?
+    h.does(mut s, edit(r#"{"type":"batch","ops":[{"type":"device.bypass","device":"desk:synth","bypass":true},{"type":"device.setParam","device":"desk:synth","param":"drive","value":0.4}]}"#)?)?
+    let iron = s.clone()
+    let next = put_on_desk(s, .Some("broadcast-desk"), .None, .None)?
+    h.does(mut s, move next)?
+    assert mix_desk(s) == MixDesk { desk: .Some("broadcast-desk"), amount: 1.5, hiss: 0.25, strips: 1, off: ["input"], last: .On("iron-desk") }
+    let changed = strip(s, "synth")?.inserts[0]
+    assert changed.bypass && changed.params.get("hiss")? == -85.0 && !changed.params.contains("drive")
+    let back = put_back_on_desk(s, .None)
+    h.does(mut s, move back)?
+    assert mix_desk(s).off.is_empty() && strip(s, "input")?.inserts[0].params.get("hiss")? == -85.0
+    let compare = compare_desks(s)
+    h.does(mut s, move compare)?
+    assert s.tracks == iron.tracks
+    while !h.back.is_empty() { h.undo(mut s)? }
+    assert s == before
+}
+
+test "comparing twice leaves no step unless a strip lost its automation" {
+    let s = plain_score()
+    let h = History.new()
+    let iron = put_on_desk(s, .Some("iron-desk"), .None, .None)?
+    h.does(mut s, move iron)?
+    let before = s.clone()
+    assert alike(field_of(entry(s.meta, "desk"), "last"), std.json.Value.parse(r#"{"desk":null,"strips":{},"off":[]}"#)?)
+    let plain = compare_desks(s)
+    h.does(mut s, move plain)?
+    assert mix_desk(s) == MixDesk { last: .On("iron-desk") }
+    let again = compare_desks(s)
+    h.does(mut s, move again)?
+    assert s == before && h.back.len() == 1
+    let valve = put_on_desk(s, .Some("valve-desk"), .None, .None)?
+    h.does(mut s, move valve)?
+    let start = s.clone()
+    for i in 0..2 {
+        let compare = compare_desks(s)
+        h.does(mut s, move compare)?
+    }
+    assert s == start && h.back.len() == 2
+    h.undo(mut s)?
+    assert s == before
+    h.redo(mut s)?
+    h.does(mut s, edit(r#"{"type":"lane.add","lane":{"id":"gain","target":{"kind":"device","device":"desk:synth","param":"gain"},"breakpoints":[{"timeSec":0,"value":1}]}}"#)?)?
+    let drawn = s.clone()
+    for i in 0..2 {
+        let compare = compare_desks(s)
+        h.does(mut s, move compare)?
+    }
+    assert s == start && h.back.len() == 4
+    h.undo(mut s)?
+    assert s == drawn
+}
+
+test "turns of one desk knob undo together across an amendment but not another edit" {
+    let s = plain_score()
+    let h = History.new()
+    let first = put_on_desk(s, .Some("iron-desk"), .None, .None)?
+    h.does(mut s, move first)?
+    let up = desk_amount(s, 1.4)
+    h.does(mut s, move up)?
+    h.amends(mut s, edit(r#"{"type":"source.add","source":{"id":"take"}}"#)?.operations)?
+    h.does(mut s, idle())?
+    let more = desk_amount(s, 4.0)
+    h.does(mut s, move more)?
+    assert h.back.len() == 2 && mix_desk(s).amount == 2.0
+    assert h.back[1].label == "Change how much of the desk"
+    for amount in [1.8f64, 1.6] {
+        let turn = desk_amount(s, amount)
+        h.moves(mut s, move turn)?
+        h.does(mut s, idle())?
+    }
+    let press = desk_amount(s, 1.2)
+    h.does(mut s, move press)?
+    assert h.back.len() == 5
+    for amount in [1.6f64, 1.8, 2.0] {
+        h.undo(mut s)?
+        assert mix_desk(s).amount == amount
+    }
+    let hiss = desk_hiss(s, 0.7)
+    h.does(mut s, move hiss)?
+    let less = desk_amount(s, 0.7)
+    h.does(mut s, move less)?
+    assert h.back.len() == 4
+    h.undo(mut s)?
+    assert mix_desk(s).amount == 2.0
+    h.undo(mut s)?
+    h.undo(mut s)?
+    assert mix_desk(s).amount == 1.0 && mix_desk(s).hiss == 0.0 && s.sources[0].id == "take"
+    h.redo(mut s)?
+    let again = desk_amount(s, 1.5)
+    h.does(mut s, move again)?
+    assert h.back.len() == 3
+    let drag = desk_amount(s, 1.1)
+    h.moves(mut s, move drag)?
+    h.cancels(mut s)?
+    let down = desk_amount(s, 1.0)
+    h.does(mut s, move down)?
+    h.undo(mut s)?
+    assert mix_desk(s).amount == 1.5
+}
