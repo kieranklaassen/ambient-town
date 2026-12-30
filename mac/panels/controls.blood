@@ -1,5 +1,4 @@
-/// Shared maths, formatting, icons, hover info and temporary controls for `town.panels`.
-/// Control signatures stay plain so `town.pro` can replace them directly later.
+/// Maths, readouts, signs and the controls of a strip.
 namespace town.panels
 
 pub const FADER_MIN_DB: f64 = -60.0
@@ -14,6 +13,7 @@ pub struct Info {
     pub key: str
     pub title: str
     pub text: str
+    pub scroll: Option<(f32, f32)> = .None
 }
 
 /// What kind of sound a painted strip carries, for its glyph and default EQ preset.
@@ -24,6 +24,13 @@ pub enum SoundKind { Drone, Pad, Texture, Melodic, Oneshot, Beat }
 pub fn fader_db_to_level(db: f64) -> f64 {
     if !std.f64.is_finite(db) || db <= FADER_MIN_DB { 0.0 }
     else { std.f64.pow(10.0, db / 20.0) }
+}
+
+// Fixed controls stop at 1.5, which has its own tenth on the scale.
+fn at_level(owner: str, db: f64) -> f64 {
+    let at = std.f64.floor(db * 10.0 + 0.5) / 10.0
+    if at >= 3.5 && (owner == "synth" || owner == "input" || owner == "master" || owner == "clips") { return 1.5 }
+    fader_db_to_level(at)
 }
 
 /// Converts a linear gain to a clamped fader dB reading in [-60, 6].
@@ -42,7 +49,7 @@ pub fn db_to_fader_place(db: f64) -> f32 {
 pub fn fader_place_to_db(place: f32) -> f64 {
     let r = town.pro.Range { least: FADER_MIN_DB.to_f32(), most: FADER_MAX_DB.to_f32(), start: 0.0 }
     let raw = r.value(place).to_f64()
-    std.f64.round(raw * 10.0) / 10.0
+    std.f64.floor(raw * 10.0 + 0.5) / 10.0
 }
 
 /// Maps a dBFS meter reading onto [0, 1] across [-60, 0].
@@ -73,7 +80,7 @@ priv fn tenths_str(abs_tenths: u64) -> str {
 pub fn format_db(db: f64, with_unit: bool) -> str {
     let suffix = if with_unit { " dB" } else { "" }
     if !std.f64.is_finite(db) || db <= FADER_MIN_DB { return "−∞$suffix" }
-    let rounded = std.f64.round(db * 10.0).to_i64()
+    let rounded = std.f64.floor(db * 10.0 + 0.5).to_i64()
     if rounded == 0 { return "0.0$suffix" }
     if rounded < 0 {
         let mag = (0 - rounded).to_u64()
@@ -134,7 +141,6 @@ pub fn clock_length(sec: f64) -> str {
 /// Splits a strip name into two balanced lines when it does not fit comfortably on one.
 pub fn name_lines(name: str) -> (str, str) {
     let trimmed = name.trim()
-    if trimmed.len() <= 11 { return (trimmed, "") }
     let raw = trimmed.split(" ")
     let words: Vec<str> = []
     for w in raw { if w.len() > 0 { words.push(w.clone()) } }
@@ -169,17 +175,8 @@ pub fn name_lines(name: str) -> (str, str) {
     (first, second)
 }
 
-/// The six brush colours from today's Graphite scheme (`welcome.css` / `family-hue.ts`).
 pub fn brush_hue(index: u64, l: town.pro.Look) -> ui.Color {
-    match index {
-        1 => town.pro.ink(0x5FB3A6)
-        2 => town.pro.ink(0x5A9AC0)
-        3 => town.pro.ink(0xA9B060)
-        4 => town.pro.ink(0x6FA070)
-        5 => town.pro.ink(0xD0B860)
-        6 => town.pro.ink(0x8F9994)
-        _ => l.accent
-    }
+    if index > 0 && index <= 8 { l.clip[index - 1] } else { l.accent }
 }
 
 pub fn keys_hue() -> ui.Color { town.pro.ink(0xD9A0E8) }
@@ -207,6 +204,10 @@ pub fn plate_color(device_id: str, l: town.pro.Look) -> ui.Color {
 /// Asks `.Say` once on enter and consumes subsequent moves without re-sending.
 pub fn hover_reply(hovered: str, info: Info, kind: ui.InputKind) -> ui.Reply<Msg> {
     match kind {
+        .Wheel { dx, dy, .. } => {
+            let .Some((x, end)) = info.scroll else { return .Pass }
+            .Send(.ScrollMix(std.num.clamp(x + (if dx != 0.0 { dx } else { dy }), 0.0, end)))
+        }
         .Move => {
             if hovered == info.key { .Take }
             else { .Send(.HoverInfo { key: info.key.clone(), title: info.title.clone(), text: info.text.clone() }) }
@@ -626,8 +627,7 @@ pub fn pan_dial(
                     _ => .Pass
                 }
             }
-            .Leave => hover_reply(hovered, info, .Leave)
-            _ => .Pass
+            _ => hover_reply(hovered, info, e.kind)
         }
     }
 }
@@ -666,9 +666,12 @@ pub fn channel_fader(
             // Cap position.
             let cy = top + (1.0 - place) * travel
             // Cap outer bevel, fill and center line.
-            c.line(ui.canvas.Pt.new(cx - 10.0, cy), ui.canvas.Pt.new(cx + 10.0, cy), ui.canvas.StrokeStyle { width: 12.0, ink: l.edge, caps: ui.CAP_ROUND })
-            c.line(ui.canvas.Pt.new(cx - 9.0, cy), ui.canvas.Pt.new(cx + 9.0, cy), ui.canvas.StrokeStyle { width: 10.0, ink: l.raised, caps: ui.CAP_ROUND })
-            c.line(ui.canvas.Pt.new(cx - 8.0, cy), ui.canvas.Pt.new(cx + 8.0, cy), ui.canvas.StrokeStyle { width: 1.6, ink: l.text })
+            c.line(ui.canvas.Pt.new(cx - 12.0, cy), ui.canvas.Pt.new(cx + 12.0, cy), ui.canvas.StrokeStyle { width: 16.0, ink: l.edge })
+            c.line(ui.canvas.Pt.new(cx - 11.0, cy), ui.canvas.Pt.new(cx + 11.0, cy), ui.canvas.StrokeStyle { width: 14.0, ink: l.raised })
+            for i in 0u64..3 {
+                let y = cy + i.to_f32() * 3.0 - 3.0
+                c.line(ui.canvas.Pt.new(cx - 10.0, y), ui.canvas.Pt.new(cx + 10.0, y), ui.canvas.StrokeStyle { width: 1.0, ink: if i == 1 { l.text } else { l.edge } })
+            }
         }
     }
     v.on_input { move e =>
@@ -687,7 +690,7 @@ pub fn channel_fader(
                         let start_place = db_to_fader_place(level_to_fader_db(d.start_val))
                         let next_place = ui.clamp01(start_place - (e.y - d.start_y) / travel)
                         let next_db = fader_place_to_db(next_place)
-                        let next_lvl = fader_db_to_level(next_db)
+                        let next_lvl = if next_db == std.f64.floor(level_to_fader_db(d.start_val) * 10.0 + 0.5) / 10.0 { d.start_val } else { at_level(owner, next_db) }
                         .Send(.DragMove { kind: .Level, owner: owner.clone(), next: next_lvl })
                     }
                     _ => hover_reply(hovered, info, .Move)
@@ -711,8 +714,7 @@ pub fn channel_fader(
                     _ => .Pass
                 }
             }
-            .Leave => hover_reply(hovered, info, .Leave)
-            _ => .Pass
+            _ => hover_reply(hovered, info, e.kind)
         }
     }
 }

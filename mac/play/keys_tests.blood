@@ -1,6 +1,6 @@
 namespace town.play
 
-priv fn make_town(instrument_id: str, meta_json: Option<str>) -> town.desk.Town fails { std.json.Bad } {
+fn make_town(instrument_id: str, meta_json: Option<str>) -> town.desk.Town fails { std.json.Bad } {
     let meta: Option<std.json.Value> = match meta_json {
         .Some(raw) => .Some(std.json.Value.parse(raw)?)
         .None => .None
@@ -66,7 +66,7 @@ priv fn key_event(move kind: ui.InputKind, mods: ui.Mods) -> ui.InputEvent {
     }
 }
 
-priv fn text_down(t: str, mods: ui.Mods) -> ui.InputEvent {
+fn text_down(t: str, mods: ui.Mods) -> ui.InputEvent {
     key_event(move ui.InputKind.Text { text: t.clone() }, mods)
 }
 
@@ -79,7 +79,7 @@ priv fn feed_event(
     desk: town.desk.Town,
     move ev: ui.InputEvent,
     mut asks: town.desk.Asks,
-) -> ui.Reply<town.play.Msg> needs { std.sys.Fs, std.sys.Env } {
+) -> ui.Reply<town.play.Msg> needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let reply = hears(s, desk, move ev)
     match reply.clone() {
         .Send(m) => {
@@ -91,17 +91,17 @@ priv fn feed_event(
     reply
 }
 
-priv fn send_msg(
+fn send_msg(
     mut s: town.play.State,
     desk: town.desk.Town,
     move msg: town.play.Msg,
     mut asks: town.desk.Asks,
-) needs { std.sys.Fs, std.sys.Env } {
+) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let cmds = ui.Cmds.new<town.play.Msg>()
     on(mut s, desk, move msg, mut asks, mut cmds)
 }
 
-priv fn note_events(asks: town.desk.Asks) -> Vec<str> {
+fn note_events(asks: town.desk.Asks) -> Vec<str> {
     let out: Vec<str> = []
     for req in asks.all {
         match req.ask {
@@ -140,7 +140,7 @@ test "keymap helpers: COMPUTER_KEYS, shift/apply octave and keyboard_note_label"
 }
 
 test "hears and on: chord of three keys, repeats and key gain" {
-    provide { std.sys.Host } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
         let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
         let s = town.play.State {}
         let asks = town.desk.Asks.new(.Play, 1)
@@ -184,7 +184,7 @@ test "hears and on: chord of three keys, repeats and key gain" {
 }
 
 test "hears and on: key-up after Shift changed the letter, modifier down, or computer keys switched off" {
-    provide { std.sys.Host } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
         let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
         let s = town.play.State {}
         let asks = town.desk.Asks.new(.Play, 1)
@@ -221,7 +221,7 @@ test "hears and on: key-up after Shift changed the letter, modifier down, or com
 }
 
 test "hears and on: Z and X move octave while keys are held, and held notes end at the pitch they began" {
-    provide { std.sys.Host } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
         let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
         let s = town.play.State {}
         let asks = town.desk.Asks.new(.Play, 1)
@@ -246,7 +246,7 @@ test "hears and on: Z and X move octave while keys are held, and held notes end 
 }
 
 test "hears and on: Blur releases computer keys only, leaving latched and pointer notes alone" {
-    provide { std.sys.Host } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
         let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
         let s = town.play.State {}
         let asks = town.desk.Asks.new(.Play, 1)
@@ -279,7 +279,7 @@ test "hears and on: Blur releases computer keys only, leaving latched and pointe
 }
 
 test "hears passes Space, shortcuts, Shift+F/P, Cmd/Ctrl/Opt chords, and all keys when off" {
-    provide { std.sys.Host } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
         let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
         let s = town.play.State {}
         let bare = ui.Mods {}
@@ -310,7 +310,7 @@ test "hears passes Space, shortcuts, Shift+F/P, Cmd/Ctrl/Opt chords, and all key
 }
 
 test "Keys tab plays in piece tuning, obeys scale lock, plays low on bass, and asks Edits for key/tuning changes" {
-    provide { std.sys.Host } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
         // Piece in Just on C (key C major).
         let desk = make_town(BUILT_IN_INSTRUMENT, .Some(r#"{"key":{"root":0,"scale":"major"},"tuning":{"name":"just"}}"#))?
         let s = town.play.State {}
@@ -350,7 +350,7 @@ test "Keys tab plays in piece tuning, obeys scale lock, plays low on bass, and a
     }
 }
 
-priv fn errand(tool: str, args: str) -> town.play.Msg fails { std.json.Bad } {
+fn errand(tool: str, args: str) -> town.play.Msg fails { std.json.Bad } {
     .Do(town.desk.Errand { id: 71, tool: tool.clone(), with: std.json.Value.parse(args)? })
 }
 
@@ -368,7 +368,7 @@ priv fn check_done(asks: town.desk.Asks, index: u64) {
 }
 
 test "Keys status starts on and reports only changes, including toggles and releases by errand" {
-    provide { std.sys.Host } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
         let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
         let s = town.play.State {}
         let asks = town.desk.Asks.new(.Play, 1)
@@ -392,7 +392,7 @@ test "Keys status starts on and reports only changes, including toggles and rele
 }
 
 test "Map modes leave unpicked keys playing and Escape leaves the mode" {
-    provide { std.sys.Host } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
         let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
         let s = town.play.State {}
         let asks = town.desk.Asks.new(.Play, 1)
@@ -424,7 +424,7 @@ test "Map modes leave unpicked keys playing and Escape leaves the mode" {
 }
 
 test "Bad key errands get one refusal without changing either setting" {
-    provide { std.sys.Host } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
         let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
         let s = town.play.State {}
         for msg in [
@@ -452,7 +452,7 @@ test "Bad key errands get one refusal without changing either setting" {
 }
 
 test "ToggleComputerKeys releases held keys, emit_sounds sends Bend, Say asks Say, Do refuses" {
-    provide { std.sys.Host } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
         let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
         let s = town.play.State {}
         let asks = town.desk.Asks.new(.Play, 1)

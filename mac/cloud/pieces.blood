@@ -1,0 +1,731 @@
+/// Saved pieces for `town.cloud`: listing, saving (with audio deduplication,
+/// multipart upload, conflict detection, share-ended handling and offline queueing),
+/// opening (with shared-piece audio paths and missing-audio fallback), deleting,
+/// syncing and settling clashes.
+namespace town.cloud
+
+/// Audio path prefix for takes and sound files: empty for the account's own pieces,
+/// `/arrangements/<id>` for someone else's shared piece.
+fn audio_prefix(over_id: Option<i64>, shared_by: Option<str>, is_copy: bool) -> str {
+    if !is_copy && shared_by is .Some(_) {
+        if over_id is .Some(id) {
+            return "/arrangements/$id"
+        }
+    }
+    ""
+}
+
+/// Starts `GET /arrangements` to refresh own and shared sessions.
+pub fn start_refresh_list(mut s: State, mut cmds: ui.Cmds<Msg>) needs { town.net.Net } {
+    if s.list_req is .Some(_) { return }
+    let .Some(srv) = s.server else { return }
+    let .Some(auth) = bearer_header(s) else { return }
+    match send_http(.Account, srv, .Some(auth), "GET", "/arrangements", .None, [], REQUEST_TIMEOUT) {
+        .Ok(req_id) => {
+            s.list_req = .Some(ListInFlight { req_id, era: s.account_era })
+            ensure_poll(mut s, mut cmds)
+        }
+        .Err(_) => {}
+    }
+}
+
+/// Collects all taken session names in `s.sessions` for `free_name`.
+fn taken_session_names(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for row in s.sessions {
+        out.push(row.name.clone())
+    }
+    out
+}
+
+/// Handles Save or Save a copy pressed in the Account sheet.
+pub fn handle_save_button(
+    mut s: State,
+    desk: town.desk.Town,
+    is_copy: bool,
+    bench: Bench,
+    mut out: town.desk.Asks,
+    mut cmds: ui.Cmds<Msg>,
+) needs { town.net.Net } {
+    if !(s.busy is .Idle) { return }
+    if s.server is .None || s.account is .None { return }
+
+    let link_opt = s.link.clone()
+    let is_shared = link_opt is .Some(lk) && lk.shared_by is .Some(_)
+
+    if is_copy {
+        let base_name: str = if is_shared {
+            match link_opt {
+                .Some(lk) => free_name(lk.name, taken_session_names(s))
+                .None => "Untitled"
+            }
+        } else {
+            let typed = session_name(s.piece_name_input)
+            match typed {
+                .Some(n) => {
+                    let same_as_current = link_opt is .Some(lk) && lk.name == n
+                    if same_as_current {
+                        free_name(n, taken_session_names(s))
+                    } else {
+                        n
+                    }
+                }
+                .None => {
+                    match link_opt {
+                        .Some(lk) => free_name(lk.name, taken_session_names(s))
+                        .None => {
+                            s.error = .Some("Give this session a name before saving a copy.")
+                            return
+                        }
+                    }
+                }
+            }
+        }
+        start_save(
+            mut s,
+            desk,
+            base_name,
+            .None,
+            .None,
+            .None,
+            .None,
+            true,
+            false,
+            .None,
+            bench,
+            mut out,
+            mut cmds,
+        )
+        return
+    }
+
+    // Ordinary Save (over linked piece, or new piece under typed name).
+    if link_opt is .Some(lk) && lk.id is .Some(id) {
+        if lk.shared_by is .Some(by) {
+            start_save(
+                mut s,
+                desk,
+                lk.name.clone(),
+                .Some(id),
+                lk.revision,
+                lk.account.clone(),
+                .Some(by),
+                false,
+                false,
+                .None,
+                bench,
+                mut out,
+                mut cmds,
+            )
+        } else {
+            let chosen = session_name(s.piece_name_input) ?? lk.name.clone()
+            start_save(
+                mut s,
+                desk,
+                chosen,
+                .Some(id),
+                lk.revision,
+                lk.account.clone(),
+                .None,
+                false,
+                false,
+                .None,
+                bench,
+                mut out,
+                mut cmds,
+            )
+        }
+    } else {
+        let .Some(chosen) = session_name(s.piece_name_input) else {
+            s.error = .Some("Give this session a name before saving.")
+            return
+        }
+        start_save(
+            mut s,
+            desk,
+            chosen,
+            .None,
+            .None,
+            .None,
+            .None,
+            false,
+            false,
+            .None,
+            bench,
+            mut out,
+            mut cmds,
+        )
+    }
+}
+
+/// Handles the `save_session` agent errand, enforcing the exact rules from `tools/session.ts`.
+pub fn handle_save_errand(
+    mut s: State,
+    desk: town.desk.Town,
+    eid: u64,
+    name_arg: Option<str>,
+    copy_arg: bool,
+    bench: Bench,
+    mut out: town.desk.Asks,
+    mut cmds: ui.Cmds<Msg>,
+) needs { town.net.Net } {
+    if s.save_pipe is .Some(_) {
+        refuse_errand(mut out, eid, "Another save is already under way.")
+        return
+    }
+    let link_opt = s.link.clone()
+    let has_current = link_opt is .Some(lk) && lk.id is .Some(_)
+
+    if link_opt is .Some(lk) && lk.id is .Some(_) && lk.shared_by is .Some(whose) && name_arg is .Some(_) && !copy_arg {
+        refuse_errand(
+            mut out,
+            eid,
+            "\"${lk.name}\" is ${whose}'s piece, shared with this account, and keeps the name $whose gave it. save_session without a name saves over it, the one copy for everyone; with copy and a name it makes a session of the person's own and leaves ${whose}'s as it was. Nothing was saved.",
+        )
+        return
+    }
+
+    if name_arg is .None && (!has_current || copy_arg) {
+        if !has_current && s.ended is .Some(ended) {
+            refuse_errand(mut out, eid, share_ended_errand_text(ended))
+            return
+        }
+        if has_current {
+            refuse_errand(mut out, eid, "A copy needs a name of its own: pass name.")
+        } else {
+            refuse_errand(mut out, eid, "This session has never been saved: pass a name to save it under.")
+        }
+        return
+    }
+
+    if copy_arg {
+        let raw_name = name_arg ?? ""
+        let .Some(valid) = session_name(raw_name) else {
+            refuse_errand(mut out, eid, "Give a session name of 1 to 80 characters.")
+            return
+        }
+        start_save(
+            mut s,
+            desk,
+            valid,
+            .None,
+            .None,
+            .None,
+            .None,
+            true,
+            false,
+            .Some(eid),
+            bench,
+            mut out,
+            mut cmds,
+        )
+        return
+    }
+
+    if link_opt is .Some(lk) && lk.id is .Some(id) {
+        let chosen: str = match name_arg {
+            .Some(raw) => match session_name(raw) {
+                .Some(valid) => valid
+                .None => {
+                    refuse_errand(mut out, eid, "Give a session name of 1 to 80 characters.")
+                    return
+                }
+            }
+            .None => lk.name.clone()
+        }
+        start_save(
+            mut s,
+            desk,
+            chosen,
+            .Some(id),
+            lk.revision,
+            lk.account.clone(),
+            lk.shared_by.clone(),
+            false,
+            false,
+            .Some(eid),
+            bench,
+            mut out,
+            mut cmds,
+        )
+    } else {
+        let raw_name = name_arg ?? ""
+        let .Some(valid) = session_name(raw_name) else {
+            refuse_errand(mut out, eid, "Give a session name of 1 to 80 characters.")
+            return
+        }
+        start_save(
+            mut s,
+            desk,
+            valid,
+            .None,
+            .None,
+            .None,
+            .None,
+            false,
+            false,
+            .Some(eid),
+            bench,
+            mut out,
+            mut cmds,
+        )
+    }
+}
+
+/// Starts opening a saved session (own or shared).
+pub fn start_open(
+    mut s: State,
+    desk: town.desk.Town,
+    id: i64,
+    shared_by: Option<str>,
+    errand_id: Option<u64>,
+    from_settle_theirs: bool,
+    mut out: town.desk.Asks,
+    mut cmds: ui.Cmds<Msg>,
+) needs { town.net.Net } {
+    if !(s.busy is .Idle) {
+        if errand_id is .Some(eid) { refuse_errand(mut out, eid, "Another session is already opening.") }
+        return
+    }
+    let .Some(srv) = s.server else {
+        if errand_id is .Some(eid) { refuse_errand(mut out, eid, ERRAND_NO_SERVER) }
+        return
+    }
+    let .Some(auth) = bearer_header(s) else {
+        if errand_id is .Some(eid) { refuse_errand(mut out, eid, ERRAND_SIGNED_OUT) }
+        return
+    }
+    let path = "/arrangements/$id"
+    match send_http(.Account, srv, .Some(auth), "GET", path, .None, [], REQUEST_TIMEOUT) {
+        .Ok(req_id) => {
+            s.open_pipe = .Some(OpenPipe {
+                era: s.account_era
+                start_doc_number: desk.piece.number
+                mark: edit_mark(desk)
+                id
+                shared_by: shared_by.clone()
+                errand_id
+                from_settle_theirs
+                decoded: .None
+                fetched_takes: []
+                fetched_files: []
+                silent: []
+                stage: .FetchingPiece { req_id }
+            })
+            s.busy = .Opening
+            s.error = .None
+            ensure_poll(mut s, mut cmds)
+        }
+        .Err(why) => {
+            s.error = .Some(why.clone())
+            if errand_id is .Some(eid) { refuse_errand(mut out, eid, why) }
+        }
+    }
+}
+
+/// Starts `DELETE /arrangements/:id`.
+pub fn start_delete(
+    mut s: State,
+    id: i64,
+    errand_id: Option<u64>,
+    mut out: town.desk.Asks,
+    mut cmds: ui.Cmds<Msg>,
+) needs { town.net.Net } {
+    if !(s.busy is .Idle) {
+        if errand_id is .Some(eid) { refuse_errand(mut out, eid, "Another request is still under way.") }
+        return
+    }
+    let .Some(srv) = s.server else {
+        if errand_id is .Some(eid) { refuse_errand(mut out, eid, ERRAND_NO_SERVER) }
+        return
+    }
+    let .Some(auth) = bearer_header(s) else {
+        if errand_id is .Some(eid) { refuse_errand(mut out, eid, ERRAND_SIGNED_OUT) }
+        return
+    }
+    let path = "/arrangements/$id"
+    match send_http(.Account, srv, .Some(auth), "DELETE", path, .None, [], REQUEST_TIMEOUT) {
+        .Ok(req_id) => {
+            s.delete_req = .Some(DeleteInFlight {
+                req_id
+                era: s.account_era
+                id
+                errand_id
+            })
+            s.busy = .Deleting
+            s.error = .None
+            ensure_poll(mut s, mut cmds)
+        }
+        .Err(why) => {
+            s.error = .Some(why.clone())
+            if errand_id is .Some(eid) { refuse_errand(mut out, eid, why) }
+        }
+    }
+}
+
+/// Resolves a newer-save clash (`"theirs"` opens the server's save; `"mine"` overwrites it).
+pub fn handle_settle(
+    mut s: State,
+    desk: town.desk.Town,
+    keep: str,
+    errand_id: Option<u64>,
+    bench: Bench,
+    mut out: town.desk.Asks,
+    mut cmds: ui.Cmds<Msg>,
+) needs { town.net.Net } {
+    let .Some(nw) = s.newer else {
+        if errand_id is .Some(eid) {
+            refuse_errand(mut out, eid, "The account has no newer save of this session: there is nothing to choose between.")
+        }
+        return
+    }
+    let shared_by: Option<str> = match s.link {
+        .Some(lk) => lk.shared_by.clone()
+        .None => .None
+    }
+    let over_account: Option<str> = match s.link {
+        .Some(lk) => lk.account.clone()
+        .None => match s.account {
+            .Some(a) => a.id.clone()
+            .None => .None
+        }
+    }
+    if keep == "theirs" {
+        start_open(mut s, desk, nw.theirs.id, shared_by, errand_id, true, mut out, mut cmds)
+    } else {
+        // Save over the account's current revision (`nw.theirs.revision`).
+        start_save(
+            mut s,
+            desk,
+            nw.theirs.name.clone(),
+            .Some(nw.theirs.id),
+            nw.theirs.revision,
+            over_account,
+            shared_by,
+            false,
+            true,
+            errand_id,
+            bench,
+            mut out,
+            mut cmds,
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Network polling for pieces (list, delete, save pipeline, open pipeline)
+// ---------------------------------------------------------------------------
+
+pub fn poll_pieces_network(
+    mut s: State,
+    desk: town.desk.Town,
+    bench: Bench,
+    mut out: town.desk.Asks,
+    mut cmds: ui.Cmds<Msg>,
+) needs { std.sys.Random, town.net.Net } {
+    // 1. Refresh list (`GET /arrangements`)
+    if s.list_req is .Some(req) {
+        match town.net.Net.look(req.req_id) {
+            .Pending { .. } => {}
+            .Answered(ans) => {
+                town.net.Net.forget(req.req_id)
+                s.list_req = .None
+                if req.era != s.account_era {
+                    fail_list_and_sync_errands(mut s, mut out, ERRAND_SIGNED_OUT)
+                } else {
+                    let srv = s.server ?? DEFAULT_SERVER
+                    if ans.status == 401u16 {
+                        let refusal = parse_refusal(srv, ans)
+                        let msg = refusal_message(refusal)
+                        force_sign_out(mut s, bench, mut out, mut cmds, .Some(msg))
+                    } else if ans.status >= 200u16 && ans.status < 300u16 {
+                        apply_list_answer(mut s, desk, req.may_open, move ans.body, bench, mut out, mut cmds)
+                    } else {
+                        let refusal = parse_refusal(srv, ans)
+                        let msg = refusal_message(refusal)
+                        s.error = .Some(msg.clone())
+                        fail_list_and_sync_errands(mut s, mut out, msg)
+                    }
+                }
+            }
+            .Failed(reason) => {
+                town.net.Net.forget(req.req_id)
+                s.list_req = .None
+                let srv = s.server ?? DEFAULT_SERVER
+                let msg = net_failure_message(srv, reason, false)
+                s.error = .Some(msg.clone())
+                fail_list_and_sync_errands(mut s, mut out, msg)
+            }
+        }
+    }
+
+    // 2. Delete (`DELETE /arrangements/:id`)
+    if s.delete_req is .Some(req) {
+        match town.net.Net.look(req.req_id) {
+            .Pending { .. } => {}
+            .Answered(ans) => {
+                town.net.Net.forget(req.req_id)
+                s.delete_req = .None
+                if s.busy is .Deleting { s.busy = .Idle }
+                if req.era != s.account_era {
+                    if req.errand_id is .Some(eid) { refuse_errand(mut out, eid, ERRAND_SIGNED_OUT) }
+                } else {
+                    let srv = s.server ?? DEFAULT_SERVER
+                    if ans.status == 401u16 {
+                        let refusal = parse_refusal(srv, ans)
+                        let msg = refusal_message(refusal)
+                        if req.errand_id is .Some(eid) { refuse_errand(mut out, eid, msg.clone()) }
+                        force_sign_out(mut s, bench, mut out, mut cmds, .Some(msg))
+                    } else if (ans.status >= 200u16 && ans.status < 300u16) || ans.status == 404u16 {
+                        // 404 on delete means already gone, matching `use-saved-sessions.ts`.
+                        let remaining: Vec<SavedSummary> = []
+                        for row in s.sessions {
+                            if row.id != req.id { remaining.push(row.clone()) }
+                        }
+                        s.sessions = remaining
+                        if s.link is .Some(lk) && lk.id == .Some(req.id) {
+                            s.link = .None
+                            s.newer = .None
+                            let _ = bench.jobs.send(.SaveLink { dir: s.kept_dir.clone(), link: .None })
+                            ensure_poll(mut s, mut cmds)
+                        }
+                        s.error = .None
+                        if req.errand_id is .Some(eid) {
+                            tell_errand(mut out, eid, describe_deleted_json(req.id, s.sessions))
+                        }
+                    } else {
+                        let refusal = parse_refusal(srv, ans)
+                        let msg = refusal_message(refusal)
+                        s.error = .Some(msg.clone())
+                        if req.errand_id is .Some(eid) { refuse_errand(mut out, eid, msg) }
+                    }
+                }
+            }
+            .Failed(reason) => {
+                town.net.Net.forget(req.req_id)
+                s.delete_req = .None
+                if s.busy is .Deleting { s.busy = .Idle }
+                let srv = s.server ?? DEFAULT_SERVER
+                let msg = net_failure_message(srv, reason, false)
+                s.error = .Some(msg.clone())
+                if req.errand_id is .Some(eid) { refuse_errand(mut out, eid, msg) }
+            }
+        }
+    }
+
+    // 3. Save pipeline
+    poll_save_pipe(mut s, desk, bench, mut out, mut cmds)
+
+    // 4. Open pipeline
+    poll_open_pipe(mut s, desk, bench, mut out, mut cmds)
+}
+
+priv fn fail_list_and_sync_errands(mut s: State, mut out: town.desk.Asks, why: str) {
+    for eid in s.pending_list_errands {
+        refuse_errand(mut out, eid, why.clone())
+    }
+    s.pending_list_errands = []
+    for eid in s.pending_sync_errands {
+        refuse_errand(mut out, eid, why.clone())
+    }
+    s.pending_sync_errands = []
+}
+
+priv fn apply_list_answer(
+    mut s: State,
+    desk: town.desk.Town,
+    may_open: bool,
+    move body: Vec<u8>,
+    bench: Bench,
+    mut out: town.desk.Asks,
+    mut cmds: ui.Cmds<Msg>,
+) needs { town.net.Net } {
+    let parsed = try std.json.Value.parse_bytes(body.view_of())
+    let .Ok(v) = parsed else {
+        let msg = "The server answered with something that could not be read."
+        s.error = .Some(msg.clone())
+        fail_list_and_sync_errands(mut s, mut out, msg)
+        return
+    }
+
+    let own: Vec<SavedSummary> = []
+    if v.get_view("arrangements") is .Some(arr) {
+        if arr is .List { items } {
+            for i in 0..items.len() {
+                if summary_from_json(items.get(i)) is .Some(row) {
+                    own.push(move row)
+                }
+            }
+        }
+    }
+
+    let shared_present = false
+    let sh: Vec<SharedSummary> = []
+    if v.get_view("shared") is .Some(sarr) {
+        if sarr is .List { items } {
+            shared_present = true
+            for i in 0..items.len() {
+                if shared_from_json(items.get(i)) is .Some(row) {
+                    sh.push(move row)
+                }
+            }
+        }
+    }
+
+    if json_str_field(v, "account") is .Some(acct_id) {
+        if account_id(s) is .Some(id) && id != acct_id {
+            force_sign_out(mut s, bench, mut out, mut cmds, .Some(ERRAND_SIGNED_OUT))
+            return
+        }
+        let acc_copy = s.account.clone()
+        if acc_copy is .Some(acc) {
+            let updated = acc
+            updated.id = .Some(acct_id)
+            s.account = .Some(move updated)
+        }
+    }
+
+    s.sessions = own
+    s.shared = sh
+    s.list_loaded = true
+    s.error = .None
+
+    // Reconcile `s.link` with the freshly listed pieces.
+    let missing_own_piece = false
+    let share_just_ended: Option<ShareEndedInfo> = .None
+    if s.link is .Some(lk) && lk.id is .Some(cur_id) {
+        if lk.shared_by is .Some(by) {
+            let found: Option<SharedSummary> = .None
+            for row in s.shared {
+                if row.id == cur_id { found = .Some(row.clone()); break }
+            }
+            match found {
+                .Some(row) => {
+                    if is_newer_revision(lk.revision, row.revision) {
+                        let as_summary = SavedSummary {
+                            id: row.id
+                            name: row.name.clone()
+                            updated_at: row.updated_at.clone()
+                            revision: row.revision
+                            saved_by: row.saved_by.clone()
+                            shared_with: 0i64
+                        }
+                        s.newer = .Some(make_newer_save(as_summary, changed(s, desk) || lk.behind, true))
+                        let upd = lk.clone()
+                        upd.behind = true
+                        s.link = .Some(upd)
+                    }
+                }
+                .None => {
+                    if shared_present {
+                        let ended = ShareEndedInfo { by: by.clone(), name: lk.name.clone() }
+                        share_just_ended = .Some(ended.clone())
+                        s.ended = .Some(ended)
+                        s.link = .None
+                        s.newer = .None
+                        let _ = bench.jobs.send(.SaveLink { dir: s.kept_dir.clone(), link: .None })
+                    }
+                }
+            }
+        } else {
+            let found: Option<SavedSummary> = .None
+            for row in s.sessions {
+                if row.id == cur_id { found = .Some(row.clone()); break }
+            }
+            match found {
+                .Some(row) => {
+                    if is_newer_revision(lk.revision, row.revision) {
+                        s.newer = .Some(make_newer_save(row, changed(s, desk) || lk.behind, false))
+                        let upd = lk.clone()
+                        upd.behind = true
+                        s.link = .Some(upd)
+                    }
+                }
+                .None => {
+                    missing_own_piece = true
+                }
+            }
+        }
+    }
+
+    // Answer queued `list_saved_sessions` errands.
+    let cur_id_opt: Option<i64> = match s.link {
+        .Some(lk) => lk.id
+        .None => .None
+    }
+    let sh_opt: Option<Vec<SharedSummary>> = if shared_present { .Some(s.shared.clone()) } else { .None }
+    for eid in s.pending_list_errands {
+        tell_errand(mut out, eid, describe_lists_json(s.sessions, sh_opt.clone(), cur_id_opt))
+    }
+    s.pending_list_errands = []
+
+    // Answer queued `sync_session` errands.
+    for eid in s.pending_sync_errands {
+        let ans_json = build_sync_errand_answer(s, missing_own_piece, share_just_ended.clone())
+        tell_errand(mut out, eid, move ans_json)
+    }
+    s.pending_sync_errands = []
+
+    s.flush = []
+    s.pending_error = .None
+    for p in s.pending {
+        if p.over_account is .Some(_) && p.over_account == account_id(s) { s.flush.push(p.key.clone()) }
+    }
+    s.flush.reverse()
+    if may_open && s.busy is .Idle && s.newer is .Some(nw) && !nw.mine && nw.saved_by is .None {
+        let id = nw.theirs.id
+        start_open(mut s, desk, id, find_shared_by(s, id), .None, false, mut out, mut cmds)
+    }
+}
+
+priv fn is_newer_revision(local_rev: Option<i64>, remote_rev: Option<i64>) -> bool {
+    match (local_rev, remote_rev) {
+        (.Some(l), .Some(r)) => r > l
+        _ => false
+    }
+}
+
+priv fn build_sync_errand_answer(
+    s: State,
+    missing_own_piece: bool,
+    share_just_ended: Option<ShareEndedInfo>,
+) -> std.json.Value {
+    let b = std.json.object()
+    if share_just_ended is .Some(ended) {
+        b.push("inAccount", .Bool { value: false })
+        b.push("shareEnded", .Bool { value: true })
+        b.push("note", .Str { value: share_ended_errand_text(ended) })
+        return b.finish()
+    }
+    let .Some(lk) = s.link else {
+        b.push("inAccount", .Bool { value: false })
+        if s.ended is .Some(ended) {
+            b.push("shareEnded", .Bool { value: true })
+            b.push("note", .Str { value: share_ended_errand_text(ended) })
+        } else {
+            b.push("note", .Str { value: "The session on the field is not in the account: save_session puts it there." })
+        }
+        return b.finish()
+    }
+    if lk.id is .None {
+        b.push("inAccount", .Bool { value: false })
+        b.push("note", .Str { value: "The session on the field is not in the account: save_session puts it there." })
+        return b.finish()
+    }
+    if missing_own_piece {
+        b.push("inAccount", .Bool { value: false })
+        b.push("note", .Str { value: "The account no longer has this session: it was deleted there. What is on the field is as it was, and save_session puts it back in the account." })
+        return b.finish()
+    }
+    b.push("inAccount", .Bool { value: true })
+    if s.newer is .Some(nw) {
+        b.push("result", .Str { value: "newer" })
+        b.push("newerInAccount", describe_newer_json(nw))
+    } else if lk.behind {
+        b.push("result", .Str { value: "behind" })
+        b.push("note", .Str { value: "The account does not have the latest save yet. save_session gives the account what is on the field." })
+    } else {
+        b.push("result", .Str { value: "inStep" })
+    }
+    b.finish()
+}

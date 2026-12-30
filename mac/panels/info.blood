@@ -48,8 +48,12 @@ priv fn paragraph_key_badge(paragraph: str) -> Option<str> {
 
 /// Draws the info view in the corner under the browser (fixed 280 x 160 pt, matching today's left column).
 pub fn info(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.panels.Msg>) {
+    info_box(s, desk, mut v)
+}
+
+fn info_box(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
     if !s.info_open { return }
-    let l = town.pro.Look.own()
+    let l = town.pro.Look.of(desk.scheme)
     let (title, raw_text) = match desk.info {
         .Some((t, body)) => (t.clone(), body.clone())
         .None => ("Info", INFO_IDLE_TEXT)
@@ -91,7 +95,7 @@ pub fn info(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
                 v.row("head", ui.Box { h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     v.text("title", title, v.style(ui.Style {
                         color: .Some(l.text)
-                        font: ui.Font { scale: 1.0, face: ui.FACE_SEMIBOLD, explicit_face: true }
+                        font: l.font(l.text_size, .Medium)
                     }))
                     v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
                     if key_badge is .Some(kb) {
@@ -128,12 +132,19 @@ pub fn info(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
                 // Paragraph 0: first sentence in full ink, remainder in muted ink; later paragraphs in muted ink
                 if paras.len() > 0 {
                     let (first, rest) = split_first_sentence(paras[0])
-                    v.text_box("first", first, .Fill, .Hug, v.style(l.words(l.text, l.text_size)))
-                    if rest != "" {
-                        v.text_box("rest", rest, .Fill, .Hug, v.style(l.words(l.muted, l.label_size)))
+                    v.scroll(title, ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
+                        v.text_box("first", first, .Fill, .Hug, v.style(l.words(l.text, l.text_size)))
+                        if rest != "" {
+                            v.text_box("rest", rest, .Fill, .Hug, v.style(l.words(l.muted, l.label_size)))
+                        }
+                        for pi in 1u64..paras.len() {
+                            v.text_box("p$pi", paras[pi], .Fill, .Hug, v.style(l.words(l.muted, l.label_size)))
+                        }
                     }
-                    for pi in 1u64..paras.len() {
-                        v.text_box("p$pi", paras[pi], .Fill, .Hug, v.style(l.words(l.muted, l.label_size)))
+                    if v.measure_text(raw_text, l.font(l.label_size)) > 1450.0 {
+                        v.row("more", ui.Box { h: .Fixed(8.0), justify: .Center }) { mut v =>
+                            v.canvas("arrow", ui.Size { w: 10.0, h: 10.0 }) { mut pen, _ => paint_chevron_down(mut pen, l.muted) }
+                        }
                     }
                 }
             }

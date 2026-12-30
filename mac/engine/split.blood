@@ -1,0 +1,70 @@
+namespace town.engine
+
+priv fn follows(a: Voice, b: Voice) -> bool {
+    if a.reverse != b.reverse || a.looped != b.looped || a.power || b.power { return false }
+    if a.fall != 0 || b.rise != 0 || a.gain == 0.0 || b.gain == 0.0 { return false }
+    if a.looped {
+        if a.begin != b.begin || a.end != b.end { return false }
+        if a.end > a.begin && a.offset >= a.begin {
+            return a.begin + (a.offset - a.begin + a.length) % (a.end - a.begin) == b.offset
+        }
+    } else if a.reverse { return b.offset + b.length == a.offset }
+    a.offset + a.length == b.offset
+}
+
+/// A cut with identical placement can keep one filter and one loop phase.
+/// Walk the cuts in time order but keep the original order of the sum.
+fn continuous(clips: [town.score.Clip], chosen: [str]) -> Vec<town.score.Clip> {
+    let order: Vec<u64> = []
+    for i in 0..clips.len() {
+        let wanted = chosen.is_empty()
+        for id in chosen { if id == clips[i].id { wanted = true } }
+        if wanted { order.push(i) }
+    }
+    order.sort_by { a, b => frame(clips[a].start_sec).cmp(frame(clips[b].start_sec)) }
+    let ends: Map<str, u64> = Map.new()
+    let kept: Map<u64, town.score.Clip> = Map.new()
+    for i in order {
+        let c = clips[i]
+        let b = voice(c, 0, 0)
+        let key = "${c.source_id}:${b.start + b.length}"
+        if (c.chance ?? 1.0) >= 1.0 && ends.get_cloned("${c.source_id}:${b.start}") is .Some(j) && kept.get_cloned(j) is .Some(prior) {
+            let a = voice(prior, 0, 0)
+            if follows(a, b) && (prior.chance ?? 1.0) >= 1.0 && prior.turns == c.turns && a.hz == b.hz && a.pan == b.pan && a.gain == b.gain && a.send == b.send {
+                prior.duration_sec = (a.length + b.length).to_f64() / RATE
+                prior.fade_out_sec = c.fade_out_sec
+                if a.reverse && !a.looped { prior.offset_sec = c.offset_sec }
+                kept.insert(j, move prior)
+                ends.insert(key, j)
+                continue
+            }
+        }
+        ends.insert(key, i)
+        kept.insert(i, c.clone())
+    }
+    let out: Vec<town.score.Clip> = []
+    for i in 0..clips.len() { if kept.get_cloned(i) is .Some(c) { out.push(move c) } }
+    move out
+}
+
+/// Different levels or chances need two voices. Decide on the overlap
+/// only when both have drawn the same source for this pass.
+fn neighbours(row: Strip) needs { std.Unsafe } {
+    let ends: Map<u64, u64> = Map.new()
+    let voices = std.ffi.MutPtr.from_raw<Voice>(row.voices)
+    for i in 0..row.count {
+        let v = voices.read_at(i)
+        if v.length > 0 { ends.insert(v.start + v.length, i) }
+    }
+    for i in 0..row.count {
+        let b = voices.read_at(i)
+        if ends.get_cloned(b.start) is .Some(j) {
+            let a = voices.read_at(j)
+            if a.after == 0 && follows(a, b) && (a.source == b.source || a.count > 0 || b.count > 0) {
+                a.after = row.voices + i * std.mem.size_of<Voice>()
+                b.before = row.voices + j * std.mem.size_of<Voice>()
+                voices.write_at(j, a); voices.write_at(i, b)
+            }
+        }
+    }
+}

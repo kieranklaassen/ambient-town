@@ -1,0 +1,465 @@
+/// Draws the Account sheet: signing in and out, Your name, the open piece,
+/// Saved sessions, Shared with you, and clash resolution.
+namespace town.cloud
+
+priv fn say(move info: town.pro.Info) -> Msg { .Hover { title: info.title, text: info.text } }
+
+priv fn date_label(s: State, iso: str) -> str {
+    s.dates.get(iso) catch { _ => "" }
+}
+
+/// Computes the `ui.Id` of a named field inside the Account sheet (for Tab focus moves).
+pub fn sheet_field_id(field_name: str) -> ui.Id {
+    let card = ui.key("window").child("cloud").child("sheet_backdrop").child("account_card")
+    if field_name == "account_name" {
+        card.child("your_name_row").child("account_name")
+    } else if field_name == "piece_name" {
+        card.child("piece_save_row").child("piece_name")
+    } else {
+        card.child(field_name)
+    }
+}
+
+/// Draws the Account sheet when `desk.sheet` is `.Account`.
+pub fn draw_account_sheet(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    let backdrop_style = sheet_backdrop_style(mut v)
+    let card_style = sheet_card_style(mut v)
+    v.col("sheet_backdrop", ui.Box {
+        w: .Fill
+        h: .Fill
+        align: .Center
+        justify: .Center
+        style: backdrop_style
+    }) { mut v =>
+        v.col("account_card", ui.Box {
+            w: .Fixed { pt: 550.0 }
+            h: .Hug
+            max_h: 640.0
+            gap: 12.0
+            style: card_style
+        }) { mut v =>
+            // Header row: title + close button
+            v.row("header", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                let title = if s.account is .Some(_) { "Account" } else { "Sign in" }
+                v.text("title", title, v.style(l.words(l.text, l.title_size)))
+                town.pro.word(mut v, "close", "×", town.pro.Press {}, town.pro.Info { title: "Close", text: "Closes the Account panel. Escape or clicking beside the panel does the same." }, l, say, .Close)
+            }
+
+            // No server configured (`TOWN_SERVER=""`)
+            let .Some(srv) = s.server else {
+                sheet_status(mut v, "no_server", "No account server is configured for this app.")
+                return
+            }
+            let host = server_name(srv)
+
+            if s.keychain_note is .Some(note) {
+                sheet_error(mut v, "keychain_note", note)
+            }
+
+            match s.account {
+                .None => draw_signed_out(s, host, mut v)
+                .Some(acc) => draw_signed_in(s, desk, acc, host, mut v)
+            }
+        }
+        // A click inside the card must not close the sheet.
+        v.on_input({ move ev =>
+            match ev.kind {
+                .Down { .. } => .Take
+                _ => .Pass
+            }
+        })
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .Close)
+    }
+    v.on_input({ move ev =>
+        match ev.kind {
+            .Down { .. } => .Send(.Close)
+            _ => .Pass
+        }
+    })
+}
+
+priv fn draw_signed_out(s: State, host: str, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    let busy = s.busy is .SigningIn
+    sheet_status(mut v, "lead", "Sign in to $host to keep sessions there and open them on another machine.")
+
+    v.text("email_label", "Email", v.style(l.words(l.muted, l.label_size)))
+    sheet_text_field(
+        mut v,
+        "sign_in_email",
+        s.email_input,
+        |move val| .EmailChanged(move val),
+        .Some(.SubmitSignIn),
+        .Some(.FocusField("sign_in_password")),
+        "Email",
+        "The email of your account.",
+    )
+
+    v.text("password_label", "Password", v.style(l.words(l.muted, l.label_size)))
+    sheet_password_field(
+        mut v,
+        "sign_in_password",
+        s.password_field,
+        .Some(.SubmitSignIn),
+        .Some(.FocusField("sign_in_email")),
+        "Password",
+        "The password of your account. Return signs in.",
+    )
+
+    if s.error is .Some(err) {
+        sheet_error(mut v, "sign_in_error", err)
+    }
+
+    v.row("sign_in_foot", ui.Box { w: .Fill, h: .Hug, justify: .End, gap: 8.0 }) { mut v =>
+        let can_submit = !busy && !trim_ascii(s.email_input).is_empty() && !s.password_field.value.is_empty()
+        town.pro.main_button(mut v, "sign_in_submit", if busy { "Signing in…" } else { "Sign in" }, town.pro.Press { off: !(can_submit) }, town.pro.Info { title: "Sign in", text: if busy {
+                "Signing you in now."
+            } else {
+                "Signs you in without leaving the piece: what is on the field and what is playing carry on. The sessions saved to your account come with it."
+            } }, l, say, .SubmitSignIn)
+    }
+}
+
+priv fn draw_signed_in(s: State, desk: town.desk.Town, acc: Account, host: str, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    let working = !(s.busy is .Idle)
+
+    // Account identity + Sign out
+    v.row("who_row", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+        v.col("who_col", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("who_email", acc.email, v.style(l.words(l.text, l.text_size)))
+            v.text("who_sub", "Signed in to $host", v.style(l.words(l.muted, l.label_size)))
+        }
+        town.pro.button(mut v, "sign_out", "Sign out", town.pro.Press {}, town.pro.Info { title: "Sign out", text: "Signs ${acc.email} out of $host on this Mac. Sessions stay in their files and in the account; this Mac no longer saves to it or looks there." }, l, say, .SignOut)
+    }
+
+    // Your name + Save
+    v.text("your_name_label", "Your name", v.style(l.words(l.muted, l.label_size)))
+    v.row("your_name_row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+        let kept = acc.name ?? ""
+        let given = trim_ascii(s.name_draft)
+        let changed = !given.is_empty() && given != kept
+        let name_busy = s.busy is .RenamingAccount
+        sheet_text_field(
+            mut v,
+            "account_name",
+            s.name_draft,
+            |move val| .NameDraftChanged(move val),
+            if changed && !name_busy { .Some(.SaveAccountName) } else { .None },
+            .Some(.FocusField("piece_name")),
+            "Your name",
+            "The name other people see on a piece you share with them, and on one you were the last to save, in place of your address. One line of 1 to 40 characters with no @ in it. Return saves.",
+        )
+        let save_info = if name_busy {
+            "The server is being asked."
+        } else if changed {
+            "Gives your account the name in the field. Other people see it from then on."
+        } else if !given.is_empty() {
+            "The field holds the name your account has, so there is nothing to save."
+        } else {
+            "Nothing is typed yet, so there is nothing to save."
+        }
+        town.pro.button(mut v, "account_name_save", if name_busy { "…" } else { "Save" }, town.pro.Press { off: !(changed && !name_busy) }, town.pro.Info { title: "Save name", text: save_info }, l, say, .SaveAccountName)
+    }
+
+    if s.pending_error is .Some(err) {
+        sheet_error(mut v, "pending_error", err)
+    } else if s.error is .Some(err) {
+        sheet_error(mut v, "sheet_error", err)
+    }
+    if s.notice is .Some(note) {
+        sheet_status(mut v, "sheet_notice", note)
+    }
+    if acc.id is .Some(_) {
+        let names: Vec<str> = []
+        for save in s.pending {
+            if save.over_account == acc.id && save.number != .Some(desk.piece.number) {
+                names.push("“${save.name}”")
+            }
+        }
+        if !names.is_empty() {
+            let count = if names.len() == 1u64 { "1 save waits" } else { "${names.len()} saves wait" }
+            let titles = std.text.join(names, ", ")
+            sheet_status(mut v, "waiting", "$count on this Mac: $titles. Sending resumes when the server can be reached.")
+        }
+    }
+    if s.ended is .Some(ended) {
+        sheet_error(
+            mut v,
+            "share_ended",
+            "${ended.by} no longer shares “${ended.name}” with you. What is on the field stays as it is. Save keeps it in your own account.",
+        )
+    }
+    if !s.silent.is_empty() {
+        if unread_sounds_note(s.silent.view_of()) is .Some(line) {
+            sheet_error(mut v, "silent_sounds", line)
+        }
+    }
+
+    sheet_divider(mut v, "div_piece")
+
+    // Clash panel stands in place of open-piece save controls when `s.newer` is set.
+    if s.newer is .Some(newer) {
+        draw_clash_panel(s, newer, working, mut v)
+    } else {
+        draw_open_piece_section(s, desk, working, mut v)
+    }
+
+    sheet_divider(mut v, "div_lists")
+
+    // Scrollable saved & shared lists
+    v.scroll("lists_scroll", ui.Box { w: .Fill, h: .Hug, max_h: 260.0, gap: 10.0 }) { mut v =>
+        draw_saved_list(s, desk, working, mut v)
+        if !s.shared.is_empty() {
+            sheet_divider(mut v, "div_shared")
+            draw_shared_list(s, desk, s.shared.view_of(), working, mut v)
+        }
+    }
+}
+
+priv fn draw_open_piece_section(s: State, desk: town.desk.Town, working: bool, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    let in_account = s.link is .Some(link) && link.id is .Some(_)
+    let is_shared = s.link is .Some(link) && link.shared_by is .Some(_)
+    let status_label = piece_standing_label(s, desk)
+
+    v.row("piece_head", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+        sheet_heading(mut v, "piece_heading", "Open piece")
+        v.text("piece_status", status_label, v.style(l.words(
+            if status_label == "waiting" || status_label == "newer there" { l.warn } else { l.muted },
+            l.label_size,
+        )))
+    }
+
+    let saving = s.busy is .Saving
+    if is_shared {
+        if s.link is .Some(link) {
+            let who = link.shared_by ?? "someone else"
+            v.text("shared_piece_name", link.name, v.style(l.words(l.text, l.text_size)))
+            sheet_status(mut v, "shared_piece_note", "$who’s piece, shared with you, under the name $who gave it. Save replaces the one copy for everyone; Save a copy makes a session of your own.")
+            v.row("shared_save_btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                town.pro.main_button(mut v, "piece_save", if saving { "Saving…" } else { "Save" }, town.pro.Press { off: working }, town.pro.Info { title: "Save", text: "Saves what is on the field over “${link.name}”, $who’s piece. The save replaces the one copy for everyone, and no earlier version is kept." }, l, say, .SavePiece)
+                town.pro.button(mut v, "piece_save_copy", "Save a copy", town.pro.Press { off: working }, town.pro.Info { title: "Save a copy", text: "Leaves $who’s piece as it was last saved, and saves what is on the field as a session of your own, under this name or the next one that is free. The field is on the copy from then on." }, l, say, .SaveCopy)
+            }
+        }
+    } else {
+        let typed = session_name(s.piece_name_input)
+        let current_name = match s.link {
+            .Some(link) => if link.id is .Some(_) { link.name.clone() } else { "" }
+            .None => ""
+        }
+        let renamed = in_account && typed is .Some(t) && t != current_name
+        let can_save = !working && typed is .Some(_)
+        let can_copy = !working && in_account && typed is .Some(t) && t != current_name
+
+        v.row("piece_save_row", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+            sheet_text_field(
+                mut v,
+                "piece_name",
+                s.piece_name_input,
+                |move val| .PieceNameChanged(move val),
+                if can_save { .Some(.SavePiece) } else { .None },
+                .Some(.FocusField("account_name")),
+                "Session name",
+                if in_account {
+                    "The name the session is saved under in your account. Change it to rename the session, or to save a copy under the new name. Return saves."
+                } else {
+                    "The name the session is saved under in your account. Return saves."
+                },
+            )
+            let save_label = if saving {
+                "Saving…"
+            } else if renamed {
+                "Rename and save"
+            } else {
+                "Save"
+            }
+            let save_info = if saving {
+                "Saving the session to your account now."
+            } else if typed is .None {
+                "Type a name first: a session is saved under one."
+            } else if renamed {
+                "Renames “$current_name” to this name and saves what is on the field over it."
+            } else if in_account {
+                "Saves what is on the field over “$current_name” in your account."
+            } else {
+                "Saves what is on the field to your account under this name: the strokes, their sounds, the instrument and the effects."
+            }
+            town.pro.main_button(mut v, "piece_save", save_label, town.pro.Press { off: !can_save }, town.pro.Info { title: "Save", text: save_info }, l, say, .SavePiece)
+            if in_account {
+                town.pro.button(mut v, "piece_save_copy", "Save a copy", town.pro.Press { off: !(can_copy) }, town.pro.Info { title: "Save a copy", text: if can_copy {
+                        "Leaves “$current_name” as it was last saved and saves what is on the field as a new session under this name. The field is on the copy from then on."
+                    } else {
+                        "A copy needs a name of its own: type a different name first."
+                    } }, l, say, .SaveCopy)
+            }
+        }
+    }
+}
+
+priv fn draw_clash_panel(s: State, newer: NewerSave, working: bool, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    let name = match s.link {
+        .Some(link) => if !link.name.is_empty() { link.name.clone() } else { newer.theirs.name.clone() }
+        .None => newer.theirs.name.clone()
+    }
+    let when = date_label(s, newer.theirs.updated_at)
+    let when_paren = if when.is_empty() { "" } else { " ($when)" }
+    let opening = s.busy is .Opening
+
+    match newer.saved_by {
+        .Some(who_opt) => {
+            let who = who_opt ?? "someone else"
+            let cap_who = if who == "someone else" { "Someone else" } else { who.clone() }
+            v.text("clash_title", "$cap_who saved this session", v.style(l.words(l.warn, l.text_size)))
+            sheet_status(
+                mut v,
+                "clash_body",
+                "“$name” was saved by $who$when_paren since it was opened here. There is one copy for everyone, and theirs went over the one this started from. Opening it loses what is here and not in it; keeping this one saves it over theirs; a copy keeps both, this one as a session of your own.",
+            )
+            v.row("clash_actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                town.pro.main_button(mut v, "clash_open", if opening { "Opening…" } else { "Open it" }, town.pro.Press { off: working }, town.pro.Info { title: "Open it", text: "Opens $who’s save of “$name” in place of what is on the field. What is here and not in it is lost." }, l, say, .SettleTheirs)
+                town.pro.button(mut v, "clash_keep", "Keep mine", town.pro.Press { off: working }, town.pro.Info { title: "Keep mine", text: "Saves what is on the field over $who’s save of “$name”, which is lost: there is one copy for everyone, and no earlier version is kept." }, l, say, .SettleMine)
+                town.pro.button(mut v, "clash_copy", "Save a copy", town.pro.Press { off: working }, town.pro.Info { title: "Save a copy", text: "Leaves $who’s save as the one copy, and saves what is on the field as a session of your own, under this name or the next one that is free. The field is on the copy from then on." }, l, say, .SaveCopy)
+                town.pro.word(mut v, "clash_cancel", "Cancel", town.pro.Press { off: working }, town.pro.Info { title: "Cancel", text: "Leaves what is on the field and what is in the account as they are for now." }, l, say, .DismissClash)
+            }
+        }
+        .None => {
+            let title = if newer.named {
+                "Your account has one of this name"
+            } else {
+                "A newer save is in your account"
+            }
+            v.text("clash_title", title, v.style(l.words(l.warn, l.text_size)))
+            let body = if newer.named {
+                let saved_part = if when.is_empty() { "" } else { ", saved $when" }
+                "“$name” is in your account already$saved_part, and this one was never saved there. One of the two stays: opening that one puts it in place of this, and keeping this one saves it over the other."
+            } else if newer.mine {
+                "“$name” was saved from somewhere else$when_paren. The one here has changes that save does not have. Opening it loses them; keeping this one saves it over the other."
+            } else {
+                "“$name” was saved from somewhere else$when_paren. Nothing here has changed since, so opening it loses nothing."
+            }
+            sheet_status(mut v, "clash_body", body)
+            v.row("clash_actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                town.pro.main_button(mut v, "clash_open", if opening { "Opening…" } else { "Open it" }, town.pro.Press { off: working }, town.pro.Info { title: "Open it", text: if newer.mine {
+                        "Opens the account's save of “$name” in place of what is on the field. The changes here that it does not have are lost."
+                    } else {
+                        "Opens the account's save of “$name” in place of what is on the field. Nothing here has changed since, so nothing is lost."
+                    } }, l, say, .SettleTheirs)
+                if newer.mine {
+                    town.pro.button(mut v, "clash_keep", "Keep mine", town.pro.Press { off: working }, town.pro.Info { title: "Keep mine", text: "Saves what is on the field over the account's save of “$name”, which is lost. The other machine is asked the same the next time it looks." }, l, say, .SettleMine)
+                }
+                town.pro.button(mut v, "clash_copy", "Save a copy", town.pro.Press { off: working }, town.pro.Info { title: "Save a copy", text: "Leaves the account's save as it is and saves what is on the field as a new session of your own." }, l, say, .SaveCopy)
+                town.pro.word(mut v, "clash_cancel", "Cancel", town.pro.Press { off: working }, town.pro.Info { title: "Cancel", text: "Leaves what is on the field and what is in the account as they are for now." }, l, say, .DismissClash)
+            }
+        }
+    }
+}
+
+priv fn draw_saved_list(s: State, desk: town.desk.Town, working: bool, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    v.row("saved_head", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+        sheet_heading(mut v, "saved_heading", "Saved sessions")
+        if s.busy is .Opening {
+            v.text("saved_aside", "Opening…", v.style(l.words(l.muted, l.label_size)))
+        }
+    }
+    if s.sessions.is_empty() {
+        if s.list_loaded {
+            sheet_status(mut v, "saved_empty", "Nothing saved yet. Save keeps this one under a name.")
+        }
+        return
+    }
+    let current_id: Option<i64> = match s.link {
+        .Some(link) => link.id
+        .None => .None
+    }
+    for row in s.sessions {
+        let on_field = current_id is .Some(cid) && cid == row.id
+        let is_asking_open = s.confirm is .Some(.OpenOwn { id }) && id == row.id
+        let is_asking_del = s.confirm is .Some(.DeleteOwn { id }) && id == row.id
+        v.row("saved_${row.id}", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            if is_asking_open {
+                v.text("ask_q", "Drop the unsaved changes?", v.style(l.words(l.text, l.text_size)))
+                v.row("ask_btns", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                    town.pro.main_button(mut v, "yes", "Open", town.pro.Press { off: working }, town.pro.Info { title: "Open", text: "Opens “${row.name}” in place of what is on the field. The changes on the field that were not saved are lost." }, l, say, .ConfirmYes)
+                    town.pro.word(mut v, "no", "Cancel", town.pro.Press {}, town.pro.Info { title: "Cancel", text: "Leaves the field as it is and opens nothing." }, l, say, .ConfirmCancel)
+                }
+            } else if is_asking_del {
+                let q = if row.shared_with > 0i64 {
+                    let ppl = if row.shared_with == 1i64 { "1 person loses" } else { "${row.shared_with} people lose" }
+                    "$ppl “${row.name}” too. Delete it?"
+                } else {
+                    "Delete “${row.name}”?"
+                }
+                v.text("ask_q", q, v.style(l.words(l.text, l.text_size)))
+                v.row("ask_btns", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                    town.pro.main_button(mut v, "yes", "Delete", town.pro.Press { off: working }, town.pro.Info { title: "Delete", text: "Deletes “${row.name}” from your account. This cannot be undone." }, l, say, .ConfirmYes)
+                    town.pro.word(mut v, "no", "Cancel", town.pro.Press {}, town.pro.Info { title: "Cancel", text: "Leaves the saved session in your account." }, l, say, .ConfirmCancel)
+                }
+            } else {
+                let label = if on_field { "• ${row.name}" } else { row.name.clone() }
+                v.text("name", label, v.style(l.words(if on_field { l.accent } else { l.text }, l.text_size)))
+                v.row("right", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                    let when = date_label(s, row.updated_at)
+                    if !when.is_empty() {
+                        v.text("when", when, v.style(l.words(l.muted, l.label_size)))
+                    }
+                    town.pro.button(mut v, "open", "Open", town.pro.Press { off: working }, town.pro.Info { title: "Saved session", text: if on_field {
+                            "The session on the field, as it is saved in your account. A press goes back to how it was saved."
+                        } else {
+                            "A session saved to your account. A press opens it in place of what is on the field. It asks first when the field has changes that were not saved."
+                        } }, l, say, .AskOpenOwn(row.id))
+                    town.pro.word(mut v, "del", "Delete", town.pro.Press { off: working }, town.pro.Info { title: "Delete saved session", text: "Deletes this session from your account, after asking. It cannot be undone. What is on the field stays." }, l, say, .AskDelete(row.id))
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_shared_list(s: State, _desk: town.desk.Town, rows: [SharedSummary], working: bool, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    sheet_heading(mut v, "shared_heading", "Shared with you")
+    let current_id: Option<i64> = match s.link {
+        .Some(link) => link.id
+        .None => .None
+    }
+    for row in rows {
+        let on_field = current_id is .Some(cid) && cid == row.id
+        let is_asking_open = s.confirm is .Some(.OpenShared { id }) && id == row.id
+        v.row("shared_${row.id}", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            if is_asking_open {
+                v.text("ask_q", "Drop the unsaved changes?", v.style(l.words(l.text, l.text_size)))
+                v.row("ask_btns", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                    town.pro.main_button(mut v, "yes", "Open", town.pro.Press { off: working }, town.pro.Info { title: "Open", text: "Opens “${row.name}” in place of what is on the field. The changes on the field that were not saved are lost." }, l, say, .ConfirmYes)
+                    town.pro.word(mut v, "no", "Cancel", town.pro.Press {}, town.pro.Info { title: "Cancel", text: "Leaves the field as it is and opens nothing." }, l, say, .ConfirmCancel)
+                }
+            } else {
+                v.col("info", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    let label = if on_field { "• ${row.name}" } else { row.name.clone() }
+                    v.text("name", label, v.style(l.words(if on_field { l.accent } else { l.text }, l.text_size)))
+                    let when = date_label(s, row.updated_at)
+                    let when_s = if when.is_empty() { "" } else { " $when" }
+                    let saver = match row.saved_by {
+                        .Some(sb) => if sb.you { " by you" } else if sb.name is .Some(n) { " by $n" } else { "" }
+                        .None => ""
+                    }
+                    let unopen = if row.opened { "" } else { " · not opened yet" }
+                    v.text("about", "From ${row.by} · saved$when_s$saver$unopen", v.style(l.words(l.muted, l.hint_size)))
+                }
+                town.pro.button(mut v, "open", "Open", town.pro.Press { off: working }, town.pro.Info { title: "Shared session", text: "A piece ${row.by} shares with you. A press opens it in place of what is on the field, with its sounds; a save from here then replaces the one copy for everyone. It asks first when the field has changes that were not saved." }, l, say, .AskOpenShared(row.id))
+            }
+        }
+    }
+}
+
+/// Short standing label for the open piece (`in step`, `changed here`, `waiting`, `newer there`, or `not in account`).
+pub fn piece_standing_label(s: State, desk: town.desk.Town) -> str {
+    let .Some(link) = s.link else { return "not in account" }
+    if link.id is .None { return "not in account" }
+    if s.newer is .Some(_) { return "newer there" }
+    if link.behind { return "waiting" }
+    if changed(s, desk) { return "changed here" }
+    "in step"
+}
