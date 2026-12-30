@@ -67,7 +67,7 @@ fn visible(score: town.score.Score, p: Pane) -> (Vec<Layer>, Vec<Brush>) {
     (move stack, move brushes)
 }
 
-fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town) {
+fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town, s: State) {
     let empty = town.desk.Shape { low: [], high: [], onsets: [], kind: "", tempo: .None }
     let score = desk.piece.session.score
     let (layers, brushes) = visible(score, p)
@@ -87,6 +87,11 @@ fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town)
                 let own = clip.source_id != base && desk.shapes.get_view(clip.source_id) is .Some(_)
                 let seconds = if own { seconds_of(score, clip.source_id).to_f32() } else { item.seconds }
                 let picked = selected(desk.hand, clip.id)
+                let gain = paint(clip, "gain") ?? 0.0
+                if gain != 0.0 {
+                    let db = if gain == gain.floor() { "${gain.to_i64()}" } else { "$gain" }
+                    name = "$name $db dB"
+                }
                 let muted = clip.muted ?? false
                 if clip.reversed ?? false { name = "$name  ◀" }
                 if muted { name = "$name  muted" }
@@ -112,13 +117,20 @@ fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town)
                         }
                     }
                     rect(mut v, r.x + mid, r.y + 1.0, r.w - r.h, 1.0, light, 0.0)
-                    if desk.shapes.get_view(if own { clip.source_id } else { base }) is .Some(sound) {
+                    let shape = desk.shapes.get_view(if own { clip.source_id } else { base })
+                    if shape is .Some(sound) {
                         wave(mut v, p, r, clip, sound, seconds, body, ink)
-                        tag(mut v, r, l, name, sound.kind, ink, clip.fade_in_sec.to_f32() * p.second)
                     } else {
                         wave(mut v, p, r, clip, empty, seconds, body, ink)
-                        tag(mut v, r, l, name, "", ink, clip.fade_in_sec.to_f32() * p.second)
                     }
+                    if picked && !s.painting && !s.erasing {
+                        let h = handles(r, item.name, gain, clip.fade_in_sec.to_f32() * p.second, clip.fade_out_sec.to_f32() * p.second)
+                        v.stack("handles", ui.Box { h: .Fill }) { mut v => handles_draw(mut v, r, h, l, s.automating) }
+                    }
+                    if s.automating || (clip.meta is .Some(m) && m.get_view("paint") is .Some(a) && a.get_view("auto").is_some()) {
+                        v.stack("points", ui.Box { h: .Fill }) { mut v => automation(mut v, r, clip, l, s.automating, picked, p.w) }
+                    }
+                    tag(mut v, r, l, name, if shape is .Some(sound) { sound.kind } else { "" }, ink, clip.fade_in_sec.to_f32() * p.second)
                 }
             }
         }

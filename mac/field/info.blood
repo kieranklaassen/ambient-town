@@ -53,6 +53,7 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
         let notes = if g.notes.len() == 0 { "" } else if g.notes.len() == 1 { " and 1 note" } else { " and ${g.notes.len()} notes" }
         return ("Played, not kept", "${std.f64.round(g.sec * 10.0) / 10.0} s$notes $what, drawn where it would land. It is only remembered for now: it does not sound again and is not saved until you keep it. Press it to keep this section as a stroke.")
     }
+    if s.automating { return ("Automate", "Click a stroke to add a level point. Drag a point to move it. Option-click a point to remove it.") }
     if s.erasing { return ("Erase", "Drag across a row to cut a gap in each stroke it crosses. Click a stroke to remove it. Option lets go of the grid.") }
     if s.painting {
         if desk.brush is .None { return ("Paint", "Pick a sound in the browser to paint with, or drag one onto the field.\nUntil then a click puts the playhead there and lets go of the selection. Ctrl+drag sketches a sound to be made instead.\nHeight is depth: a stroke at the top sounds near, and lower down it plays quieter, duller, off to a side and further into the room.") }
@@ -60,9 +61,17 @@ fn info(s: State, desk: town.desk.Town, x: f32, y: f32, w: f32, h: f32) -> (str,
     }
     for track in desk.piece.session.score.tracks {
         if track is .Audio { id, clips, .. } {
-            if brush_id(id) is .None { continue }
+            let .Some(source) = brush_id(id) else { continue }
             for clip in clips {
-                if bounds(p, clip).contains(at, y - top - 40.0) {
+                let r = bounds(p, clip)
+                if r.contains(at, y - top - 40.0) {
+                    let h = handles(r, brush_name(desk.piece.session.score, "$source", ""), paint(clip, "gain") ?? 0.0, clip.fade_in_sec.to_f32() * p.second, clip.fade_out_sec.to_f32() * p.second)
+                    match h.hit(r, at, y - top - 40.0) {
+                        .FadeIn => return ("Fade in", "Drag to set how long the stroke takes to rise from silence.")
+                        .FadeOut => return ("Fade out", "Drag to set how long the stroke takes to fall back to silence.")
+                        .Level => return ("Level", "Drag up or down to set the stroke's own level, from −36 to +6 dB.")
+                        _ => {}
+                    }
                     return ("Stroke", "A click selects the stroke and a drag moves it, along the loop and through the depth. Command lets go of the snap for a move, Option for a trim. Option-drag carries a copy.\nIts ends trim or loop it. Shift and a click adds it to the selection, or takes it out.")
                 }
             }
@@ -81,7 +90,11 @@ fn tool_info(s: State, title: str, dx: f32, seconds: u64) -> (str, str) {
         "Delete" => return ("Delete", "Takes the selected strokes off the field. Key: Delete.")
         "Duplicate" => return ("Duplicate", "Copies the selection after itself, or at the start if there is no room. Key: Command+D.")
         "Reverse" => return ("Reverse", "Plays the selected strokes backwards, or forwards again. Key: R.")
-        "Level" | "Fades" | "Clean" | "Chords" => return (title.clone(), "Changing this here is not built yet.")
+        "Level" => return (title.clone(), "The selected stroke's own level in dB, from −36 to +6. Drag the grip on its line or type a number. The arrow keys step by 1 dB.")
+        "Fade in" | "Fade out" => return (title.clone(), "How many seconds the stroke takes to rise from silence or fall back to it. The arrow keys step by 0.5 s.")
+        "Clear auto" => return ("Clear automation", "Takes the level points off the selected strokes, leaving each at its own level.")
+        "Menu" => return ("Stroke menu", "Opens the selected stroke's menu. Control-click a stroke to open it there.")
+        "Clean" => return (title.clone(), "Changing this here is not built yet.")
         "More" => return ("More", "Opens the rest of the tools under this row: what has no room in it as it stands. A wider window shows it in the row.")
         "Select" => return ("Select", "Drag a stroke to move it. Ends trim or loop.\nKey: 1.")
         "Paint" => return ("Paint", "Drag across the field to paint the brush. Bigger brush, louder. Lower, further away.\nPick a sound in the browser to paint with.\nKey: 2, or B.")
@@ -98,7 +111,7 @@ fn tool_info(s: State, title: str, dx: f32, seconds: u64) -> (str, str) {
             return ("Zoom", "How far the timeline is zoomed in: 1× fits the whole loop in the pane. A press shows the whole loop again.\nCtrl or Cmd with the wheel zooms where the pointer is.")
         }
         "Erase" => return ("Erase", "Drag across a stroke to cut a gap. Click a stroke to remove it.\nKey: 3.")
-        "Automate" => "Click a stroke to add a level point. Drag points to shape it."
+        "Automate" => return ("Automate", "Click a stroke to add a level point. Drag points to shape it. Option-click removes a point. Key: 4.")
         "Sketch" => "Drag from where a sound should start to where it ends, up for loud and down for soft. Then say what it is."
         "Bars" => "How long the piece is, in bars of its time signature."
         "Length" => "How long the piece is: $seconds seconds now, 2 to 512. The loop, the ruler and an export all run to that end, and the brace on the ruler shows it."
