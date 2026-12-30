@@ -110,6 +110,8 @@ pub struct State {
     pub peaks: Vec<PeakEntry> = []
     pub peak_doc: u64 = 0
     pub menu: TopMenu = .None
+    // `desk.turns` when the menu was opened.
+    pub menu_turn: u64 = 0
     pub editing: Option<EditTarget> = .None
     pub edit_text: str = ""
     pub pending: Vec<PendingAsk> = []
@@ -776,9 +778,6 @@ pub fn bottom(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pa
     }
 }
 
-/// Draws the menu that is open, over all of the window. The app calls it last.
-pub fn menus(_s: town.panels.State, _desk: town.desk.Town, mut _v: ui.View<town.panels.Msg>) {}
-
 /// Draws the sheets `Settings`, `Shortcuts` and `Find`.
 pub fn sheet(_s: town.panels.State, _desk: town.desk.Town, mut _v: ui.View<town.panels.Msg>) {}
 
@@ -849,7 +848,8 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
             ask_named(mut s, mut out, "Keep", .Have { part: .Takes, tool: "set_keep_source", with: move with })
         }
         .ToggleMenu(m) => {
-            s.menu = if s.menu == m { .None } else { m }
+            s.menu = if menu_open(s, desk) && s.menu == m { .None } else { m }
+            s.menu_turn = desk.turns
         }
         .CloseMenu => { s.menu = .None }
         .ChangeKey(choice) => {
