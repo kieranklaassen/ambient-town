@@ -7,6 +7,7 @@ fn request_timeline(mut s: State, desk: town.desk.Town, job: town.desk.Errand, m
     let a = job.with
     let after = After { id: out.next, job: .Some(job.clone()) }
     let edit = match job.tool {
+        "fill_sketch" => fill_sketch(s, desk, a, mut after)?
         "answer_loop_offer" => {
             only(a, ["extend"])?
             let .Some(extend) = argument(a, "extend").as_bool() else { fail .DoesNotFit { why: "Give extend: true or false." } }
@@ -83,6 +84,7 @@ fn request_timeline(mut s: State, desk: town.desk.Town, job: town.desk.Errand, m
 fn timeline_reply(mut s: State, desk: town.desk.Town, job: town.desk.Errand, after: After) -> town.desk.Outcome {
     let score = desk.piece.session.score
     let tool = job.tool
+    if tool == "fill_sketch" { return filled(mut s, score, after) }
     if tool == "set_start" { return start_reply(score, after) }
     if tool == "set_time" { return time_reply(mut s, score, job.with) }
     if tool == "erase_span" { return erase_reply(score, job.with, after) }

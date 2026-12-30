@@ -14,7 +14,8 @@ fn only(v: std.json.Value, allowed: [str]) fails { town.piece.Refused } {
             "marker" => value.as_u64() is .Some(n) && n > 0
             "soundId" | "shiftRows" => value.as_i64().is_some()
             "shiftSec" => value.as_f64().is_some()
-            "strokeIds" => value is .List { .. }
+            "strokeIds" | "sketchIds" | "levels" => value is .List { .. }
+            "words" | "sketchId" => value.as_str().is_some()
             "name" | "by" | "grid" | "signature" | "space" | "action" => value.as_str().is_some()
             _ => value.as_f64() is .Some(n) && n >= 0.0
         }
@@ -48,6 +49,18 @@ fn perform(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: t
     let args = job.with
     let answer = std.json.object()
     match job.tool {
+        "get_loop_offer" | "offer_loop" => {
+            if job.tool == "offer_loop" {
+                let .Some(id) = argument(args, "strokeId").as_str() else { return .Refused { why: "Give a strokeId." } }
+                s.offered = id
+            }
+            let .Some(o) = standing(s, desk.piece.session.score) else { return .Told(.Null) }
+            return .Told(describe_offer(o, true))
+        }
+        "sketch_sound" | "list_sketches" | "drop_sketches" => {
+            let value = sketch_tool(mut s, desk.piece.session.score, job) catch { e => return .Refused { why: if e is .DoesNotFit { why } { why.clone() } else { "Cannot draw that sketch." } } }
+            return .Told(value)
+        }
         "set_brush" => {
             only(args, ["soundId", "rows"]) catch { _ => return .Refused { why: "Give a soundId or rows." } }
             let rows = argument(args, "rows").as_u64()
@@ -74,14 +87,14 @@ fn perform(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: t
             let vary = std.json.object()
             for kind in ["chords", "speed", "pattern", "touch"] { vary.push(kind, .from_u64(0)) }
             answer.push("vary", vary.finish())
-            answer.push("tool", .Str { value: if s.painting { "paint" } else if s.erasing { "erase" } else if s.automating { "automate" } else { "select" } })
+            answer.push("tool", .Str { value: if s.painting { "paint" } else if s.erasing { "erase" } else if s.automating { "automate" } else if s.sketching { "sketch" } else { "select" } })
         }
         "go_to_marker" => return go_marker(mut s, desk, args, mut out)
         "set_paint_tool" => {
             if args.get_view("pencil") is .Some(_) { return .Refused { why: "Pen controls are not built yet." } }
             let .Some(value) = args.get_view("tool") else { return .Refused { why: "Give a tool." } }
             let name = value.as_str() ?? ""
-            if name != "select" && name != "paint" && name != "erase" && name != "automate" { return .Refused { why: "That tool is not built yet." } }
+            if name != "select" && name != "paint" && name != "erase" && name != "automate" && name != "sketch" { return .Refused { why: "That tool is not built yet." } }
             tool(mut s, name)
             answer.push("tool", value.clone())
         }

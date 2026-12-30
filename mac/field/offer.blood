@@ -22,8 +22,9 @@ fn standing(s: State, score: town.score.Score) -> Option<Offer> {
     .None
 }
 
-fn describe_offer(o: Offer) -> std.json.Value {
+fn describe_offer(o: Offer, hint: bool = false) -> std.json.Value {
     let item = std.json.object()
+    if hint { item.push("hint", .Str { value: "A sound dropped on the field is longer than the loop, so its stroke is cut at the loop's end (loopOffer): a window in the middle of the page asks the person whether to extend the loop, and the page takes no other press until it is answered. answer_loop_offer gives their answer: extend true makes the piece long enough for the whole sound, extend false keeps it." }) }
     item.push("strokeId", .Str { value: o.id.clone() }); item.push("name", .Str { value: o.name.clone() })
     item.push("soundId", .from_i64(std.num.parse_i64(o.source) catch { _ => 0 }))
     item.push("soundSec", number(hundredths(o.sound)))

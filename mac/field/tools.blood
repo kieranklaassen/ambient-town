@@ -6,6 +6,7 @@ fn tool(mut s: State, name: str) {
     s.painting = name == "paint"
     s.erasing = name == "erase"
     s.automating = name == "automate"
+    s.sketching = name == "sketch"
     s.more = false
     s.piece_row = false
 }
@@ -117,7 +118,7 @@ fn tools(mut v: ui.View<Msg>, l: town.pro.Look, w: f32, s: State, desk: town.des
     let row = cells(w, s, desk, held)
     rect(mut v, 0.0, l.bar - 1.0, w, 1.0, l.line, 0.0)
     rect(mut v, l.space, 6.0, row[4].x + row[4].w - 8.0, 28.0, l.raised, l.radius)
-    let active = if s.automating { 3u64 } else if s.erasing { 2u64 } else if s.painting { 1u64 } else { 0u64 }
+    let active = if s.sketching { 4u64 } else if s.automating { 3u64 } else if s.erasing { 2u64 } else if s.painting { 1u64 } else { 0u64 }
     rect(mut v, row[active].x, 7.0, row[active].w, 26.0, l.accent, l.radius)
     let left = w
     let bottom = 0.0f32
@@ -128,7 +129,7 @@ fn tools(mut v: ui.View<Msg>, l: town.pro.Look, w: f32, s: State, desk: town.des
         v.stack(c.title, placed(c.x, c.y)) { mut v =>
             v.stack("cell", ui.Box { h: .Fill }) { mut v =>
                 if i < 5 {
-                    let ink = if i == active { l.on_accent } else if i < 4 { l.text } else { l.off }
+                    let ink = if i == active { l.on_accent } else { l.text }
                     v.stack("icon", placed(l.space, 14.0)) { mut v => icon(mut v, c.title, ink) }
                     if w >= 900.0 { words(mut v, "label", 24.0, 12.0, c.title, l.words(ink, l.label_size)) }
                     if w >= 1500.0 { words(mut v, "key", c.w - 13.0, 14.0, "${i + 1}", l.words(ink, l.hint_size)) }

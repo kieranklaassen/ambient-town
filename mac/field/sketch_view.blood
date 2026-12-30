@@ -1,0 +1,80 @@
+namespace town.field
+
+fn dashed(mut v: ui.View<Msg>, p: Pane, r: ui.Rect, ink: ui.Color) {
+    let dx = std.f32.max(0.0, (-r.x / 6.0).floor() * 6.0)
+    while dx < r.w && r.x + dx < p.w {
+        for edge in [r.y, r.bottom() - 1.0] { rect(mut v, r.x + dx, edge, std.f32.min(3.0, r.w - dx), 1.0, ink, 0.0) }
+        dx += 6.0
+    }
+    let dy = 0.0f32
+    while dy < r.h {
+        for edge in [r.x, r.right() - 1.0] { rect(mut v, edge, r.y + dy, 1.0, std.f32.min(3.0, r.h - dy), ink, 0.0) }
+        dy += 6.0
+    }
+}
+
+fn drawing(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, c: town.piece.Stroke, label: str) {
+    let r = ui.Rect.new(p.x(c.start_sec.to_f32()), p.y(c.row.to_f32()), std.f32.max(8.0, c.duration_sec.to_f32() * p.second), p.y(c.rows.to_f32()))
+    if r.right() <= 0.0 || r.x >= p.w { return }
+    rect(mut v, r.x, r.y, r.w, r.h, l.panel.with_alpha(0.85), l.radius)
+    dashed(mut v, p, r, l.accent)
+    let x = r.x; let y = r.y + 5.0
+    for i in 0..(c.automation.len()+1) {
+        let nx = r.right(); let ny = y
+        if i < c.automation.len() {
+            let point = c.automation[i]
+            let (px, py) = node(r, point.t, point.value)
+            nx = px; ny = py
+            if i == 0 { y = ny }
+        }
+        let fill = l.accent.with_alpha(0.14)
+        band(mut v, x, y, x, r.bottom(), nx, ny, nx, r.bottom(), fill, fill)
+        band(mut v, x, y - 0.6, x, y + 0.6, nx, ny - 0.6, nx, ny + 0.6, l.accent, l.accent)
+        x = nx; y = ny
+    }
+    if label != "" && r.w >= 72.0 {
+        v.stack(c.id, placed(r.x + 6.0, r.y + 2.0)) { mut v => v.text_box("words", label, .Fixed { pt: r.w - 12.0 }, .Fixed { pt: 15.0 }, v.style(l.words(l.text, l.hint_size))) }
+    }
+}
+
+fn drawings(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, s: State, score: town.score.Score) {
+    let end = score.transport.brace.length_sec ?? 32.0
+    for q in s.sketches {
+        let c = q.at(score)
+        if c.start_sec < end - 1e-6 { v.stack(c.id, ui.Box { h: .Fill }) { mut v => drawing(mut v, p, l, c, q.text.value) } }
+    }
+    if s.trace is .Some(d) { v.stack("trace", ui.Box { h: .Fill }) { mut v => drawing(mut v, p, l, drawn(d, p, s.grid, score), "") } }
+}
+
+fn questions(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, w: f32, h: f32, l: town.pro.Look) {
+    let end = desk.piece.session.score.transport.brace.length_sec ?? 32.0
+    let p = pane(w - 40.0, h - l.bar - 40.0, end.to_f32(), s.zoom, scroll_at(s, desk, w - 40.0))
+    let width = std.f32.min(320.0, p.w)
+    if width < 120.0 { return }
+    for q in s.sketches {
+        let c = q.at(desk.piece.session.score)
+        if c.start_sec >= end - 1e-6 || p.x(c.start_sec.to_f32()) >= p.w || p.x((c.start_sec+c.duration_sec).to_f32()) <= 0.0 { continue }
+        let x = 40.0 + std.num.clamp(p.x(c.start_sec.to_f32()), 0.0, p.w - width)
+        let y = l.bar + 40.0 + p.y((c.row + c.rows).to_f32())
+        if y + 50.0 > h { y -= p.y(c.rows.to_f32()) + 50.0 }
+        let id = c.id.clone()
+        v.stack(id, placed(x, y)) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 1.0, y - 1.0, width + 2.0, 52.0), fill: l.accent, radius: l.radius + 1.0 })
+            let style = v.style(ui.Style { bg: .Some(l.raised), radius: l.radius, blocks_input: true })
+            v.row("question", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 50.0 }, style }) { mut v =>
+                let input = l.words(l.text, l.label_size); input.bg = .Some(l.sunken)
+                v.text_field("input", "Describe the sound", q.text, ui.FieldSpec { h: .Fixed { pt: 28.0 }, style: v.style(input) }, { move change => Msg.Describe(id.clone(), move change) })
+                v.on_input { move e => match e.kind {
+                    .Move => .Send(.Say(town.pro.Info { title: "Describe the sound", text: "Say in a few words what the sketch should sound like. Esc lets the sketch go." }))
+                    .Key { key: .Escape, .. } => .Send(.Forget(id.clone()))
+                    .Key { key: .Enter, .. } => .Send(.Make)
+                    _ => .Pass
+                } }
+                v.text_box("length", "${figure(c.duration_sec)} s", .Fixed { pt: 32.0 }, .Fixed { pt: 28.0 }, v.style(l.words(l.muted, l.hint_size)))
+                town.pro.main_button(mut v, "make", "Make", town.pro.Press { off: true }, town.pro.Info { title: "Make", text: "Sound generation is not connected. An agent can fill the sketch with an existing sound." }, l, { move i => Msg.Say(move i) }, .Make)
+                town.pro.button(mut v, "drop", "×", town.pro.Press {}, town.pro.Info { title: "Let the sketch go", text: "Takes this sketch off the field. Escape." }, l, { move i => Msg.Say(move i) }, .Forget(id.clone()))
+            }
+            words(mut v, "why", 8.0, 32.0, "No generator here. An agent can fill this sketch.", l.words(l.muted, l.hint_size))
+        }
+    }
+}
