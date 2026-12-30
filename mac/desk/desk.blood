@@ -216,6 +216,8 @@ pub enum Ask {
     Store { take: std.json.Value, file: str, wav: Vec<u8>, source: str, frames: town.sound.Frames, prepare: Vec<town.score.Operation> }
     /// Takes a take out of the piece for good: its entry, its WAV, and with `remove` its source, track and lane. Refused while a stroke still plays it.
     Forget { source: str, remove: Vec<town.score.Operation> }
+    /// Puts the recipe of a made instrument in the piece, in place of the one with its `id`, and does `edit` with it. Undo takes back the edit and leaves the recipe.
+    Made { instrument: std.json.Value, edit: Option<town.score.Edit> }
     /// Writes a file where the person chooses, such as a take or an instrument. `name` is what the Mac's window suggests.
     SaveFile { name: str, bytes: Vec<u8> }
     /// `library` works these out, for every source of the piece.

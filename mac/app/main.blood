@@ -74,11 +74,20 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
             v.scope("status", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.status(s.panels, s.town, mut v) }
         }
         // The keys of the window come here while nothing else has the focus.
-        v.on_input({ move event => match town.play.hears(s.play, s.town, move event) {
-            .Send(m) => .Send(Msg.Play(move m))
-            .Take => .Take
-            .Pass => .Pass
-        } })
+        // A `v.key` would take Space and Backspace from a text field too.
+        v.on_input({ move event =>
+            if event.kind is .Key { key, repeat } {
+                if key == .Space && event.mods == (ui.Mods {}) {
+                    return if repeat { .Take } else { .Send(Msg.Panels(if s.town.playing is .Stopped { .Play } else { .Stop })) }
+                }
+                if (key == .Backspace || key == .Delete) && event.mods == (ui.Mods {}) { return .Send(Msg.Field(.Delete)) }
+            }
+            match town.play.hears(s.play, s.town, move event) {
+                .Send(m) => .Send(Msg.Play(move m))
+                .Take => .Take
+                .Pass => .Pass
+            }
+        })
         match s.town.sheet {
             .None => {}
             .Account | .Stations | .Publish => v.scope("cloud", { move m: town.cloud.Msg => Msg.Cloud(move m) }) { mut v => town.cloud.draw(s.cloud, s.town, mut v) }
@@ -187,6 +196,18 @@ priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs
                 s.town.piece.session.takes = .List { items: move takes }
                 let _ = s.town.shapes.remove(source)
                 s.engine.forget(source)
+            }
+            .Made { instrument, edit } => {
+                let .List { items } = s.town.piece.session.made else { return .Refused { why: "This piece keeps its instruments in a way this app does not know." } }
+                let id = instrument.get("id") catch { _ => { return .Refused { why: "The instrument has no id." } } }
+                let made = std.buf.new<std.json.Value>()
+                for i in 0..items.len() {
+                    let other = items[i].get("id") catch { _ => .Null }
+                    if other != id { made.push(items[i].clone()) }
+                }
+                made.push(move instrument)
+                if move edit is .Some(edit) { s.history.does(mut s.town.piece.session.score, move edit)? }
+                s.town.piece.session.made = .List { items: move made }
             }
             _ => return .Refused { why: "That does not change the piece." }
         }
@@ -396,7 +417,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
     for request in move turn {
         let (id, by) = (request.id, request.by)
         // While a hand moves, what others ask of the piece waits. Undo does not: it ends the move and takes it back.
-        let edits = request.ask is .Edit(_) || request.ask is .Moving(_) || request.ask is .Cancel || request.ask is .Redo || request.ask is .Forget { .. }
+        let edits = request.ask is .Edit(_) || request.ask is .Moving(_) || request.ask is .Cancel || request.ask is .Redo || request.ask is .Forget { .. } || request.ask is .Made { .. }
         if edits && s.history.is_moving() && s.mover != .Some(by) {
             s.held.push(move request)
             continue
@@ -419,6 +440,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
             .Redo => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Redo) })
             .Store { take, file, wav, source, frames, prepare } => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Store { take: move take, file: move file, wav: move wav, source: move source, frames: move frames, prepare: move prepare }) })
             .Forget { source, remove } => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Forget { source: move source, remove: move remove }) })
+            .Made { instrument, edit } => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Made { instrument: move instrument, edit: move edit }) })
             .Bounce { path, from, to, pass } => {
                 if mixer.busy() { tell(mut cmds, by, town.desk.Answer { id, outcome: .Refused { why: "Another file is still being made." } }) } else {
                     mixer.start(s.engine.job(s.town.piece.session.score, [], from, to, pass, Map.new()), path, id, by)

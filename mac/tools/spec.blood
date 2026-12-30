@@ -545,6 +545,19 @@ pub fn ts_device_spec(id: str) -> Option<DeviceSpec> {
                 mk_preset("Blurred wash", [("felt", 1.0), ("hardness", 0.0), ("detune", 0.7), ("thump", 0.1), ("action", 0.0), ("resonance", 1.0), ("reverbMix", 0.65), ("reverbSize", 1.0), ("width", 0.8), ("outputDb", -1.0), ("sustain", 1.0), ("soft", 1.0), ("polyphony", 16.0)])
             ]
         })
+        "plate-reverb" => .Some(DeviceSpec {
+            id: "plate-reverb"
+            name: "Plate Reverb"
+            kind: "wasm"
+            category: "reverb"
+            notes: false
+            params: [
+                DeviceParam { key: "mix", name: "Mix", least: 0.0, most: 1.0, start: 0.35 }
+                DeviceParam { key: "decay", name: "Decay", least: 0.0, most: 1.0, start: 0.7 }
+                DeviceParam { key: "damping", name: "Damping", least: 0.0, most: 1.0, start: 0.3 }
+                DeviceParam { key: "predelayMs", name: "Pre-delay", least: 0.0, most: 250.0, start: 20.0, unit: "ms" }
+            ]
+        })
         "hall-reverb" => .Some(DeviceSpec {
             id: "hall-reverb"
             name: "Hall Reverb"
@@ -692,6 +705,19 @@ pub fn sound_entries() -> Vec<SoundEntry> {
             ]
             vector: true
             chance: true
+        }
+        SoundEntry {
+            id: "plate-reverb"
+            kkf_path: "effects/reverbs/plate.kkf"
+            knob_maps: [
+                KnobMap { key: "mix", kkf: "amount" }
+                KnobMap { key: "predelayMs", kkf: "predelay" }
+            ]
+            cpp_sources: [
+                "cpp/devices/plate-reverb/plate_reverb.cpp",
+                "cpp/devices/plate-reverb/plate_reverb_device.cpp",
+                "cpp/devices/plate-reverb/device_api.cpp",
+            ]
         }
         SoundEntry {
             id: "hall-reverb"

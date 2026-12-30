@@ -67,8 +67,6 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
     v.key(.Char { ch: '+' }, ui.Mods { shift: true }, .Zoom(2.0))
     v.key(.Char { ch: '-' }, plain, .Zoom(0.5))
     v.key(.Escape, plain, .Escape)
-    v.key(.Delete, plain, .Delete)
-    v.key(.Backspace, plain, .Delete)
     v.key(.Char { ch: 'f' }, ui.Mods { shift: true, opt: true }, .Follow)
     // The Linux host reports Control as the primary modifier, `cmd`.
     for primary in [true, false] {
