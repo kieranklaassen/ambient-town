@@ -2,9 +2,7 @@ namespace town.tools
 
 pub fn unavailable_sounds() -> Vec<SoundEntry> {
     let wind = "The KKF version sounds different from the original instrument."
-    let pattern = "KKF cannot yet play a pattern from the keys you hold."
-    let pressure = "This sound needs pressure changes while you hold a key."
-    let waves = "This instrument's stored waves have not been brought over yet."
+    let slower = "The KKF version takes more processor time than the original instrument."
     let recording = "This instrument needs a recording you choose, but KKF uses fixed recordings."
     let bow = "The KKF instrument has different bow strokes and playing controls, so it cannot play the original settings."
     [
@@ -12,22 +10,22 @@ pub fn unavailable_sounds() -> Vec<SoundEntry> {
         SoundEntry { id: "solo-viola", missing: bow.clone() }
         SoundEntry { id: "solo-cello", missing: bow.clone() }
         SoundEntry { id: "double-bass", missing: bow }
-        SoundEntry { id: "string-section", missing: "KKF cannot yet build all forty players together." }
+        SoundEntry { id: "string-section", missing: slower.clone() }
         SoundEntry { id: "flute", missing: wind.clone() }
         SoundEntry { id: "clarinet", missing: wind.clone() }
         SoundEntry { id: "hand-horn", missing: wind.clone() }
         SoundEntry { id: "horns", missing: wind }
-        SoundEntry { id: "step-line", missing: pattern.clone() }
-        SoundEntry { id: "ensemble-poly", missing: pattern.clone() }
-        SoundEntry { id: "two-gates", missing: pattern.clone() }
-        SoundEntry { id: "struck-filters", missing: pattern }
-        SoundEntry { id: "three-waves", missing: pressure.clone() }
-        SoundEntry { id: "ribbon", missing: pressure }
+        SoundEntry { id: "step-line", missing: "The pattern plays at a different level with high resonance." }
+        SoundEntry { id: "ensemble-poly", missing: "The arpeggiator can play a latched chord in a different order." }
+        SoundEntry { id: "two-gates", missing: "The slide pattern can keep going when it should restart." }
+        SoundEntry { id: "struck-filters", missing: slower.clone() }
+        SoundEntry { id: "three-waves", missing: "Sliding a finger along a key does not move the filter yet." }
+        SoundEntry { id: "ribbon", missing: slower.clone() }
         SoundEntry { id: "handpan", missing: "Making the notes resonate together still takes too much processor time." }
         SoundEntry { id: "closed-eyes", missing: "KKF forgets how tired a key is once the note ends." }
         SoundEntry { id: "deep-roots", missing: "The chord needs to start notes of its own, which KKF cannot do yet." }
-        SoundEntry { id: "ridge-lines", missing: waves.clone() }
-        SoundEntry { id: "standing-water", missing: waves }
+        SoundEntry { id: "ridge-lines", missing: slower }
+        SoundEntry { id: "standing-water", missing: "The pitch wheel bends held notes that stay in tune in the original." }
         SoundEntry { id: "sampler", missing: recording.clone() }
         SoundEntry { id: "grain-synth", missing: recording }
     ]
