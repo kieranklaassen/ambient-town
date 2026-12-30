@@ -4,7 +4,13 @@ pub struct Frame {
     pub time: f32 = 0.0
     pub layers: Vec<Vec<shader.V>> = []
     pub folds: u32 = 0
+    pub strength: f32 = 1.0
+    pub grain: f32 = 0.0
+    pub ground: [u8; 3] = [0, 0, 0]
+    held: Vec<u8> = []
 }
+
+pub fn Frame.finish(f: Frame) -> bool { f.folds > 0 || f.strength < 1.0 || f.grain > 0.01 }
 
 pub fn folds(fold: f64) -> u32 { if fold > 0.6 { 2 } else if fold > 0.15 { 1 } else { 0 } }
 
@@ -31,12 +37,12 @@ priv fn palette(id: str) -> shader.V {
 
 priv fn rgb(c: [f32], i: u64) -> shader.V { shader.vf(3, c[i], c[i+1], c[i+2], 0.0) }
 
-// rig.ts puts glow in uEnergy. Dusk never reads uEnergy.
-fn values(s: Signals, variation: f64, size: f64, _glow: f64, hue: f64, grade: shader.V, level: f64) -> Vec<shader.V> {
+fn values(s: Signals, variation: f64, size: f64, glow: f64, hue: f64, grade: shader.V, level: f64, dots: bool) -> Vec<shader.V> {
     [shader.vf1(s.travel.to_f32()), shader.vf1(s.mix.to_f32()), shader.vf1(s.low.to_f32()), shader.vf1(s.cue.to_f32()),
      shader.vf1(s.drone.to_f32()), shader.vf1(s.pad.to_f32()), shader.vf1(s.texture.to_f32()), shader.vf1(s.melodic.to_f32()),
      shader.vf1(s.hits.to_f32()), shader.vf1(variation.to_f32()), shader.vf1(size.to_f32()), shader.vf1(hue.to_f32()),
-     rgb(s.kind_colours, 0), rgb(s.kind_colours, 3), rgb(s.kind_colours, 6), rgb(s.kind_colours, 12), grade, shader.vf1(level.to_f32())]
+     rgb(s.kind_colours, 0), rgb(s.kind_colours, 3), rgb(s.kind_colours, 6), rgb(s.kind_colours, 12), grade, shader.vf1(level.to_f32()),
+     shader.vf1(glow.to_f32()), shader.vf1(if dots { 1.0 } else { 0.0 })]
 }
 
 // Shader.schema is private in Blood 0.0.22. Pack Dusk's floats in declaration
@@ -82,16 +88,20 @@ priv fn knob(v: std.json.Value, name: str, first: f64, s: Signals, stroke: f64) 
 pub fn has_picture(meta: Option<std.json.Value>) -> bool {
     let .Some(m) = meta else { return false }
     let .Some(set) = m.get_view("visuals") else { return false }
+    has(set,"dusk") || has(set,"dot-screen")
+}
+
+priv fn has(set: std.json.Value, kind: str) -> bool {
     let .Some(list) = set.get_view("list") else { return false }
     for i in 0..list.len() {
         let .Some(v) = list.at_view(i) else { continue }
-        if text(v, "kind") == "dusk" { return true }
+        if text(v, "kind") == kind { return true }
     }
     false
 }
 
 fn frame(set: std.json.Value, s: Signals, beat: f64, levels: Map<str, f64>) -> Frame {
-    let picture = Frame { time: s.time.to_f32() }
+    let picture = Frame { time: s.time.to_f32(), held: numbers(s), grain: unit(number(set,"grain",0.5)).to_f32() }
     let .Some(list) = set.get_view("list") else { return picture }
     let grade = palette(text(set, "palette"))
     for lane in 0..4 {
@@ -99,10 +109,10 @@ fn frame(set: std.json.Value, s: Signals, beat: f64, levels: Map<str, f64>) -> F
             let .Some(v) = list.at_view(i) else { continue }
             if number(v, "lane", 0.0) != lane.to_f64() { continue }
             let kind = text(v, "kind")
-            if kind != "dusk" && kind != "mirror" { continue }
+            if kind != "dusk" && kind != "dot-screen" && kind != "mirror" { continue }
             let id = text(v, "stroke")
             let stroke = levels.get(id) catch { _ => 0.0 }
-            let here = if id != "" { unit(1.4 * stroke) } else { presence(beat, number(v, "beat", 0.0), number(v, "beats", 0.0), kind == "dusk") }
+            let here = if id != "" { unit(1.4 * stroke) } else { presence(beat, number(v, "beat", 0.0), number(v, "beats", 0.0), kind != "mirror") }
             if here < 0.01 { continue }
             if kind == "mirror" {
                 // Bends always come last. Repeating the same fold changes nothing.
@@ -112,19 +122,20 @@ fn frame(set: std.json.Value, s: Signals, beat: f64, levels: Map<str, f64>) -> F
             let level = knob(v, "level", 0.9, s, stroke) * here
             if level < 0.004 { continue }
             picture.layers.push(values(s, number(v, "variation", 0.0), knob(v, "size", 0.5, s, stroke),
-                knob(v, "glow", 0.7, s, stroke), knob(v, "colour", 0.5, s, stroke) - 0.5, grade, level))
+                knob(v, "glow", 0.7, s, stroke), knob(v, "colour", 0.5, s, stroke) - 0.5, grade, level, kind == "dot-screen"))
         }
     }
     picture
 }
 
-pub struct Follower { signals: Signals = Signals {}, hit_at: f64 = -1000.0 }
+pub struct Follower { signals: Signals = Signals {}, hit_at: f64 = -1000.0, cue_at: f64 = -1000.0, flares: Vec<Flare> = [] }
 
 pub fn Follower.step(mut f: Follower, desk: town.desk.Town, went: f64) -> Frame {
     let score: view town.score.Score = desk.piece.session.score
     let .Some(meta) = score.meta else { return Frame {} }
     let .Some(set) = meta.get_view("visuals") else { return Frame {} }
-    let levels = follow(mut f.signals, mut f.hit_at, score, desk.at, desk.perform, went)
+    let levels = follow(mut f.signals, mut f.hit_at, score, desk.at, desk.perform, went, f.flares, has(set,"dot-screen"))
+    f.signals.cue = std.f64.exp(-(f.signals.time-f.cue_at)/1.2)
     let bpm = if score.tempo.len() == 0 { 120.0 } else { score.tempo[0].bpm }
     frame(set, f.signals, desk.at * bpm / 60.0, levels)
 }

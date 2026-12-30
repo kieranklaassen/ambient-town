@@ -19,6 +19,7 @@ Package {
             "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", "setUsage:", "newTextureWithDescriptor:", "newTextureViewWithPixelFormat:",
             "newCommandQueue", "commandBuffer", "status", "error", "commit", "renderPassDescriptor", "setTexture:", "setLoadAction:", "setStoreAction:",
             "renderCommandEncoderWithDescriptor:", "setRenderPipelineState:", "setFragmentBytes:length:atIndex:", "setFragmentTexture:atIndex:",
+            "newBufferWithBytes:length:options:", "setFragmentBuffer:offset:atIndex:",
             "drawPrimitives:vertexStart:vertexCount:", "endEncoding", "dispatch_group_create", "dispatch_group_async_f", "dispatch_group_wait",
             "dispatch_get_global_queue", "dispatch_release", "calloc", "free", "town_compile_dusk"
         ]
