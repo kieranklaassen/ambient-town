@@ -7,6 +7,8 @@ pub enum Msg {
     Begin
     /// Comes once for each `out.ask(..)`, with the number that gave.
     Answer(town.desk.Answer)
+    /// Something another part or an agent has this part do. It asks a `Reply`.
+    Do(town.desk.Errand)
 }
 
 pub struct State { pub ready: bool = false }
@@ -14,9 +16,10 @@ pub struct State { pub ready: bool = false }
 /// Draws the browser, 280 points wide. It draws nothing until this part is built.
 pub fn draw(_s: town.library.State, _desk: town.desk.Town, mut _v: ui.View<town.library.Msg>) {}
 
-pub fn on(mut s: town.library.State, _desk: town.desk.Town, move msg: town.library.Msg, mut _out: town.desk.Asks, mut _cmds: ui.Cmds<town.library.Msg>) needs { std.sys.Fs, std.sys.Env } {
+pub fn on(mut s: town.library.State, _desk: town.desk.Town, move msg: town.library.Msg, mut out: town.desk.Asks, mut _cmds: ui.Cmds<town.library.Msg>) needs { std.sys.Fs, std.sys.Env } {
     match move msg {
         .Begin => s.ready = true
         .Answer(_) => {}
+        .Do(errand) => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } }) }
     }
 }

@@ -31,6 +31,8 @@ pub struct About {
     /// Whether it wants `kk_tempo`, and whether it wants `kk_song`.
     pub tempo: bool = false
     pub song: bool = false
+    /// Whether it listens to a second input, such as the strip that ducks it.
+    pub keyed: bool = false
     /// How many samples late it answers, which the engine makes up for.
     pub latency: u32 = 0
     /// Why there is no library, in words for the person.

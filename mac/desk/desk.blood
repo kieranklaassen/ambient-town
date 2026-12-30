@@ -20,11 +20,20 @@ pub struct Town {
     pub at: f64 = 0.0
     pub hand: town.desk.Hand = .Nothing
     pub levels: Map<str, town.desk.Level>
+    /// By source. A source whose shape is not worked out yet has none.
+    pub shapes: Map<str, town.desk.Shape>
+    /// The sound the field paints with.
+    pub brush: Option<town.score.Source> = .None
+    pub carried: Option<town.desk.Carried> = .None
     pub scheme: town.desk.Scheme = .Graphite
     /// What the info view says of the control under the pointer.
     pub info: Option<(str, str)> = .None
     pub sheet: town.desk.Sheet = .None
     pub tab: town.desk.Tab = .Mix
+    pub side: town.desk.Side = .Library
+    /// The first input and the second.
+    pub inputs: [town.desk.Input; 2] = [.Off, .Off]
+    pub output: town.desk.Output = town.desk.Output {}
     pub perform: town.desk.Perform
     /// The file the piece is on, if it is on one.
     pub file: Option<str> = .None
@@ -55,6 +64,8 @@ pub enum Sheet {
     Mapping
     // `panels`
     Settings, Shortcuts, Find
+    // `visuals`: the picture over the whole window
+    Picture
 }
 
 /// The nine colour schemes, by the names the web app keeps them under.
@@ -68,8 +79,53 @@ pub struct Perform { pub scene: Option<str> = .None, pub levels: Map<str, f64>, 
 @derive(Copy)
 pub struct Note { pub id: u32, pub hz: f32, pub force: f32 }
 
-/// Where recorded sound comes from.
-pub enum From { Input, Strip { owner: str }, Master }
+/// Where recorded sound comes from. `Input` is the live input through its strip and `DryInput` is it as it came in. `Keys` is what hands play, and `Painted` is the piece without that.
+@derive(Eq)
+pub enum From { Input, DryInput, Keys, Painted, Strip { owner: str }, Master }
+
+/// A block of what is listened to. `first` counts frames since the listening began, so a gap in it is sound that was lost.
+@derive(Eq)
+pub struct Heard {
+    pub from: town.desk.From
+    pub first: u64
+    /// Where in the piece it sounded, with the latency taken off. None while the piece stands still.
+    pub at: Option<f64>
+    /// Rises when the piece stops, jumps, or changes its tempo or its loop.
+    pub turn: u64
+    pub frames: town.sound.Frames
+}
+
+/// A live input. `level` is its peak from 0 to 1, and `dropped` counts the frames that came too late. macOS may refuse the microphone, and `why` says so in words for the person.
+@derive(Eq)
+pub enum Input { Off, Opening, On { rate: f64, latency_sec: f64, level: f32, dropped: u64 }, Refused { why: str } }
+
+/// The way out to the speakers, as the device gave it.
+@derive(Copy, Eq)
+pub struct Output { pub frames: u32 = 0, pub latency_sec: f64 = 0.0 }
+
+/// How a bounce begins and ends. The file starts with the last `lead` seconds of the stretch, so that a loop's tail can lie under its start. After the end nothing new starts, and what sounds rings on for `tail` seconds. `ceiling` is the most the limiter lets through, in dB.
+@derive(Copy, Eq)
+pub struct Pass { pub lead: f64 = 0.0, pub tail: f64 = 0.0, pub ceiling: Option<f64> = .None }
+
+/// Which channels of a device an input takes, counted from 0: two side by side, two made into one, or one alone.
+@derive(Copy, Eq)
+pub enum Channels { Stereo { first: u32 }, Mono { first: u32 }, One { index: u32 } }
+
+/// How a source looks on a stroke: the wave's low and high points from start to end, where its sounds begin in seconds, what kind of sound it is, and its tempo where it has one.
+@derive(Eq)
+pub struct Shape { pub low: Vec<f32>, pub high: Vec<f32>, pub onsets: Vec<f64>, pub kind: str, pub tempo: Option<f64> }
+
+/// A sound a hand drags out of the browser, in points of the window. It stays for one turn after it is `dropped`.
+@derive(Eq)
+pub struct Carried { pub source: town.score.Source, pub x: f32, pub y: f32, pub dropped: bool }
+
+/// What the column at the left shows under the tabs that `library` draws there.
+@derive(Copy, Eq)
+pub enum Side { Library, Visuals }
+
+/// What one part has another do, by the name of an agent's tool. The part that gets it asks a `Reply` with the same `id`, at once or later.
+@derive(Eq)
+pub struct Errand { pub id: u64, pub tool: str, pub with: std.json.Value }
 
 /// What a part can ask for. An agent's tools ask for the same things.
 pub enum Ask {
@@ -89,25 +145,44 @@ pub enum Ask {
     Bend { track: str, id: u32, hz: f32, press: f32 }
     NoteOff { track: str, id: u32 }
     Lay(town.desk.Perform)
-    /// Starts to record into the source `source`, and stops.
-    Record { source: str, from: town.desk.From }, RecordStop
-    /// Makes a source of the last seconds that sounded, with nothing armed.
-    Keep { source: str, from: town.desk.From, sec: f64 }
+    /// What `takes` wants to hear from now on, in place of what it heard before. It comes as `Heard`, also while the piece stands still.
+    Listen { from: Vec<town.desk.From> }
+    /// Opens the input `slot`, 0 or 1, on a device by CoreAudio's name for it, or closes it when none is named.
+    Input { slot: u32, device: Option<str>, channels: town.desk.Channels }
+    /// How loud an input is, from 0 to 2, and whether the piece makes room for it.
+    Blend { slot: u32, gain: f64, over: bool }
+    /// Sends the sound to a device with a buffer of so many frames, or to the Mac's own choice.
+    Output { device: Option<str>, frames: Option<u32> }
+    /// Lets the source `source` sound before it is stored, such as a layer that still grows. A source given before may only grow.
+    Give { source: str, frames: town.sound.Frames }
+    /// Keeps a take in the piece: its entry in the session's `takes`, its WAV under `file`, and the source, track and lane it needs, which `prepare` makes. None of it is a step to undo, so the take stays when the stroke that comes after it is taken back.
+    Store { take: std.json.Value, file: str, wav: Vec<u8>, source: str, frames: town.sound.Frames, prepare: Vec<town.score.Operation> }
+    /// `library` works these out, for every source of the piece.
+    Shape { source: str, shape: town.desk.Shape }
+    Brush(Option<town.score.Source>), Carry(Option<town.desk.Carried>)
+    /// Has another part do something that only its own state knows, such as `record` of `takes`. The answer comes when that part is done.
+    Have { part: town.desk.Part, tool: str, with: std.json.Value }
+    /// What became of an `Errand`.
+    Reply { to: u64, outcome: town.desk.Outcome }
+    /// Whole MIDI messages, as bytes. What comes in goes from `ports` to `play`, and what goes out goes to `ports`.
+    MidiIn { port: str, bytes: Vec<u8> }, MidiOut { port: str, bytes: Vec<u8> }
+    /// A port was unplugged. `play` lets go of all it held.
+    MidiGone { port: str }
     /// Plays a stretch into the source `source`: these strokes alone, or everything when none is named.
     Render { source: str, clips: Vec<str>, from: f64, to: f64 }
-    /// The same into a WAV on disk.
-    Bounce { path: str, from: f64, to: f64 }
+    /// Everything, into a WAV of 32-bit floats on disk. The answer comes when the file is whole.
+    Bounce { path: str, from: f64, to: f64, pass: town.desk.Pass }
     New, Open { path: str }, Save, SaveAs { path: str }
     /// Puts a piece that came from the account or a station in place of this one.
     Replace(town.score.Document)
-    Show(town.desk.Sheet), Turn(town.desk.Tab)
+    Show(town.desk.Sheet), Turn(town.desk.Tab), Side(town.desk.Side)
     Dress(town.desk.Scheme)
     Say { title: str, text: str }
 }
 
-/// What became of an ask. Every ask gets one.
+/// What became of an ask. Every ask gets one. `Told` is done too, with what the agent's tool gives back.
 @derive(Eq)
-pub enum Outcome { Done, Refused { why: str } }
+pub enum Outcome { Done, Told(std.json.Value), Refused { why: str } }
 
 @derive(Eq)
 pub struct Answer { pub id: u64, pub outcome: town.desk.Outcome }

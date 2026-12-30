@@ -8,6 +8,8 @@ pub enum Msg {
     Tick
     /// Comes once for each `out.ask(..)`, with the number that gave.
     Answer(town.desk.Answer)
+    /// Something another part or an agent has this part do. It asks a `Reply`.
+    Do(town.desk.Errand)
 }
 
 // The compiler can take longer than a frame. Hand it an empty place for the
@@ -43,6 +45,7 @@ pub struct State {
     current: u64 = 0, buffer: Object = NIL, scratch: Object = NIL
 }
 
+/// Draws the ground of the field and the picture on it, behind the strokes.
 pub fn draw(s: State, _desk: town.desk.Town, mut v: ui.View<Msg>) {
     v.stack("ground", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(town.pro.Look.own().sunken), clip_children: true }) }) { mut v =>
         if s.shown {
@@ -56,7 +59,7 @@ pub fn draw(s: State, _desk: town.desk.Town, mut v: ui.View<Msg>) {
     }
 }
 
-pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut _out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Env } {
     match move msg {
         .Begin | .Tick => {
             if s.failed || !town.paint.has_picture(desk.piece.session.score.meta) { s.shown = false; return }
@@ -64,6 +67,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut _out: town.desk
             cmds.after(std.time.millis(33), .Tick)
         }
         .Answer(_) => {}
+        .Do(errand) => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } }) }
     }
 }
 
@@ -113,6 +117,7 @@ pub fn close(s: State) needs { Metal, Work, std.Unsafe } {
     s.rig.close()
 }
 
+/// Hands the picture to the window's graphics. Comes once a turn, after everything is drawn. The scene says how large the field is.
 pub fn show<Parent>(mut s: State, desk: town.desk.Town, scene: ui.Scene<Parent>, mut sh: ui.Window) needs { Metal, Work, std.Unsafe, ui.WindowHost, ui.MacUnsafeHost, std.sys.Clock, std.sys.Stdio } {
     if !s.due || s.failed { return }
     s.due = false
@@ -176,3 +181,9 @@ pub fn show<Parent>(mut s: State, desk: town.desk.Town, scene: ui.Scene<Parent>,
     s.buffer = submit(s.rig, frame, w, h, target.image, s.scratch)
     if s.buffer.empty() { stop(mut s, "could not encode the picture") }
 }
+
+/// Draws the choice of pictures in the column at the left, under the tabs of `library`.
+pub fn side(_s: town.visuals.State, _desk: town.desk.Town, mut _v: ui.View<town.visuals.Msg>) {}
+
+/// Draws the sheet `Picture`.
+pub fn full(_s: town.visuals.State, _desk: town.desk.Town, mut _v: ui.View<town.visuals.Msg>) {}
