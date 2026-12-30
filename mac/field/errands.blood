@@ -10,18 +10,21 @@ fn only(v: std.json.Value, allowed: [str]) fails { town.piece.Refused } {
         if !known { fail .DoesNotFit { why: "The field does not support ${keys[i]} here yet." } }
         let value = argument(v, keys[i])
         let valid = match keys[i] {
-            "snap" | "triplets" | "click" | "all" | "whole" => value.as_bool().is_some()
+            "snap" | "triplets" | "click" | "all" | "whole" | "another" | "plain" => value.as_bool().is_some()
             "marker" => value.as_u64() is .Some(n) && n > 0
-            "soundId" => value.as_i64().is_some()
+            "soundId" | "shiftRows" => value.as_i64().is_some()
+            "shiftSec" => value.as_f64().is_some()
             "strokeIds" => value is .List { .. }
-            "name" | "by" | "grid" | "signature" => value.as_str().is_some()
+            "name" | "by" | "grid" | "signature" | "space" | "action" => value.as_str().is_some()
             _ => value.as_f64() is .Some(n) && n >= 0.0
         }
         if !valid { fail .DoesNotFit { why: "Give a valid value for ${keys[i]}." } }
     }
 }
 
-fn number(n: f64) -> std.json.Value { std.json.Value.from_f64(n) }
+fn number(n: f64) -> std.json.Value {
+    if n == n.floor() && n.abs() < 9007199254740992.0 { .from_i64(n.to_i64()) } else { .from_f64(n) }
+}
 fn hundredths(n: f64) -> f64 { std.f64.round(n * 100.0) / 100.0 }
 
 fn depth_of(desk: town.desk.Town) -> f64 {
@@ -45,12 +48,40 @@ fn perform(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: t
     let args = job.with
     let answer = std.json.object()
     match job.tool {
+        "set_brush" => {
+            only(args, ["soundId", "rows"]) catch { _ => return .Refused { why: "Give a soundId or rows." } }
+            let rows = argument(args, "rows").as_u64()
+            let id = argument(args, "soundId").as_i64()
+            if rows.is_none() && id.is_none() { return .Refused { why: "Give a soundId or rows." } }
+            if args.get_view("rows").is_some() && ((rows ?? 0) < 1 || (rows ?? 0) > 4) { return .Refused { why: "Give a brush size of 1 to 4 rows." } }
+            // Library has already asked for the brush. Its change may still be in flight.
+            let brush = desk.brush.clone()
+            if id is .Some(n) && !(brush is .Some(c) && c.id == "$n") {
+                let sources = desk.piece.session.score.sources
+                let .Some(i) = sources.find_index({ c => c.id == "$n" }) else { return .Refused { why: "Sound $n has not reached the field yet. Try again once it is on the brush." } }
+                brush = .Some(sources[i].clone())
+            }
+            if brush is .Some(source) {
+                let n = std.num.parse_i64(source.id) catch { _ => return .Refused { why: "The brush has no numeric soundId." } }
+                let .Some(name) = argument(source.meta ?? .Null, "name").as_str() else { return .Refused { why: "The field does not know the name of sound $n yet." } }
+                let item = std.json.object()
+                item.push("soundId", .from_i64(n)); item.push("name", .Str { value: name })
+                answer.push("brush", item.finish())
+            } else { answer.push("brush", .Null) }
+            if id.is_some() { tool(mut s, "paint") }
+            s.rows = rows ?? s.rows
+            answer.push("brushRows", .from_u64(s.rows))
+            let vary = std.json.object()
+            for kind in ["chords", "speed", "pattern", "touch"] { vary.push(kind, .from_u64(0)) }
+            answer.push("vary", vary.finish())
+            answer.push("tool", .Str { value: if s.painting { "paint" } else if s.erasing { "erase" } else if s.automating { "automate" } else { "select" } })
+        }
         "go_to_marker" => return go_marker(mut s, desk, args, mut out)
         "set_paint_tool" => {
             if args.get_view("pencil") is .Some(_) { return .Refused { why: "Pen controls are not built yet." } }
             let .Some(value) = args.get_view("tool") else { return .Refused { why: "Give a tool." } }
             let name = value.as_str() ?? ""
-            if name != "select" && name != "paint" && name != "erase" { return .Refused { why: "That tool is not built yet." } }
+            if name != "select" && name != "paint" && name != "erase" && name != "automate" { return .Refused { why: "That tool is not built yet." } }
             tool(mut s, name)
             answer.push("tool", value.clone())
         }
@@ -61,6 +92,11 @@ fn perform(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: t
             if args.get_view("follow") is .Some(b) { s.follow = b.as_bool() ?? false; s.held = false }
             answer.push("follow", .Bool { value: s.follow }); answer.push("zoom", number(hundredths(s.zoom.to_f64())))
             answer.push("secondsInView", number(hundredths((desk.piece.session.score.transport.brace.length_sec ?? 32.0) / s.zoom.to_f64())))
+        }
+        "select_span" => {
+            only(args, ["fromSec", "toSec", "soundId", "strokeIds"]) catch { _ => return .Refused { why: "Give two times and optionally soundId or strokeIds." } }
+            let range = asked_span(desk.piece.session.score, args) catch { err => return .Refused { why: if err is .DoesNotFit { why } { why.clone() } else { "No part lies there." } } }
+            return take_span(mut s, desk, range, mut out)
         }
         "select_stroke" => {
             let .Some(value) = args.get_view("strokeId") else { return .Refused { why: "Give a stroke id or null." } }
@@ -73,6 +109,7 @@ fn perform(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: t
                 if hand is .Nothing { return .Refused { why: "There is no such stroke. Call list_strokes for the ids there are." } }
             }
             selection(mut answer, hand)
+            s.part = .None
             s.piece_row = false
             let _ = out.ask(.Take(move hand))
         }

@@ -1,5 +1,40 @@
 namespace town.plughost
 
+test "an editor's signed bounds describe the content, not the right and bottom coordinates" {
+    provide { std.Unsafe } { provide { town.sound.Library, Files } {
+        let rect = town.sound.Library.zeroed(1, 16)
+        defer Files.free(rect)
+        int(rect, 0xFFFFFFF0)
+        int(rect + 4, 23)
+        int(rect + 8, 624)
+        int(rect + 12, 383)
+        assert view_size(rect) is .Some(size) && size.width == 640.0 && size.height == 360.0
+        int(rect + 12, 23)
+        assert view_size(rect) is .None
+        int(rect + 12, 22)
+        assert view_size(rect) is .None
+        int(rect + 12, 383)
+        int(rect, 0x80000000)
+        int(rect + 8, 0x7FFFFFFF)
+        assert view_size(rect) is .None
+    } }
+}
+
+test "a VST3 edit reports the last value by processor index, not parameter id" {
+    provide { std.Unsafe } { provide { town.sound.Library, Files } {
+        let p = town.sound.Library.zeroed(1, STORAGE)
+        defer Files.free(p)
+        let handler = p + 3168
+        put(handler + 24, p)
+        put(p + KNOB_COUNT, 2)
+        int(p + KNOBS + 16, 1141971201)
+        assert perform(handler, 1141971201, 0.25) == 0
+        assert perform(handler, 1141971201, 0.75) == 0
+        assert perform(handler, 1, 0.125) != 0
+        assert word(p + EDITS) == 0 && value(p + EDITS + 16) == 0.75
+    } }
+}
+
 test "both latency notifications mark the instance and only the offline link excludes device delay" {
     provide { std.Unsafe } { provide { town.sound.Library, Files, Tables, Vst } {
         let p = town.sound.Library.zeroed(1, STORAGE)
@@ -97,6 +132,13 @@ test "IBStream seeks from the end and will not acknowledge a truncated write" {
     } }
 }
 
+test "a system reason fits one line without breaking a multibyte character" {
+    assert short_reason("  first\r\n  second\tthird ") == "first second third"
+    let text = ""
+    for _ in 0..400 { text.push("é") }
+    assert short_reason("${text}extra") == text
+}
+
 test "AU identifiers and VST proxy names use the host's spelling" {
     assert suffix("AudioUnit:Effects/aufx,rvb2,appl", 0x61756678 ^ 0x72766232 ^ 0x6170706C) == "d847c38a-72737426"
     assert suffix("AudioUnit:Synths/aumu,dls ,appl", 0x61756D75 ^ 0x646C7320 ^ 0x6170706C) == "7cb7536a-64696e39"
@@ -115,17 +157,20 @@ test "a saved control resolves by id rather than position, with choices numbered
     assert town.plugins.lookup(knobs, "p42") is .None
 }
 
-test "the worker names a helper that exits before its first answer" {
+test "the worker names failed helpers while the scan ends after three empty processes" {
     provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.Unsafe } { provide { town.plugins.Files } {
         let folder = std.sys.Env.var("TMPDIR") ?? "."
         let b = town.plugins.Bench.new("/usr/bin/false", folder)
         assert town.plugins.open(b, "one", "test instrument", "", 512, false)
         assert town.plugins.open(b, "two", "test instrument", "", 512, false)
+        assert town.plugins.survey(b, false)
+        let failed = ""
         let results: Vec<town.plugins.Event> = Vec.new()
         scope {
             let t = fork { provide { std.mem.Arena } { town.plugins.work(b) } }
             let end = std.sys.Clock.now() + 3000000000
-            while results.len() < 2 && std.sys.Clock.now() < end {
+            while (results.len() < 2 || failed.is_empty()) && std.sys.Clock.now() < end {
+                if town.plugins.progress(b) is .Some(.Finished(why)) { failed = why.clone() }
                 for e in move town.plugins.events(b) { results.push(move e) }
                 let _ = town.plugins.Files.pause(1000)
             }
@@ -133,6 +178,7 @@ test "the worker names a helper that exits before its first answer" {
             let _ = std.tasks.Task.join(move t)
         }
         assert results.len() == 2 && results[0].device != results[1].device
+        assert failed.contains("Three plug-in scanners")
         for e in results { assert e.name == "test instrument" && e.reply is .Error { why } && why.contains("code(1)") }
         assert !town.plugins.ask(b, "one", .Save)
         town.plugins.release(move b)

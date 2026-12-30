@@ -1,0 +1,71 @@
+namespace town.field
+
+fn pad(r: ui.Rect) -> f32 { std.num.min(r.w / 2.0, std.num.max(4.0f32, std.f32.round(r.h * 0.15))) }
+
+fn point_at(r: ui.Rect, x: f32, y: f32) -> town.piece.Point {
+    let t = ui.clamp01((x - r.x - pad(r)) / std.num.max(1.0f32, r.w - 2.0 * pad(r)))
+    let value = ui.clamp01(1.0 - (y - r.y - 5.0) / std.num.max(1.0f32, r.h - 10.0))
+    town.piece.Point { t: t.to_f64(), value: value.to_f64() }
+}
+
+fn node(r: ui.Rect, t: f64, value: f64) -> (f32, f32) {
+    let x = std.f32.round(pad(r) + t.to_f32() * (r.w - 2.0 * pad(r)))
+    let mid = r.h / 2.0
+    let dx = std.num.max(0.0f32, mid - std.num.min(x, r.w - x))
+    let edge = std.num.min(mid, mid - std.f32.sqrt(std.num.max(0.0f32, mid * mid - dx * dx)) + 5.0)
+    let y = 5.0 + (1.0 - value.to_f32()) * (r.h - 10.0)
+    (r.x + x, r.y + std.f32.round(std.num.clamp(y, edge, r.h - edge)))
+}
+
+fn point_press(desk: town.desk.Town, c: town.piece.Stroke, r: ui.Rect, x: f32, y: f32, sec: f64, e: ui.InputEvent, mut out: town.desk.Asks) -> Option<Drag> fails { town.piece.Refused } {
+    let score = desk.piece.session.score
+    let _ = out.ask(.Take(.Clips { ids: [c.id.clone()] }))
+    let distance = 49.0f32
+    let index = c.automation.len()
+    for i in 0..c.automation.len() {
+        let point = c.automation[i]
+        let (px, py) = node(r, point.t, point.value)
+        let d = (x - px) * (x - px) + (y - py) * (y - py)
+        if d <= distance { distance = d; index = i }
+    }
+    let add = index == c.automation.len()
+    let stroke = c.clone()
+    if add {
+        let (next, i) = c.add_point(point_at(r, x, y))
+        stroke = move next
+        index = i
+        let _ = out.ask(.Moving(town.piece.change(score, [stroke.clone()], [], "Draw automation")?))
+    } else if e.mods.opt {
+        let _ = out.ask(.Edit(town.piece.change(score, [c.remove_point(index)], [], "Remove level point")?))
+        return .None
+    }
+    .Some(Drag { grip: .Point(index), strokes: [stroke], sec, y, limit: 0.0, mods: e.mods, last_x: x, last_y: y, moving: add })
+}
+
+fn automation(mut v: ui.View<Msg>, r: ui.Rect, clip: town.score.Clip, l: town.pro.Look, active: bool, picked: bool, width: f32) {
+    let .Some(meta) = clip.meta else { return }
+    let .Some(paint) = meta.get_view("paint") else { return }
+    let ink = town.pro.ink(0xe9b966)
+    let x = r.x + pad(r)
+    let y = r.y + 5.0
+    if paint.get_view("auto") is .Some(.List { items }) {
+        for i in 0..items.len() {
+            let .List { items: pair } = items[i] else { continue }
+            if pair.len() != 2 { continue }
+            let (nx, ny) = node(r, pair[0].as_f64() ?? 0.0, pair[1].as_f64() ?? 1.0)
+            if i == 0 { y = ny }
+            band(mut v, x, y - 0.6, x, y + 0.6, nx, ny - 0.6, nx, ny + 0.6, ink, ink)
+            if active { rect(mut v, nx - 3.0, ny - 3.0, 6.0, 6.0, ink, 3.0); rect(mut v, nx - 2.0, ny - 2.0, 4.0, 4.0, l.sunken, 2.0) }
+            x = nx; y = ny
+        }
+        rect(mut v, x, y, r.right() - pad(r) - x, 1.0, ink, 0.0)
+        if active && picked && r.h >= 16.0 && x + 42.0 < r.right() {
+            let top = r.y + r.h / 2.0 - 8.0
+            rect(mut v, x + 4.0, top, 34.0, 16.0, l.sunken, 6.0)
+            words(mut v, "level", x + 8.0, top + 1.0, "Level", l.words(ink, l.hint_size))
+        }
+    } else if active {
+        if x < 0.0 { x -= std.f32.floor(x / 6.0) * 6.0 }
+        while x < std.f32.min(width, r.right() - pad(r)) { rect(mut v, x, y, 3.0, 1.0, ink.with_alpha(0.6), 0.0); x += 6.0 }
+    }
+}

@@ -2,5 +2,5 @@
 Package {
     name: "town.paint"
     caps: []
-    deps: [Dep { name: "shader", source: .Blood }, Dep { name: "town.score" }, Dep { name: "town.desk" }, Dep { name: "town.sound", allow_ffi: true }]
+    deps: [Dep { name: "town.score" }, Dep { name: "town.desk" }, Dep { name: "town.sound", allow_ffi: true }]
 }
