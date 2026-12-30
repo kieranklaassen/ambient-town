@@ -3,4 +3,5 @@ Package {
     name: "town.plugins"
     caps: [.Env, .Fs]
     deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "town.desk" }, Dep { name: "town.pro" }, Dep { name: "town.score" }, Dep { name: "town.sound", allow_ffi: true }]
+    ffi: Ffi { symbols: ["fopen", "fileno", "fclose", "ftruncate", "mmap", "unlink", "getpid", "usleep"] }
 }

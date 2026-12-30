@@ -8,6 +8,8 @@ priv fn letter(ch: u32) -> u32 {
 pub fn hears(s: State, desk: town.desk.Town, move event: ui.InputEvent) -> ui.Reply<Msg> {
     let mods = event.mods
     if event.kind is .Blur && s.held.len() > 0 { return .Send(.ReleaseAll) }
+    // The window takes the keys back while a fader or a dial is still held.
+    if event.kind is .Key { key: .Escape, .. } && s.drag is .Some(_) { return .Send(.DragCancel) }
     // A key let go counts whatever else is held by then.
     if event.kind is .KeyUp { key: .Char { ch } } {
         for held in s.held { if held == letter(ch) { return .Send(.Release(held)) } }

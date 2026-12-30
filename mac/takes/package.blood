@@ -3,6 +3,7 @@ Package {
     name: "town.takes"
     caps: [.Env, .Fs, .Clock, .Random]
     deps: [
+        Dep { name: "zip", source: .Blood }, Dep { name: "town.ports", allow_ffi: true, caps: [.Clock, .Env, .Fs] }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "town.desk" }, Dep { name: "town.pro" }, Dep { name: "town.score" }, Dep { name: "town.sound", allow_ffi: true }
     ]

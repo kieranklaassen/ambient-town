@@ -16,7 +16,7 @@ priv fn valid_mode(name: str) -> bool {
 
 priv fn valid_fade(db: f64) -> bool { db == 0.0 || db == 1.5 || db == 3.0 || db == 6.0 }
 
-priv fn folder() -> Option<str> needs { std.sys.Env } {
+fn folder() -> Option<str> needs { std.sys.Env } {
     let home = std.sys.Env.var("HOME")?
     .Some("$home/Library/Application Support/Ambient Town")
 }
@@ -56,6 +56,9 @@ fn choose_input(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out
         let name = v.as_str() ?? ""
         if name == "" { refuse(mut out, e.id, "Give a deviceId or choose default."); return .Sync }
         if name.starts_with("link:") { refuse(mut out, e.id, "This app cannot receive a Link audio channel yet."); return .Sync }
+        if name != "default" && desk.input_devices is .Some(names) && !names.contains(name) {
+            refuse(mut out, e.id, "There is no input device \"$name\". get_live_input lists the ones there are; \"default\" always works."); return .Sync
+        }
         next.device_id = if name == "default" { .None } else { .Some(name) }
     }
     if e.with.get_view("channels") is .Some(v) {
@@ -95,7 +98,7 @@ priv struct Second { on: bool, device_id: str = "any", channels: str = "stereo",
 
 @std.Json(rename_all: "camelCase") @derive(std.Json)
 priv struct InputReport {
-    enabled: bool, device: Option<str>, device_id: Option<str>, devices: Vec<std.json.Value> = []
+    enabled: bool, device: Option<str>, device_id: Option<str>, devices: Option<Vec<std.json.Value>> = .None
     second: Second, channels: str, monitor: bool = true, level: f64 = 1.0, pan: f64 = 0.0
     error: Option<str>, takes: TakeSettings, latency: Option<Latency> = .None
 }
@@ -107,6 +110,15 @@ fn describe_input(s: State, desk: town.desk.Town, id: u64, mut out: town.desk.As
         enabled, device: if enabled { s.input.device_id.clone() } else { .None }, device_id: s.input.device_id.clone()
         second: Second { on: desk.inputs[1] is .On { .. } }, channels: s.input.mode.clone(), error
         takes: TakeSettings { with_effects: s.input.record_wet, layer_fade_db: s.layer_fade_db, moved_earlier_ms: 10.0 }
+    }
+    if desk.input_devices is .Some(names) {
+        let devices: Vec<std.json.Value> = []
+        for name in names {
+            let device: Map<str, str> = Map.new()
+            device.insert("deviceId", name.clone()); device.insert("name", name.clone())
+            devices.push(value(device))
+        }
+        report.devices = .Some(move devices)
     }
     for track in desk.piece.session.score.tracks {
         if track is .Live { id: "input", strip, .. } {

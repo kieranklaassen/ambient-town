@@ -1,0 +1,103 @@
+namespace town.takes
+
+priv fn asked_frames(args: std.json.Value, key: str, rate: f64) -> Option<f64> fails { Problem } {
+    let .Some(x) = args.get_view(key) else { return .None }
+    let sec = x.as_f64() ?? -1.0
+    if sec < 0.0 { fail Problem { why: "Give $key in seconds from zero onwards." } }
+    .Some(count(sec * rate))
+}
+
+fn edit_sounds(mut kept: Recipe, before: Option<Named>, args: std.json.Value, rate: f64) -> Response fails { Problem } {
+    let change = Change {
+        start: asked_frames(args, "startSec", rate)?, end: asked_frames(args, "endSec", rate)?
+        fade_in: asked_frames(args, "fadeInSec", rate)?, fade_out: asked_frames(args, "fadeOutSec", rate)?, gain_db: number(args, "gainDb")
+    }
+    if args.get_view("gainDb").is_some() && ((change.gain_db ?? 13.0) > 12.0 || (change.gain_db ?? 0.0) < -24.0) {
+        fail Problem { why: "Give gainDb from -24 to 12." }
+    }
+    for k in ["reset", "revert", "hear"] {
+        if args.get_view(k) is .Some(x) && x.as_bool().is_none() { fail Problem { why: "Give true or false for $k." } }
+    }
+    for k in ["sound", "name"] {
+        if args.get_view(k) is .Some(x) && !x.is_str() { fail Problem { why: "Give $k as text." } }
+    }
+    let save = text(args, "save")
+    let scope = text(args, "in")
+    if args.get_view("in").is_some() && scope != "library" && scope != "piece" { fail Problem { why: "Choose piece or library." } }
+    if args.get_view("save").is_some() && save != "new" && save != "instrument" { fail Problem { why: "Choose instrument or new." } }
+    let reset = member(args, "reset").as_bool() ?? false
+    let revert = member(args, "revert").as_bool() ?? false
+    let hear = member(args, "hear").as_bool() ?? false
+    let sound = member(args, "sound").as_str()
+    let changes = change != (Change {})
+    if reset && changes { fail Problem { why: "reset puts a sound back as it was made: give it alone, or the changes without it." } }
+    if hear && sound.is_none() { fail Problem { why: "hear plays one sound: name it with sound." } }
+    if sound.is_none() && (change.start.is_some() || change.end.is_some()) && kept.sounds.len() > 1 {
+        fail Problem { why: "startSec and endSec are one sound's own: name it with sound. Fades and a level can go to every sound at once." }
+    }
+    if save != "" || revert {
+        let what = if revert { "revert" } else { "save" }
+        if save != "" && revert { fail Problem { why: "save keeps the piece's edits and revert lets go of them: give one of the two." } }
+        if reset || changes || hear || sound.is_some() { fail Problem { why: "$what is given alone, with the instrument: make the edits first, then ask for it." } }
+        if scope == "library" { fail Problem { why: "$what is of the open piece's own edits: leave in out." } }
+        scope = "piece"
+    }
+    if args.get_view("name").is_some() && save != "new" { fail Problem { why: "name is the name of a new instrument: give it with save \"new\"." } }
+    let active = before is .Some(n) && n.id == kept.id
+    if scope == "piece" && !active {
+        fail Problem { why: "This piece does not play “${kept.name}”, so it keeps no edits of its own for it. Load it onto the keys first, or edit the instrument in the library." }
+    }
+    if scope == "" { scope = if active { "piece" } else { "library" } }
+    if save == "new" { fail Problem { why: "This app cannot add a new instrument to the piece's saved instruments yet." } }
+    let ref = before.clone()
+    let extra: Map<str, std.json.Value> = Map.new()
+    let label = ""
+    let next = kept.clone()
+    if scope == "piece" && before is .Some(n) { next = played(kept, n) }
+    if save == "instrument" || revert {
+        if !(before is .Some(n) && n.edits.is_some()) { fail Problem { why: "This piece keeps no edits of its own for “${kept.name}”: it plays it as the library has it." } }
+        if revert {
+            ref = .Some(Named { id: kept.id.clone(), name: kept.name.clone() })
+            label = "Play ${kept.name} as the library has it"
+            extra.insert("reverted", value(kept.name))
+        } else {
+            let n = differs(next, kept)
+            extra.insert("savedTo", value(kept.name))
+            extra.insert("soundsChangedInLibrary", value(n))
+            if n != 0 { kept = move next }
+        }
+    } else {
+        let changed = false
+        let found = false
+        let names: Vec<str> = []
+        let quote = if reset || changes { "“" } else { "\"" }
+        let end = if reset || changes { "”" } else { "\"" }
+        for s in mut next.sounds {
+            names.push("$quote${s.name}$end")
+            if sound is .Some(name) && s.name != name { continue }
+            found = true
+            if !changes && !reset { continue }
+            let edit = if reset { Change {} } else { with_edit(s, change) }
+            if edit != s.edit { changed = true; s.edit = edit }
+        }
+        if !found && sound is .Some(name) {
+            let list = std.text.join(names, ", ")
+            fail Problem { why: "$quote${kept.name}$end has no sound called $quote$name$end: it has $list." }
+        }
+        if hear { fail Problem { why: "This app cannot play made instruments yet." } }
+        if changed && scope == "library" { kept = move next }
+        else if changed {
+            ref = .Some(Named { id: kept.id.clone(), name: kept.name.clone(), edits: .Some(edits(next)) })
+            let verb = if reset { "Reset" } else { "Edit" }
+            let which = if sound is .Some(name) { "“$name”" } else { "the sounds" }
+            label = "$verb $which of ${kept.name}"
+        }
+    }
+    let result = Response { answer: describe_sounds(kept, ref, scope, rate, move extra) }
+    if label != "" && ref is .Some(n) {
+        let patch: Map<str, std.json.Value> = Map.new()
+        patch.insert("instrument", value(n))
+        result.edit = .Some(town.score.Edit { label, operations: [.SetMeta { patch: value(patch) }] })
+    }
+    result
+}

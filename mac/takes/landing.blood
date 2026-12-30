@@ -123,8 +123,8 @@ priv struct Paint {
 @derive(std.Json, Copy)
 priv struct ClipMeta { paint: Paint }
 
-priv fn stroke(id: str, sample: u64, span: Span, row: u64, z: u64, amount: f64) -> Stroke fails { Refused } {
-    let paint = Paint { row, z }
+priv fn stroke(id: str, sample: u64, span: Span, row: u64, z: u64, amount: f64, rows: u64 = 2) -> Stroke fails { Refused } {
+    let paint = Paint { row, rows, z }
     if span.fade_in > 0.0 { paint.fade_in = .Some(span.fade_in) }
     if span.fade_out > 0.0 { paint.fade_out = .Some(span.fade_out) }
     let clip = town.score.Clip {
@@ -132,25 +132,26 @@ priv fn stroke(id: str, sample: u64, span: Span, row: u64, z: u64, amount: f64) 
         fade_curve: "linear", fade_in_sec: span.fade_in, fade_out_sec: span.fade_out, gain_db: 0.0
         meta: .Some(json(ClipMeta { paint })?)
     }
-    // paint-depth.ts, for the two rows of a take. The pan weave repeats every eight rows.
+    // paint-depth.ts: depth and the pan weave follow the centre of the stroke.
     if amount > 0.0 { clip.pan = .Some(0.0) }
-    if amount > 0.0 && row > 0 {
-        let depth = row.to_f64() / 22.0 * amount
-        let weave: f64 = match row % 8 { 2 => 1.0, 6 => -1.0, _ => 0.0 }
+    let down = row.to_f64() + rows.to_f64()/2.0 - 1.0
+    if amount > 0.0 && down > 0.0 {
+        let depth = std.f64.min(1.0, down / 22.0) * amount
+        let weave = std.f64.sin(0.7853981633974483 * down)
         clip.gain_db = rounded(-12.0 * depth, 100.0)
         clip.pan = .Some(rounded(0.7 * depth.sqrt() * weave, 1000.0))
         clip.lowpass_hz = .Some((24000.0 * std.f64.pow(0.1, depth)).round())
         let space = -6.0 + 30.0 * depth.log10() + 12.0 * depth
         if space > -60.0 { clip.space_db = .Some(rounded(space, 100.0)) }
     }
-    Stroke { track: "brush-$sample", clip, row, rows: 2 }
+    Stroke { track: "brush-$sample", clip, row, rows }
 }
 
 /// Only a new neighbour can increase a fade; leave the hand-drawn fades in paint alone.
 priv fn meet(mut others: Vec<Stroke>, mut added: Stroke) {
     let end = added.clip.start_sec + added.clip.duration_sec
     for s in mut others {
-        if s.row >= added.row + 2 || s.row + s.rows <= added.row { continue }
+        if s.row >= added.row + added.rows || s.row + s.rows <= added.row { continue }
         let other_end = s.clip.start_sec + s.clip.duration_sec
         if s.clip.start_sec <= added.clip.start_sec && other_end < end {
             let cross = other_end - added.clip.start_sec

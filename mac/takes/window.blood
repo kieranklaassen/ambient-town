@@ -9,9 +9,10 @@ struct Block { heard: town.desk.Heard, loud: bool, jump: bool, pin: Pin, low: f3
 @derive(Copy)
 struct Range { first: u64, end: u64 }
 
-/// One window per channel. The caller supplies the Keys notes in onset order
-/// (including held keys) on the same frame clock, even while stopped.
+/// One window per channel. Key presses share the capture clock even while stopped.
 pub struct Window {
+    played: Vec<Played> = []
+    held_until: Option<u64> = .None
     from: town.desk.From
     rate: f64
     /// Update before feeding the first block under a changed loop.
@@ -53,6 +54,8 @@ fn threshold(w: Window) -> f64 {
 pub fn Window.hold(mut w: Window, on: bool) {
     w.held = on
     if on {
+        w.played.clear()
+        w.held_until = .None
         w.blocks.clear()
         w.taken.clear()
         w.pending.clear()
@@ -66,6 +69,14 @@ priv fn trim(mut w: Window) {
         let _ = w.blocks.pop_front()
     }
     while !w.taken.is_empty() && w.taken[0].end <= first { let _ = w.taken.try_remove(0) }
+    let i: u64 = 0
+    while i < w.played.len() {
+        if w.played[i].end is .Some(end) && end <= first {
+            w.held_until = .Some(std.num.max(w.held_until ?? 0, end))
+            let _ = w.played.try_remove(i)
+        }
+        else { i += 1 }
+    }
 }
 
 pub fn Window.hear(mut w: Window, move block: town.desk.Heard) {
@@ -74,6 +85,14 @@ pub fn Window.hear(mut w: Window, move block: town.desk.Heard) {
         w.hold(true)
         w.hold(false)
         w.rate = block.frames.rate
+    }
+    if block.from == .Keys {
+        for event in std.mem.replace(mut block.notes, []) {
+            for n in mut w.played { if n.id == event.id && n.end.is_none() { n.end = .Some(event.at); break } }
+            if !event.down || !(event.hz > 0.0) { continue }
+            if w.played.len() == 4096 { let _ = w.played.try_remove(0) }
+            w.played.push(Played { id: event.id, first: event.at, end: .None, key: 69.0 + 12.0 * std.f64.log2(event.hz.to_f64()/440.0), gain: event.force.to_f64(), fingers: Map.new() })
+        }
     }
     // Match take-recorder's maximum level block. Keep smaller deliveries and
     // transport boundaries intact; a stalled delivery can hold many attacks.

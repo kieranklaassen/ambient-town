@@ -11,7 +11,7 @@ pub struct Settings {
 }
 
 @derive(std.Json)
-priv struct Kept { midi: str, settings: Settings }
+priv struct Kept { midi: str, settings: Settings, audio: Option<AudioChoices> = .None }
 
 priv fn folder() -> Option<str> needs { std.sys.Env } {
     let home = std.sys.Env.var("HOME")?
@@ -21,16 +21,17 @@ priv fn folder() -> Option<str> needs { std.sys.Env } {
 fn State.keep(s: State) needs { std.sys.Env, std.sys.Fs } {
     let .Some(dir) = folder() else { return }
     let midi = match s.input { .None => "", .All => "*", .Named(name) => name.clone() }
-    let text = std.json.encode(Kept { midi, settings: s.settings.clone() })
+    let text = std.json.encode(Kept { midi, settings: s.settings.clone(), audio: .Some(s.audio.choices.clone()) })
     std.sys.Fs.make_dir_all(dir) catch { _ => { return } }
     std.sys.Fs.write_atomic("$dir/ports.json", std.bytes.of_str(text)) catch { _ => {} }
 }
 
-fn State.restore(mut s: State) needs { std.sys.Env, std.sys.Fs } {
+pub fn State.restore(mut s: State) needs { std.sys.Env, std.sys.Fs } {
     let .Some(dir) = folder() else { return }
     let bytes = std.sys.Fs.read("$dir/ports.json") catch { _ => { return } }
     let kept = std.json.decode_bytes<Kept>(bytes) catch { _ => { return } }
     s.input = match kept.midi { "" => .None, "*" => .All, _ => .Named(kept.midi.clone()) }
+    if kept.audio is .Some(c) && c.invalid() is .None { s.audio.choices = c.clone() }
     if check(kept.settings, 40) is .None { s.settings = move kept.settings }
 }
 

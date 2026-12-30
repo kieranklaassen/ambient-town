@@ -1,0 +1,49 @@
+namespace town.piece
+
+test "another space on a painted piece keeps the key and seed and comes back in one undo" {
+    let s = new_piece([0.8, 0.34, 0.3, 0.0], DrawOptions { space: .Some("hall") })?
+    let .Some(first) = start_of(s) else { assert false; return }
+    assert describe_start(first) == "E minor, a large Hall, seed 1"
+    let h = History.new()
+    let sound = town.score.Source { id: "7", duration_sec: .Some(5.0) }
+    let painted = paint(s, [Stroke.new("rain", sound, 0.0, .None, 0, 2)], [sound], "Paint")?
+    h.does(mut s, move painted)?
+    let before = s.clone()
+    let next = another_start(s, [0.1, 0.0, 0.0, 0.75, 0.9, 0.0], DrawOptions {}, .None, false)?
+    h.does(mut s, move next)?
+    assert start_of(s) is .Some(now) && now.space == "plate" && now.key == first.key && now.seed == 1
+    assert s.master.inserts[0].params.get("mix")? == 0.265
+    h.undo(mut s)?
+    assert s == before
+}
+
+test "a named start can take a hosted reverb without an undo step until someone turns a knob" {
+    let start = PieceStart { space: "spring", size: 0.5, seed: 73, key: StartKey {} }
+    let s = started_score(start)?
+    s.name = "Evening"
+    let plugins = [StartPlugin { id: "room", name: "Room", mix_param: "wet" }]
+    let .Some(hosted) = hosted_start(start, plugins, 0.0) else { assert false; return }
+    let h = History.new()
+    let replacement = redraw_start(s, hosted)?
+    h.amends(mut s, replacement)?
+    assert h.back.is_empty() && s.master.inserts[0].params.get("wet")? == 0.28
+    s.master.inserts[0].state = .Some("saved by the host")
+    assert is_untouched_start(s)
+    s.master.inserts[0].params.insert("wet", 0.4)
+    assert !is_untouched_start(s)
+    assert try { let _ = redraw_start(s, start)?; false } catch { _ => true }
+}
+
+test "a plain start silences both tools without losing their settings and does nothing twice" {
+    let s = started_score(PieceStart { space: "bloom", size: 0.9, seed: 995, key: StartKey {} })?
+    s.master.inserts[1].params.insert("air", 3.0)
+    let before = s.clone()
+    let h = History.new()
+    let plain = plain_start(s)?
+    h.does(mut s, move plain)?
+    assert start_of(s).is_none() && s.master.inserts[0].id == "reverb" && s.transport.seed == .Some(995.0)
+    assert s.master.inserts[1].bypass && s.master.inserts[2].bypass && s.master.inserts[1].params.get("air")? == 3.0
+    assert plain_start(s)?.operations.is_empty()
+    h.undo(mut s)?
+    assert s == before
+}

@@ -1,0 +1,133 @@
+namespace town.plughost
+
+extern service Streams {
+    @c_symbol("town_plug_read") fn read() -> std.ffi.CFn<fn(u64, u64, i32, u64) -> i32>
+    @c_symbol("town_plug_write") fn write() -> std.ffi.CFn<fn(u64, u64, i32, u64) -> i32>
+    @c_symbol("town_plug_seek") fn seek() -> std.ffi.CFn<fn(u64, i64, i32, u64) -> i32>
+    @c_symbol("town_plug_tell") fn tell() -> std.ffi.CFn<fn(u64, u64) -> i32>
+}
+
+// IBStream keeps its cursor at 24, length at 88, error at 96 and data at 104.
+fn stream(s: u64) needs { std.Unsafe, Tables, Streams } {
+    interface(s)
+    let _ = uid(s + 8, 0xC3BF6EA230994752, 0x9B6BF9901EE33E9B)
+    put(s + 56, Streams.read().raw())
+    put(s + 64, Streams.write().raw())
+    put(s + 72, Streams.seek().raw())
+    put(s + 80, Streams.tell().raw())
+}
+
+fn byte(p: u64) -> u8 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u8>(p).read() }
+
+fn copy_bytes(dst: u64, src: u64, n: u64) needs { std.Unsafe } {
+    for i in 0..n { std.ffi.MutPtr.from_raw<u8>(dst + i).write(byte(src + i)) }
+}
+
+fn bytes_at(p: u64, n: u64) -> Vec<u8> needs { std.Unsafe } {
+    let out: Vec<u8> = Vec.new()
+    for i in 0..n { out.push(byte(p + i)) }
+    out
+}
+
+/// Reads at most the bytes left, including a short read at the end.
+@c_fn("town_plug_read")
+pub fn stream_read(s: u64, dst: u64, count: i32, done: u64) -> i32 {
+    provide { std.Unsafe } {
+        if done != 0 { int(done, 0) }
+        if s == 0 || dst == 0 || count < 0 { return 2 }
+        let pos = word(s + 24)
+        let size = word(s + 88)
+        if pos >= size || size > MAX_STATE { return 1 }
+        let n = std.num.min(size - pos, count.to_u64())
+        copy_bytes(dst, s + 104 + pos, n)
+        put(s + 24, pos + n)
+        if done != 0 { int(done, n.to_u32()) }
+        0
+    }
+}
+
+/// Records a failed write so a plug-in cannot silently save a truncated state.
+@c_fn("town_plug_write")
+pub fn stream_write(s: u64, src: u64, count: i32, done: u64) -> i32 {
+    provide { std.Unsafe } {
+        if done != 0 { int(done, 0) }
+        if s == 0 || src == 0 || count < 0 { return 2 }
+        let pos = word(s + 24)
+        let n = count.to_u64()
+        if pos > MAX_STATE || n > MAX_STATE - pos { put(s + 96, 1); return 1 }
+        copy_bytes(s + 104 + pos, src, n)
+        put(s + 24, pos + n)
+        put(s + 88, std.num.max(word(s + 88), pos + n))
+        if done != 0 { int(done, count.to_u32()) }
+        0
+    }
+}
+
+/// Seeks from the start, current position or end without overflowing on a foreign offset.
+@c_fn("town_plug_seek")
+pub fn stream_seek(s: u64, offset: i64, mode: i32, out: u64) -> i32 {
+    provide { std.Unsafe } {
+        if s == 0 || mode < 0 || mode > 2 { return 2 }
+        let base = if mode == 0 { 0u64 } else if mode == 1 { word(s + 24) } else { word(s + 88) }
+        if base > MAX_STATE || offset < -base.to_i64() || offset > (MAX_STATE - base).to_i64() { return 2 }
+        let pos = (base.to_i64() + offset).to_u64()
+        put(s + 24, pos)
+        if out != 0 { put(out, pos) }
+        0
+    }
+}
+
+/// Reports the current byte position.
+@c_fn("town_plug_tell")
+pub fn stream_tell(s: u64, out: u64) -> i32 {
+    if s == 0 || out == 0 { return 2 }
+    provide { std.Unsafe } { put(out, word(s + 24)) }
+    0
+}
+
+priv fn get_stream(obj: u64, slot: u64) -> Option<Vec<u8>> needs { Vst, Tables, Streams, std.Unsafe, town.sound.Library, Files } {
+    let s = town.sound.Library.zeroed(1, MAX_STATE + 104)
+    if s == 0 { return .None }
+    defer Files.free(s)
+    stream(s)
+    let result = Vst.call(method(obj, slot), obj, s)
+    if word(s + 96) != 0 || word(s + 88) > MAX_STATE { return .None }
+    if result != 0 {
+        if slot == 7 && (result == 1 || result == 3) { return .Some(Vec.new()) }
+        return .None
+    }
+    .Some(bytes_at(s + 104, word(s + 88)))
+}
+
+fn vst_save(p: u64) -> Option<str> needs { Vst, Tables, Streams, std.Unsafe, town.sound.Library, Files } {
+    if get_stream(word(p + COMPONENT), 13) is .Some(a) && get_stream(word(p + CONTROLLER), 7) is .Some(b) && (a.len() > 0 || b.len() > 0) {
+        return .Some(pack(a.view_of(), b.view_of()))
+    }
+    .None
+}
+
+fn vst_restore(p: u64, data: [u8]) -> bool needs { Vst, Tables, Streams, std.Unsafe, town.sound.Library, Files } {
+    let component = word(p + COMPONENT)
+    let controller = word(p + CONTROLLER)
+    if unpack(data) is .Some((a, b)) {
+        let s = town.sound.Library.zeroed(1, MAX_STATE + 104)
+        if s == 0 { return false }
+        defer Files.free(s)
+        stream(s)
+        if a.len() != 0 {
+            for i in 0..a.len() { std.ffi.MutPtr.from_raw<u8>(s + 104 + i).write(a[i]) }
+            put(s + 88, a.len())
+            if Vst.call(method(component, 12), component, s) != 0 { return false }
+            put(s + 24, 0)
+            let _ = Vst.call(method(controller, 5), controller, s)
+        }
+        if b.len() != 0 {
+            for i in 0..b.len() { std.ffi.MutPtr.from_raw<u8>(s + 104 + i).write(b[i]) }
+            put(s + 24, 0)
+            put(s + 88, b.len())
+            if Vst.call(method(controller, 6), controller, s) != 0 { return false }
+        }
+        return true
+    }
+    false
+}

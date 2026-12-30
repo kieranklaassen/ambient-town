@@ -223,6 +223,20 @@ test "held text and character events toggle once and modified M belongs to the w
     }
 }
 
+test "Escape at the window calls off a fader in the hand, and is left alone otherwise" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        assert hears(s, desk, input(.Key { key: .Escape, repeat: false })) is .Pass
+        let _ = send(mut s, desk, .DragStart { kind: .Level, owner: "synth", initial: 1.0, start_x: 0.0, start_y: 0.0, rect_h: 123.0 })
+        let _ = send(mut s, desk, .DragMove { kind: .Level, owner: "synth", next: 0.5 })
+        let .Send(msg) = hears(s, desk, input(.Key { key: .Escape, repeat: false })) else { assert false; return }
+        let out = send(mut s, desk, move msg)
+        assert out.all.len() == 1 && out.all[0].ask is .Cancel
+        assert s.drag is .None
+    }
+}
+
 test "S solos the selected sound only with computer keys off; the function keys stop after Mic" {
     provide { std.sys.Host } {
         let desk = test_town()?

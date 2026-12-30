@@ -5,10 +5,10 @@ enum Grip { Brush, Body, Left, Right }
 
 /// Keep the press, not the last preview: every move is measured from the same score.
 struct Drag {
-    grip: Grip, track: str, clips: Vec<town.score.Clip>
-    sec: f64, y: f32, source: f64, limit: f64
+    grip: Grip, strokes: Vec<town.piece.Stroke>
+    sec: f64, y: f32, limit: f64
     mods: ui.Mods, last_x: f32, last_y: f32
-    prepare: Vec<town.score.Operation> = []
+    brush: Option<town.score.Source> = .None
     moving: bool = false
 }
 
@@ -76,6 +76,7 @@ fn pick(hand: town.desk.Hand, track: str, id: str, add: bool, toggle: bool) -> t
 }
 
 fn cancel(mut s: State, mut out: town.desk.Asks) {
+    if s.pull.is_some() { let _ = out.ask(.Cancel); s.pull = .None }
     if s.drag is .Some(_) { let _ = out.ask(.Cancel); s.drag = .None }
 }
 
@@ -87,58 +88,42 @@ fn press(mut s: State, desk: town.desk.Town, p: Pane, x: f32, y: f32, e: ui.Inpu
         let .Some(sound) = desk.brush else {
             s.held = false
             let _ = out.ask(.Take(.Nothing))
-            let _ = out.ask(.Seek { sec })
+            let _ = out.ask(.Seek { sec: seek_at(score, sec) })
             return .None
         }
-        let z = 1.0f64
-        for track in score.tracks {
-            if track is .Audio { id, clips, .. } {
-                if brush_id(id) is .None { continue }
-                for clip in clips { z = std.num.max(z, (paint(clip, "z") ?? 0.0) + 1.0) }
-            }
-        }
-        let row = std.num.min(22u64, p.row_at(y)).to_f64()
-        let clip = fresh("region-${e.time_ns}-${out.next}", sound.id, row, z)
-        let source = sound.duration_sec ?? 0.0
-        let track = "brush-${sound.id}"
-        let setup = prepare(score, sound, track)
-        return .Some(Drag { grip: .Brush, track, clips: [clip], sec, y, source, limit: length, prepare: move setup, mods: e.mods, last_x: x, last_y: y })
+        let stroke = town.piece.Stroke.new("region-${e.time_ns}-${out.next}", sound, sec, .None, p.row_at(y), s.rows)
+        return .Some(Drag { grip: .Brush, strokes: [stroke], sec, y, limit: length, brush: .Some(sound.clone()), mods: e.mods, last_x: x, last_y: y })
     }
-    let i = score.tracks.len()
-    while i > 0 {
-        i -= 1
-        let .Audio { id, clips, .. } = score.tracks[i] else { continue }
-        let .Some(key) = brush_id(id) else { continue }
-        let j = clips.len()
-        while j > 0 {
-            j -= 1
-            let clip = clips[j]
-            let r = bounds(p, clip)
-            if x < r.x || x >= r.right() || y < r.y || y >= r.y + r.h { continue }
-            if e.mods.shift {
-                let _ = out.ask(.Take(pick(desk.hand, id, clip.id, true, true)))
-                return .None
-            }
-            let grip = grip_at(r, x)
-            if grip == .Body && e.mods.opt {
-                let _ = out.ask(.Say { title: "Drag a copy", text: "Copying a stroke is not built yet. Command-drag moves it off the grid." })
-                return .None
-            }
-            let group: Vec<town.score.Clip> = [clip.clone()]
-            if !selected(desk.hand, clip.id) {
-                let _ = out.ask(.Take(pick(desk.hand, id, clip.id, false, false)))
-            } else if grip == .Body {
-                for other in clips {
-                    if other.id != clip.id && selected(desk.hand, other.id) { group.push(other.clone()) }
-                }
-            }
-            let source = seconds_of(score, "$key")
-            return .Some(Drag { grip, track: id.clone(), clips: move group, sec, y, source, limit: length, mods: e.mods, last_x: x, last_y: y })
+    let all = town.piece.strokes(score)
+    let j = all.len()
+    while j > 0 {
+        j -= 1
+        let clip = all[j]
+        let r = ui.Rect.new(p.x(clip.start_sec.to_f32()), p.y(clip.row.to_f32()), clip.duration_sec.to_f32() * p.second, p.y(clip.rows.to_f32()))
+        if !r.contains(x, y) { continue }
+        let id = "brush-${clip.source}"
+        if e.mods.shift {
+            let _ = out.ask(.Take(pick(desk.hand, id, clip.id, true, true)))
+            return .None
         }
+        let grip = grip_at(r, x)
+        if grip == .Body && e.mods.opt {
+            let _ = out.ask(.Say { title: "Drag a copy", text: "Dragging a copy is not built yet. Command-drag moves it off the grid." })
+            return .None
+        }
+        let group: Vec<town.piece.Stroke> = [clip.clone()]
+        if !selected(desk.hand, clip.id) {
+            let _ = out.ask(.Take(pick(desk.hand, id, clip.id, false, false)))
+        } else if grip == .Body {
+            for k in 0u64..all.len() {
+                if k != j && all[k].source == clip.source && selected(desk.hand, all[k].id) { group.push(all[k].clone()) }
+            }
+        }
+        return .Some(Drag { grip, strokes: move group, sec, y, limit: length, mods: e.mods, last_x: x, last_y: y })
     }
     s.held = false
     let _ = out.ask(.Take(.Nothing))
-    let _ = out.ask(.Seek { sec: std.num.clamp(sec, 0.0, length) })
+    let _ = out.ask(.Seek { sec: seek_at(score, std.num.clamp(sec, 0.0, length)) })
     .None
 }
 
@@ -154,17 +139,20 @@ fn span(anchor: f64, at: f64, g: Snap, length: f64) -> (f64, f64) {
     (a, std.num.min(length, std.num.max(next, end)) - a)
 }
 
-fn pulled(d: Drag, p: Pane, x: f32, y: f32, step: f64, desk: town.desk.Town, done: bool) -> Option<town.score.Edit> {
+fn pulled(d: Drag, p: Pane, x: f32, y: f32, step: f64, desk: town.desk.Town, done: bool) -> Option<town.score.Edit> fails { town.piece.Refused } {
     let at = p.sec(x).to_f64()
-    let c = d.clips[0]
+    let c = d.strokes[0]
     let score = desk.piece.session.score
     let g = snap_grid(meter(score), step, beat(score))
-    if d.grip == .Brush {
+    if d.brush is .Some(sound) {
         let click = !d.moving && (at - d.sec).abs() * p.second.to_f64() <= 3.0
         if click && !done { return .None }
         let (start, duration) = span(d.sec, if click { d.sec } else { at }, g, d.limit)
-        let size = if click && d.source > 0.0 { std.num.min(d.source, d.limit - start) } else { duration }
-        return .Some(paint_stroke(desk, d, start, size))
+        let size = if click { std.num.min(c.duration_sec, d.limit - start) } else { duration }
+        let stroke = town.piece.Stroke.new(c.id, sound, start, .Some(size), c.row, c.rows)
+        // The first frame adds it; History.moves has already put it in the live score after that.
+        if d.moving { return .Some(town.piece.change(score, [stroke], [sound.clone()], "Paint a stroke")?) }
+        return .Some(town.piece.paint(score, [stroke], [sound.clone()], "Paint a stroke")?)
     }
     let dy = std.f32.floor((y - d.y) / p.row + 0.5).to_f64()
     if at == d.sec && (dy == 0.0 || d.grip != .Body) { return .None }
@@ -172,19 +160,25 @@ fn pulled(d: Drag, p: Pane, x: f32, y: f32, step: f64, desk: town.desk.Town, don
     let delta = at - d.sec
     let by = g.nearest(edge + delta) - edge
     if d.grip == .Body {
-        for clip in d.clips {
-            let row = paint(clip, "row") ?? 0.0
-            by = std.num.clamp(by, -clip.start_sec, d.limit - clip.start_sec - clip.duration_sec)
-            dy = std.num.clamp(dy, -row, 24.0 - row - (paint(clip, "rows") ?? 2.0))
-        }
-        if by == 0.0 && dy == 0.0 { return .None }
-        return .Some(move_strokes(d.track, d.clips, by, dy, depth_of(desk)))
+        let moved = together(d.strokes, by, dy.to_i64(), d.limit)
+        if moved == d.strokes { return .None }
+        return .Some(town.piece.change(score, moved, [], "Move strokes")?)
     }
-    if d.grip == .Left {
-        by = std.num.clamp(by, -std.num.min(c.offset_sec, c.start_sec), c.duration_sec - 0.05)
-    } else { by = std.num.clamp(by, 0.05 - c.duration_sec, d.limit - edge) }
-    if by == 0.0 { return .None }
-    .Some(trim_stroke(d.track, c, by, d.grip == .Left, d.source))
+    let trimmed = if d.grip == .Left { c.trim_start(by) } else { c.trim_end(by, d.limit) }
+    if trimmed == c { return .None }
+    .Some(town.piece.change(score, [trimmed], [], "Trim a stroke")?)
+}
+
+fn together(group: Vec<town.piece.Stroke>, seconds: f64, rows: i64, limit: f64) -> Vec<town.piece.Stroke> {
+    let dx = seconds
+    let dy = rows
+    for c in group {
+        dx = std.num.clamp(dx, -c.start_sec, limit - c.start_sec - c.duration_sec)
+        dy = std.num.clamp(dy, -c.row.to_i64(), 24 - c.row.to_i64() - c.rows.to_i64())
+    }
+    let result: Vec<town.piece.Stroke> = []
+    for c in group { result.push(c.move_time(dx, limit).move_rows(dy, 24)) }
+    result
 }
 
 fn grip_at(r: ui.Rect, x: f32) -> Grip {
@@ -193,9 +187,10 @@ fn grip_at(r: ui.Rect, x: f32) -> Grip {
 }
 
 fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.desk.Asks) {
-    if e.kind is .Mods && s.drag is .None { return }
+    if e.kind is .Mods && s.drag is .None && s.pull.is_none() { return }
     if e.kind is .Leave { s.cursor = .Default; s.ghost = .None; return }
     if e.kind is .Cancel { cancel(mut s, mut out); return }
+    if s.pull.is_some() { pull(mut s, desk, e, mut out); return }
     let top = town.pro.Look.own().bar
     let x = e.x - 40.0
     let y = e.y - top - 40.0
@@ -216,10 +211,20 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
     }
     if e.kind is .Down { .. } {
         if e.y < top || s.more {
-            let (title, dx) = tool_at(e.rect.w, s.more, meter(score).bpm, e.x, e.y)
+            let (title, dx) = tool_at(e.rect.w, s, desk, e.x, e.y)
             match title {
-                "Select" => { s.painting = false; s.more = false }
-                "Paint" => { s.painting = true; s.more = false }
+                "Double" => { s.more = false; timeline(mut s, desk, .Double, mut out) }
+                "Select" => { s.painting = false; s.more = false; s.piece_row = false }
+                "Paint" => { s.painting = true; s.more = false; s.piece_row = false }
+                "Piece" => { s.piece_row = !s.piece_row; s.more = false }
+                "Size" => {
+                    if dx >= 29.0 { act(mut s, desk, .Size(size_at(dx)), mut out) catch { e => say_refusal(mut out, e) } }
+                }
+                "Mute" | "Reverse" | "Delete" | "Duplicate" => {
+                    let action: Action = match title { "Mute" => .Mute, "Reverse" => .Reverse, "Duplicate" => .Duplicate, _ => .Delete }
+                    act(mut s, desk, action, mut out) catch { e => say_refusal(mut out, e) }
+                    s.more = false
+                }
                 "More" => s.more = !s.more
                 "Follow" => toggle_follow(mut s)
                 "Zoom" => step_zoom(mut s, desk, if dx < 21.0 { 0.5 } else if dx >= 57.0 { 2.0 } else { 0.0 })
@@ -228,11 +233,11 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
             }
             return
         }
-        if x >= 0.0 && y >= -20.0 && y < 0.0 {
-            if marker_at(p, score, x) is .Some(m) { s.held = false; let _ = out.ask(.Seek { sec: m.sec }) }
-        }
+        if y >= -40.0 && y < 0.0 { ruler_press(mut s, desk, p, x, y, e, mut out); return }
         if x >= 0.0 && y >= 0.0 && y < p.y(24.0) {
+            s.mark = ""
             if ghost_at(p, desk, x, y, s.painting) is .Some((i, _)) { keep(desk.takes.ghosts[i], mut out); return }
+            s.piece_row = false
             s.drag = press(mut s, desk, p, x, y, e, mut out)
         }
         return
@@ -265,11 +270,15 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
     else { d.last_x = x; d.last_y = y }
     let free = if d.grip == .Body { d.mods.cmd } else { d.mods.opt }
     let step = if free { 0.0f64 } else { beat(score) }
-    let edit = pulled(d, p, d.last_x, d.last_y, step, desk, done)
+    let edit = pulled(d, p, d.last_x, d.last_y, step, desk, done) catch { e => {
+        if d.moving { let _ = out.ask(.Cancel) }
+        say_refusal(mut out, e)
+        return
+    } }
     if edit is .Some(change) {
         if desk.playing is .Playing { s.held = s.follow }
         if done { s.pending = .Some(out.ask(.Edit(change))) }
-        else { let _ = out.ask(.Moving(change)); d.moving = true }
+        else { s.pending = .Some(out.ask(.Moving(change))); d.moving = true }
     } else if d.moving { let _ = out.ask(.Cancel); d.moving = false }
     if !done { s.drag = .Some(move d) }
 }

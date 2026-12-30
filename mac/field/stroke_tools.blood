@@ -1,0 +1,179 @@
+namespace town.field
+
+fn argument(v: std.json.Value, key: str) -> std.json.Value { v.get(key) catch { _ => .Null } }
+
+fn only(v: std.json.Value, allowed: [str]) fails { town.piece.Refused } {
+    let .Object { keys, .. } = v else { fail .DoesNotFit { why: "Give an object of arguments." } }
+    for i in 0..keys.len() {
+        let known = false
+        for name in allowed { if keys[i] == name { known = true; break } }
+        if !known { fail .DoesNotFit { why: "The field does not support ${keys[i]} here yet." } }
+        let value = argument(v, keys[i])
+        let valid = match keys[i] {
+            "snap" | "select" | "muted" | "reversed" | "enabled" | "all" | "whole" | "duplicate" => value.as_bool().is_some()
+            "marker" | "bars" => value.as_u64() is .Some(n) && n > 0
+            "strokeIds" | "updates" | "strokes" => value is .List { .. }
+            "strokeId" | "name" => value.as_str().is_some()
+            "soundId" => value.as_i64().is_some()
+            "row" => value.as_u64().is_some()
+            "rows" => value.as_u64() is .Some(n) && n >= 1 && n <= 4
+            "shiftRows" => value.as_i64() is .Some(n) && n >= -24 && n <= 24
+            "gainDb" => value.as_f64() is .Some(n) && n >= -36.0 && n <= 6.0
+            "chance" => value.as_f64() is .Some(n) && n >= 0.05 && n <= 1.0
+            "shiftSec" => value.as_f64().is_some()
+            _ => value.as_f64() is .Some(n) && n >= 0.0
+        }
+        if !valid { fail .DoesNotFit { why: "Give a valid value for ${keys[i]}." } }
+    }
+}
+
+fn sound_for(desk: town.desk.Town, value: std.json.Value) -> town.score.Source fails { town.piece.Refused } {
+    let .Some(n) = value.as_i64() else { fail .DoesNotFit { why: "Give a soundId." } }
+    for source in desk.piece.session.score.sources { if source.id == "$n" { return source.clone() } }
+    if desk.brush is .Some(source) && source.id == "$n" { return source.clone() }
+    fail .DoesNotFit { why: "Sound $n is not in this piece or on the brush. Pick it in the library first." }
+}
+
+fn set_brush(mut s: State, desk: town.desk.Town, args: std.json.Value, mut out: town.desk.Asks) -> town.desk.Outcome fails { town.piece.Refused } {
+    only(args, ["soundId", "rows"])?
+    let rows = argument(args, "rows").as_u64() ?? s.rows
+    let brush = desk.brush.clone()
+    if args.get_view("soundId") is .Some(id) {
+        brush = .Some(sound_for(desk, id)?)
+        let _ = out.ask(.Brush(brush.clone()))
+        s.painting = true
+        s.piece_row = false
+    } else if args.get_view("rows") is .None { fail .DoesNotFit { why: "Give a soundId or rows." } }
+    s.rows = rows
+    let answer = std.json.object()
+    if brush is .Some(source) {
+        let item = std.json.object()
+        item.push("soundId", std.json.Value.from_i64(std.num.parse_i64(source.id) catch { _ => 0 }))
+        item.push("name", argument(source.meta ?? .Null, "name"))
+        answer.push("brush", item.finish())
+    } else { answer.push("brush", .Null) }
+    answer.push("brushRows", std.json.Value.from_u64(rows))
+    answer.push("tool", .Str { value: if s.painting { "paint" } else { "select" } })
+    .Told(answer.finish())
+}
+
+fn fields(c: town.piece.Stroke, args: std.json.Value, grid: Snap, limit: f64, adding: bool) -> town.piece.Stroke fails { town.piece.Refused } {
+    only(args, [if adding { "soundId" } else { "strokeId" }, "row", "rows", "startSec", "durationSec", "reversed", "gainDb", "muted", "fadeInSec", "fadeOutSec", "chance"])?
+    let x = c.resize(argument(args, "row").as_u64() ?? c.row, argument(args, "rows").as_u64() ?? c.rows)
+    if argument(args, "startSec").as_f64() is .Some(start) {
+        if start < 0.0 || start > limit { fail .DoesNotFit { why: "The start is outside the loop." } }
+        let last = if grid.step > 0.0 { grid.around(limit - 0.000001).0 } else { limit - 0.05 }
+        x.start_sec = std.f64.min(last, grid.nearest(start))
+    } else if adding { fail .DoesNotFit { why: "Give a startSec for each new stroke." } }
+    if argument(args, "durationSec").as_f64() is .Some(duration) {
+        if duration < 0.05 || duration > limit { fail .DoesNotFit { why: "The duration must be at least 0.05 seconds and fit the loop." } }
+        let size = std.f64.max(grid.step, grid.nearest(duration))
+        if grid.restart > 0.0 {
+            let (_, next) = grid.around(x.start_sec + 0.000001)
+            size = std.f64.max(next, grid.nearest(x.start_sec + duration)) - x.start_sec
+        }
+        x = x.trim_end(size - x.duration_sec, limit)
+        x.fixed_length = true
+    }
+    if x.start_sec + x.duration_sec > limit { x = x.trim_end(limit - x.start_sec - x.duration_sec, limit) }
+    if argument(args, "reversed").as_bool() is .Some(reverse) && reverse != x.reversed { x = x.reverse() }
+    if argument(args, "gainDb").as_f64() is .Some(gain) { x = x.gain(gain) }
+    if argument(args, "muted").as_bool() is .Some(mute) { x.muted = mute }
+    if argument(args, "chance").as_f64() is .Some(chance) { x.chance = chance }
+    let a = argument(args, "fadeInSec").as_f64() ?? x.fade_in_sec
+    let b = argument(args, "fadeOutSec").as_f64() ?? x.fade_out_sec
+    x.fade_out(0.0).fade_in(a).fade_out(b)
+}
+
+fn stroke_tool(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: town.desk.Asks) fails { town.piece.Refused } {
+    if s.drag.is_some() || s.after.is_some() { fail .DoesNotFit { why: "Finish the current stroke edit first." } }
+    let score = desk.piece.session.score
+    let all = town.piece.strokes(score)
+    let args = job.with
+    let limit = score.transport.brace.length_sec ?? 32.0
+    let after = After { id: out.next, job: .Some(job.clone()) }
+    let next: Vec<town.piece.Stroke> = []
+    let sources: Vec<town.score.Source> = []
+    let edit = match job.tool {
+        "add_strokes" | "update_strokes" => {
+            let adding = job.tool == "add_strokes"
+            let key = if adding { "strokes" } else { "updates" }
+            if adding { only(args, ["strokes", "select", "snap"])? } else { only(args, ["updates", "snap"])? }
+            let .List { items } = argument(args, key) else { fail .DoesNotFit { why: "Give a list of $key." } }
+            if items.len() < 1 || items.len() > 64 { fail .DoesNotFit { why: "Give 1 to 64 entries." } }
+            let grid = snap_grid(meter(score), if argument(args, "snap").as_bool() ?? true { beat(score) } else { 0.0 }, beat(score))
+            let occupied = all.clone()
+            for i in 0..items.len() {
+                let item = items[i]
+                if adding {
+                    let sound = sound_for(desk, argument(item, "soundId"))?
+                    if sound.duration_sec.is_none() { fail .DoesNotFit { why: "The length of this sound is not known yet." } }
+                    let base = town.piece.Stroke.new(fresh_id(all, out.next, i), sound, 0.0, .None, 0, 2)
+                    let x = fields(base, item, grid, limit, true)?
+                    if item.get_view("row") is .None { x.row = town.piece.free_row(occupied, x.start_sec, x.start_sec + x.duration_sec, x.rows, 24 - x.rows) }
+                    occupied.push(x.clone()); next.push(move x)
+                    if sources.find_index({ source => source.id == sound.id }) is .None { sources.push(move sound) }
+                } else {
+                    let id = argument(item, "strokeId").as_str() ?? ""
+                    let .Some(k) = all.find_index({ c => c.id == id }) else { fail .DoesNotFit { why: "There is no stroke $id." } }
+                    if next.find_index({ c => c.id == id }) is .Some(j) { next[j] = fields(next[j], item, grid, limit, false)? }
+                    else { next.push(fields(all[k], item, grid, limit, false)?) }
+                }
+            }
+            after.ids = stroke_ids(next)
+            if argument(args, "select").as_bool() ?? false { after.hand = .Some(in_hand([next[next.len()-1].clone()])) }
+            if adding { town.piece.paint(score, next, sources, "Paint strokes")? } else { town.piece.change(score, next, [], "Edit strokes")? }
+        }
+        _ => {
+            match job.tool {
+                "clear_strokes" => only(args, [])?
+                "remove_strokes" => only(args, ["strokeIds"])?
+                "duplicate_strokes" => only(args, ["strokeIds", "shiftSec", "shiftRows"])?
+                _ => only(args, ["atSec", "soundId", "strokeIds"])?
+            }
+            let ids: Vec<str> = []
+            if argument(args, "strokeIds") is .List { items } {
+                let max = if job.tool == "duplicate_strokes" { 64u64 } else { 256u64 }
+                if items.len() > max { fail .DoesNotFit { why: "Give at most $max stroke ids." } }
+                for i in 0..items.len() {
+                    let id = items[i].as_str() ?? ""
+                    if all.find_index({ c => c.id == id }) is .None { fail .DoesNotFit { why: "There is no stroke $id." } }
+                    if !ids.contains(id) || job.tool == "duplicate_strokes" { ids.push(id.clone()) }
+                }
+            } else if job.tool == "clear_strokes" || job.tool == "split_strokes" { ids = stroke_ids(all) }
+            else { fail .DoesNotFit { why: "Give strokeIds." } }
+            if ids.is_empty() && job.tool != "clear_strokes" { fail .DoesNotFit { why: "Give at least one stroke." } }
+            if job.tool == "duplicate_strokes" {
+                let dx = argument(args, "shiftSec").as_f64()
+                let dy = argument(args, "shiftRows").as_i64()
+                if (dx ?? 0.0).abs() > limit { fail .DoesNotFit { why: "The shift exceeds the length of the loop." } }
+                for id in ids {
+                    let .Some(i) = all.find_index({ c => c.id == id }) else { continue }
+                    let name = fresh_id(all, out.next, next.len())
+                    let c = all[i]
+                    next.push(if dx.is_none() && dy.is_none() { c.duplicate(limit, name) } else { c.repeat(0.0, name).move_time(dx ?? 0.0, limit).move_rows(dy ?? 0, 24) })
+                }
+                after.hand = .Some(in_hand([next[next.len()-1].clone()]))
+                after.ids = stroke_ids(next)
+                town.piece.paint(score, next, [], "Duplicate strokes")?
+            } else if job.tool == "split_strokes" {
+                let .Some(at) = argument(args, "atSec").as_f64() else { fail .DoesNotFit { why: "Give atSec." } }
+                let sound = argument(args, "soundId").as_i64()
+                let asked: Vec<str> = []
+                for c in all { if ids.contains(c.id) && (sound.is_none() || c.source == "${sound ?? 0}") { asked.push(c.id.clone()) } }
+                let (arranged, right) = split_at(all, asked, at, out.next)
+                if right.is_empty() { fail .DoesNotFit { why: "Nothing was split: no loaded stroke crosses that place with 0.05 seconds on each side." } }
+                for i in 1u64..arranged.len() {
+                    if right.find_index({ c => c.id == arranged[i].id }) is .Some(_) { after.ids.push(arranged[i-1].id.clone()); after.ids.push(arranged[i].id.clone()) }
+                }
+                town.piece.arrange(score, arranged, [], "Split strokes")?
+            } else {
+                for id in ids { if selected(desk.hand, id) { after.hand = .Some(.Nothing) } }
+                after.ids = ids.clone()
+                town.piece.erase(score, ids, "Remove strokes")?
+            }
+        }
+    }
+    after.id = out.ask(.Edit(edit))
+    s.after = .Some(move after)
+}

@@ -9,7 +9,26 @@ priv enum Msg {
     ToggleView
     ToggleChosen
     ToggleRecord
+    Fader(town.pro.Turned)
+    Knob(town.pro.Turned)
+    Pan(town.pro.Turned)
+    Clear
+    ClearHot
+    ClearLive
+    Tick
     Begin
+}
+
+priv fn fader_range() -> town.pro.Range {
+    town.pro.Range { least: -60.0, most: 6.0, start: 0.0, step: 0.1, taper: .Db, by_step: true }
+}
+
+priv fn cutoff_range() -> town.pro.Range {
+    town.pro.Range { least: 20.0, most: 20000.0, start: 1000.0, step: 1.0, taper: .Log }
+}
+
+priv fn pan_range() -> town.pro.Range {
+    town.pro.Range { least: -1.0, most: 1.0, start: 0.0, step: 0.02, taper: .Linear }
 }
 
 priv struct State {
@@ -20,6 +39,14 @@ priv struct State {
     view_on: bool = false
     chosen_on: bool = false
     record_on: bool = false
+    grip: town.pro.Grip = town.pro.Grip.new()
+    level: f32 = -6.0
+    cutoff: f32 = 800.0
+    pan: f32 = -0.5
+    meter: town.pro.Meter = town.pro.Meter {}
+    hot: town.pro.Meter = town.pro.Meter {}
+    live: town.pro.Meter = town.pro.Meter {}
+    ms: u64 = 0u64
     last: str = "—"
     info: Option<town.pro.Info> = .None
 }
@@ -120,8 +147,71 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                 town.pro.record(mut v, "c", "Rec", town.pro.Press { on: true, off: true }, info_of("Rec", "Record, disabled."), l, { move i => Msg.Say(move i) }, .Hit { tag: "record-on-dis" })
             }
         }
-        // Row 3: type scale check (Jost Light / Regular / Medium)
-        v.row("row3", ui.Box { h: .Hug, gap: 20.0, align: .Center }) { mut v =>
+        // Row 3: faders and knobs matching web-shots/<scheme>.png (fader, knob, knob-pan are live)
+        v.row("row3", ui.Box { h: .Hug, gap: 28.0, align: .Start }) { mut v =>
+            cell(mut v, "fader", l) { mut v =>
+                town.pro.fader_with_meter(
+                    mut v, "fader",
+                    town.pro.Fader { label: "Level", value: s.level, range: fader_range() },
+                    s.grip, info_of("Level", "Drag vertically, Shift for fine, double-click for 0 dB."), l,
+                    { move i => Msg.Say(move i) },
+                    { t => Msg.Fader(t) },
+                ) { mut v =>
+                    town.pro.meter(mut v, "live", s.live, town.pro.MeterSpec { kind: .Beside(fader_range()), hue: .Some(l.clip[1u64]) },
+                        info_of("Level meter", "Peak and average after the fader. Click to clear the peak and lamp."), l, { move i => Msg.Say(move i) }, .ClearLive)
+                }
+            }
+            cell(mut v, "fader-off", l) { mut v =>
+                town.pro.fader(
+                    mut v, "fader-off",
+                    town.pro.Fader { label: "Level", value: -6.0, range: fader_range(), off: true },
+                    s.grip, info_of("Level", "Disabled fader."), l,
+                    { move i => Msg.Say(move i) },
+                    { t => Msg.Fader(t) },
+                )
+            }
+            cell(mut v, "knob", l) { mut v =>
+                town.pro.knob(
+                    mut v, "knob",
+                    town.pro.Knob { label: "Cutoff", value: s.cutoff, range: cutoff_range(), unit: "Hz" },
+                    s.grip, info_of("Cutoff", "Drag up/right, Shift for fine, double-click for 1 kHz."), l,
+                    { move i => Msg.Say(move i) },
+                    { t => Msg.Knob(t) },
+                )
+            }
+            cell(mut v, "knob-pan", l) { mut v =>
+                town.pro.knob(
+                    mut v, "knob-pan",
+                    town.pro.Knob { label: "Pan", value: s.pan, range: pan_range(), unit: "pan" },
+                    s.grip, info_of("Pan", "Bipolar knob filling from centre."), l,
+                    { move i => Msg.Say(move i) },
+                    { t => Msg.Pan(t) },
+                )
+            }
+            cell(mut v, "knob-off", l) { mut v =>
+                town.pro.knob(
+                    mut v, "knob-off",
+                    town.pro.Knob { label: "Cutoff", value: 800.0, range: cutoff_range(), unit: "Hz", off: true },
+                    s.grip, info_of("Cutoff", "Disabled knob."), l,
+                    { move i => Msg.Say(move i) },
+                    { t => Msg.Knob(t) },
+                )
+            }
+            cell(mut v, "meter", l) { mut v =>
+                town.pro.meter(mut v, "c", s.meter, town.pro.MeterSpec {}, info_of("Meter", "Peak and average in dBFS."), l, { move i => Msg.Say(move i) }, .Clear)
+            }
+            cell(mut v, "meter-hot", l) { mut v =>
+                town.pro.meter(mut v, "c", s.hot, town.pro.MeterSpec {}, info_of("Meter", "Click to clear the held peak and clip lamp."), l, { move i => Msg.Say(move i) }, .ClearHot)
+            }
+            cell(mut v, "output", l) { mut v =>
+                town.pro.meter(mut v, "c", s.live, town.pro.MeterSpec { kind: .Output }, info_of("Output", "The peak leaving the chain."), l, { move i => Msg.Say(move i) }, .ClearLive)
+            }
+            cell(mut v, "tab", l) { mut v =>
+                town.pro.meter(mut v, "c", s.live, town.pro.MeterSpec { kind: .Tab }, info_of("Tab", "The peak on the tab."), l, { move i => Msg.Say(move i) }, .ClearLive)
+            }
+        }
+        // Row 4: type scale check (Jost Light / Regular / Medium)
+        v.row("row4", ui.Box { h: .Hug, gap: 20.0, align: .Center }) { mut v =>
             v.text("t_title", "Export (18 Regular)", v.style(ui.Style { color: .Some(l.text), font: l.font(l.title_size, .Regular) }))
             v.text("t_time", "01:24.50 (22 Light)", v.style(ui.Style { color: .Some(l.text), font: l.font(l.time_size, .Light) }))
             v.text("t_text", "Text 13 Regular", v.style(l.words(l.text, l.text_size)))
@@ -141,6 +231,37 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                     v.text("info_none", "Move over a control for info", v.style(l.words(l.muted, l.label_size)))
                 }
             }
+        }
+    }
+}
+
+priv fn apply_number(
+    mut grip: town.pro.Grip,
+    mut last: str,
+    key: str,
+    turned: town.pro.Turned,
+    range: town.pro.Range,
+    unit: str,
+    signed: bool,
+    floor: str,
+    mut val: f32,
+) {
+    match grip.take(key, turned, range, val) {
+        .Nothing => {}
+        .Moving { value } => {
+            val = value
+            let (n, u) = town.pro.format_number(value, range, unit, signed, floor)
+            last = if u == "" { "${key}: Moving(${n})" } else { "${key}: Moving(${n} ${u})" }
+        }
+        .Done { value } => {
+            val = value
+            let (n, u) = town.pro.format_number(value, range, unit, signed, floor)
+            last = if u == "" { "${key}: Done(${n})" } else { "${key}: Done(${n} ${u})" }
+        }
+        .Cancel => {
+            val = grip.origin()
+            let (n, u) = town.pro.format_number(val, range, unit, signed, floor)
+            last = if u == "" { "${key}: Cancel(${n})" } else { "${key}: Cancel(${n} ${u})" }
         }
     }
 }
@@ -165,9 +286,26 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.record_on = !s.record_on
             s.last = if s.record_on { "record: on" } else { "record: off" }
         }
+        .Fader(t) => apply_number(mut s.grip, mut s.last, "fader", t, fader_range(), "dB", true, "−∞", mut s.level)
+        .Knob(t) => apply_number(mut s.grip, mut s.last, "knob", t, cutoff_range(), "Hz", false, "", mut s.cutoff)
+        .Pan(t) => apply_number(mut s.grip, mut s.last, "knob-pan", t, pan_range(), "pan", false, "", mut s.pan)
+        .Clear => { s.meter.clear(); s.last = "meter: cleared" }
+        .ClearHot => { s.hot.clear(); s.last = "meter-hot: cleared" }
+        .ClearLive => { s.live.clear(); s.last = "live: cleared" }
+        .Tick => {
+            s.ms += 16u64
+            let peak = s.level - 12.0 + 12.0 * std.f32.sin(s.ms.to_f32() * 0.003)
+            s.live.read(peak, peak - 6.0, s.ms)
+            cmds.after(std.time.millis(16), .Tick)
+        }
         .Begin => {
             s.began = true
-            if s.focus_cell != "" {
+            cmds.after(std.time.millis(16), .Tick)
+            if s.focus_cell == "fader" {
+                cmds.focus(ui.key("root").child("row3").child("fader").child("fader").child("main").child("body"))
+            } else if s.focus_cell == "knob" || s.focus_cell == "knob-pan" {
+                cmds.focus(ui.key("root").child("row3").child(s.focus_cell).child(s.focus_cell).child("dial"))
+            } else if s.focus_cell != "" {
                 cmds.focus(ui.key("root").child("row1").child(s.focus_cell).child("c").child("action"))
             }
         }
@@ -179,6 +317,10 @@ pub fn main() -> u8 needs { std.sys.Env } {
     let fonts_dir = std.sys.Env.var("PRO_FONTS") ?? "fonts"
     let focus_cell = std.sys.Env.var("PRO_FOCUS") ?? ""
     let s = State { scheme: parse_scheme(scheme_name), focus_cell }
+    s.meter.read(-9.0, -14.0, 0u64)
+    s.hot.read(0.0, -8.0, 0u64)
+    s.hot.read(-2.0, -8.0, 1501u64)
+    s.live.read(-18.0, -24.0, 0u64)
     provide { std.Unsafe } { provide { ui.WindowHost } {
         let windows = ui.app.Runner.open<ui.app.Main, Msg>()
         defer windows.close()
@@ -187,8 +329,8 @@ pub fn main() -> u8 needs { std.sys.Env } {
         windows.font(town.pro.JOST_LIGHT, "$fonts_dir/Jost-Light.ttf")
         windows.font(town.pro.JOST_MEDIUM, "$fonts_dir/Jost-Medium.ttf")
         while windows.next(mut s, { s, mut sh =>
-            sh.window(ui.app.MAIN, "Pro UI", 1120.0, 280.0)
-            if !s.began && s.focus_cell != "" { sh.at("begin", 0, .Begin) }
+            sh.window(ui.app.MAIN, "Pro UI", 1120.0, 520.0)
+            if !s.began { sh.at("begin", 100, .Begin) }
         }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {}
         0
     } }

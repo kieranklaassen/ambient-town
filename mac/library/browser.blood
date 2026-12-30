@@ -1,0 +1,66 @@
+namespace town.library
+
+/// Remembered while Visuals has the left column.
+@derive(Copy, Eq)
+pub enum Mode { Samples, Presets, Chains, Effects }
+
+priv const WIDTH: f32 = 280.0
+priv const SIDE: f32 = 6.0
+
+priv fn tab(mut v: ui.View<Msg>, l: town.pro.Look, title: str, word: f32, extra: f32, text: str, active: bool, move msg: Msg) {
+    v.col(title, ui.Box { w: .Fixed { pt: word + extra }, h: .Fill }) { mut v =>
+        let hovered = v.is_hovered(v.scope_id().child("action"))
+        let weight = if active { town.pro.Weight.Medium } else { town.pro.Weight.Regular }
+        let style = v.style(ui.Style {
+            font: l.font(l.text_size, weight, .Center)
+            pad: ui.Insets.xy(std.f32.min(6.0, std.f32.floor(extra / 2.0)), 0.0)
+            color: .Some(if active { l.text } else { l.muted })
+            hover_color: .Some(l.text), pressed_color: .Some(l.text)
+            bg: .Some(l.panel), hover_bg: .Some(l.quiet_over), pressed_bg: .Some(l.quiet_over)
+        })
+        v.button_box("action", title, .Fill, .Fill, style, move msg)
+        v.on_input { move e =>
+            if e.kind is .Focus || (e.kind is .Move && !hovered) {
+                .Send(Msg.Say(town.pro.Info { title: title.clone(), text: text.clone() }))
+            } else { .Pass }
+        }
+        let line = v.style(ui.Style { bg: .Some(if active { l.accent } else { l.line }) })
+        v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: if active { 2.0 } else { 1.0 } }, style: line })
+    }
+}
+
+pub fn draw(s: town.library.State, desk: town.desk.Town, mut v: ui.View<town.library.Msg>) {
+    let l = town.pro.Look.of(desk.scheme)
+    let width = ui.Sizing.Fixed { pt: WIDTH }
+    let library = desk.side is .Library
+    let style = v.style(ui.Style { bg: .Some(l.panel) })
+    let edge = ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(l.line) }) }
+    // Keep the targets still when the chosen word changes weight. Split all
+    // room beyond the words equally, including each button's horizontal pad.
+    let labels: [str; 5] = ["Samples", "Presets", "Chains", "Effects", "Visuals"]
+    let widths: [f32; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    let room = WIDTH - 1.0 - 2.0 * SIDE
+    for i in 0..labels.len() {
+        let regular = v.measure_text(labels[i], l.font(l.text_size, .Regular, .Center))
+        let medium = v.measure_text(labels[i], l.font(l.text_size, .Medium, .Center))
+        widths[i] = std.f32.ceil(std.f32.max(regular, medium))
+        room -= widths[i]
+    }
+    let extra = room / labels.len().to_f32()
+    v.row("tabs", ui.Box { w: width, h: .Fixed { pt: l.bar }, style }) { mut v =>
+        v.spacer("left", .Fixed { pt: SIDE }, .Fill)
+        tab(mut v, l, labels[0], widths[0], extra, "Shows the sounds you paint onto the field: the factory bank, what was made here, your library, the folders of this computer and your takes.", library && s.mode is .Samples, .PickMode(.Samples))
+        tab(mut v, l, labels[1], widths[1], extra, "Shows the instrument presets. A preset puts an instrument, with its settings and its effects, on Keys.", library && s.mode is .Presets, .PickMode(.Presets))
+        tab(mut v, l, labels[2], widths[2], extra, "Shows the effect chains. A chain replaces the effects of one channel: Keys, a sound, Mic or Master.", library && s.mode is .Chains, .PickMode(.Chains))
+        tab(mut v, l, labels[3], widths[3], extra, "Shows every effect, each with its own presets under it. An effect is added to one channel, after the effects it has: Keys, a sound, Mic or Master.", library && s.mode is .Effects, .PickMode(.Effects))
+        tab(mut v, l, labels[4], widths[4], extra, "Shows the visuals: pictures that follow the music. A visual is drawn in the Visuals section of the timeline for a stretch of the piece, or linked to a stroke, and shows while that stroke sounds.", !library, .PickVisuals)
+        v.spacer("right", .Fill, .Fill)
+        v.rect("right_rule", edge)
+    }
+    if !library { return }
+    let name = match s.mode { .Samples => "Samples", .Presets => "Presets", .Chains => "Chains", .Effects => "Effects" }
+    v.row("list", ui.Box { w: width, h: .Fill, style }) { mut v =>
+        v.text_box("later", "$name list still to come.", .Fill, .Hug, v.style(ui.Style { color: .Some(l.muted), font: l.font(l.text_size, .Regular, .Left), pad: ui.Insets.xy(SIDE, 0.0) }))
+        v.rect("right_rule", edge)
+    }
+}

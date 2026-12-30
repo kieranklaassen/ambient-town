@@ -1,6 +1,6 @@
 namespace town.engine
 
-@derive(Copy)
+@derive(Copy, Eq)
 struct Pan { ll: f32 = 1.0, lr: f32 = 0.0, rl: f32 = 0.0, rr: f32 = 1.0 }
 
 fn glide(mut p: Pan, target: Pan) {
