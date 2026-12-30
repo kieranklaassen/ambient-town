@@ -1,0 +1,186 @@
+namespace town.cloud
+
+fn publish_action(mut s: State, desk: town.desk.Town, move action: Publish, b: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { town.net.Net, std.sys.Clock, std.sys.Random, std.sys.Env } {
+    let tool = "set_soundcloud"
+    let args = std.json.Value.Null
+    match move action {
+        .Tab(tab) => {
+            s.pub_page.tab = tab.clone(); s.pub_page.asking = ""
+            if tab == "Kept" { kept_action(mut s, .Refresh, b, mut out, mut cmds); return }
+            tool = if tab == "Square" { "get_published" } else { "get_soundcloud" }
+        }
+        .Set(v) => { if v.get_view("kind") is .Some(_) { tool = "set_published" }; args = move v }
+        .Copy(text) => { s.pub_page.copy = move text; return }
+        .Visit(url) => { s.pub_page.visit = move url; return }
+        .Ask(which) => { s.pub_page.asking = move which; return }
+        .Delete(uid) => {
+            if uid != s.pub_page.asking || uid.is_empty() { return }
+            tool = "unpublish_piece"; args = wire([("pieceId", word(uid))])
+        }
+        .Disconnect => { if s.pub_page.asking != "disconnect" { return }; tool = "disconnect" }
+        .Send { again, anyway, checked } => {
+            tool = if s.pub_page.tab == "Square" { "publish" } else { "upload_to_soundcloud" }
+            args = wire([("retry", flag(again)), ("allowClipping", flag(anyway)), ("notOnSoundcloud", flag(checked))])
+        }
+    }
+    s.pub_page.asking = ""
+    publishing(mut s, desk, tool, .None, args, b, mut out, mut cmds)
+}
+
+priv fn press_pub(mut v: ui.View<Msg>, key: str, label: str, info: str, move action: Publish, on: bool, off: bool) {
+    town.pro.button(mut v, key, label, town.pro.Press { on, off }, town.pro.Info { title: label.clone(), text: info.clone() }, town.pro.Look.own(), kept_info, .Publish(move action))
+}
+
+priv fn choices(mut v: ui.View<Msg>, key: str, label: str, current: str, off: bool) {
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        sheet_status(mut v, "label", label)
+        let l = town.pro.Look.own()
+        town.pro.joined(mut v, "items", l) { mut v =>
+            for item in cover_choices(key) {
+                let name = if current == item { "✓ $item" } else { item.clone() }
+                town.pro.joined_button(mut v, item, name, town.pro.Press { on: current == item, off }, town.pro.Info { title: label.clone(), text: "Chooses $item for the next publication." }, l, kept_info, .Publish(.Set(wire([(key.clone(), word(item))]))))
+            }
+        }
+    }
+}
+
+priv fn track_tags(text: str) -> Msg {
+    let tags = std.buf.new<std.json.Value>()
+    for part in std.text.split(text, ",") { if !trim_ascii(part).is_empty() { tags.push(word(trim_ascii(part))) } }
+    .Publish(.Set(wire([("tags", .List { items: move tags }), ("input", word(text))])))
+}
+
+priv fn authors_line(authors: std.json.Value) -> str {
+    let lines: Vec<str> = []
+    for who in ["written from the piece", "drafted by the model", "edited"] {
+        let fields: Vec<str> = []
+        for key in ["title", "description", "tags"] { if text_at(authors, key) == who { fields.push(key.clone()) } }
+        if fields.len() == 3 { return "Text $who" }
+        if !fields.is_empty() { lines.push("${std.text.join(fields, ", ")} $who") }
+    }
+    std.text.join(lines, " · ")
+}
+
+fn publish_contents(s: State, mut v: ui.View<Msg>) {
+    let p = s.pub_page
+    let square = p.tab == "Square"
+    let busy = !p.task.is_empty()
+    let title = text_at(p.text, "title"); let description = text_at(p.text, "description")
+    let tags = p.tag_input ?? std.text.join(json_str_list_field(p.text, "tags"), ", ")
+    v.row("track", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+        if p.preview.len() == 4800 {
+            // A canvas takes at most 256 strokes. Five rows use 200.
+            v.col("cover", ui.Box { w: .Fixed { pt: 120.0 }, h: .Fixed { pt: 120.0 } }) { mut v =>
+                for band in 0..8u64 {
+                    v.canvas("band-$band", ui.Size { w: 120.0, h: 15.0 }) { mut c, _ =>
+                        for j in 0..5u64 { for i in 0..40u64 {
+                            let at = 3 * ((band * 5 + j) * 40 + i)
+                            let ink = ui.Color.srgb(p.preview[at + 2], p.preview[at + 1], p.preview[at], 1.0)
+                            let x = i.to_f32() * 3.0; let y = j.to_f32() * 3.0 + 1.5
+                            c.line(ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(x + 3.0, y), ui.canvas.StrokeStyle { ink, width: 3.0 })
+                        } }
+                    }
+                }
+            }
+        }
+        v.col("fields", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+            sheet_heading(mut v, "labels", "Title, description and tags")
+            sheet_text_field(mut v, "title", title, { move x => .Publish(.Set(wire([("title", word(x))]))) }, .None, .None, "Title", "The name listeners see.")
+            sheet_text_field(mut v, "description", description, { move x => .Publish(.Set(wire([("description", word(x))]))) }, .None, .None, "Description", "What listeners read under the piece.")
+            sheet_text_field(mut v, "tags", tags, { move x => track_tags(x) }, .None, .None, "Tags", "Separate up to twelve tags with commas.")
+            sheet_status(mut v, "authors", authors_line(p.authors))
+        }
+    }
+    v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+        press_pub(mut v, "draft", "Draft", "Asks the account’s model for new words from the piece and the text above.", .Set(wire([("draft", flag(true))])), false, busy || s.account is .None)
+        press_pub(mut v, "copy", "Copy", "Copies the title, description and tags.", .Copy("$title\n$description\n$tags"), false, false)
+        press_pub(mut v, "another", "Another cover", "Draws the same strokes another way.", .Set(wire([("coverVariation", num(p.cover.variation + 1))])), false, busy)
+        press_pub(mut v, "save", "Download cover", "Saves a JPEG in Downloads.", .Set(wire([("saveCover", flag(true))])), false, busy)
+    }
+    choices(mut v, "coverStyle", "Style", p.cover.style, busy)
+    choices(mut v, "coverGround", "Ground", p.cover.ground, busy)
+    choices(mut v, "coverTexture", "Texture", p.cover.texture, busy)
+    sheet_divider(mut v, "line")
+    if !p.error.is_empty() { sheet_error(mut v, "error", p.error) }
+    if !p.note.is_empty() { sheet_status(mut v, "note", p.note) }
+    let page = describe_page(s, square)
+    if square {
+        choices(mut v, "kind", "Publish as", p.kind, busy)
+        if p.kind != "audio" { sheet_status(mut v, "give", "Anyone can save the whole piece, including its recordings and sound files.") }
+    } else {
+        let server = s.server ?? DEFAULT_SERVER
+        if !p.connected {
+            sheet_status(mut v, "site", if p.known && !p.configured { "The server has no SoundCloud app set up." } else { "Open $server in a browser. Sign in and press Connect under Publish there." })
+            press_pub(mut v, "address", "Open account site", "Opens the account site to connect SoundCloud in a browser.", .Visit(server.clone()), false, false)
+        } else {
+            v.row("connected", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                sheet_status(mut v, "account", text_at(p.account, "username"))
+                if json_str_field(p.account, "profile") is .Some(profile) { press_pub(mut v, "profile", "Profile", "Opens the SoundCloud profile in a browser.", .Visit(profile), false, false) }
+                if p.asking == "disconnect" {
+                    press_pub(mut v, "yes", "Disconnect", "Removes the SoundCloud connection from this account.", .Disconnect, false, busy)
+                    press_pub(mut v, "no", "Cancel", "Keeps this connection.", .Ask(""), false, false)
+                } else { press_pub(mut v, "disconnect", "Disconnect…", "Asks before disconnecting SoundCloud.", .Ask("disconnect"), false, busy) }
+            }
+        }
+        choices(mut v, "sharing", "Sharing", p.sharing, busy)
+    }
+    if (!square || p.kind != "playable") && selected_file(s, square) is .Some(i) {
+        let f = s.kept.files[i]
+        let line = "${f.file.name} · ${std.text.fmt_f64_fixed(field(f.announcement, "duration").as_f64() ?? 0.0, 1)} s · ${std.text.fmt_f64_fixed(f.file.bytes.to_f64() / 1048576.0, 1)} MB"
+        sheet_status(mut v, "filename", if square && export_format(f.file.name) == "wav" { "$line · writes MP3 first" } else { line })
+        if !square {
+            for other in s.kept.files {
+                if other.round == s.kept.round && export_format(other.file.name) != export_format(f.file.name) {
+                    choices(mut v, "file", "File", export_format(f.file.name), busy)
+                    break
+                }
+            }
+        }
+    }
+    if json_str_field(page, "needs") is .Some(why) { sheet_status(mut v, "needs", why) }
+    let status = if square { p.square } else { p.upload }
+    let clipped = p.clipped == (if square { p.kind } else { "soundcloud" })
+    let cut = !square && p.interrupted
+    if cut { sheet_error(mut v, "cut", "Look on SoundCloud first. Only send again if the track is not there.") }
+    if clipped { sheet_error(mut v, "clip", "This file clips by ${std.text.fmt_f64_fixed(s.kept.over, 1)} dB. Export it quieter or send it as it is.") }
+    let label = if square { if clipped { "Publish anyway" } else { "Publish" } } else if cut { "Not there · Upload" } else if clipped { "Upload anyway" } else if p.sharing == "public" { "Upload publicly" } else { "Upload privately" }
+    v.row("send", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        press_pub(mut v, "submit", label, if square { "Makes this piece public on the Square." } else { "Uploads the selected export with this sharing choice." }, .Send { again: false, anyway: clipped, checked: cut }, false, busy || page.get_view("needs") is .Some(_))
+        if !square && p.retry { press_pub(mut v, "again", if cut { "Not there · Send again" } else { "Send again" }, "Sends the file the server kept with the current text and sharing.", .Send { again: true, anyway: false, checked: cut }, false, busy || !p.connected) }
+        press_pub(mut v, "read", "Look again", "Reads this side from the account again.", .Tab(p.tab.clone()), false, busy)
+        if square { press_pub(mut v, "place", "Open Square", "Opens the public list in a browser.", .Visit(text_at(page, "place")), false, false) }
+        else if json_str_field(status, "link") is .Some(track) { press_pub(mut v, "track", "Open", "Opens the track on SoundCloud.", .Visit(track), false, false) }
+        if json_str_field(status, if square { "address" } else { "link" }) is .Some(link) { press_pub(mut v, "url", "Copy link", "Copies the piece’s address.", .Copy(link), false, false) }
+    }
+    if busy || !status.is_null() {
+        let total = count_at(status, "totalBytes")
+        let line = if busy && p.task != "upload" && p.task != "square" { "Working…" }
+            else if total > 0 { "Sending ${100 * count_at(status, "sentBytes") / total}%" }
+            else if text_at(status, "stage") == "done" { "Done · ${text_at(status, "title")}" }
+            else { text_at(status, "stage") }
+        sheet_status(mut v, "status", line)
+    }
+    if square && !p.limits.is_null() {
+        sheet_heading(mut v, "pieces", "Your published pieces · ${count_at(p.used, "pieces")} of ${count_at(p.limits, "pieces")}")
+        sheet_status(mut v, "bytes", "${count_at(p.used, "bytes") / 1048576} of ${count_at(p.limits, "bytes") / 1048576} MB · ${count_at(p.limits, "pieceBytes") / 1048576} MB per piece")
+        for row in p.rows {
+            let id = text_at(row, "pieceId")
+            v.row(id, ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                v.col("about", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                    sheet_status(mut v, "title", text_at(row, "title"))
+                    let length = if text_at(row, "kind") == "playable" { "Playable" } else { "${std.text.fmt_f64_fixed(field(row, "lengthSec").as_f64() ?? 0.0, 1)} s" }
+                    sheet_status(mut v, "day", "$length · ${text_at(row, "publishedOn")}")
+                }
+                if p.asking == id {
+                    sheet_status(mut v, "question", "Delete for everyone? The address stops working.")
+                    press_pub(mut v, "yes", "Delete", "Takes this piece down for everyone.", .Delete(id.clone()), false, busy)
+                    press_pub(mut v, "cancel", "Cancel", "Keeps this piece public.", .Ask(""), false, false)
+                } else {
+                    press_pub(mut v, "open", "Open", "Opens the piece in a browser.", .Visit(text_at(row, "address")), false, false)
+                    press_pub(mut v, "link", "Copy link", "Copies the public address.", .Copy(text_at(row, "address")), false, false)
+                    press_pub(mut v, "delete", "Delete", "Asks before taking this piece down.", .Ask(id.clone()), false, busy)
+                }
+            }
+        }
+    }
+}

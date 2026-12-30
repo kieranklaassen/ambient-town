@@ -1,0 +1,231 @@
+namespace town.cloud
+
+priv const SC: str = "{\"configured\":true,\"connection\":{\"username\":\"Me\",\"needs_reconnect\":false,\"permalink_url\":\"https://soundcloud.com.evil/me\"}}"
+
+test "SoundCloud sends only private checked exports for an errand, with explicit clipping consent" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = test_exports(); s.kept.on = false
+        let b = Bench.new(); defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        let desk = test_town(test_doc(7), false)
+        turn(mut s, desk, rendered(true), b, mut a)
+        answer_export(SC)
+        turn(mut s, desk, ask_export(1, "get_soundcloud", .Null), b, mut a)
+        turn(mut s, desk, .Look, b, mut a)
+        assert s.pub_page.connected && field(s.pub_page.account, "profile").is_null()
+        turn(mut s, desk, ask_export(2, "set_soundcloud", wire([("sharing", word("public"))])), b, mut a)
+        turn(mut s, desk, ask_export(3, "upload_to_soundcloud", .Null), b, mut a)
+        assert a.all[2].ask is .Reply { outcome: .Refused { .. }, .. }
+        turn(mut s, desk, ask_export(4, "set_soundcloud", wire([("sharing", word("private")), ("file", word("mp3")), ("title", word("Rain"))])), b, mut a)
+        s.kept.over = 2.0
+        turn(mut s, desk, ask_export(5, "upload_to_soundcloud", .Null), b, mut a)
+        assert text_at(s.pub_page.upload, "stage") == "clipped" && town.net.TestControl.sent().len() == 1
+        turn(mut s, desk, ask_export(6, "upload_to_soundcloud", wire([("allowClipping", flag(true))])), b, mut a)
+        let uid = s.pub_page.uid.clone()
+        answer_export("{\"uid\":\"$uid\",\"status\":\"receiving\",\"bytes_received\":0}")
+        answer_export("{\"uid\":\"$uid\",\"status\":\"done\",\"sharing\":\"private\",\"title\":\"Rain\",\"duration\":12.5,\"permalink_url\":\"https://soundcloud.com/me/rain\"}")
+        for i in 0..4u64 { turn(mut s, desk, .Look, b, mut a) }
+        let sent = town.net.TestControl.sent()
+        assert sent.len() == 3 && sent[1].method == "POST" && sent[1].url == "https://example.org/soundcloud/uploads"
+        assert std.bytes.rfind(sent[1].body.view_of(), "name=\"sharing\"\r\n\r\nprivate\r\n") is .Some(_)
+        assert std.bytes.rfind(sent[1].body.view_of(), "name=\"title\"\r\n\r\nRain\r\n") is .Some(_)
+        assert sent[2].url == "https://example.org/soundcloud/uploads/$uid/audio?offset=0" && sent[2].body == std.sys.Fs.read("/Home.mp3")?
+        assert text_at(s.pub_page.upload, "stage") == "done" && a.all.len() == 6
+    }
+}
+
+test "SoundCloud retry after a cutoff requires a check and cannot be public for an agent" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = test_exports()
+        let b = Bench.new(); defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        let desk = test_town(test_doc(7), false)
+        answer_export("{\"configured\":true,\"connection\":{\"username\":\"Me\",\"needs_reconnect\":false},\"upload\":{\"uid\":\"old_1234\",\"status\":\"interrupted\",\"can_retry\":true}}")
+        turn(mut s, desk, ask_export(1, "get_soundcloud", .Null), b, mut a)
+        turn(mut s, desk, .Look, b, mut a)
+        let retry = wire([("retry", flag(true)), ("notOnSoundcloud", flag(true))])
+        turn(mut s, desk, ask_export(2, "upload_to_soundcloud", wire([("retry", flag(true))])), b, mut a)
+        turn(mut s, desk, ask_export(3, "set_soundcloud", wire([("sharing", word("public"))])), b, mut a)
+        turn(mut s, desk, ask_export(4, "upload_to_soundcloud", retry), b, mut a)
+        assert town.net.TestControl.sent().len() == 1
+        turn(mut s, desk, ask_export(5, "set_soundcloud", wire([("sharing", word("private"))])), b, mut a)
+        answer_export("{\"uid\":\"old_1234\",\"status\":\"queued\"}")
+        turn(mut s, desk, ask_export(6, "upload_to_soundcloud", retry), b, mut a)
+        let sent = town.net.TestControl.sent()
+        assert sent.len() == 2 && sent[1].url == "https://example.org/soundcloud/uploads/old_1234/retry"
+        assert sent[1].body == json_body_bytes(set_json_key(s.pub_page.text, "sharing", word("private")))
+        s.account_era += 1
+        turn(mut s, desk, .Look, b, mut a)
+        turn(mut s, desk, rendered(true), b, mut a)
+        assert s.kept.files.is_empty() && town.net.TestControl.sent().len() == 2
+        assert !s.pub_page.connected && s.pub_page.task.is_empty() && a.all.len() == 6
+    }
+}
+
+test "a draft is checked before replacing text and disconnect needs the person's confirmation" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = test_exports(); let b = Bench.new(); defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1); let desk = test_town(test_doc(7), false)
+        desk.piece.session.score.meta = .Some(std.json.Value.parse(r#"{"key":{"root":2,"scale":"dorian"},"chords":{}}"#)?)
+        desk.piece.session.score.sources.push(town.score.Source { id: "1", url: .Some("file:///private/rain.wav"), meta: .Some(wire([("name", word("Rain"))])) })
+        let clip = town.score.Clip { id: "a", source_id: "1", start_sec: 0.0, offset_sec: 0.0, duration_sec: 4.0, fade_in_sec: 0.0, fade_out_sec: 0.0, fade_curve: "linear", gain_db: 0.0 }
+        desk.piece.session.score.tracks.push(.Audio { id: "rain", name: "Rain", destination: .Master {}, strip: town.score.Strip { inserts: [], sends: [] }, lookahead_sec: .None, preload_sec: .None, stretch: .None, loop_length_sec: .None, clips: [clip] })
+        let draft = wire([("draft", flag(true)), ("title", word("Mine"))])
+        answer_export(r#"{"title":"Model","description":"New words","tags":["mist"]}"#)
+        turn(mut s, desk, ask_export(1, "set_soundcloud", draft), b, mut a)
+        turn(mut s, desk, .Look, b, mut a)
+        assert text_at(s.pub_page.text, "title") == "Mine" && text_at(s.pub_page.text, "description") == "New words"
+        answer_export(r#"{"title":"Bad","description":"Wrong","tags":[9]}"#)
+        turn(mut s, desk, ask_export(2, "set_soundcloud", draft), b, mut a)
+        turn(mut s, desk, .Look, b, mut a)
+        assert text_at(s.pub_page.text, "description") == "New words" && !s.pub_page.draft_error.is_empty()
+        desk.edits += 1
+        answer_export(SC)
+        turn(mut s, desk, .Publish(.Tab("SoundCloud")), b, mut a)
+        turn(mut s, desk, .Look, b, mut a)
+        assert text_at(s.pub_page.text, "title") == "Mine" && text_at(s.pub_page.text, "description") != "New words"
+        turn(mut s, desk, .Publish(.Disconnect), b, mut a)
+        assert s.pub_page.connected && town.net.TestControl.sent().len() == 3
+        answer_export(r#"{"configured":true,"connection":null,"upload":null}"#)
+        turn(mut s, desk, .Publish(.Ask("disconnect")), b, mut a)
+        turn(mut s, desk, .Publish(.Disconnect), b, mut a)
+        turn(mut s, desk, .Look, b, mut a)
+        let sent = town.net.TestControl.sent()
+        assert sent.len() == 4 && !s.pub_page.connected
+        assert sent[0].method == "POST" && sent[0].url == "https://example.org/soundcloud/draft"
+        let body = std.json.Value.parse_bytes(sent[0].body.view_of())?
+        let facts = field(body, "facts")
+        assert text_at(facts, "name") == "Drift" && text_at(field(body, "text"), "title") == "Drift"
+        assert text_at(facts, "key") == "D dorian" && text_at(facts, "instrument") == "sine" && text_at(facts, "date") == "1970-01-01"
+        assert json_str_list_field(facts, "chords").len() == 4 && !body.encode().contains("private")
+        assert field(facts, "sounds") == std.json.Value.parse(r#"[{"name":"Rain","strokes":1}]"#)?
+        assert sent[3].method == "DELETE" && sent[3].url == "https://example.org/soundcloud/connection" && sent[3].body.is_empty()
+    }
+}
+
+test "Square Both packs only declared takes and Local audio and stops on a different piece" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = test_exports(); s.kept.on = false
+        s.account = .Some(Account { email: "me@test", name: .Some("Me") })
+        let b = Bench.new(); defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        let desk = test_town(test_doc(7), false)
+        desk.piece.session.takes = std.json.Value.parse(r#"[{"uid":"voice","file":"audio/voice.wav","sampleId":3000000001,"name":"Voice","durationSec":0.05,"sampleRate":48000,"channelCount":2,"createdAt":1000}]"#)?
+        desk.piece.session.files = .Some(std.json.Value.parse(r#"[{"uid":"rain","file":"audio/files/rain.wav","type":"audio/wav","name":"private-folder/Rain.wav","sampleId":-1}]"#)?)
+        let sound = town.sound.Frames { rate: 48000.0, left: std.Vec.filled(2400, 0.0f32), right: std.Vec.filled(2400, 0.0f32) }
+        let .Some(wav) = town.ports.encode_wav(sound, .Pcm24) else { assert false; return }
+        let voice = wav.into_vec()
+        let rain = voice.clone(); rain[70] = 1
+        desk.piece.assets.insert("audio/voice.wav", voice.clone()); desk.piece.assets.insert("audio/files/rain.wav", rain.clone()); desk.piece.assets.insert("private.txt", [7])
+        desk.piece.session.score.sources = [town.score.Source { id: "3000000001", url: .Some("take:1") }, town.score.Source { id: "-1", url: .Some("file:///private-folder/Rain.wav") }, town.score.Source { id: "1000000001", url: .Some("factory:wind") }]
+        desk.piece.session.score.master.inserts.push(town.score.Device { id: "fx", device_id: "plug", params: Map.new(), state: .Some("private-state") })
+        turn(mut s, desk, rendered(true), b, mut a)
+        turn(mut s, desk, .Look, b, mut a)
+        turn(mut s, desk, ask_export(1, "set_published", wire([("kind", word("both"))])), b, mut a)
+        assert town.net.TestControl.sent().is_empty()
+        turn(mut s, desk, .Publish(.Send { again: false, anyway: false, checked: false }), b, mut a)
+        let uid = s.pub_page.uid.clone()
+        answer_export("{\"uid\":\"$uid\",\"status\":\"receiving\",\"bytes_received\":0}")
+        town.net.TestControl.push(.Steps { progress: [(1,0)], then: .Failed(.TimedOut) })
+        turn(mut s, desk, .Look, b, mut a)
+        let sent = town.net.TestControl.sent()
+        assert sent.len() == 2 && sent[1].url == "https://example.org/published/$uid/piece?offset=0"
+        assert std.bytes.rfind(sent[0].body.view_of(), "name=\"audio_byte_size\"\r\n\r\n1024\r\n") is .Some(_)
+        assert std.bytes.rfind(sent[0].body.view_of(), "name=\"cover_small\"") is .Some(_)
+        let doc = town.score.Document.read(sent[1].body.view_of())?
+        assert doc.assets.len() == 2 && !std.json.encode(doc.session).contains("private-")
+        assert doc.audio("voice") == .Some(voice) && doc.sound_file("rain") == .Some(rain)
+        assert doc.session.score.sources[0].url == .Some("take:1") && doc.session.score.sources[2].url == .Some("factory:wind")
+        assert doc.session.takes.encode().contains("audio/voice.wav") && doc.session.files is .Some(files) && files.encode().contains("audio/files/rain.wav")
+        desk.piece.number += 1
+        turn(mut s, desk, .Look, b, mut a)
+        turn(mut s, desk, rendered(true), b, mut a)
+        turn(mut s, desk, .Publish(.Send { again: false, anyway: false, checked: false }), b, mut a)
+        assert s.pub_page.task.is_empty() && s.kept.files.is_empty() && town.net.TestControl.sent().len() == 2
+    }
+}
+
+test "Square Both sends the MP3 beside the piece and takes the listed id down" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = test_exports(); s.kept.on = false
+        s.account = .Some(Account { email: "me@test", name: .Some("Me") })
+        let b = Bench.new(); defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        let desk = test_town(test_doc(7), false)
+        turn(mut s, desk, rendered(true), b, mut a)
+        turn(mut s, desk, .Look, b, mut a)
+        turn(mut s, desk, ask_export(1, "set_published", wire([("kind", word("both"))])), b, mut a)
+        turn(mut s, desk, .Publish(.Send { again: false, anyway: false, checked: false }), b, mut a)
+        let uid = s.pub_page.uid.clone()
+        let .Some(bytes) = playable(desk.piece.clone(), "Drift") else { assert false; return }
+        let size = bytes.len()
+        let row = "{\"uid\":\"$uid\",\"kind\":\"playable\",\"status\":\"published\",\"byte_size\":$size,\"audio_byte_size\":1024,\"duration\":12.5,\"title\":\"Drift\",\"address\":\"https://example.org/square/drift\"}"
+        let quota = "\"limits\":{\"pieces\":5,\"bytes\":999999,\"piece_bytes\":99999}"
+        let list = "{\"name\":\"Me\",\"pieces\":[$row],\"used\":{\"pieces\":1,\"bytes\":${size+1024}},$quota}"
+        answer_export("{\"uid\":\"$uid\",\"status\":\"receiving\",\"bytes_received\":0}")
+        answer_export("{\"uid\":\"$uid\",\"status\":\"receiving\",\"bytes_received\":$size,\"audio_bytes_received\":0}")
+        answer_export(row); answer_export(list)
+        for i in 0..5u64 { turn(mut s, desk, .Look, b, mut a) }
+        assert s.pub_page.rows.len() == 1 && json_bool_field(s.pub_page.rows[0], "audio") == .Some(true)
+        assert text_at(s.pub_page.square, "stage") == "done"
+        answer_export(list)
+        answer_export("{\"name\":\"Me\",\"pieces\":[],\"used\":{\"pieces\":0,\"bytes\":0},$quota}")
+        turn(mut s, desk, ask_export(2, "unpublish_piece", wire([("pieceId", word(uid))])), b, mut a)
+        for i in 0..2u64 { turn(mut s, desk, .Look, b, mut a) }
+        let sent = town.net.TestControl.sent()
+        assert sent.len() == 6 && sent[1].body == bytes && sent[2].body == std.sys.Fs.read("/Home.mp3")?
+        assert sent[2].url == "https://example.org/published/$uid/audio?offset=0"
+        assert sent[5].method == "DELETE" && sent[5].url == "https://example.org/published/$uid" && sent[5].body.is_empty()
+        assert s.pub_page.rows.is_empty() && a.all.len() == 2
+        assert s.pub_page.square.is_null()
+    }
+}
+
+test "Square Audio converts only verified WAV bytes and deletes the conversion files" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = test_exports(); s.kept.on = false
+        s.account = .Some(Account { email: "me@test", name: .Some("Me") })
+        let b = Bench.new(); defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        let desk = test_town(test_doc(7), false)
+        let sound = town.sound.Frames { rate: 48000.0, left: std.Vec.filled(2400, 0.0f32), right: std.Vec.filled(2400, 0.0f32) }
+        let .Some(wav) = town.ports.encode_wav(sound, .Pcm24) else { assert false; return }
+        let data = wav.into_vec()
+        std.sys.Fs.write("/Audio.wav", data)?
+        let file = ExportFile { name: "Audio.wav", path: "/Audio.wav", bytes: data.len() }
+        turn(mut s, desk, .Exported { era: 0, number: 7, files: [file], duration: 0.05, lufs: -12.0, peak: -2.0, sample_db: -2.0, wave: [50] }, b, mut a)
+        turn(mut s, desk, .Look, b, mut a)
+        turn(mut s, desk, .Publish(.Send { again: false, anyway: false, checked: false }), b, mut a)
+        let uid = s.pub_page.uid.clone()
+        answer_export("{\"uid\":\"$uid\",\"status\":\"receiving\",\"bytes_received\":0}")
+        let row = "{\"uid\":\"$uid\",\"kind\":\"audio\",\"status\":\"published\",\"byte_size\":3840,\"duration\":0.05,\"title\":\"Drift\",\"address\":\"https://example.org/square/drift\"}"
+        answer_export(row)
+        answer_export("{\"name\":\"Me\",\"pieces\":[$row],\"used\":{\"pieces\":1,\"bytes\":3840},\"limits\":{\"pieces\":5,\"bytes\":999999,\"piece_bytes\":99999}}")
+        for i in 0..4u64 { turn(mut s, desk, .Look, b, mut a) }
+        let sent = town.net.TestControl.sent()
+        assert sent.len() == 3 && sent[1].url == "https://example.org/published/$uid/audio?offset=0"
+        assert sent[1].body[0] == 255 && sent[1].body[1] >= 224
+        assert !std.sys.Fs.exists("/prefs/$uid.wav")? && !std.sys.Fs.exists("/prefs/$uid.mp3")?
+        assert text_at(s.pub_page.square, "stage") == "done"
+        data[60] = 5; std.sys.Fs.write("/Audio.wav", data)?
+        turn(mut s, desk, .Publish(.Send { again: false, anyway: false, checked: false }), b, mut a)
+        turn(mut s, desk, .Look, b, mut a)
+        assert text_at(s.pub_page.square, "stage") == "failed" && town.net.TestControl.sent().len() == 3
+    }
+}
+
+test "a ring rotates without texture and the shared cover choice survives a restart" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = test_exports(); let b = Bench.new(); defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1); let desk = test_town(test_doc(7), false)
+        turn(mut s, desk, ask_export(1, "set_soundcloud", wire([("coverStyle", word("rings")), ("coverTexture", word("none"))])), b, mut a)
+        let first = s.pub_page.preview.clone()
+        turn(mut s, desk, ask_export(2, "set_soundcloud", wire([("coverVariation", num(1))])), b, mut a)
+        assert first != s.pub_page.preview && read_cover("/prefs").style == "rings" && town.net.TestControl.sent().is_empty()
+        let view = ui.View.new<Msg>(256, 1280.0, 720.0)
+        draw_kept(s, mut view)
+        let text = std.text.from_utf8(view.decl.bytes.clone()) catch { _ => "" }
+        assert view.decl.strokes.len() >= 1600 && text.contains("✓ Square") && text.contains("✓ rings") && text.contains("✓ none")
+        assert text.contains("Text written from the piece") && !text.contains("written from the piece · written from the piece")
+    }
+}

@@ -52,7 +52,18 @@ struct People {
 fn invites(s: State) -> bool { s.account is .Some(a) && a.invites }
 
 // Called where the window is in hand. Neither the message nor an Ask carries the address.
-pub fn copy_invitation(mut s: State, window: ui.Window) needs { ui.WindowHost } {
+pub fn copy_invitation(mut s: State, window: ui.Window) needs { ui.WindowHost, ui.desktop.Host } {
+    if !s.pub_page.visit.is_empty() {
+        let url = std.mem.replace(mut s.pub_page.visit, "")
+        let server = s.server ?? DEFAULT_SERVER
+        if url == server || url == "$server/square" || !public_address(url, "$server/square/").is_null() || !public_address(url, "https://soundcloud.com/").is_null() {
+            ui.desktop.open_url(url) catch { _ => s.pub_page.error = "Could not open the page in a browser." }
+        }
+    }
+    if !s.pub_page.copy.is_empty() {
+        let text = std.mem.replace(mut s.pub_page.copy, "")
+        s.pub_page.note = if window.clipboard_write(text) { "Copied." } else { "Could not copy." }
+    }
     if !invites(s) || !(s.people.note is .Some(n) && n.copying) { return }
     let .Some(note) = std.mem.replace(mut s.people.note, .None) else { return }
     note.copying = false

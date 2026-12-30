@@ -8,7 +8,9 @@ Package {
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
         Dep { name: "town.desk" }
         Dep { name: "town.net", caps: [.Clock] }
+        Dep { name: "town.play", allow_ffi: true, caps: [.Env, .Fs] }
         Dep { name: "town.pro" }
+        Dep { name: "town.ports", allow_ffi: true, caps: [.Env, .Fs, .Clock] }
         Dep { name: "town.score" }
         Dep { name: "town.sound", allow_ffi: true }
     ]

@@ -1,6 +1,6 @@
 namespace town.cloud
 
-priv fn kept_info(move info: town.pro.Info) -> Msg { .Hover { title: info.title, text: info.text } }
+fn kept_info(move info: town.pro.Info) -> Msg { .Hover { title: info.title, text: info.text } }
 
 fn draw_kept(s: State, mut v: ui.View<Msg>) {
     let l = town.pro.Look.own()
@@ -10,11 +10,19 @@ fn draw_kept(s: State, mut v: ui.View<Msg>) {
         v.col("kept_card", ui.Box { w: .Fixed { pt: 610.0 }, h: .Hug, max_h: 640.0, gap: 12.0, style: card }) { mut v =>
             v.row("header", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
                 town.pro.word(mut v, "export", "‹ Export", town.pro.Press {}, town.pro.Info { title: "Export", text: "Returns to the settings and files of the last export." }, l, kept_info, .Kept(.Back))
-                v.text("title", "Kept", v.style(l.words(l.text, l.title_size)))
+                town.pro.joined(mut v, "tabs", l) { mut v =>
+                    for tab in ["Square", "SoundCloud", "Kept"] {
+                        let name = if s.pub_page.tab == tab { "✓ $tab" } else { tab.clone() }
+                        town.pro.joined_button(mut v, tab, name, town.pro.Press { on: s.pub_page.tab == tab }, town.pro.Info { title: tab.clone(), text: "Shows $tab without sending anything." }, l, kept_info, .Publish(.Tab(tab.clone())))
+                    }
+                }
                 town.pro.word(mut v, "close", "×", town.pro.Press {}, town.pro.Info { title: "Close", text: "Closes this panel. A file on its way keeps going." }, l, kept_info, .Close)
             }
             v.scroll("body", ui.Box { w: .Fill, h: .Hug, max_h: 540.0 }) { mut v =>
-                v.col("contents", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v => kept_contents(s, mut v) }
+                v.col("contents", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                    if s.pub_page.tab == "Kept" || s.line.following { kept_contents(s, mut v) }
+                    else { publish_contents(s, mut v) }
+                }
             }
         }
         v.on_input({ move ev => match ev.kind { .Down { .. } => .Take, _ => .Pass } })

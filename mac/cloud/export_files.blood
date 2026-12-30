@@ -69,7 +69,7 @@ priv fn inspect_export(file: ExportFile) -> Option<Vec<str>> needs { std.sys.Fs 
     .Some(move hashes)
 }
 
-priv fn checked_slice(file: ExportFile, offset: u64, size: u64, digest: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+fn checked_slice(file: ExportFile, offset: u64, size: u64, digest: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
     let fd = std.sys.Fs.open(file.path, .ReadNonBlockNoFollow) catch { _ => return .None }
     defer std.sys.Fs.close_quiet(move fd)
     let stat = std.sys.Fs.stat_fd(fd) catch { _ => return .None }

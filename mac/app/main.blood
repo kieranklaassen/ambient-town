@@ -613,7 +613,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
             if before is .Some(_) && s.ports.phase is .None && s.exporting.take() is .Some((era, number)) && s.ports.result is .Some(.Saved(r)) {
                 let files: Vec<town.cloud.ExportFile> = []
                 for f in r.files { files.push(town.cloud.ExportFile { path: f.path.clone(), name: f.name.clone(), bytes: f.bytes }) }
-                cmds.send(.Cloud(.Exported { era, number, files, duration: r.length, lufs: r.level.integrated_lufs, peak: town.ports.level_db(r.level.true_peak) }))
+                cmds.send(.Cloud(.Exported { era, number, files, duration: r.length, lufs: r.level.integrated_lufs, peak: town.ports.level_db(r.level.true_peak), sample_db: town.ports.level_db(r.level.peak), wave: r.wave.clone() }))
             }
             pass(mut cmds, move c) { move m => Msg.Ports(move m) }
         }
