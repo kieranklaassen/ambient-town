@@ -1,5 +1,28 @@
 namespace town.takes
 
+test "A voice mapping can run backwards and does not send repeated or faster moves" {
+    provide { std.sys.Host } {
+        let b = Bench.new(); defer b.release()
+        let r = rig()?
+        r.send(b, .Begin); r.out.all.clear()
+        r.send(b, order(4, "map_voice", r#"{"source":"loudness","control":"macro:perform.tone","from":0.8,"to":0.2}"#))
+        assert r.out.all[0].ask is .Have { part: .Play, tool: "get_map", .. }
+        let report = std.json.Value.parse(r#"{"controls":[{"control":"macro:perform.tone","name":"Tone","value":0.3}]}"#)?
+        r.send(b, .Answer(town.desk.Answer { id: r.out.all[0].id, outcome: .Told(report) }))
+        r.out.all.clear()
+        provide { std.sys.MemFs, std.sys.Env.Test } {
+            for (at, loud) in [(4800u64, 0.25f64), (5999, 1.0), (6000, 0.251), (7200, 1.0)] {
+                expression(mut r.state.sing, Reading { loudness: loud }, at, 48000.0, mut r.out)
+            }
+        }
+        assert r.out.all.len() == 2
+        assert r.out.all[0].ask is .Have { part: .Play, tool: "move_control", with } && rounded(number(with, "value") ?? 0.0, 100.0) == 0.65
+        assert r.out.all[1].ask is .Have { with, .. } && rounded(number(with, "value") ?? 0.0, 100.0) == 0.2
+        r.send(b, order(5, "unmap_voice", "{}"))
+        assert r.state.sing.moves.rows.is_empty()
+    }
+}
+
 test "Sing plays the settled note, leaves the voice out of Keep, and releases on input loss" {
     provide { std.sys.Host } {
         let b = Bench.new(); defer b.release()

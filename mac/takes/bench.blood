@@ -45,6 +45,7 @@ struct Job {
 struct Batch { press: u64, keeping: bool, items: Vec<Ready> }
 
 struct Update {
+    reading: Option<Reading> = .None
     hits: Option<Vec<Hit>> = .None
     generation: u64 = 0, edges: Vec<VoiceEdge> = [], voice_clock: Option<(u64, f64)> = .None
     prepared: bool = false, sheet: Option<Sheet> = .None

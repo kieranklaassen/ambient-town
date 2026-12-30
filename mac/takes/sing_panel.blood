@@ -34,47 +34,50 @@ fn sing_panel(sing: Sing, mut v: ui.View<Msg>, l: town.pro.Look) {
         choice(mut v, l, "back", "‹ Record", false, "Back to the list. Sing keeps listening until you stop it.", .Ways)
         let title = if sing.opening.is_some() { "Opening…" } else if s.on { "Stop" } else { "Start listening" }
         choice(mut v, l, "on", title, s.on, "Hum, sing or whistle into the microphone. Wear headphones so the instrument doesn't play itself.", press("set_sing", "on", value(!s.on && sing.opening.is_none())))
-        choice(mut v, l, "keep", "Keep", false, "Keep the keys your voice played in the last pass of the loop.", press("keep_sung", "", .Null))
+        choice(mut v, l, "keep", "Keep", false, "Keep the keys your voice played or cut your mouth sounds into hits.", press("keep_sung", "", .Null))
     }
     let hits = s.mode == "hits"
     v.row("set", row) { mut v =>
         v.text("label", "Set", label)
-        choice(mut v, l, "notes", "Notes", !sing.feel_page, "Choose what Sing listens for and keeps.", .VoicePage(false))
-        choice(mut v, l, "feel", "Feel", sing.feel_page, "Set how far each note or hit moves in time and pitch.", .VoicePage(true))
+        choice(mut v, l, "notes", "Notes", sing.page == "notes", "Choose what Sing listens for and keeps.", .VoicePage("notes"))
+        choice(mut v, l, "feel", "Feel", sing.page == "feel", "Set how far each note or hit moves in time and pitch.", .VoicePage("feel"))
+        if !hits { choice(mut v, l, "moves", "Moves", sing.page == "moves", "Move knobs with vowels or loudness.", .VoicePage("moves")) }
+        if !hits && sing.page == "moves" { choice(mut v, l, "plays", "Play notes", s.play_notes, "Turn off to move knobs while your hands play.", press("set_sing", "playNotes", value(!s.play_notes))) }
     }
-    if !sing.feel_page {
+    if sing.page == "moves" && !hits { draw_moves(sing, mut v, l); return }
+    if sing.page != "feel" {
         v.row("hears", row) { mut v =>
             v.text("label", "Hears", label)
             choice(mut v, l, "voice", "Voice", !hits, "Play notes with a hum, whistle or song.", press("set_sing", "mode", value("voice")))
             choice(mut v, l, "hits", "Hits", hits, "Use mouth sounds as percussion. Keep slices each hit out of the recording.", press("set_sing", "mode", value("hits")))
         }
     }
-    if !sing.feel_page && !hits {
-    v.row("pitch", row) { mut v =>
-        v.text("label", "Pitch", label)
-        for (key, title) in [("key", "Piece"), ("keys", "Keys"), ("free", "Free")] {
-            choice(mut v, l, key, title, s.pitch == key, "Pull each note to the piece’s scale, the nearest key, or leave it where you sang it.", press("set_sing", "pitch", value(key)))
+    if sing.page == "notes" && !hits {
+        v.row("pitch", row) { mut v =>
+            v.text("label", "Pitch", label)
+            for (key, title) in [("key", "Piece"), ("keys", "Keys"), ("free", "Free")] {
+                choice(mut v, l, key, title, s.pitch == key, "Pull each note to the piece’s scale, the nearest key, or leave it where you sang it.", press("set_sing", "pitch", value(key)))
+            }
+            let note = if !sing.heard.is_empty() {
+                let k = sing.heard[sing.heard.len()-1].pitch.round().to_u64()
+                let names = ["C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B"]
+                "${names[k%12]}${k/12-1}"
+            } else { "" }
+            v.text("heard", note, v.style(l.words(l.accent, l.number_size)))
         }
-        let note = if !sing.heard.is_empty() {
-            let k = sing.heard[sing.heard.len()-1].pitch.round().to_u64()
-            let names = ["C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B"]
-            "${names[k%12]}${k/12-1}"
-        } else { "" }
-        v.text("heard", note, v.style(l.words(l.accent, l.number_size)))
-    }
-    v.row("voice", row) { mut v =>
-        choice(mut v, l, "plays", "Play notes", s.play_notes, "Let the voice play the instrument under the keys.", press("set_sing", "playNotes", value(!s.play_notes)))
-        choice(mut v, l, "both", "Keep my voice too", s.keep_voice, "Include the microphone alongside the keys in Keep. Record takes the microphone instead of the keys.", press("set_sing", "keepVoice", value(!s.keep_voice)))
-    }
-    return
+        v.row("voice", row) { mut v =>
+            choice(mut v, l, "plays", "Play notes", s.play_notes, "Let the voice play the instrument under the keys.", press("set_sing", "playNotes", value(!s.play_notes)))
+            choice(mut v, l, "both", "Keep my voice too", s.keep_voice, "Include the microphone alongside the keys in Keep. Record takes the microphone instead of the keys.", press("set_sing", "keepVoice", value(!s.keep_voice)))
+        }
+        return
     }
     if !hits {
-    v.row("feel", row) { mut v =>
-        v.text("label", "Feel", label)
-        for (key, title) in [("quick", "Quick"), ("even", "Even"), ("steady", "Steady")] {
-            choice(mut v, l, key, title, s.feel == key, "Quick catches short notes. Steady holds through a wobble. Even falls between them.", press("set_sing", "feel", value(key)))
+        v.row("feel", row) { mut v =>
+            v.text("label", "Feel", label)
+            for (key, title) in [("quick", "Quick"), ("even", "Even"), ("steady", "Steady")] {
+                choice(mut v, l, key, title, s.feel == key, "Quick catches short notes. Steady holds through a wobble. Even falls between them.", press("set_sing", "feel", value(key)))
+            }
         }
-    }
     }
     v.row("time", row) { mut v =>
         v.text("label", "Time", label)

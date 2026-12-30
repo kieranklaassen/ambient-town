@@ -59,10 +59,10 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Have a sung note wait for its step of the grid, and move kept hits onto a grid, all the way or part of it | set_sing | part | Voice waits on the capture clock. No measurement yet. |
 | Choose how readily a turn of the voice is a new note: quick, even or steady | set_sing | part | Tests count frames to the first note for each choice and check a slow drift. No human singer tried. |
 | Have how loud the voice is set how loud each sung note plays | set_sing | part | Tested on synthetic audio in Blood, not on a singer. |
-| Give a knob or a fader to the vowel the voice shapes, or to how loud it is, so that singing moves it | map_voice, unmap_voice, set_sing | no |  |
-| Put a filter on the Keys that opens as the vowel opens | map_voice | no |  |
-| Choose the two vowels a knob goes between, or learn them from the voice | set_sing | no |  |
-| Shape the sound with the voice while the hands play: sung notes off, the knobs still moved | set_sing | no |  |
+| Give a knob or a fader to the vowel the voice shapes, or to how loud it is, so that singing moves it | map_voice, unmap_voice, set_sing | part | On the Mac, Pick a knob assigned loudness to Perform tone. The bridge read 1 during a BlackHole tone and 0.5 in silence. The list replaces picking on the control itself. |
+| Put a filter on the Keys that opens as the vowel opens | map_voice | part | Asks Panels to add the filter. The satellite's catalog had no filter and the request was refused. |
+| Choose the two vowels a knob goes between, or learn them from the voice | set_sing | part | Blood tests use synthetic vowels. No human singer tried. |
+| Shape the sound with the voice while the hands play: sung notes off, the knobs still moved | set_sing | part | On the Mac, Perform tone moved with Play notes off. No simultaneous keyboard trial. |
 | Keep the voice itself too when keeping sung notes | set_sing | part | Sing keeps both channels independently of the top bar. No joined test yet. |
 | Keep what was sung: the notes as the instrument played them, or the hits as slices of the voice | keep_sung | part | On 30 December the Mac kept three notes as Keys 10 (1.83 s) and three attacks as Hits 11 (0.91 s). Mute the master for this loopback test or the microphone hears the keys again. Hits cut at the press without waiting for a ringing tail. |
 | See the pitch and the notes or hits that Sing hears, and read why it did not switch on | set_sing | part | Last note in Mic, six seconds of notes by agent. No pitch trace. |

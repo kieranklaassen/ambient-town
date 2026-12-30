@@ -1,0 +1,130 @@
+namespace town.takes
+
+@derive(std.Json)
+struct VoiceMove { control: str, name: str, source: str, from: f64, to: f64, gone: bool = false }
+
+struct Moves {
+    rows: Vec<VoiceMove> = [], reading: Reading = Reading {}
+    pending: Option<(u64, town.desk.Errand)> = .None
+    targets: Vec<std.json.Value> = [], pick: str = ""
+    last: Map<str, f64> = Map.new(), clock: u64 = 0
+}
+
+@derive(std.Json)
+priv struct VoiceFile { settings: VoiceSettings, moves: Vec<VoiceMove> }
+
+fn Sing.save(v: Sing) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = folder() else { return }
+    let settings = v.settings.clone()
+    settings.on = false; settings.learn = false
+    let data = std.json.encode(VoiceFile { settings, moves: v.moves.rows.clone() })
+    std.sys.Fs.make_dir_all(dir) catch { _ => { return } }
+    std.sys.Fs.write_atomic("$dir/sing.json", std.bytes.of_str(data)) catch { _ => {} }
+}
+
+fn Sing.restore(mut v: Sing) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = folder() else { return }
+    let bytes = std.sys.Fs.read("$dir/sing.json") catch { _ => { return } }
+    let saved = std.json.decode_bytes<VoiceFile>(bytes) catch { _ => { return } }
+    v.settings = saved.settings
+    v.settings.on = false; v.settings.learn = false
+    v.moves.rows = saved.moves
+}
+
+priv fn filter_knob(desk: town.desk.Town, mapped: [VoiceMove], existing: bool) -> str {
+    let found = ""
+    for t in desk.piece.session.score.tracks {
+        if t is .Instrument { id: "synth", strip, .. } {
+            for d in strip.inserts {
+                if d.device_id != "filter" { continue }
+                let key = "device:${d.id}:frequency"
+                if existing {
+                    for row in mapped { if row.source == "vowel" && row.control == key { return key } }
+                } else { found = key }
+            }
+        }
+    }
+    found
+}
+
+fn move_order(mut v: Sing, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) needs { std.sys.Env, std.sys.Fs } {
+    let source = text(e.with, "source"); let control = text(e.with, "control")
+    if v.moves.pending.is_some() { refuse(mut out, e.id, "Finish choosing the last knob first."); return }
+    if source != "vowel" && source != "loudness" && !(source == "" && e.tool == "unmap_voice") { refuse(mut out, e.id, "Choose vowel or loudness."); return }
+    if e.tool == "unmap_voice" {
+        let keep: Vec<VoiceMove> = []
+        for row in v.moves.rows {
+            if (control != "" && row.control != control) || (source != "" && source != row.source) { keep.push(row.clone()) }
+        }
+        v.moves.rows = move keep; v.moves.last.clear(); v.save(); voice_reply(v, e.id, mut out); return
+    }
+    let filter = member(e.with, "filter").as_bool() ?? false
+    let pick = member(e.with, "pick").as_bool()
+    if (filter && (control != "" || pick.is_some())) || (pick.is_some() && control != "") { refuse(mut out, e.id, "Choose a knob, add a filter or start picking, one at a time."); return }
+    for key in ["from", "to"] {
+        if number(e.with, key) is .Some(x) && (control == "" || x < 0.0 || x > 1.0) { refuse(mut out, e.id, "Give a knob and a range between zero and one."); return }
+    }
+    if filter {
+        if source != "vowel" { refuse(mut out, e.id, "The filter follows the vowel."); return }
+        if filter_knob(desk, v.moves.rows, true) != "" { refuse(mut out, e.id, "A filter on the keys already follows the vowel."); return }
+        let args = std.json.Value.parse(r#"{"channel":"instrument","deviceId":"filter","params":{"type":0,"frequency":400,"q":2}}"#) catch { _ => .Null }
+        v.moves.pending = .Some((out.ask(.Have { part: .Panels, tool: "add_effect", with: args }), e.clone()))
+        return
+    }
+    if pick == .Some(false) { v.moves.pick = ""; v.moves.targets.clear(); voice_reply(v, e.id, mut out); return }
+    if control == "" && pick.is_none() { voice_reply(v, e.id, mut out); return }
+    let args: Map<str, bool> = Map.new(); args.insert("controls", true)
+    v.moves.pending = .Some((out.ask(.Have { part: .Play, tool: "get_map", with: value(args) }), e.clone()))
+}
+
+fn move_answer(mut v: Sing, desk: town.desk.Town, a: town.desk.Answer, mut out: town.desk.Asks) needs { std.sys.Env, std.sys.Fs } {
+    let .Some((_, e)) = std.mem.replace(mut v.moves.pending, .None) else { return }
+    if a.outcome is .Refused { why } { refuse(mut out, e.id, why); return }
+    let source = text(e.with, "source")
+    let control = text(e.with, "control")
+    let row = VoiceMove { control: control.clone(), name: "Filter Frequency", source: source.clone(), from: 0.43, to: 0.8 }
+    if member(e.with, "filter").as_bool() == .Some(true) {
+        row.control = filter_knob(desk, v.moves.rows, false)
+        if row.control == "" { refuse(mut out, e.id, "No filter was added to the keys."); return }
+    } else {
+        let .Told(report) = a.outcome else { refuse(mut out, e.id, "The list of knobs is unavailable."); return }
+        let .List { items } = member(report, "controls") else { refuse(mut out, e.id, "No controls are available."); return }
+        let choices: Vec<std.json.Value> = []
+        for i in 0..items.len() { if number(items[i], "value").is_some() { choices.push(items[i].clone()) } }
+        if control == "" {
+            if choices.is_empty() { refuse(mut out, e.id, "No knobs are available."); return }
+            v.moves.targets = move choices; v.moves.pick = source.clone(); v.view = true; v.page = "moves"
+            let _ = out.ask(.Turn(.Mic)); voice_reply(v, e.id, mut out); return
+        }
+        let .Some(index) = choices.find_index({ item => text(item, "control") == control }) else { refuse(mut out, e.id, "No knob or fader named $control is available."); return }
+        row.name = text(choices[index], "name")
+        row.from = number(choices[index], "value") ?? 0.0; row.to = 1.0
+        for old in v.moves.rows { if old.control == control && old.source == source { row.from = old.from; row.to = old.to } }
+        row.from = number(e.with, "from") ?? row.from; row.to = number(e.with, "to") ?? row.to
+    }
+    if v.moves.rows.find_index({ old => old.control == row.control }) is .Some(i) { let _ = v.moves.rows.try_remove(i) }
+    v.moves.rows.push(move row); v.moves.last.clear(); v.moves.pick = ""; v.moves.targets.clear()
+    v.save(); voice_reply(v, e.id, mut out)
+}
+
+fn expression(mut v: Sing, move r: Reading, now: u64, rate: f64, mut out: town.desk.Asks) needs { std.sys.Env, std.sys.Fs } {
+    if v.settings.learn && r.learning == "done" && r.vowel_from is .Some(a) && r.vowel_to is .Some(b) {
+        v.settings.vowel_from = std.json.encode(a); v.settings.vowel_to = std.json.encode(b)
+        v.settings.learn = false; v.save()
+    }
+    if r.learning == "gave-up" { v.settings.learn = false }
+    let clock = v.moves.clock
+    v.moves.reading = move r
+    if now >= clock && (now-clock).to_f64() < 0.025*rate { return }
+    v.moves.clock = now
+    for row in v.moves.rows {
+        if row.source == "vowel" && !v.moves.reading.has_vowel { continue }
+        let share = if row.source == "vowel" { v.moves.reading.vowel } else { v.moves.reading.loudness }
+        let at = row.from + (row.to-row.from)*share
+        if v.moves.last.get_cloned(row.control) is .Some(old) && std.f64.abs(old-at) < 1.0/127.0 { continue }
+        v.moves.last.insert(row.control.clone(), at)
+        let args: Map<str, std.json.Value> = Map.new()
+        args.insert("control", value(row.control)); args.insert("value", value(at)); args.insert("voice", value(true))
+        let _ = out.ask(.Have { part: .Play, tool: "move_control", with: value(args) })
+    }
+}
