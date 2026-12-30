@@ -1,5 +1,14 @@
 namespace town.field
 
+fn audition(mut s: State, source: Option<str>, mut out: town.desk.Asks) {
+    let args = std.json.object()
+    if source is .Some(id) {
+        let n = std.num.parse_i64(id) catch { _ => { let _ = out.ask(.Say { title: "Preview", text: "This sound has no library number." }); return } }
+        args.push("soundId", .from_i64(n))
+    }
+    s.preview_request = .Some(out.ask(.Have { part: .Library, tool: if source.is_some() { "audition_sound" } else { "stop_audition" }, with: args.finish() }))
+}
+
 @derive(Copy, Eq)
 enum Grip { Brush, Body, Left, Right, FadeIn, FadeOut, Level, Point(u64) }
 
@@ -351,7 +360,7 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
             if ghost_at(p, desk, x, y, s.painting) is .Some((i, _)) { keep(desk.takes.ghosts[i], mut out); return }
             if !s.erasing && !s.automating && proposal_at(desk, p, x, y) is .Some(id) {
                 if s.painting { s.keeping.push(id); if desk.playing is .Playing { s.held = s.follow } }
-                else { let _ = out.ask(.Say { title: "Proposed stroke", text: "Paint to keep or erase to drop. Preview is not connected." }) }
+                else { for q in desk.proposals { if q.id == id { audition(mut s, .Some(q.source.id.clone()), mut out); break } } }
                 return
             }
             s.piece_row = false
@@ -403,6 +412,7 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
         if desk.playing is .Playing { s.held = s.follow }
         if done {
             if d.brush.is_some() && d.click(p) { s.offered = d.strokes[0].id.clone() }
+            if d.brush.is_some() && desk.heard_at.is_some() { audition(mut s, .None, mut out) }
             s.pending = .Some(out.ask(.Edit(change)))
             if d.brush.is_some() && desk.focus && s.deck.pick == "any" { s.advance = s.pending }
         }

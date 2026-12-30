@@ -27,7 +27,7 @@ priv fn Lots.whole(mut r: Lots, a: u64, b: u64) -> u64 {
     a + ((t ^ (t >> 14)) * (b - a + 1) >> 32)
 }
 
-priv fn occupied(all: Vec<town.piece.Stroke>, c: town.piece.Stroke) -> bool {
+fn occupied(all: Vec<town.piece.Stroke>, c: town.piece.Stroke) -> bool {
     for other in all {
         if c.row < other.row + other.rows && c.row + c.rows > other.row &&
             c.start_sec < other.start_sec + other.duration_sec - 1e-6 && c.start_sec + c.duration_sec > other.start_sec + 1e-6 { return true }
@@ -36,7 +36,7 @@ priv fn occupied(all: Vec<town.piece.Stroke>, c: town.piece.Stroke) -> bool {
 }
 
 // The fills and lifts that town.piece plays once, regardless of their slot.
-priv fn falls_whole(id: str) -> bool {
+fn falls_whole(id: str) -> bool {
     let n = std.num.parse_u64(id) catch { _ => return false }
     (n >= 1000000437 && n <= 1000000442) || (n >= 1000000471 && n <= 1000000479)
 }

@@ -123,14 +123,16 @@ fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town,
                     } else {
                         wave(mut v, p, r, clip, empty, seconds, body, ink)
                     }
+                    let label_end = r.right()
                     if picked && !s.painting && !s.erasing {
                         let h = handles(r, item.name, gain, clip.fade_in_sec.to_f32() * p.second, clip.fade_out_sec.to_f32() * p.second)
+                        if h.grip && !s.automating { label_end = h.x - 5.0 }
                         v.stack("handles", ui.Box { h: .Fill }) { mut v => handles_draw(mut v, r, h, l, s.automating) }
                     }
                     if s.automating || (clip.meta is .Some(m) && m.get_view("paint") is .Some(a) && a.get_view("auto").is_some()) {
                         v.stack("points", ui.Box { h: .Fill }) { mut v => automation(mut v, r, clip, l, s.automating, picked, p.w) }
                     }
-                    tag(mut v, r, l, name, if shape is .Some(sound) { sound.kind } else { "" }, ink, clip.fade_in_sec.to_f32() * p.second)
+                    tag(mut v, r, l, name, if shape is .Some(sound) { sound.kind } else { "" }, ink, clip.fade_in_sec.to_f32() * p.second, label_end)
                 }
             }
         }
@@ -144,7 +146,7 @@ fn chance_label(n: f64) -> str {
     "${std.f64.round(n * 100.0).to_u64()}%"
 }
 
-fn tag(mut v: ui.View<Msg>, r: ui.Rect, l: town.pro.Look, name: str, kind: str, ink: ui.Color, fade_in: f32) {
+fn tag(mut v: ui.View<Msg>, r: ui.Rect, l: town.pro.Look, name: str, kind: str, ink: ui.Color, fade_in: f32, label_end: f32 = std.f32.MAX) {
     if r.w < 72.0 || r.h < 16.0 { return }
     // Piece already includes the crossfade with a neighbour in the clip's fade.
     let x = r.x + 1.0 + std.num.max(6.0f32, r.h / 2.0 - 6.0) + fade_in
@@ -152,7 +154,7 @@ fn tag(mut v: ui.View<Msg>, r: ui.Rect, l: town.pro.Look, name: str, kind: str, 
     let y = r.y + (if r.h >= 60.0 { 4.0f32 } else { r.h / 2.0 - 8.0 })
     let start: f32 = if kind == "" { 6.0 } else { 23.0 }
     let font = ui.Font { scale: l.label_size, face: ui.FACE_MEDIUM }
-    let room = r.right() - x - start - 8.0
+    let room = std.f32.min(label_end, r.right()) - x - start - 8.0
     if room < 0.0 { return }
     let text = name.clone()
     let measured = v.measure_text(text, font)

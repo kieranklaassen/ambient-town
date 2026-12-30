@@ -60,7 +60,11 @@ fn focus_pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: 
             let d = town.desk.Carried { source: sound.clone(), x: e.rect.x + e.x, y: e.rect.y + e.y, dropped: e.kind is .Up { .. } }
             if d.dropped { drop_sound(mut s, desk, d, mut out) catch { err => say_refusal(mut out, err) } }
             else { let _ = out.ask(.Carry(.Some(move d))) }
-        } else if e.kind is .Up { .. } { s.deck.pick = slot.kind.clone(); tool(mut s, "paint") }
+        } else if e.kind is .Up { .. } {
+            s.deck.pick = slot.kind.clone()
+            audition(mut s, .Some(sound.id.clone()), mut out)
+            tool(mut s, "paint")
+        }
         return true
     }
     if y < 0.0 || s.drag.is_some() || s.trace.is_some() || s.pull.is_some() || s.box_drag.is_some() || s.rub.is_some() { return false }
