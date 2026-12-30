@@ -110,22 +110,24 @@ test "Audition lays a separate instrument alongside the maker and stops before t
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
         let desk = make_town("pluck", .Some(r#"{"maker":{"makerId":"mirror-on-d","parts":{"mirror":{"deviceId":"pluck"}}}}"#))?
         desk.catalog.sounds.push(town.sound.About { id: "pluck", name: "Pluck", notes: true, floats: 0, kind: "instrument", category: "", knobs: [], presets: [], samples: [], library: "pluck" })
-        desk.catalog.rate = 4000.0
         let s = State {}
         let out = town.desk.Asks.new(.Play, 1)
         send_msg(mut s, desk, errand("audition_tuning", r#"{"tuning":"by-ear"}"#)?, mut out)
         let .Lay(p) = out.all[1].ask else { assert false; return }
         assert p.voices.len() == 2 && p.voices[0].id.starts_with("maker:")
-        assert out.all[2].ask is .NoteOn { track, .. } && track == p.voices[1].id
+        assert out.all[2].ask is .NoteOn { track, .. } && track == p.voices[1].id && track.starts_with("maker:")
         desk.perform = p.clone()
         let again = town.desk.Asks.new(.Play, 1)
         send_msg(mut s, desk, errand("audition_tuning", r#"{"tuning":"just","on":"plain","heard":"scale"}"#)?, mut again)
         assert again.all[0].ask is .NoteOff { .. }
         assert again.all[1].ask is .Lay(next) && next.voices.len() == 1 && next.voices[0].id == p.voices[0].id
-        assert again.all[2].ask is .Hear { frames, .. } && frames.left.len() > 4000 && frames.left == frames.right && frames.left[1] != 0.0
+        let .Lay(plain) = again.all[2].ask else { assert false; return }
+        assert plain.voices.len() == 2 && plain.voices[1].device.device_id == "sine"
+        assert again.all[3].ask is .NoteOn { track, .. } && track == plain.voices[1].id
+        desk.perform = plain.clone()
         let stop = town.desk.Asks.new(.Play, 1)
         send_msg(mut s, desk, errand("stop_audition", "{}")?, mut stop)
-        assert stop.all[0].ask is .Hush && !s.pending
+        assert stop.all[0].ask is .NoteOff { track, .. } && track == plain.voices[1].id && !s.pending
     }
 }
 
