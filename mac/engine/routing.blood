@@ -54,6 +54,16 @@ fn arrange(mut h: Heap, mut old: Heap, mut rows: Vec<Strip>) needs { town.sound.
     }
 }
 
+fn delayed(line: u64, delay: u64, a: f32, b: f32) -> (f32, f32) needs { std.Unsafe } {
+    let j = word(line, 0)
+    let slot = line + 8 + j * 8
+    let l = read(slot, 0)
+    let r = read(slot, 1)
+    write(slot, 0, a); write(slot, 1, b)
+    put(line, 0, (j + 1) % delay)
+    (l, r)
+}
+
 fn send(row: Strip, n: u64) needs { std.Unsafe } {
     let at = row.ways
     while at != 0 {
@@ -64,13 +74,8 @@ fn send(row: Strip, n: u64) needs { std.Unsafe } {
             let b = read(row.audio, BLOCK + k) * gain
             gain += (edge.level - gain) * 0.004157998
             if edge.delay > 0 {
-                let j = word(edge.line, 0)
-                let slot = edge.line + 8 + j * 8
-                let l = read(slot, 0)
-                let r = read(slot, 1)
-                write(slot, 0, a); write(slot, 1, b)
+                let (l, r) = delayed(edge.line, edge.delay, a, b)
                 a = l; b = r
-                put(edge.line, 0, (j + 1) % edge.delay)
             }
             write(edge.bus, k, read(edge.bus, k) + a)
             write(edge.bus, BLOCK + k, read(edge.bus, BLOCK + k) + b)
