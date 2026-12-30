@@ -37,6 +37,9 @@ pub struct Town {
     pub sheet: town.desk.Sheet = .None
     pub tab: town.desk.Tab = .Mix
     pub side: town.desk.Side = .Library
+    /// Whether the browser stands at the left of the field, and the agent's conversation at the right.
+    pub browser: bool = true
+    pub talk: bool = false
     /// The first input and the second.
     pub inputs: [town.desk.Input; 2] = [.Off, .Off]
     /// The names of the devices an input can open. None until the Mac has been asked.
@@ -273,7 +276,7 @@ pub enum Ask {
     New, Open { path: Option<str> }, Save, SaveAs { path: Option<str> }
     /// Puts a piece that came from the account or a station in place of this one.
     Replace(town.score.Document)
-    Show(town.desk.Sheet), Turn(town.desk.Tab), Side(town.desk.Side)
+    Show(town.desk.Sheet), Turn(town.desk.Tab), Side(town.desk.Side), Browser(bool), Talk(bool)
     Dress(town.desk.Scheme)
     Say { title: str, text: str }
 }

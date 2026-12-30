@@ -54,7 +54,7 @@ test "Record skips lost takes named by a cue, a made sound and an instrument" {
             r.desk.piece.session.made = value(made)
             r.desk.inputs[0] = live(); r.desk.playing = .Playing
             r.send(b, .Begin); r.send(b, order(1, "set_recording", r#"{"recording":true}"#))
-            r.send(b, .Heard(heard(.Input, 0, .Some(0.0), 1, 500, 0.5)))
+            r.send(b, .Heard([heard(.Input, 0, .Some(0.0), 1, 500, 0.5)]))
             r.drain(b); r.send(b, order(2, "set_recording", r#"{"recording":false}"#))
             r.out.all.clear(); r.drain(b)
             assert r.out.all[0].ask is .Store { source: "3000000010", .. }
