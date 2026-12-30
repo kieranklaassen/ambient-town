@@ -29,6 +29,7 @@ pub shareable extern service Dsp {
 }
 
 /// Audio in memory: what a recording is read into, and what a piece is played into.
+@derive(Eq)
 pub struct Frames { pub rate: f64, pub left: Vec<f32>, pub right: Vec<f32> }
 
 /// The functions of a sound and one copy of its state. A sound that takes no notes has 0 for `on` and `off`.

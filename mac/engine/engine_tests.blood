@@ -23,7 +23,7 @@ test "a clip starts on its sample, even inside the second block" {
     provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
         let e = tone()
         e.give("tone", town.sound.Frames { rate: RATE, left: [0.5, 0.0], right: [] })
-        let out = e.bounce(piece(137, false, false), [], 0.0, 0.01)
+        let out = e.bounce(piece(137, false, false), [], 0.0, 0.01, town.desk.Pass {}, Map.new())
         assert out.left.len() == 480
         assert out.left[136] == 0.0 && out.left[137] == 0.5
         e.finish()
@@ -33,7 +33,7 @@ test "a clip starts on its sample, even inside the second block" {
 test "a continuous tone has no step where the transport wraps inside a block" {
     provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
         let e = tone()
-        let out = e.bounce(piece(0, false, false), [], 0.0, 0.03)
+        let out = e.bounce(piece(0, false, false), [], 0.0, 0.03, town.desk.Pass {}, Map.new())
         for i in 0..out.right.len() { assert out.right[i] == 0.5 * std.num.min(i, 240).to_f32() / 240.0 }
         e.finish()
     } }
@@ -42,7 +42,7 @@ test "a continuous tone has no step where the transport wraps inside a block" {
 test "a muted strip silences both the direct path and its room send" {
     provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
         let e = tone()
-        let out = e.bounce(piece(0, true, true), [], 0.0, 0.04)
+        let out = e.bounce(piece(0, true, true), [], 0.0, 0.04, town.desk.Pass {}, Map.new())
         for x in out.left { assert x == 0.0 }
         for x in out.right { assert x == 0.0 }
         e.finish()
@@ -53,8 +53,8 @@ test "two bounces have identical bits, including the seeded room after its prede
     provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
         let e = tone()
         let score = piece(0, false, true)
-        let a = e.bounce(score, [], 0.0, 0.12)
-        let b = e.bounce(score, [], 0.0, 0.12)
+        let a = e.bounce(score, [], 0.0, 0.12, town.desk.Pass {}, Map.new())
+        let b = e.bounce(score, [], 0.0, 0.12, town.desk.Pass {}, Map.new())
         assert a.left[1600] != a.right[1600]
         for i in 0..a.left.len() {
             assert std.f32.to_bits(a.left[i]) == std.f32.to_bits(b.left[i])

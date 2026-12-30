@@ -7,6 +7,11 @@ pub enum Msg {
     Begin
     /// Comes once for each `out.ask(..)`, with the number that gave.
     Answer(town.desk.Answer)
+    /// Something another part or an agent has this part do. It asks a `Reply`.
+    Do(town.desk.Errand)
+    Midi { port: str, bytes: Vec<u8> }
+    /// A port was unplugged.
+    MidiGone { port: str }
 }
 
 pub struct State { pub ready: bool = false }
@@ -14,9 +19,14 @@ pub struct State { pub ready: bool = false }
 /// Draws the tabs `Keys` and `Perform` and the sheet `Mapping`. It draws nothing until this part is built.
 pub fn draw(_s: town.play.State, _desk: town.desk.Town, mut _v: ui.View<town.play.Msg>) {}
 
-pub fn on(mut s: town.play.State, _desk: town.desk.Town, move msg: town.play.Msg, mut _out: town.desk.Asks, mut _cmds: ui.Cmds<town.play.Msg>) needs { std.sys.Fs, std.sys.Env } {
+pub fn on(mut s: town.play.State, _desk: town.desk.Town, move msg: town.play.Msg, mut out: town.desk.Asks, mut _cmds: ui.Cmds<town.play.Msg>) needs { std.sys.Fs, std.sys.Env } {
     match move msg {
         .Begin => s.ready = true
         .Answer(_) => {}
+        .Do(errand) => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } }) }
+        .Midi { .. } | .MidiGone { .. } => {}
     }
 }
+
+/// Hears the keys of the whole window, unless a text field has them. It answers at once: `.Pass` leaves the key to the shortcuts.
+pub fn hears(_s: town.play.State, _desk: town.desk.Town, move _event: ui.InputEvent) -> ui.Reply<town.play.Msg> { .Pass }

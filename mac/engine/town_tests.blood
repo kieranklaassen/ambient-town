@@ -48,7 +48,7 @@ test "the town piece plays through its group with a missing insert or a compiled
         let p = town.sound.Library.zeroed(BLOCK, 8)
         live(e.clock, p, p + BLOCK * 4, BLOCK)
         let start = std.sys.Clock.now()
-        let out = e.bounce(session.score, [], 0.0, seconds)
+        let out = e.bounce(session.score, [], 0.0, seconds, town.desk.Pass {}, Map.new())
         let elapsed = (std.sys.Clock.now() - start).to_f64() / 1000000000.0
         assert out.left.len() == frame(seconds)
         let peak: f32 = 0.0

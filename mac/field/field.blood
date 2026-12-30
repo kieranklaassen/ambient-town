@@ -2,7 +2,7 @@
 namespace town.field
 
 @derive(Eq)
-pub enum Msg { Begin, Answer(town.desk.Answer), Pick { track: str, clip: str }, Seek { sec: f64 } }
+pub enum Msg { Begin, Answer(town.desk.Answer), Do(town.desk.Errand), Pick { track: str, clip: str }, Seek { sec: f64 } }
 
 /// What is the field's own and in no piece, such as the tool in hand and how far it is zoomed.
 pub struct State { pub width: f32 = 960.0 }
@@ -10,7 +10,7 @@ pub struct State { pub width: f32 = 960.0 }
 pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field.Msg>) {
     let l = town.pro.Look.own()
     let length = (desk.piece.session.score.transport.brace.length_sec ?? 32.0).to_f32()
-    v.stack("field", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(l.sunken), clip_children: true }) }) { mut v =>
+    v.stack("field", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         for track in desk.piece.session.score.tracks {
             if track is .Audio { id, clips, .. } {
                 for clip in clips {
@@ -46,5 +46,6 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
         .Pick { track, clip } => { let _ = out.ask(.Take(.Clips { track, ids: [clip] })) }
         .Seek { sec } => { let _ = out.ask(.Seek { sec }) }
         .Begin | .Answer(_) => {}
+        .Do(errand) => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } }) }
     }
 }
