@@ -7,6 +7,48 @@ struct FileWrite {
     file: Option<str>, goal: FileGoal, save_as: bool
 }
 
+struct FileCheck {
+    seq: u64, era: u64, number: u64, mark: u64, file: str
+}
+
+fn still_open(s: State, desk: town.desk.Town, check: FileCheck) -> bool {
+    !desk.remote && !s.line.following && !desk.unsaved && s.account_era == check.era
+        && desk.piece.number == check.number && desk.edits == check.mark && desk.file is .Some(path) && path == check.file
+        && s.link is .None && s.busy is .Idle && s.awaiting_replace is .None
+}
+
+fn check_file(mut s: State, desk: town.desk.Town, number: u64, b: Bench, mut cmds: ui.Cmds<Msg>) {
+    let .Some(file) = desk.file else { return }
+    let seq = take_seq(mut s)
+    let check = FileCheck { seq, era: s.account_era, number, mark: desk.edits, file: file.clone() }
+    if !still_open(s, desk, check) { return }
+    // Before startup finishes we don't yet know whose account to check.
+    if s.started {
+        let .Some(server) = s.server else { return }
+        if account_id(s) is .None { return }
+        let _ = b.jobs.send(.CheckFile { seq, dir: s.kept_dir.clone(), server: server.clone(), file: file.clone(), score: desk.piece.session.score.clone() })
+    }
+    s.checking_file = .Some(move check)
+    ensure_poll(mut s, mut cmds)
+}
+
+fn file_checked(mut s: State, desk: town.desk.Town, seq: u64, move link: Option<SessionLink>, mut cmds: ui.Cmds<Msg>) needs { town.net.Net } {
+    if !(s.checking_file is .Some(c) && c.seq == seq) { return }
+    let .Some(check) = s.checking_file.take() else { return }
+    let .Some(l) = move link else { return }
+    if !still_open(s, desk, check) || l.account is .None || l.account != account_id(s) || l.server != s.server { return }
+    s.link_mark = check.mark
+    s.piece_name_input = l.name.clone()
+    l.edited = false
+    s.link = .Some(move l)
+    // Even a list requested at launch must ask before replacing a file just opened.
+    if s.list_req.take() is .Some(req) {
+        req.may_open = false
+        s.list_req = .Some(move req)
+    }
+    start_refresh_list(mut s, mut cmds)
+}
+
 fn linked(s: State, desk: town.desk.Town) -> bool {
     !desk.remote && s.link_doc_number == desk.piece.number && desk.file is .Some(_)
         && s.link is .Some(l) && l.file == desk.file && l.account == account_id(s) && l.server == s.server

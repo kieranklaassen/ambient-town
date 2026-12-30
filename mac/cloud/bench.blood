@@ -12,6 +12,7 @@ pub enum BenchJob {
     ReadStation { key: u64, piece: std.json.Value }
     /// Reads kept account, link, pending save, and (if an account is kept) the keychain token.
     LoadStartup { dir: str, server: Option<str>, score: town.score.Score, number: u64, mark: u64 }
+    CheckFile { seq: u64, dir: str, server: str, file: str, score: town.score.Score }
     /// Stores the device token in the keychain and writes non-secret account metadata whole.
     SaveSignIn { dir: str, server: str, account: Account, token: Vec<u8> }
     /// Updates non-secret account metadata (e.g. after rename or `GET /device`).
@@ -68,6 +69,7 @@ pub enum BenchResult {
     Publish { key: u64, result: PreparedPublication }
     PackedStation { key: u64, packed: Option<(str, str)> }
     ReadStation { key: u64, score: Option<town.score.Score> }
+    FileChecked { seq: u64, link: Option<SessionLink> }
     StartupLoaded {
         control: Option<bool>
         keeping: bool
@@ -157,6 +159,12 @@ pub fn drain_bench(bench: Bench) needs { std.sys.Fs, Keychain, town.net.Net } {
     }
 }
 
+priv fn matching_score(dir: str, score: town.score.Score) -> Option<SessionLink> needs { std.sys.Fs } {
+    let link = read_kept_link(dir)
+    if link is .Some(l) && l.score_hash == std.enc.hex_str(std.crypto.sha256(std.json.encode(score))) { return move link }
+    .None
+}
+
 priv fn run_job(move job: BenchJob) -> Option<BenchResult> needs { std.sys.Fs, Keychain, town.net.Net } {
     match move job {
         .Export { key, job: task } => .Some(.Export { key, result: export_work(move task) })
@@ -171,11 +179,13 @@ priv fn run_job(move job: BenchJob) -> Option<BenchResult> needs { std.sys.Fs, K
         }
         .PackStation { key, score } => .Some(.PackedStation { key, packed: pack_score(score) })
         .ReadStation { key, piece } => .Some(.ReadStation { key, score: unpack_score(piece) })
+        .CheckFile { seq, dir, server, file, score } => {
+            let link = matching_score(dir, score)
+            if link is .Some(l) && (l.file != .Some(file) || l.server != .Some(server)) { link = .None }
+            .Some(.FileChecked { seq, link })
+        }
         .LoadStartup { dir, server, score, number, mark } => {
-            let link = read_kept_link(dir)
-            if link is .Some(lk) && lk.score_hash != std.enc.hex_str(std.crypto.sha256(std.json.encode(score))) {
-                link = .None
-            }
+            let link = matching_score(dir, score)
             let pending = pending_saves(dir)
             let account: Option<Account> = match server {
                 .Some(srv) => read_kept_account(dir, srv)
