@@ -39,7 +39,8 @@ fn State.start(mut s: State, score: town.score.Score, move requested: Option<Set
     let lead = if settings.shape == "loop" { loop_lead(score, sec, settings.passes) } else { 0.0 }
     let tail = if settings.shape == "one-shot" { TAIL_MAX_SEC } else { 0.0 }
     let to = if settings.shape == "fade-out" { length + settings.fade_sec } else { length }
-    s.asked = out.ask(.Bounce { path: path.clone(), from: 0.0, to, pass: town.desk.Pass { lead, tail } })
+    let ceiling: Option<f64> = if settings.format == "wav" { .None } else { .Some(-1.0) }
+    s.asked = out.ask(.Bounce { path: path.clone(), from: 0.0, to, pass: town.desk.Pass { lead, tail, ceiling } })
     s.settings = settings.clone()
     s.keep()
     s.waiting = .Some(Job { path, folder: "$home/Downloads", length, lead, started, settings })
@@ -92,11 +93,21 @@ priv fn rounded(value: f64) -> std.json.Value {
     std.json.Value.from_f64((value * 10.0 + 0.5).floor() / 10.0)
 }
 
-priv fn summary(file: File, settings: Settings, seed: f64) -> std.json.Value {
+priv fn summary(file: Rendered, settings: Settings, seed: f64) -> std.json.Value {
     let result = std.json.object()
     let over = if file.level.peak > 1.0 { ", clips by ${std.text.fmt_f64_fixed(level_db(file.level.peak), 1)} dB: lower the master" } else { "" }
-    result.push("exported", .Str { value: "Saved ${file.name} (${format_duration(file.length)}$over)" })
-    result.push("format", .Str { value: "wav" })
+    let names: Vec<str> = []
+    let items = std.buf.new<std.json.Value>()
+    for written in file.files {
+        names.push(written.name.clone())
+        let entry = std.json.object()
+        entry.push("name", .Str { value: written.name.clone() })
+        entry.push("bytes", std.json.Value.from_u64(written.bytes))
+        std.buf.push(mut items, std.json.ObjectBuilder.finish(move entry))
+    }
+    let saved = std.text.join(names, " and ")
+    result.push("exported", .Str { value: "Saved $saved (${format_duration(file.length)}$over)" })
+    result.push("format", .Str { value: settings.format.clone() })
     result.push("shape", .Str { value: settings.shape.clone() })
     result.push("passes", std.json.Value.from_u64(settings.passes))
     if settings.shape == "fade-out" { result.push("fadeSec", rounded(settings.fade_sec)) }
@@ -111,10 +122,7 @@ priv fn summary(file: File, settings: Settings, seed: f64) -> std.json.Value {
         }
     }
     result.push("seed", std.json.Value.from_f64(seed))
-    let wav = std.json.object()
-    wav.push("name", .Str { value: file.name.clone() })
-    wav.push("bytes", std.json.Value.from_u64(file.bytes))
-    result.push("files", .List { items: std.buf.filled<std.json.Value>(1, std.json.ObjectBuilder.finish(move wav)) })
+    result.push("files", .List { items: move items })
     result.push("lengthSec", rounded(file.length))
     result.push("loudnessLufs", rounded(file.level.integrated_lufs))
     result.push("truePeakDb", rounded(level_db(file.level.true_peak)))

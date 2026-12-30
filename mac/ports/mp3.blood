@@ -1,0 +1,130 @@
+/// MPEG-1 Layer III, 320 kbit/s. Each frame carries two granules and both channels.
+namespace town.ports
+
+fn rate_index(rate: f64) -> Option<u64> {
+    if rate == 44100.0 { return .Some(0) }
+    if rate == 48000.0 { return .Some(1) }
+    if rate == 32000.0 { return .Some(2) }
+    .None
+}
+
+priv fn side_info(mut b: Bits, s: Spectrum) {
+    b.put(s.plan.bits, 12)
+    b.put(s.plan.big / 2, 9)
+    b.put(s.gain, 8)
+    b.put(s.compress, 4)
+    if s.kind == 0 {
+        b.put(0, 1)
+        for book in s.plan.books { b.put(book, 5) }
+        b.put(7, 4)
+        b.put(7, 3)
+    } else {
+        b.put(1, 1)
+        b.put(s.kind, 2)
+        b.put(0, 1)
+        b.put(s.plan.books[0], 5)
+        b.put(s.plan.books[1], 5)
+        b.put(0, 9)
+    }
+    b.put(s.plan.quad, 3)
+}
+
+priv fn mid_side(mut channels: Vec<Vec<f64>>) -> bool {
+    let sum = 0.0
+    let cross = 0.0
+    for g in 0..2u64 {
+        for i in 0..576u64 {
+            let l = channels[g * 2][i]
+            let r = channels[g * 2 + 1][i]
+            sum += l * l + r * r
+            cross += l * r
+        }
+    }
+    if std.f64.abs(cross) < sum * 0.275 || sum == 0.0 { return false }
+    for g in 0..2u64 {
+        for i in 0..576u64 {
+            let l = channels[g * 2][i]
+            let r = channels[g * 2 + 1][i]
+            channels[g * 2][i] = (l + r) * 0.7071067811865476
+            channels[g * 2 + 1][i] = (l - r) * 0.7071067811865476
+        }
+    }
+    true
+}
+
+struct Encoder {
+    bank: Bank, index: u64, kind: u64 = 0, remainder: u64 = 0
+    left: Vec<f64>, right: Vec<f64>, inverse: Vec<f64>
+}
+
+priv fn Encoder.frame(mut e: Encoder, sound: town.sound.Frames, at: u64, mut b: Bits) {
+    let rate = sound.rate.to_u64()
+    e.remainder += 46080000 % rate
+    let pad: u64 = if e.remainder >= rate { 1 } else { 0 }
+    e.remainder %= rate
+    let size = 46080000 / rate + pad
+    let channels: Vec<Vec<f64>> = []
+    let kinds: Vec<u64> = []
+    for g in 0..2u64 {
+        let start = at + 576 * g
+        e.kind = block_type(e.kind, sound, start)
+        kinds.push(e.kind)
+        channels.push(e.bank.analyse(sound.left, start, e.kind, mut e.left))
+        channels.push(e.bank.analyse(sound.right, start, e.kind, mut e.right))
+    }
+    let ms = mid_side(mut channels)
+    let parts: Vec<Spectrum> = []
+    let weight = 0.0
+    for i in 0..4u64 {
+        let s = spectrum(channels[i], kinds[i / 2], sound.rate, e.index)
+        weight += s.weight
+        parts.push(move s)
+    }
+    // Pan §2.3.3: the 7680-bit decoder buffer leaves no reservoir at 320
+    // kbit/s, even at 48 kHz. Share this frame's bits among its four parts.
+    // Keep the channel mode stable even across a change of basis. Readers
+    // use the first two matching headers to recognise an untagged stream.
+    b.put(0xfffbe040 | (e.index << 10) | (pad << 9) | if ms { 0x20 } else { 0 }, 32)
+    b.put(0, 20)
+    let left = (size - 36) * 8
+    for s in mut parts {
+        if s.weight > 0.0 {
+            let budget = std.num.min(left, (left.to_f64() * s.weight / weight).round().to_u64())
+            s.fit(std.num.min(4095u64, budget), e.inverse)
+            left -= s.plan.bits
+            weight -= s.weight
+        }
+        side_info(mut b, s)
+    }
+    for s in parts {
+        if s.plan.bits == 0 { continue }
+        let split: u64 = if s.kind == 2 { 18 } else { 11 }
+        let count: u64 = if s.kind == 2 { 36 } else { 21 }
+        let widths = SCALE_WIDTHS[s.compress]
+        for i in 0..count { b.put(s.bands[i].scale, if i < split { widths / 4 } else { widths % 4 }) }
+        b.spectrum(s.plan, s.q, s.lines)
+    }
+    if b.used != 0 { b.put(0, 8 - b.used) }
+    b.bytes.resize(size, 0)
+}
+
+/// Takes ownership of the newly opened file. No tag or Info frame precedes the sound.
+pub fn write_mp3(move fd: std.os.Fd, sound: town.sound.Frames) -> Option<u64> needs { std.sys.Fs } {
+    let .Some(index) = rate_index(sound.rate) else { std.sys.Fs.close_quiet(move fd); return .None }
+    if sound.left.len() != sound.right.len() { std.sys.Fs.close_quiet(move fd); return .None }
+    let inverse: Vec<f64> = []
+    for q in 0..8207u64 { inverse.push(std.f64.pow(q.to_f64(), 4.0 / 3.0)) }
+    let e = Encoder { bank: Bank.new(), index, inverse, left: std.Vec.filled(1152, 0.0f64), right: std.Vec.filled(1152, 0.0f64) }
+    let b = Bits { bytes: std.bytes.Bytes.with_capacity(1440) }
+    let size: u64 = 0
+    // Flush both the 512-tap filter and one granule of overlap.
+    let frames = std.num.max(2u64, (sound.left.len() + 511 + 576 + 1151) / 1152)
+    for i in 0..frames {
+        b.bytes.clear()
+        e.frame(sound, i * 1152, mut b)
+        std.sys.Fs.write_all(fd, b.bytes.view_of()) catch { _ => { std.sys.Fs.close_quiet(move fd); return .None } }
+        size += b.bytes.len()
+    }
+    std.sys.Fs.close(move fd) catch { _ => { return .None } }
+    .Some(size)
+}

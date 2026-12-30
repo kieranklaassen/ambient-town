@@ -59,7 +59,11 @@ fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town)
                 }
             }
             let (body, ink) = brush(index)
+            let fill = l.panel.mix_srgb(body, 0.17)
+            let edge = l.sunken.mix_srgb(body, 0.6)
+            let light = fill.mix_srgb(body, 0.38)
             for clip in clips {
+                if clip.start_sec.to_f32() >= p.sec(p.w) || (clip.start_sec + clip.duration_sec).to_f32() <= p.sec(0.0) { continue }
                 let r = bounds(p, clip)
                 if r.right() <= 0.0 || r.x >= p.w || r.y >= p.h || r.w < 1.0 || r.h <= 0.0 { continue }
                 let own = clip.source_id != base && desk.shapes.get_view(clip.source_id) is .Some(_)
@@ -67,7 +71,6 @@ fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town)
                 let picked = selected(desk.hand, clip.id)
                 v.stack(clip.id, ui.Box { h: .Fill }) { mut v =>
                     let mid = r.h / 2.0
-                    let fill = l.panel.mix_srgb(body, 0.17)
                     // PaintRect has no coloured blur. Spread the brush's light over
                     // the same fourteen points in increasingly faint rings.
                     for i in 1u64..8 {
@@ -75,8 +78,8 @@ fn strokes(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town)
                         let glow = fill.with_alpha(0.16 * (1.0 - d / 16.0))
                         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.x - d, r.y - d, r.w + 2.0 * d, r.h + 2.0 * d), radius: mid + d, fill: ui.Color.clear(), border_color: glow, border_w: 2.0 })
                     }
-                    let _ = v.paint_rect(ui.PaintRect { at: r, fill, radius: mid, border_w: if picked { 2.0 } else { 1.0 }, border_color: if picked { ink } else { l.sunken.mix_srgb(body, 0.6) } })
-                    rect(mut v, r.x + mid, r.y + 1.0, r.w - r.h, 1.0, fill.mix_srgb(body, 0.38), 0.0)
+                    let _ = v.paint_rect(ui.PaintRect { at: r, fill, radius: mid, border_w: if picked { 2.0 } else { 1.0 }, border_color: if picked { ink } else { edge } })
+                    rect(mut v, r.x + mid, r.y + 1.0, r.w - r.h, 1.0, light, 0.0)
                     if desk.shapes.get_view(if own { clip.source_id } else { base }) is .Some(sound) {
                         wave(mut v, p, r, clip, sound, seconds, body, ink)
                         tag(mut v, r, l, name, sound.kind, ink)
@@ -99,12 +102,18 @@ fn tag(mut v: ui.View<Msg>, r: ui.Rect, l: town.pro.Look, name: str, kind: str, 
     let font = ui.Font { scale: l.label_size, face: ui.FACE_MEDIUM }
     let room = r.right() - x - start - 12.0
     let text = name.clone()
-    let end = name.len()
-    while end > 0 && v.measure_text(text, font) > room {
-        end = name.floor_char_boundary(end - 1)
-        text = "${name[0..end]}…"
+    let measured = v.measure_text(text, font)
+    if measured > room {
+        let lo = 0u64
+        let hi = name.len()
+        while lo + 1 < hi {
+            let mid = (lo + hi) / 2
+            if v.measure_text("${name[0..name.floor_char_boundary(mid)]}…", font) <= room { lo = mid } else { hi = mid }
+        }
+        text = "${name[0..name.floor_char_boundary(lo)]}…"
+        measured = v.measure_text(text, font)
     }
-    let width = v.measure_text(text, font) + start + 6.0
+    let width = measured + start + 6.0
     v.stack("tag", ui.Box { h: .Fill }) { mut v =>
         rect(mut v, x, y, width, 16.0, l.sunken.with_alpha(0.76), 8.0)
         let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x + start, y, width - start, 16.0), font, color: l.text })
@@ -196,6 +205,13 @@ fn outline(mut v: ui.View<Msg>, levels: Vec<f32>, start: u64, r: ui.Rect, reach:
     let y = r.y + r.h / 2.0
     let prev = r.x + start.to_f32() * 2.0
     let a: f32 = 0.0
+    let last_x = prev
+    let last_y = a
+    let low = -1e9f32
+    let high = 1e9f32
+    // A single straight edge can cover several columns while it stays within
+    // a fraction of a point of every sample. Keep the slopes that still fit.
+    let tolerance = if scale > 1.0 { 0.18f32 } else { 0.06f32 }
     for i in 0u64..levels.len() {
         let first = std.num.max(i, reach) - reach
         let end = std.num.min(levels.len(), i + reach + 1)
@@ -203,9 +219,19 @@ fn outline(mut v: ui.View<Msg>, levels: Vec<f32>, start: u64, r: ui.Rect, reach:
         for k in first..end { sum += levels[k] }
         let b = std.num.min(r.h / 2.0, sum / (end - first).to_f32() * scale)
         let x = r.x + (start + i).to_f32() * 2.0 + 1.0
-        band(mut v, prev, y - a, prev, y + a, x, y - b, x, y + b, ink, ink)
-        prev = x
-        a = b
+        let slope = (b - a) / (x - prev)
+        if slope < low || slope > high {
+            band(mut v, prev, y - a, prev, y + a, last_x, y - last_y, last_x, y + last_y, ink, ink)
+            prev = last_x
+            a = last_y
+            low = -1e9
+            high = 1e9
+        }
+        low = std.num.max(low, (b - a - tolerance) / (x - prev))
+        high = std.num.min(high, (b - a + tolerance) / (x - prev))
+        last_x = x
+        last_y = b
     }
-    if r.right() - prev <= 3.0 { band(mut v, prev, y - a, prev, y + a, r.right(), y, r.right(), y, ink, ink) }
+    if last_x > prev { band(mut v, prev, y - a, prev, y + a, last_x, y - last_y, last_x, y + last_y, ink, ink) }
+    if r.right() - last_x <= 3.0 { band(mut v, last_x, y - last_y, last_x, y + last_y, r.right(), y, r.right(), y, ink, ink) }
 }

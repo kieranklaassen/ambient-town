@@ -20,6 +20,46 @@ fn scene(a: FieldTest) -> ui.Scene<Msg> {
     w
 }
 
+fn host_pointer(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut a: FieldTest, kind: u32, mods: u32, x: i32) needs { ui.WindowHost } {
+    let ev = ui.engine.HostEvent { kind, mods, a: x * 16, b: 130 * 16, t_ns: a.asks.next * 1000000 }
+    assert sh.route_event_with(ev, mut w, mut a, show_field, tell_field)
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, show_field)
+}
+
+test "Command on the press frees a move even when the Mac sends no modifiers after it" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        let sh = ui.Window.headless(.Dark)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_DOWN, 1, 250)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_MOVE, 0, 317)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_UP, 0, 317)
+        let .Edit(e) = a.asks.all[a.asks.all.len() - 1].ask else { assert false; return }
+        let .UpdateClip { patch, .. } = e.operations[0] else { assert false; return }
+        assert ((patch.get("startSec")?.as_f64() ?? 0.0) - (4.0 + 67.0 / 30.0)).abs() < 0.00001
+    }
+}
+
+test "Option changes a trim at the stationary pointer and survives the Mac release" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        let sh = ui.Window.headless(.Dark)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_DOWN, 0, 455)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_MOVE, 0, 388)
+        let n = a.asks.all.len()
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_MODS, 4, 0)
+        assert a.asks.all.len() == n + 1
+        let .Moving(preview) = a.asks.all[n].ask else { assert false; return }
+        let .UpdateClip { patch, .. } = preview.operations[0] else { assert false; return }
+        assert ((patch.get("durationSec")?.as_f64() ?? 0.0) - (10.0 - 67.0 / 30.0)).abs() < 0.00001
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_UP, 0, 388)
+        let .Edit(e) = a.asks.all[n + 1].ask else { assert false; return }
+        let .UpdateClip { patch: final, .. } = e.operations[0] else { assert false; return }
+        assert ((final.get("durationSec")?.as_f64() ?? 0.0) - (10.0 - 67.0 / 30.0)).abs() < 0.00001
+    }
+}
+
 test "the brush lands under the press on the whole field and after scrolling at two zooms" {
     provide { std.sys.Host } {
         let piece = town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
@@ -66,7 +106,7 @@ test "a hand scroll waits through playback until Follow or another Play" {
         assert a.state.held
         a.desk.playing = .Playing
         ui.dispatch_with(mut w, mut a, .Watch, show_field, tell_field)
-        assert !a.state.held && scroll_at(a.state, a.desk, 960.0) == 960.0
+        assert !a.state.held && !a.state.watching && scroll_at(a.state, a.desk, 960.0) == 960.0
     }
 }
 
