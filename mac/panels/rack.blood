@@ -207,10 +207,11 @@ fn carry_effect(mut s: State, desk: town.desk.Town, move effect: town.desk.Carri
     if !s.bottom || owner == "" || effect.y < height - 320.0 || effect.y >= height - 20.0 { return }
     let score = desk.piece.session.score
     let all = devices(score, owner)
-    let start = if desk.tab is .Keys {
+    let start = if desk.tab is .Keys || desk.tab is .Mic {
         if effect.x < width - bar_width(desk, width) + 120.0 || effect.x < keys_x || effect.x >= width || effect.x >= keys_x + rack_width(desk, all) { return }
-        if all.is_empty() { return }
-        keys_x + face_width(desk.catalog, all[0]) + 10.0
+        if desk.tab is .Mic { keys_x }
+        else if all.is_empty() { return }
+        else { keys_x + face_width(desk.catalog, all[0]) + 10.0 }
     } else if desk.tab is .Sound {
         let (left, room, _, scroll) = chain_view(s, desk, owner, all, width)
         if effect.x < left || effect.x >= left + room { return }

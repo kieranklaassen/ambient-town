@@ -48,15 +48,15 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Read the mixer and the output meter | get_mix | part | The strips show left and right peaks. The top bar and Out showed the Master while town.ambient played on macOS 27 with its compiled KKF sounds. No RMS or limiter reduction here yet. |
+| Read the mixer and the output meter | get_mix | part | Stereo peaks, Master RMS and limiter reduction appeared while town.ambient played on macOS 27. Linux tests check the two-second reduction hold. No meter readings in the tool here. |
 | Read what an effect's display shows while the sound plays: a compressor's gain reduction, where an LFO stands, what a tracker follows | listen, get_mix | no |  |
 | Level, pan, mute and solo a sound | set_sound_mix | part | In Mix, including sounds sharing a strip. Agent handles set_sound_mix. Merged channels not checked. |
 | Mute and solo the keys and the mic | set_channel_mix | yes | In Mix. Agent handles set_channel_mix. |
-| Reset the highest peak a strip holds, or every strip's | reset_peaks, get_mix | part | Press the peak, the meter or Reset peaks, or call reset_peaks. No get_mix yet. |
+| Reset the highest peak a strip holds, or every strip's | reset_peaks, get_mix | part | Press the peak, the meter or Reset peaks, or call reset_peaks. Agent handles get_mix. Peak readback not checked. |
 | Merge two channels of the mix into one | merge_channels, get_mix | no |  |
 | Split a merged sound off its channel again | split_channel, get_mix | no |  |
-| Put the mix on a desk or take it off, turn how much of the desk there is and its hiss, and hold it against the desk before | set_desk, get_mix | no |  |
-| Take one channel off the desk of the mix, and put it back | set_desk, remove_effect, get_channel | no |  |
+| Put the mix on a desk or take it off, turn how much of the desk there is and its hiss, and hold it against the desk before | set_desk, get_mix | part | On macOS 27, Iron Desk kept 158% Amount and 20% Hiss through Compare with no desk and back. No tool here. |
+| Take one channel off the desk of the mix, and put it back | set_desk, remove_effect, get_channel | part | Press the desk name below the strip, or Put back for all. Low drone D left the desk and returned on macOS 27. No tool here. |
 | Take solo off every strip | set_sound_mix, set_channel_mix | part | Clear in Mix. No tools yet. |
 | Switch a strip's ambient EQ and compressor, and the master's limiter, on and off | set_strip_tools | part | In Mix. No tool yet. |
 | Set the Master's reverb (its mix, decay, damping and pre-delay) and gain | set_control | part | Master gain in Mix and the chain. Reverb knobs only for a reverb in the inserts. No tool yet. |
@@ -66,7 +66,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Show the chain of another channel: a sound, the Keys, the Mic or the Master | show_channel | part | Chain of, tabs and strip arrows. Sound and Master have sideways page buttons. Keys scrolls beside Play. Mic has no chain here. |
+| Show the chain of another channel: a sound, the Keys, the Mic or the Master | show_channel | part | Chain of, tabs and strip arrows. Sound and Master have sideways page buttons. Keys scrolls beside Play. Mic strip and chain need mounting beside Takes. |
 | Open the effects of the sound a stroke or a sample plays | show_channel | part | Sound follows the selection or brush. Merged sounds share a chain. |
 | Read a channel's instrument and effects | get_channel | part | Flat plates use the catalog. Missing libraries and devices the engine could not load show why they are silent. No tool here. |
 | Turn the instrument's knobs | set_instrument_params | part | Keys shows the chain after Play. Sine to Drone checked on macOS 27. No tool here. |
@@ -79,7 +79,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Drag a point on an effect's display: an EQ band, a filter's cutoff, a compressor's threshold | update_effect | no |  |
 | Reorder effects | move_effect | part | Drag the name. No tool here. |
 | Remove an effect | remove_effect | part | The cross removes an insert. No tool here. |
-| Drag an effect into a chain, between two of its effects | add_effect | part | A browser drop on Sound, Master or Keys inserts the preset between plates, after trim and before the Master limiter. Linux tests send the pickup and drop directly. Not checked through the window. No Mic chain here. |
+| Drag an effect into a chain, between two of its effects | add_effect | part | A browser drop on Sound, Master, Mic or Keys inserts the preset between plates, after trim and before the Master limiter. Linux tests send the pickup and drop directly. Not checked through the window. |
 | Swap an effect for another, in its place in the chain | replace_effect | part | Swap cell or Q, then search. No tool here. |
 
 On macOS 27, Settings → Plug-ins opened the host. In Keys, swapping Sine

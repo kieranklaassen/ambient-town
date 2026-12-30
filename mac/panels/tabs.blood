@@ -404,32 +404,7 @@ pub fn tabs(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
                         text: "Resets the peak number of every strip at once, the Master among them, and puts out the lamps over their meters. The number under the meter of a strip, and at the head of the Master, is the highest peak its channel has reached since it was last reset; a press on one resets that one."
                     }, l, { move i => Msg.HoverInfo { key: "tab:reset_peaks", title: i.title, text: i.text } }, .ResetPeaks)
 
-                    // Desk button (chip + "Desk")
-                    let desk_style = v.style(ui.Style {
-                        bg: .Some(surface_tint(l))
-                        hover_bg: .Some(surface_hover(l))
-                        radius: l.radius
-                        pad: ui.Insets.xy(8.0, 0.0)
-                    })
-                    v.row("desk", ui.Box { w: .Hug, h: .Fixed { pt: l.row }, gap: 6.0, align: .Center, style: desk_style }) { mut v =>
-                        v.canvas("chip", ui.Size { w: 14.0, h: 9.0 }) { mut c, _ =>
-                            paint_desk_icon(mut c, l.muted)
-                        }
-                        v.text("label", "Desk", v.style(l.words(l.muted, l.label_size)))
-                    }
-                    v.on_input({ move ev =>
-                        match ev.kind {
-                            .Down { button: .Left, .. } => .Send(.NotYet {
-                                title: "Desk"
-                                text: "The new app cannot put the mix on a desk yet."
-                            })
-                            k => hover_reply(s.hovered_info.clone(), Info {
-                                key: "tab:desk"
-                                title: "Desk"
-                                text: "Puts the whole mix on a mixing desk: opens the desks, side by side, each with a word for what it does. The mix is on none now."
-                            }, k)
-                        }
-                    })
+                    desk_cell(mut v, s, desk, l)
                 }
 
                 // Fold chevron button
