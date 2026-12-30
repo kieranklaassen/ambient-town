@@ -32,7 +32,7 @@ struct History {
     next: u64, reached: f32, release: u64, ease: u64
     pan: Pan, send: f32, hz: f64, b: f64, a1: f64, a2: f64, seen: bool
     x: f64, y: f64, l: f64, r: f64
-    slot: u64, pass: u64, seam: u64
+    slot: u64, pass: u64, seam: u64, repeats: bool, ringing: bool
 }
 
 const JOIN: u64 = 240
@@ -45,23 +45,52 @@ priv fn largest(p: u64, first: u64, last: u64) -> f32 needs { std.Unsafe } {
 
 priv fn step(x: f32, beside: f32) -> bool { std.f32.abs(x) > std.f32.max(0.001, 2.0 * beside) }
 
+priv fn on_step(p: u64, size: u64, at: u64, reach: u64, backwards: bool) -> bool needs { std.Unsafe } {
+    let near = if backwards { largest(p, at - std.num.min(at, reach), at) }
+               else { largest(p, at, std.num.min(size - 1, at + reach)) }
+    step(read(p, at), near)
+}
+
 /// A sound cut mid-wave plays on under the next one for five milliseconds. Leave a natural attack alone.
 priv fn joins(mut h: History, v: Voice, data: u64, size: u64) needs { std.Unsafe } {
     h.data = data; h.gain = v.gain; h.rise = v.rise; h.fall = v.fall; h.tail = 0
     let speed = std.f64.from_bits(word(data, 1))
-    h.seam = 0
+    h.seam = 0; h.repeats = false
     if speed <= 0.0 { return }
     if v.looped {
         let lo = std.f64.round(v.begin.to_f64() * speed).to_u64()
         let hi = if v.end == 0 { size } else { std.num.min(size, std.f64.round(v.end.to_f64() * speed).to_u64()) }
         if hi <= lo + 1 { return }
-        let reach = std.num.min(hi - lo - 1, std.f64.round(JOIN.to_f64() * speed).to_u64())
+        let window = std.f64.round(JOIN.to_f64() * speed).to_u64()
+        let reach = std.num.min(hi - lo - 1, window)
+        let entry = std.f64.round(v.offset.to_f64() * speed).to_u64()
+        if v.reverse { entry = std.num.min(hi, std.num.max(lo, entry)) }
+        let stop = entry + std.f64.round(v.length.to_f64() * speed).to_u64()
+        if entry >= hi { entry = lo + (entry - lo) % (hi - lo) }
+        let wrapped = stop > hi
+        if wrapped { stop = lo + (stop - lo) % (hi - lo) }
+        h.repeats = entry == (if stop == hi { lo } else { stop })
+        let margin = std.f64.round(0.001 * RATE * speed).to_u64()
+        let cut = stop + margin < hi && (!wrapped || stop > lo + margin)
+        let last = if cut && stop > 0 { stop - 1 } else { hi - 1 }
+        let enters = false
+        let leaves = false
+        let wraps = false
         for side in 0..2u64 {
             let p = data + 16 + side * size * 4
             let near = std.f32.max(largest(p, lo, lo + reach), largest(p, hi - 1 - reach, hi - 1))
             if step(read(p, lo) - read(p, hi - 1), near) {
                 h.seam = std.num.min(JOIN, ((hi - lo).to_f64() / speed / 2.0).to_u64())
             }
+            let first = if v.reverse { hi - 1 } else { lo }
+            if on_step(p, size, if v.reverse { first - (entry - lo) } else { entry }, window, v.reverse) { enters = true }
+            if on_step(p, size, if v.reverse { first - (last - lo) } else { last }, window, !v.reverse) { leaves = true }
+            if on_step(p, size, first, window, v.reverse) { wraps = true }
+        }
+        if h.seam == 0 && enters && v.rise == 0 { h.rise = std.num.min(JOIN, v.length) }
+        if v.fall == 0 {
+            if (cut && leaves) || (!cut && h.seam == 0 && wraps) { h.tail = JOIN }
+            else if !cut && leaves { h.fall = std.num.min(JOIN, v.length) }
         }
         return
     }
@@ -71,6 +100,7 @@ priv fn joins(mut h: History, v: Voice, data: u64, size: u64) needs { std.Unsafe
     if end <= first { return }
     let reach = std.f64.round(JOIN.to_f64() * speed).to_u64()
     let round = true
+    let mirrored = end > 1
     let enters = false
     let leaves = false
     for side in 0..2u64 {
@@ -79,11 +109,18 @@ priv fn joins(mut h: History, v: Voice, data: u64, size: u64) needs { std.Unsafe
         let after = largest(p, size - std.num.min(size, reach + 1), size - 1)
         if step(read(p, 0) - read(p, size - 1), std.f32.max(before, after)) { round = false }
         if step(read(p, first), largest(p, first, std.num.min(size - 1, first + reach))) { enters = true }
-        if step(read(p, end - 1), largest(p, end - std.num.min(end, reach + 1), end - 1)) { leaves = true }
+        let near = largest(p, end - std.num.min(end, reach + 1), end - 1)
+        if step(read(p, end - 1), near) { leaves = true }
+        // The mirrored buffer runs from the entry of this slice to source frame zero.
+        if v.reverse && step(read(p, 0) - read(p, end - 1), std.f32.max(before, near)) { mirrored = false }
     }
     if v.reverse {
-        if round && leaves && v.rise == 0 { h.rise = std.num.min(JOIN, v.length) }
-        if v.fall == 0 && enters && first == 0 && !round { h.fall = std.num.min(JOIN, v.length) }
+        // Also ease a mid-wave entry into a sound made to loop, even if this cut doesn't loop.
+        if (round || mirrored) && leaves && v.rise == 0 { h.rise = std.num.min(JOIN, v.length) }
+        if v.fall != 0 || (v.offset + v.length).to_f64() * speed > size.to_f64() { return }
+        if first > 0 && enters { h.tail = std.num.min(JOIN, v.offset) }
+        if first == 0 && mirrored && leaves { h.tail = JOIN }
+        if first == 0 && !mirrored && enters { h.fall = std.num.min(JOIN, v.length) }
         return
     }
     if round && enters && v.rise == 0 { h.rise = std.num.min(JOIN, v.length) }
@@ -161,8 +198,10 @@ priv fn source_at(v: Voice, k: u64, data: u64, size: u64, speed: f64, seam: u64)
         }
     } else if v.reverse {
         let end = std.f64.min(size.to_f64(), (v.offset + v.length).to_f64() * speed)
-        if x >= end { return (0.0, 0.0) }
-        x = std.f64.max(0.0, end - 1.0 - k.to_f64() * speed)
+        if k < v.length && x >= end { return (0.0, 0.0) }
+        // A tail at zero repeats the entry. An earlier cut reads on towards zero.
+        let into = if k >= v.length && v.offset == 0 && v.length > 0 { k % v.length } else { k }
+        x = std.f64.max(0.0, end - 1.0 - into.to_f64() * speed)
     }
     let j = x.to_u64()
     let t = (x - j.to_f64()).to_f32()
@@ -234,9 +273,11 @@ priv fn part(v: Voice, here: Place, cycle: u64, p: u64, wet: u64, n: u64, motion
     }
     h.slot = slot; h.pass = pass
     h.seen = true
-    if size == 0 && h.release == 0 { h.passed = 0; h.last = 0; ptr.write(h); return }
+    if size == 0 && h.release == 0 && !h.ringing { h.passed = 0; h.last = 0; ptr.write(h); return }
     let rise = h.rise
     let tail = h.tail
+    // A transport boundary inside a continuous loop is just another inner seam.
+    let unbroken = h.repeats && h.seam > 0 && v.start == 0 && cycle == v.length && v.rise == 0 && v.fall == 0 && v.chance >= 1.0 && v.count == 0
     if v.before != 0 && source(std.ffi.MutPtr.from_raw<Voice>(v.before).read(), pass) == slot { rise = std.num.min(JOIN, v.length) }
     let next = v
     let paired = false
@@ -272,13 +313,14 @@ priv fn part(v: Voice, here: Place, cycle: u64, p: u64, wet: u64, n: u64, motion
             h.gain += (v.gain - h.gain) * 0.000694203
             if k < rise && !(h.passed != 0 && v.start == 0 && v.length >= cycle && v.rise == 0) { gain *= fade(k, rise, v.power) }
             if k >= v.length { gain *= (v.length + tail - k).to_f32() / tail.to_f32() }
-            else if v.length - k < h.fall { gain *= fade(v.length - k, h.fall, v.power) }
+            else if !unbroken && v.length - k < h.fall { gain *= fade(v.length - k, h.fall, v.power) }
             h.reached = gain
             if h.ease > 0 { gain *= (JOIN - h.ease).to_f32() / JOIN.to_f32(); h.ease -= 1 }
-            let (a, b) = if paired && k >= v.length { source_at(next, k - v.length, data, size, speed, h.seam) } else { source_at(v, k, data, size, speed, h.seam) }
+            let into = if unbroken && h.passed != 0 { k + cycle } else { k }
+            let (a, b) = if paired && k >= v.length { source_at(next, k - v.length, data, size, speed, h.seam) } else { source_at(v, into, data, size, speed, h.seam) }
             x = a * gain; y = b * gain
             h.next = k + 1
-        } else if h.release == 0 { continue }
+        } else if h.release == 0 && !h.ringing { continue }
         if h.release > 0 {
             x += read(buffer, JOIN - h.release)
             y += read(buffer, 2 * JOIN - h.release)
@@ -303,6 +345,12 @@ priv fn part(v: Voice, here: Place, cycle: u64, p: u64, wet: u64, n: u64, motion
             h.r1 = 2.0 * b - h.a1 * r + h.r2
             h.r2 = b - h.a2 * r
             h.x = x.to_f64(); h.y = y.to_f64(); h.l = l; h.r = r
+            // Feed silence until both delays have emptied, even on a skipped pass.
+            h.ringing = true
+            if x == 0.0 && y == 0.0 && std.f64.abs(h.l1) + std.f64.abs(h.l2) + std.f64.abs(h.r1) + std.f64.abs(h.r2) < 1e-15 {
+                h.ringing = false
+                h.l1 = 0.0; h.l2 = 0.0; h.r1 = 0.0; h.r2 = 0.0; h.l = 0.0; h.r = 0.0
+            }
             x = l.to_f32(); y = r.to_f32()
         }
         let level = weight(c, i)

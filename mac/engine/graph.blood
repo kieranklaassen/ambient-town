@@ -433,6 +433,7 @@ priv fn slice(mut g: Graph, here: Place, l: u64, r: u64, n: u64, motion: Motion,
             let leaving = channel.leaving || c.leaving
             let v = std.ffi.MutPtr.from_raw<Voice>(c.item).read()
             stroke(v, local, cycle, p, g.scratch, n, if leaving { Motion.Retire } else { motion }, c)
+            if g.resting && std.ffi.MutPtr.from_raw<History>(v.state).read().ringing { g.resting = false }
             q = c.next
         }
         if row.room != 0 && reflect(row.room, g.scratch, p, n) { g.resting = false }

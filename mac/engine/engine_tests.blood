@@ -939,6 +939,110 @@ test "reverse mirrors just the slice and runs backwards from the offset in a loo
     } }
 }
 
+test "a reversed slice of a round sound that does not itself come round eases both ends" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let f = held(1440, 0.5)
+        for i in 480..960 { f.left[i] = -0.5 }
+        e.give("tone", move f)
+        let c = long_clip()
+        c.reversed = .Some(true); c.duration_sec = 0.02
+        let out = e.bounce(stroke_score(plain(), [c]), [], 0.0, 0.025, town.desk.Pass {}, Map.new())
+        assert out.left[0] == 0.0 && out.left[120] == -0.25 && out.left[240] == -0.5
+        assert out.left[720] == 0.5 && out.left[840] == 0.25 && out.left[959] == 0.5 / 240.0
+        assert out.left[960] == 0.0
+        e.finish()
+    } }
+}
+
+test "a whole reversed sound wraps its tail to the entry and adds up across both kinds of repeat" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let f = held(960, 0.5)
+        f.left[839] = 0.375
+        e.give("tone", move f)
+        let c = long_clip()
+        c.reversed = .Some(true); c.duration_sec = 0.02
+        let s = stroke_score(plain(), [c.clone()])
+        let single = e.bounce(s, [], 0.0, 0.025, town.desk.Pass {}, Map.new())
+        assert single.left[120] == 0.1875 && single.left[960] == 0.5 && single.left[1080] == 0.1875
+        s.transport.brace = town.score.Loop { enabled: true, length_sec: .Some(0.02) }
+        let looped = e.bounce(s, [], 0.0, 0.04, town.desk.Pass {}, Map.new())
+        let b = c.clone(); b.id = "again"; b.start_sec = 0.02
+        let pair = e.bounce(stroke_score(plain(), [c, b]), [], 0.0, 0.04, town.desk.Pass {}, Map.new())
+        for i in 959..1201 {
+            let expected: f32 = if i == 1080 { 0.375 } else { 0.5 }
+            assert looped.left[i] == expected && pair.left[i] == expected
+        }
+        e.finish()
+    } }
+}
+
+test "a reversed cut with an offset reads on backwards under the release" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let f = held(1440, 0.5)
+        for i in 0..480 { f.left[i] = i.to_f32() / 1024.0 }
+        e.give("tone", move f)
+        let c = long_clip()
+        c.reversed = .Some(true); c.offset_sec = 0.01; c.duration_sec = 0.02
+        let out = e.bounce(stroke_score(plain(), [c]), [], 0.0, 0.03, town.desk.Pass {}, Map.new())
+        assert out.left[959] == 0.5 && out.left[960] == 479.0 / 1024.0
+        assert out.left[1080] == 359.0 / 2048.0 && out.left[1200] == 0.0
+        e.finish()
+    } }
+}
+
+test "a looped stroke eases in and reads through its cut, including the wrap, unless given fades" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let f = held(1440, 0.5)
+        f.left[240] = 0.375; f.left[1199] = 0.375
+        e.give("tone", move f)
+        for reverse in [false, true] {
+            let c = long_clip()
+            c.looped = .Some(true); c.reversed = .Some(reverse)
+            c.offset_sec = 0.005; c.loop_end_sec = .Some(0.025); c.duration_sec = 840.0 / RATE
+            let out = e.bounce(stroke_score(plain(), [c.clone()]), [], 0.0, 0.03, town.desk.Pass {}, Map.new())
+            assert out.left[0] == 0.0 && out.left[120] == 0.25
+            assert out.left[840] == 0.5 && out.left[960] == 0.1875 && out.left[1080] == 0.0
+            c.duration_sec = 0.02
+            let s = stroke_score(plain(), [c.clone()])
+            let single = e.bounce(s, [], 0.0, 0.03, town.desk.Pass {}, Map.new())
+            assert single.left[960] == 0.375 && single.left[1080] == 0.25
+            s.transport.brace = town.score.Loop { enabled: true, length_sec: .Some(0.02) }
+            let repeat = e.bounce(s, [], 0.0, 0.04, town.desk.Pass {}, Map.new())
+            let b = c.clone(); b.id = "second"; b.start_sec = 0.02
+            let pair = e.bounce(stroke_score(plain(), [c.clone(), b]), [], 0.0, 0.04, town.desk.Pass {}, Map.new())
+            for i in 960..1201 {
+                let expected: f32 = if i == 960 { 0.375 } else { 0.5 }
+                assert pair.left[i] == expected && repeat.left[i] == expected
+            }
+            c.fade_in_sec = 0.01; c.fade_out_sec = 0.01
+            let faded = e.bounce(stroke_score(plain(), [c]), [], 0.0, 0.03, town.desk.Pass {}, Map.new())
+            assert faded.left[120] == 0.125 && faded.left[840] == 0.125 && faded.left[960] == 0.0
+        }
+        e.finish()
+    } }
+}
+
+test "the low pass rings after a last-frame impulse, not at the next start" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let f = held(480, 0.0); f.left[479] = 1.0
+        e.give("tone", move f)
+        let c = long_clip(); c.duration_sec = 0.01; c.lowpass_hz = .Some(12000.0)
+        let s = stroke_score(plain(), [c])
+        s.transport.brace = town.score.Loop { enabled: true, length_sec: .Some(0.02) }
+        let out = e.bounce(s, [], 0.0, 0.03, town.desk.Pass {}, Map.new())
+        // At a quarter of the sample rate a1 is zero, so the second sample is twice the first.
+        assert std.f32.abs(out.left[479] - 0.29289322) < 0.000001
+        assert out.left[960] == 0.0
+        assert std.f32.abs(out.left[480] - 0.58578644) < 0.000001
+        e.finish()
+    } }
+}
+
 test "an inner loop cut across a ramp bridges both ways without losing time" {
     provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
         let e = tone()
@@ -948,9 +1052,13 @@ test "an inner loop cut across a ramp bridges both ways without losing time" {
         for reverse in [false, true] {
             let c = long_clip()
             c.looped = .Some(true); c.reversed = .Some(reverse)
-            let out = e.bounce(stroke_score(plain(), [c]), [], 0.0, 0.03, town.desk.Pass {}, Map.new())
+            let out = e.bounce(stroke_score(plain(), [c.clone()]), [], 0.0, 0.03, town.desk.Pass {}, Map.new())
             for i in 1..1440 { assert std.f32.abs(out.left[i] - out.left[i - 1]) <= 2.0 / 480.0 + 0.00001 }
             assert out.left[300] == out.left[1260]
+            c.duration_sec = 0.01
+            let s = stroke_score(plain(), [c]); s.transport.brace.enabled = true
+            let repeat = e.bounce(s, [], 0.0, 0.03, town.desk.Pass {}, Map.new())
+            assert repeat.left == out.left
         }
         e.finish()
     } }
