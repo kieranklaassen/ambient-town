@@ -18,6 +18,8 @@ pub enum Msg {
     Keys
     // Something other than the window has the focus now, or no longer has it.
     Typing(bool)
+    // The window changed size, or came to the front or left it.
+    Turned(ui.WindowInfo)
 }
 
 pub struct State {
@@ -47,6 +49,8 @@ pub struct State {
     held: Vec<town.desk.Request> = []
     // A dialog of the Mac took the keyboard from the window.
     away: bool = false
+    // How large the window was last.
+    width: f32 = 0.0, height: f32 = 0.0
     // Where the field was drawn last.
     placed: Option<ui.Rect> = .None
 }
@@ -61,17 +65,21 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                     if s.town.side is .Visuals { v.scope("side", { move m: town.visuals.Msg => Msg.Visuals(move m) }) { mut v => town.visuals.side(s.visuals, s.town, mut v) } }
                     v.scope("info", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.info(s.panels, s.town, mut v) }
                 }
-                v.stack("paper", ui.Box { h: .Fill }) { mut v =>
-                    v.scope("visuals", { move m: town.visuals.Msg => Msg.Visuals(move m) }) { mut v => town.visuals.draw(s.visuals, s.town, mut v) }
-                    v.scope("field", { move m: town.field.Msg => Msg.Field(move m) }) { mut v => town.field.draw(s.field, s.town, mut v) }
+                v.col("right", ui.Box { h: .Fill }) { mut v =>
+                    v.row("upper", ui.Box { h: .Fill }) { mut v =>
+                        v.stack("paper", ui.Box { h: .Fill }) { mut v =>
+                            v.scope("visuals", { move m: town.visuals.Msg => Msg.Visuals(move m) }) { mut v => town.visuals.draw(s.visuals, s.town, mut v) }
+                            v.scope("field", { move m: town.field.Msg => Msg.Field(move m) }) { mut v => town.field.draw(s.field, s.town, mut v) }
+                        }
+                        v.scope("agent", { move m: town.agent.Msg => Msg.Agent(move m) }) { mut v => town.agent.draw(s.agent, s.town, mut v) }
+                    }
+                    v.scope("tabs", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.tabs(s.panels, s.town, mut v) }
+                    match s.town.tab {
+                        .Mix | .Sound => v.scope("bottom", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.bottom(s.panels, s.town, mut v) }
+                        .Mic => if s.panels.bottom { v.scope("mic", { move m: town.takes.Msg => Msg.Takes(move m) }) { mut v => town.takes.draw(s.takes, s.town, mut v) } }
+                        .Keys | .Perform => if s.panels.bottom { v.scope("keys", { move m: town.play.Msg => Msg.Play(move m) }) { mut v => town.play.draw(s.play, s.town, mut v) } }
+                    }
                 }
-                v.scope("agent", { move m: town.agent.Msg => Msg.Agent(move m) }) { mut v => town.agent.draw(s.agent, s.town, mut v) }
-            }
-            v.scope("tabs", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.tabs(s.panels, s.town, mut v) }
-            match s.town.tab {
-                .Mix | .Sound => v.scope("bottom", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.bottom(s.panels, s.town, mut v) }
-                .Mic => if s.panels.bottom { v.scope("mic", { move m: town.takes.Msg => Msg.Takes(move m) }) { mut v => town.takes.draw(s.takes, s.town, mut v) } }
-                .Keys | .Perform => if s.panels.bottom { v.scope("keys", { move m: town.play.Msg => Msg.Play(move m) }) { mut v => town.play.draw(s.play, s.town, mut v) } }
             }
             v.scope("status", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.status(s.panels, s.town, mut v) }
         }
@@ -100,6 +108,10 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
             .Settings | .Shortcuts | .Find => v.scope("sheet", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.sheet(s.panels, s.town, mut v) }
             .Picture => v.scope("picture", { move m: town.visuals.Msg => Msg.Visuals(move m) }) { mut v => town.visuals.full(s.visuals, s.town, mut v) }
         }
+        // An open menu lies over all of the window, so it is drawn last.
+        v.scope("panels menus", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.menus(s.panels, s.town, mut v) }
+        v.scope("field menus", { move m: town.field.Msg => Msg.Field(move m) }) { mut v => town.field.menus(s.field, s.town, mut v) }
+        v.scope("library menus", { move m: town.library.Msg => Msg.Library(move m) }) { mut v => town.library.menus(s.library, s.town, mut v) }
     }
 }
 
@@ -374,7 +386,7 @@ priv fn astray(s: ui.Scene<Msg>) -> bool {
 // Whether something other than the window itself hears the keys.
 priv fn types(s: ui.Scene<Msg>) -> bool { s.focused() != ui.Id.none() && s.focused() != keys() }
 
-priv fn field() -> ui.Id { keys().child("middle").child("paper").child("field").child("field") }
+priv fn field() -> ui.Id { keys().child("middle").child("right").child("upper").child("paper").child("field").child("field") }
 
 // Hands on what a part wants done later, as this window's own messages.
 priv fn pass<Part>(mut cmds: ui.Cmds<Msg>, move from: ui.Cmds<Part>, own: |move Part| -> Msg) {
@@ -421,6 +433,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
         }
         .Keys => cmds.focus(keys())
         .Typing(typing) => s.town.typing = typing
+        .Turned(info) => if !info.focused || info.w != s.width || info.h != s.height { s.width = info.w; s.height = info.h; s.town.turns += 1 }
         .Look => {
             for slot in 0..2u64 { s.town.inputs[slot] = s.engine.input_state(slot.to_u32()) }
             let quiet = s.town.inputs[0] is .Off && s.town.inputs[1] is .Off
@@ -567,6 +580,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 let reader = fork { town.library.work(reading) }
                 while windows.next(mut s, { s, mut sh =>
                     sh.window(ui.app.MAIN, "Ambient Town", 1280.0, 720.0)
+                    sh.on_change { info => .Turned(info) }
                     let agent = town.agent.inbox(s.agent)
                     if agent >= 0 { sh.fd(agent, Msg.Agent(.Wake)) }
                     if s.ports.wake is .Some(fd) { sh.fd(fd, Msg.Ports(.Read)) }

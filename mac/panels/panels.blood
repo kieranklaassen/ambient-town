@@ -761,6 +761,9 @@ pub fn bottom(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pa
     }
 }
 
+/// Draws the menu that is open, over all of the window. The app calls it last.
+pub fn menus(_s: town.panels.State, _desk: town.desk.Town, mut _v: ui.View<town.panels.Msg>) {}
+
 /// Draws the sheets `Settings`, `Shortcuts` and `Find`.
 pub fn sheet(_s: town.panels.State, _desk: town.desk.Town, mut _v: ui.View<town.panels.Msg>) {}
 
