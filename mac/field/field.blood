@@ -374,6 +374,12 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
             }
             if s.after is .Some(waiting) && waiting.id == answer.id {
                 if answer.outcome is .Done {
+                    if waiting.click is .Some(on) {
+                        let next = waiting.clone()
+                        next.id = out.ask(.Click(on)); next.click = .None
+                        s.after = .Some(move next)
+                        return
+                    }
                     if waiting.part is .Some(part) { hold_part(mut s, desk, part.clone()) }
                     if waiting.hand is .Some(hand) { let _ = out.ask(.Take(hand.clone())) }
                     if waiting.sketch is .Some(id) { forget(mut s, id) }

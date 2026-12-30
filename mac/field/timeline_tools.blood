@@ -86,13 +86,18 @@ fn request_timeline(mut s: State, desk: town.desk.Town, job: town.desk.Errand, m
             } else { town.piece.loop_on(score, score.transport.brace.enabled)? }
         }
     }
-    if edit.operations.is_empty() {
+    let click = if job.tool == "set_time" { argument(a, "click").as_bool() ?? desk.click } else { desk.click }
+    if !edit.operations.is_empty() {
+        if click != desk.click { after.click = .Some(click) }
+        after.id = out.ask(.Edit(edit))
+    } else if click != desk.click {
+        after.id = out.ask(.Click(click))
+    } else {
         if after.hand.is_some() { let _ = out.ask(.Take(.Nothing)) }
         let _ = out.ask(.Reply { to: job.id, outcome: timeline_reply(mut s, desk, job, after) })
-    } else {
-        after.id = out.ask(.Edit(edit))
-        s.after = .Some(move after)
+        return
     }
+    s.after = .Some(move after)
 }
 
 fn timeline_reply(mut s: State, desk: town.desk.Town, job: town.desk.Errand, after: After) -> town.desk.Outcome {
@@ -100,7 +105,7 @@ fn timeline_reply(mut s: State, desk: town.desk.Town, job: town.desk.Errand, aft
     let tool = job.tool
     if tool == "fill_sketch" { return filled(mut s, score, after) }
     if tool == "set_start" { return start_reply(score, after) }
-    if tool == "set_time" { return time_reply(mut s, score, job.with) }
+    if tool == "set_time" { return time_reply(mut s, desk, job.with) }
     if tool == "erase_span" { return erase_reply(score, job.with, after) }
     if tool == "edit_span" { s.part = .None; return part_reply(score, job.with, after) }
     let ids = after.ids
