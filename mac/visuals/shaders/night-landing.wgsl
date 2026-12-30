@@ -1,0 +1,2681 @@
+struct U {
+uRes: vec2<f32>,
+uTime: f32,
+uLoop: f32,
+uTravel: f32,
+uLevel: f32,
+uLow: f32,
+uMid: f32,
+uHigh: f32,
+uDrone: f32,
+uPad: f32,
+uTexture: f32,
+uPhrase: f32,
+uHits: f32,
+uCue: f32,
+uKeys: f32,
+uMic: f32,
+uEnergy: f32,
+uSpace: f32,
+uTone: f32,
+uSize: f32,
+uHue: f32,
+uCalm: f32,
+uPull: f32,
+uArcMid: f32,
+uArcWide: f32,
+uVar: f32,
+uBands: array<f32, 16>,
+uKind: array<vec3<f32>, 5>,
+uOwn: array<f32, 8>,
+uWorld: f32,
+uStand: vec4<f32>,
+uBend: vec3<f32>,
+uTones: array<vec3<f32>, 3>,
+uToned: f32,
+uMistFrom: f32,
+uEdge: f32,
+uTouch: vec4<f32>,
+uMist: vec4<f32>,
+}
+@group(0) @binding(0)
+var<storage> given: U;
+@group(0) @binding(1)
+var uMapT: texture_2d<f32>;
+@group(0) @binding(2)
+var uMapS: sampler;
+var<private> nlF: vec2<f32>;
+var<private> nlR: f32;
+var<private> nlPx: f32;
+var<private> nlDu: f32;
+var<private> nlNi: f32;
+var<private> nlLit: f32;
+var<private> nlB2_: vec3<f32>;
+var<private> nlB1_: vec3<f32>;
+var<private> gl_FragCoord_1: vec4<f32>;
+var<private> fragColor: vec4<f32>;
+fn hash21_f(p: ptr<function, vec2<f32>>) -> f32 {
+let _e494 = (*p);
+(*p) = fract((_e494 * vec2<f32>(105.354f, 406.228f)));
+let _e497 = (*p);
+let _e498 = (*p);
+let _e501 = (*p);
+(*p) = (_e501 + vec2(dot(_e497, (_e498 + vec2<f32>(47.04f, 47.04f)))));
+let _e505 = (*p)[0u];
+let _e507 = (*p)[1u];
+return fract((_e505 * _e507));
+}
+fn gradeToRgb_f(c: ptr<function, vec3<f32>>) -> vec3<f32> {
+let _e494 = (*c);
+let _e502 = (*c)[2u];
+let _e506 = (*c)[1u];
+return (mix(vec3<f32>(1f, 1f, 1f), clamp((abs(((fract((_e494.xxx + vec3<f32>(1f, 0.6666667f, 0.33333334f))) * 6f) - vec3<f32>(3f, 3f, 3f))) - vec3<f32>(1f, 1f, 1f)), vec3<f32>(0f, 0f, 0f), vec3<f32>(1f, 1f, 1f)), vec3(_e506)) * _e502);
+}
+fn gradeToHsv_f(c_1: ptr<function, vec3<f32>>) -> vec3<f32> {
+var q: vec4<f32>;
+var r: vec4<f32>;
+let _e496 = (*c_1);
+let _e501 = (*c_1);
+let _e507 = (*c_1)[2u];
+let _e509 = (*c_1)[1u];
+let _e512 = mix(vec4<f32>(_e496.z, _e496.y, -1f, 0.6666667f), vec4<f32>(_e501.y, _e501.z, 0f, -0.33333334f), vec4(step(_e507, _e509)));
+q = _e512;
+let _e515 = (*c_1)[0u];
+let _e520 = (*c_1)[0u];
+let _e525 = q[0u];
+let _e526 = (*c_1)[0u];
+r = mix(vec4<f32>(_e512.x, _e512.y, _e512.w, _e515), vec4<f32>(_e520, _e512.y, _e512.z, _e512.x), vec4(step(_e525, _e526)));
+let _e531 = r[0u];
+let _e533 = r[3u];
+let _e535 = r[1u];
+let _e537 = (_e531 - min(_e533, _e535));
+let _e539 = r[2u];
+let _e540 = r[3u];
+let _e541 = r[1u];
+let _e548 = r[0u];
+let _e551 = r[0u];
+return vec3<f32>(abs((_e539 + ((_e540 - _e541) / ((6f * _e537) + 0.000001f)))), (_e537 / (_e548 + 0.000001f)), _e551);
+}
+fn grade_f(c_2: ptr<function, vec3<f32>>) -> vec3<f32> {
+var h: vec3<f32>;
+var param: vec3<f32>;
+var param_1: vec3<f32>;
+var phi_6375_: bool;
+let _e498 = given.uCalm;
+let _e499 = (_e498 <= 0f);
+phi_6375_ = _e499;
+if _e499 {
+let _e501 = given.uPull;
+phi_6375_ = (_e501 <= 0f);
+}
+let _e504 = phi_6375_;
+if _e504 {
+let _e505 = (*c_2);
+return _e505;
+}
+let _e506 = (*c_2);
+param = _e506;
+let _e507 = gradeToHsv_f((&param));
+h = _e507;
+let _e509 = given.uArcMid;
+let _e511 = given.uArcWide;
+let _e513 = h[0u];
+let _e521 = h[1u];
+let _e524 = h[2u];
+param_1 = vec3<f32>(fract((_e509 + (_e511 * sin((6.2831855f * (_e513 - 0.32f)))))), (_e521 * 0.9f), _e524);
+let _e526 = gradeToRgb_f((&param_1));
+let _e527 = (*c_2);
+let _e529 = given.uPull;
+(*c_2) = mix(_e527, _e526, vec3(_e529));
+let _e532 = (*c_2);
+let _e534 = (*c_2);
+(*c_2) = mix(_e534, vec3(dot(_e532, vec3<f32>(0.299f, 0.587f, 0.114f))), vec3(_e498));
+let _e538 = min(_e498, 0.5f);
+let _e539 = (*c_2);
+return ((_e539 * (1f - (0.2f * _e538))) + vec3((0.024f * _e538)));
+}
+fn hueShift_f(c_3: ptr<function, vec3<f32>>, turn: ptr<function, f32>) -> vec3<f32> {
+let _e495 = (*turn);
+let _e496 = (_e495 * 6.2831855f);
+let _e497 = cos(_e496);
+let _e498 = (*c_3);
+let _e500 = (*c_3);
+let _e505 = (*c_3);
+return (((_e498 * _e497) + (cross(vec3<f32>(0.57735f, 0.57735f, 0.57735f), _e500) * sin(_e496))) + ((vec3<f32>(0.57735f, 0.57735f, 0.57735f) * dot(vec3<f32>(0.57735f, 0.57735f, 0.57735f), _e505)) * (1f - _e497)));
+}
+fn worldLight_f(c_4: ptr<function, vec3<f32>>) -> f32 {
+let _e494 = (*c_4);
+return dot(_e494, vec3<f32>(0.299f, 0.587f, 0.114f));
+}
+fn worldColour_f(c_5: ptr<function, vec3<f32>>, p_1: ptr<function, vec2<f32>>) -> vec3<f32> {
+var param_2: vec3<f32>;
+var param_3: vec3<f32>;
+var param_4: vec3<f32>;
+var phi_6725_: f32;
+var phi_6726_: vec3<f32>;
+var phi_6727_: f32;
+let _e498 = (*c_5);
+let _e502 = given.uTouch[0u];
+(*c_5) = (min(_e498, vec3<f32>(4f, 4f, 4f)) * exp2((1.5f * _e502)));
+let _e506 = (*c_5);
+let _e509 = given.uTouch[1u];
+(*c_5) = max(mix(vec3<f32>(0.42f, 0.42f, 0.42f), _e506, vec3((1f + (select(1.1f, 0.7f, (_e509 < 0f)) * _e509)))), vec3<f32>(0f, 0f, 0f));
+let _e517 = (*c_5);
+param_2 = _e517;
+let _e518 = worldLight_f((&param_2));
+let _e521 = given.uTouch[3u];
+phi_6725_ = _e518;
+if (_e521 > 0f) {
+let _e523 = (*c_5);
+(*c_5) = max((_e523 + vec3((_e521 * (1f - (2f * min(_e518, 1f)))))), vec3<f32>(0f, 0f, 0f));
+let _e531 = (*c_5);
+param_3 = _e531;
+let _e532 = worldLight_f((&param_3));
+phi_6725_ = _e532;
+}
+let _e534 = phi_6725_;
+let _e536 = given.uToned;
+if (_e536 > 0f) {
+let _e538 = clamp(_e534, 0f, 1f);
+if (_e538 < 0.5f) {
+let _e542 = given.uTones[0i];
+let _e545 = given.uTones[1i];
+phi_6726_ = mix(_e542, _e545, vec3(smoothstep(0f, 0.5f, _e538)));
+} else {
+let _e551 = given.uTones[1i];
+let _e554 = given.uTones[2i];
+phi_6726_ = mix(_e551, _e554, vec3(smoothstep(0.5f, 1f, _e538)));
+}
+let _e559 = phi_6726_;
+let _e560 = (*c_5);
+(*c_5) = mix(_e560, _e559, vec3(_e536));
+}
+let _e563 = (*c_5);
+param_4 = _e563;
+let _e564 = worldLight_f((&param_4));
+let _e566 = (*c_5);
+let _e569 = given.uTouch[2u];
+(*c_5) = max(mix(vec3(_e564), _e566, vec3((1f + (select(1.2f, 1f, (_e569 < 0f)) * _e569)))), vec3<f32>(0f, 0f, 0f));
+let _e579 = given.uMist[3u];
+if (_e579 > 0f) {
+let _e582 = (*p_1)[1u];
+let _e584 = clamp((0.5f + _e582), 0f, 1f);
+let _e586 = given.uMistFrom;
+if (_e586 < 0f) {
+phi_6727_ = mix(1f, (1f - _e584), -(_e586));
+} else {
+phi_6727_ = mix(1f, _e584, _e586);
+}
+let _e593 = phi_6727_;
+let _e594 = (*c_5);
+let _e596 = given.uMist;
+(*c_5) = mix(_e594, _e596.xyz, vec3(clamp((_e579 * mix(1f, (1.4f * _e593), abs(_e586))), 0f, 1f)));
+}
+let _e605 = (*c_5);
+let _e607 = given.uEdge;
+let _e608 = (*p_1);
+return (_e605 * (1f - (_e607 * smoothstep(0.3f, 1.05f, length((_e608 * vec2<f32>(0.8f, 1.1f)))))));
+}
+fn screenOf_f(light: ptr<function, vec3<f32>>) -> vec3<f32> {
+let _e494 = (*light);
+(*light) = max(_e494, vec3<f32>(0f, 0f, 0f));
+let _e496 = (*light);
+let _e497 = (*light);
+let _e501 = (*light);
+(*light) = ((_e496 * (vec3<f32>(1f, 1f, 1f) + (_e497 * 0.18f))) / (vec3<f32>(1f, 1f, 1f) + _e501));
+let _e504 = (*light);
+return pow(_e504, vec3<f32>(0.4545f, 0.4545f, 0.4545f));
+}
+fn nlRowLamps_f(q_1: ptr<function, vec2<f32>>, px: ptr<function, f32>) -> vec2<f32> {
+var e: vec2<f32>;
+var phi_6609_: vec2<f32>;
+var phi_6608_: i32;
+var phi_6612_: vec2<f32>;
+var phi_6610_: i32;
+var local: vec2<f32>;
+var local_1: vec2<f32>;
+var local_2: vec2<f32>;
+let _e497 = (*q_1)[0u];
+let _e499 = (*q_1)[0u];
+let _e502 = (*px);
+let _e504 = (0.0042f + (0.8f * _e502));
+phi_6609_ = vec2<f32>(0f, 0f);
+phi_6608_ = 0i;
+loop {
+let _e506 = phi_6609_;
+let _e508 = phi_6608_;
+local = _e506;
+if (_e508 < 2i) {
+let _e510 = f32(_e508);
+let _e514 = (0.05f - (0.003f * _e510));
+let _e515 = (0.013f * _e510);
+let _e516 = (*q_1)[0u];
+phi_6612_ = _e506;
+phi_6610_ = -1i;
+loop {
+let _e522 = phi_6612_;
+let _e524 = phi_6610_;
+local_1 = _e522;
+if (_e524 <= 1i) {
+let _e527 = (clamp(round(((_e516 - _e515) / _e514)), -7f, 7f) + f32(_e524));
+let _e528 = (*q_1);
+e = (_e528 - vec2<f32>((_e515 + (_e514 * _e527)), (0.272f + (0.04f * _e510))));
+let _e534 = e[1u];
+e[1u] = (_e534 - (((0.022f * _e497) * _e499) * 7.692308f));
+let _e536 = e;
+let _e537 = dot(_e536, _e536);
+local_2 = (_e522 + (vec2<f32>(exp((-(_e537) / (_e504 * _e504))), ((0.00014f / (_e537 + 0.00014f)) * exp((_e537 * -90f)))) * (select(0.7f, 1f, (_e508 == 0i)) * step(abs(_e527), 7.5f))));
+continue;
+} else {
+break;
+}
+continuing {
+let _e565 = local_2;
+phi_6612_ = _e565;
+phi_6610_ = (_e524 + 1i);
+}
+}
+continue;
+} else {
+break;
+}
+continuing {
+let _e561 = local_1;
+phi_6609_ = _e561;
+phi_6608_ = (_e508 + 1i);
+}
+}
+let _e558 = local;
+return _e558;
+}
+fn nlUp_f(a: ptr<function, f32>, b: ptr<function, f32>, x: ptr<function, f32>) -> f32 {
+let _e496 = (*x);
+let _e497 = (*a);
+let _e499 = (*b);
+let _e500 = (*a);
+(*x) = clamp(((_e496 - _e497) / (_e499 - _e500)), 0f, 1f);
+let _e504 = (*x);
+let _e505 = (*x);
+let _e507 = (*x);
+return ((_e504 * _e505) * (3f - (2f * _e507)));
+}
+fn nlHull_f(q_2: ptr<function, vec2<f32>>, px_1: ptr<function, f32>) -> vec2<f32> {
+var param_5: f32;
+var param_6: f32;
+var param_7: f32;
+var param_8: f32;
+var param_9: f32;
+var param_10: f32;
+var param_11: f32;
+var param_12: f32;
+var param_13: f32;
+var phi_6605_: f32;
+var phi_6607_: f32;
+var phi_6606_: f32;
+let _e505 = (*q_2)[0u];
+let _e508 = clamp(((_e505 * 2.1f) + 0.15f), 0f, 1f);
+let _e513 = (*q_2)[0u];
+let _e519 = ((0.07f + (((0.1f * _e508) * _e508) * _e508)) + (0.03f * clamp(((_e513 * -2f) - 0.3f), 0f, 1f)));
+let _e521 = (*q_2)[1u];
+let _e523 = (*q_2)[0u];
+let _e525 = (*q_2)[1u];
+let _e528 = (*q_2)[1u];
+let _e530 = (*q_2)[1u];
+let _e534 = (*q_2)[0u];
+let _e537 = (*q_2)[1u];
+let _e542 = (*q_2)[1u];
+let _e545 = max(max((_e521 - _e519), max((0.83f * (((_e523 - 0.36f) - (0.62f * _e525)) + ((1.2f * _e528) * _e530))), ((-0.47f - _e534) - (0.15f * _e537)))), (-0.02f - _e542));
+let _e546 = (*q_2)[0u];
+let _e548 = (*q_2)[1u];
+param_5 = 0.15f;
+param_6 = 0.145f;
+let _e554 = (*q_2)[1u];
+param_7 = _e554;
+let _e555 = nlUp_f((&param_5), (&param_6), (&param_7));
+let _e558 = (*q_2)[1u];
+let _e563 = (*q_2)[0u];
+let _e567 = (*q_2)[1u];
+let _e572 = min(max(((abs(((_e546 + 0.2f) + (0.1f * (_e548 - 0.1f)))) - 0.1f) - (0.03f * _e555)), (abs((_e558 - 0.13f)) - 0.085f)), max((abs((_e563 + 0.205f)) - 0.065f), (abs((_e567 - 0.225f)) - 0.03f)));
+let _e573 = (*q_2)[0u];
+let _e577 = (*q_2)[1u];
+let _e581 = max((abs((_e573 + 0.2f)) - 0.125f), (abs((_e577 - 0.214f)) - 0.005f));
+let _e582 = (*q_2)[0u];
+let _e584 = (*q_2)[1u];
+let _e589 = (*q_2)[1u];
+let _e594 = (*q_2)[0u];
+let _e598 = (*q_2)[1u];
+let _e604 = (*q_2)[0u];
+let _e612 = (*q_2)[1u];
+let _e616 = (*q_2)[0u];
+let _e622 = min(min(max((abs(((_e582 - 0.37f) + (0.06f * _e584))) - 0.0045f), (abs((_e589 - 0.24f)) - 0.16f)), max((abs((_e594 + 0.4f)) - 0.005f), (abs((_e598 - 0.25f)) - 0.2f))), max(((abs((fract(((_e604 * 6f) + 0.1f)) - 0.5f)) * 0.16666667f) - 0.003f), max((abs((_e612 - 0.17f)) - 0.12f), (abs((_e616 - 0.02f)) - 0.34f))));
+let _e623 = min(_e572, _e581);
+let _e624 = min(_e545, _e623);
+let _e626 = (*q_2)[1u];
+let _e628 = max((_e519 - _e626), 0f);
+let _e634 = (*q_2)[1u];
+let _e636 = max((_e519 - _e634), 0f);
+let _e643 = (*q_2)[1u];
+let _e645 = abs(((_e519 - 0.032f) - _e643));
+phi_6607_ = (((0.012f + (0.7f * exp((_e628 * -90f)))) + (0.09f * exp((_e636 * -22f)))) + (0.07f * exp((_e645 * -400f))));
+if (_e623 < _e545) {
+let _e652 = (*q_2)[0u];
+let _e658 = (*q_2)[1u];
+if (_e581 < _e572) {
+phi_6605_ = 0.9f;
+} else {
+let _e664 = (*q_2)[1u];
+let _e666 = max((0.21f - _e664), 0f);
+let _e672 = (*px_1);
+let _e674 = (*px_1);
+param_8 = _e674;
+param_9 = -(_e672);
+param_10 = max((abs((abs((_e652 + 0.2f)) - 0.04f)) - 0.02f), (abs((_e658 - 0.165f)) - 0.014f));
+let _e675 = nlUp_f((&param_8), (&param_9), (&param_10));
+phi_6605_ = mix((0.02f + (0.2f * exp((_e666 * -30f)))), 1.75f, _e675);
+}
+let _e678 = phi_6605_;
+phi_6607_ = _e678;
+}
+let _e680 = phi_6607_;
+phi_6606_ = _e680;
+if (_e622 < _e624) {
+phi_6606_ = 0.16f;
+}
+let _e683 = phi_6606_;
+let _e684 = (*px_1);
+let _e686 = (*px_1);
+param_11 = _e686;
+param_12 = -(_e684);
+param_13 = min(_e624, _e622);
+let _e687 = nlUp_f((&param_11), (&param_12), (&param_13));
+return vec2<f32>(_e687, _e683);
+}
+fn nlInk_f(k: ptr<function, i32>) -> vec3<f32> {
+let _e494 = (*k);
+let _e497 = given.uKind[_e494];
+let _e498 = (*k);
+let _e501 = given.uKind[_e498];
+return (((_e497 * _e501) * 1.3f) + vec3<f32>(0.08f, 0.08f, 0.08f));
+}
+fn noise_f(p_2: ptr<function, vec2<f32>>) -> f32 {
+var f: vec2<f32>;
+var param_14: vec2<f32>;
+var param_15: vec2<f32>;
+var param_16: vec2<f32>;
+var param_17: vec2<f32>;
+let _e499 = (*p_2);
+let _e500 = floor(_e499);
+let _e501 = (*p_2);
+let _e502 = fract(_e501);
+f = ((_e502 * _e502) * (vec2<f32>(3f, 3f) - (_e502 * 2f)));
+param_14 = _e500;
+let _e507 = hash21_f((&param_14));
+param_15 = (_e500 + vec2<f32>(1f, 0f));
+let _e509 = hash21_f((&param_15));
+let _e511 = f[0u];
+param_16 = (_e500 + vec2<f32>(0f, 1f));
+let _e514 = hash21_f((&param_16));
+param_17 = (_e500 + vec2<f32>(1f, 1f));
+let _e516 = hash21_f((&param_17));
+let _e517 = f[0u];
+let _e520 = f[1u];
+return mix(mix(_e507, _e509, _e511), mix(_e514, _e516, _e517), _e520);
+}
+fn nlNorth_f(x_1: ptr<function, f32>, up: ptr<function, f32>) -> vec3<f32> {
+var param_18: vec2<f32>;
+var param_19: vec2<f32>;
+var param_20: vec2<f32>;
+var param_21: i32;
+var param_22: i32;
+var param_23: f32;
+var param_24: f32;
+var param_25: f32;
+var phi_6553_: vec3<f32>;
+var phi_6552_: i32;
+var local_3: vec3<f32>;
+var local_4: vec3<f32>;
+phi_6553_ = vec3<f32>(0f, 0f, 0f);
+phi_6552_ = 0i;
+loop {
+let _e504 = phi_6553_;
+let _e506 = phi_6552_;
+local_3 = _e504;
+if (_e506 < 2i) {
+let _e508 = f32(_e506);
+let _e509 = (*x_1);
+let _e516 = given.uTime;
+let _e518 = (((_e509 * (1f + (0.4f * _e508))) + (5f * _e508)) + (0.0035f * _e516));
+let _e519 = (*up);
+param_18 = vec2<f32>((_e518 * 2.4f), ((0.02f * _e516) + (_e508 * 9f)));
+let _e528 = noise_f((&param_18));
+let _e530 = (((_e519 - 0.05f) - (0.09f * _e508)) - (0.14f * _e528));
+param_19 = vec2<f32>((_e518 * 24f), (0.05f * _e516));
+let _e534 = noise_f((&param_19));
+param_20 = vec2<f32>(((_e518 * 5f) + 3f), ((0.03f * _e516) + 4f));
+let _e541 = noise_f((&param_20));
+param_21 = 0i;
+let _e545 = nlInk_f((&param_21));
+param_22 = 1i;
+let _e546 = nlInk_f((&param_22));
+param_23 = -0.025f;
+param_24 = 0.012f;
+param_25 = _e530;
+let _e553 = nlUp_f((&param_23), (&param_24), (&param_25));
+let _e555 = max(_e530, 0f);
+local_4 = (_e504 + ((((((mix(_e545, _e546, vec3(clamp((_e530 * 7f), 0f, 1f))) * 1.3f) + vec3<f32>(0.02f, 0.02f, 0.02f)) * _e553) * exp((_e555 * -9f))) * (0.35f + (((0.9f * _e534) * _e541) * 1.6f))) * (1f - (0.35f * _e508))));
+continue;
+} else {
+break;
+}
+continuing {
+let _e589 = local_4;
+phi_6553_ = _e589;
+phi_6552_ = (_e506 + 1i);
+}
+}
+let _e568 = given.uOwn[6i];
+let _e572 = local_3;
+let _e575 = given.uDrone;
+let _e579 = given.uPad;
+let _e583 = given.uHits;
+return ((_e572 * max(-(_e568), 0f)) * (((0.42f + (0.7f * _e575)) + (0.25f * _e579)) + (0.35f * _e583)));
+}
+fn nlM_f(up_1: ptr<function, f32>) -> vec3<f32> {
+let _e496 = given.uKind[1i];
+let _e502 = given.uKind[0i];
+let _e506 = (*up_1);
+let _e507 = max(_e506, 0f);
+let _e515 = given.uPad;
+return (mix(mix(vec3<f32>(1f, 0.86f, 0.7f), ((_e496 * _e496) * 1.25f), vec3<f32>(0.75f, 0.75f, 0.75f)), mix(vec3<f32>(0.3f, 0.44f, 0.66f), ((_e502 * _e502) + vec3<f32>(0.03f, 0.03f, 0.03f)), vec3<f32>(0.75f, 0.75f, 0.75f)), vec3((1f - exp((_e507 * -5f))))) * (0.85f + (0.25f * _e515)));
+}
+fn nlHash_f(p_3: ptr<function, vec2<f32>>) -> vec3<f32> {
+let _e494 = (*p_3);
+let _e497 = fract((_e494.xyx * vec3<f32>(0.1031f, 0.103f, 0.0973f)));
+let _e502 = (_e497 + vec3(dot(_e497, (_e497.yxz + vec3<f32>(33.33f, 33.33f, 33.33f)))));
+return fract(((_e502.xxy + _e502.yzz) * _e502.zyx));
+}
+fn nlStars_f(q_3: ptr<function, vec2<f32>>, more: ptr<function, f32>) -> vec3<f32> {
+var h_1: vec3<f32>;
+var param_26: vec2<f32>;
+var param_27: f32;
+var param_28: f32;
+var param_29: f32;
+let _e500 = (*q_3);
+param_26 = floor((_e500 * 47f));
+let _e503 = nlHash_f((&param_26));
+h_1 = _e503;
+let _e504 = (*q_3);
+let _e512 = nlPx;
+let _e515 = ((((fract((_e504 * 47f)) - vec2<f32>(0.1f, 0.1f)) - (_e503.xy * 0.8f)) * vec2<f32>(0.021276595f, 0.021276595f)) / vec2(max(_e512, 0.0012f)));
+let _e516 = dot(_e515, _e515);
+let _e521 = (*more);
+param_27 = (0.8f - (0.25f * _e521));
+param_28 = 1.02f;
+let _e525 = h_1[2u];
+param_29 = _e525;
+let _e526 = nlUp_f((&param_27), (&param_28), (&param_29));
+let _e529 = (*more);
+return (((vec3<f32>(0.8f, 0.9f, 1f) * exp((_e516 * -1.5f))) * pow(_e526, 3f)) * (0.6f + (0.5f * _e529)));
+}
+fn nlE_f(v: ptr<function, vec2<f32>>) -> f32 {
+let _e494 = (*v);
+let _e495 = (*v);
+return exp(-(dot(_e494, _e495)));
+}
+fn band_f(x_2: ptr<function, f32>) -> f32 {
+let _e494 = (*x_2);
+let _e496 = (clamp(_e494, 0f, 1f) * 15f);
+let _e498 = i32(floor(_e496));
+let _e501 = given.uBands[_e498];
+let _e506 = given.uBands[min((_e498 + 1i), 15i)];
+return mix(_e501, _e506, fract(_e496));
+}
+fn nlV_f(k_1: ptr<function, i32>) -> f32 {
+var phi_6548_: f32;
+var phi_6549_: f32;
+var phi_6550_: f32;
+let _e494 = (*k_1);
+if (_e494 == 0i) {
+let _e497 = given.uDrone;
+phi_6550_ = _e497;
+} else {
+let _e498 = (*k_1);
+if (_e498 == 1i) {
+let _e501 = given.uPad;
+phi_6549_ = _e501;
+} else {
+let _e502 = (*k_1);
+if (_e502 == 2i) {
+let _e505 = given.uTexture;
+phi_6548_ = _e505;
+} else {
+let _e507 = given.uPhrase;
+phi_6548_ = _e507;
+}
+let _e509 = phi_6548_;
+phi_6549_ = _e509;
+}
+let _e511 = phi_6549_;
+phi_6550_ = _e511;
+}
+let _e513 = phi_6550_;
+return _e513;
+}
+fn piece_f(uv: ptr<function, vec2<f32>>) -> vec4<f32> {
+var phi_311_: bool;
+var phi_318_: bool;
+var phi_325_: bool;
+let _e495 = (*uv)[0u];
+let _e496 = (_e495 < 0f);
+phi_311_ = _e496;
+if !(_e496) {
+let _e498 = (*uv)[0u];
+phi_311_ = (_e498 > 1f);
+}
+let _e501 = phi_311_;
+phi_318_ = _e501;
+if !(_e501) {
+let _e504 = (*uv)[1u];
+phi_318_ = (_e504 < 0f);
+}
+let _e507 = phi_318_;
+phi_325_ = _e507;
+if !(_e507) {
+let _e510 = (*uv)[1u];
+phi_325_ = (_e510 > 1f);
+}
+let _e513 = phi_325_;
+if _e513 {
+return vec4<f32>(0f, 0f, 0f, 0f);
+}
+let _e514 = (*uv);
+let _e515 = textureSample(uMapT, uMapS, _e514);
+return _e515;
+}
+fn nlS_f(g: ptr<function, vec2<f32>>) -> f32 {
+var param_30: vec2<f32>;
+var param_31: vec2<f32>;
+var param_32: vec2<f32>;
+var param_33: vec2<f32>;
+let _e498 = (*g);
+param_30 = _e498;
+let _e499 = noise_f((&param_30));
+let _e501 = (*g);
+param_31 = ((_e501 * 2.4f) + vec2<f32>(7f, 7f));
+let _e504 = noise_f((&param_31));
+let _e507 = (*g);
+param_32 = ((_e507 * 6f) + vec2<f32>(2f, 2f));
+let _e510 = noise_f((&param_32));
+let _e513 = (*g);
+param_33 = (_e513 * 14f);
+let _e515 = noise_f((&param_33));
+return ((((_e499 * 0.5f) + (_e504 * 0.28f)) + (_e510 * 0.15f)) + (_e515 * 0.07f));
+}
+fn rot_f(a_1: ptr<function, f32>) -> mat2x2<f32> {
+let _e494 = (*a_1);
+let _e495 = cos(_e494);
+let _e496 = (*a_1);
+let _e497 = sin(_e496);
+return mat2x2<f32>(vec2<f32>(_e495, -(_e497)), vec2<f32>(_e497, _e495));
+}
+fn nlBoats_f(p_4: ptr<function, vec2<f32>>) -> vec3<f32> {
+var q_4: vec2<f32>;
+var param_34: f32;
+var param_35: vec2<f32>;
+var param_36: f32;
+var param_37: f32;
+var param_38: f32;
+var param_39: f32;
+var param_40: f32;
+var param_41: f32;
+var param_42: vec2<f32>;
+var param_43: f32;
+var param_44: f32;
+var param_45: f32;
+var param_46: vec2<f32>;
+var param_47: f32;
+var param_48: f32;
+var param_49: f32;
+var param_50: vec2<f32>;
+var param_51: f32;
+var param_52: f32;
+var param_53: f32;
+var param_54: vec2<f32>;
+var param_55: f32;
+var param_56: f32;
+var param_57: f32;
+var h_2: vec3<f32>;
+var param_58: vec2<f32>;
+var param_59: vec2<f32>;
+var param_60: f32;
+var param_61: f32;
+var param_62: f32;
+var param_63: f32;
+var param_64: f32;
+var param_65: f32;
+var param_66: f32;
+var param_67: f32;
+var param_68: f32;
+var param_69: f32;
+var param_70: f32;
+var param_71: f32;
+var h_3: vec3<f32>;
+var param_72: vec2<f32>;
+var param_73: f32;
+var param_74: f32;
+var param_75: f32;
+var param_76: vec2<f32>;
+var param_77: i32;
+var param_78: f32;
+var param_79: i32;
+var param_80: i32;
+var param_81: f32;
+var param_82: f32;
+var param_83: f32;
+var param_84: f32;
+var param_85: f32;
+var param_86: f32;
+var param_87: f32;
+var param_88: f32;
+var param_89: f32;
+var param_90: vec2<f32>;
+var param_91: f32;
+var param_92: f32;
+var param_93: f32;
+var param_94: vec2<f32>;
+var param_95: f32;
+var param_96: f32;
+var param_97: f32;
+var param_98: f32;
+var param_99: f32;
+var param_100: f32;
+var param_101: f32;
+var param_102: f32;
+var param_103: f32;
+var param_104: f32;
+var param_105: f32;
+var param_106: f32;
+var param_107: f32;
+var param_108: f32;
+var param_109: i32;
+var param_110: i32;
+var param_111: f32;
+var param_112: f32;
+var param_113: f32;
+var param_114: f32;
+var param_115: f32;
+var param_116: f32;
+var param_117: f32;
+var param_118: f32;
+var param_119: f32;
+var bl: vec2<f32>;
+var param_120: f32;
+var param_121: vec2<f32>;
+var param_122: f32;
+var param_123: f32;
+var param_124: f32;
+var param_125: vec2<f32>;
+var m: vec2<f32>;
+var hu: vec2<f32>;
+var param_126: vec2<f32>;
+var param_127: f32;
+var lamps: vec2<f32>;
+var param_128: vec2<f32>;
+var param_129: f32;
+var param_130: f32;
+var param_131: f32;
+var param_132: f32;
+var param_133: f32;
+var param_134: f32;
+var param_135: f32;
+var param_136: f32;
+var param_137: i32;
+var param_138: vec2<f32>;
+var param_139: f32;
+var param_140: f32;
+var param_141: f32;
+var param_142: f32;
+var param_143: f32;
+var param_144: f32;
+var param_145: f32;
+var param_146: f32;
+var param_147: f32;
+var param_148: f32;
+var param_149: f32;
+var param_150: f32;
+var param_151: f32;
+var param_152: f32;
+var param_153: f32;
+var param_154: vec2<f32>;
+var param_155: vec2<f32>;
+var t: vec2<f32>;
+var l: vec2<f32>;
+var param_156: f32;
+var param_157: f32;
+var param_158: f32;
+var param_159: f32;
+var param_160: f32;
+var param_161: f32;
+var param_162: f32;
+var param_163: vec2<f32>;
+var param_164: f32;
+var param_165: f32;
+var param_166: f32;
+var param_167: i32;
+var param_168: f32;
+var param_169: f32;
+var param_170: f32;
+var phi_6615_: f32;
+var phi_6614_: f32;
+var phi_6613_: i32;
+var phi_6705_: f32;
+var phi_6704_: f32;
+var local_5: f32;
+var local_6: f32;
+var local_7: f32;
+var local_8: f32;
+var phi_6663_: f32;
+var phi_6656_: f32;
+var phi_6662_: f32;
+var phi_6655_: f32;
+var phi_6645_: f32;
+var phi_6637_: f32;
+var phi_6631_: f32;
+var phi_6619_: f32;
+var phi_6694_: vec3<f32>;
+var phi_6687_: vec3<f32>;
+var phi_6668_: vec3<f32>;
+var phi_6623_: vec3<f32>;
+var phi_6617_: i32;
+var phi_6722_: vec3<f32>;
+var phi_6720_: vec3<f32>;
+var phi_6709_: vec3<f32>;
+var phi_6718_: vec3<f32>;
+var local_9: vec3<f32>;
+var local_10: vec3<f32>;
+var phi_6625_: vec3<f32>;
+var phi_6624_: vec3<f32>;
+var phi_6627_: vec3<f32>;
+var phi_6626_: vec3<f32>;
+var phi_6673_: vec3<f32>;
+var phi_6651_: vec3<f32>;
+var local_11: vec3<f32>;
+var phi_6678_: f32;
+var phi_6675_: vec3<f32>;
+var phi_6698_: f32;
+var phi_6697_: f32;
+var phi_6682_: vec3<f32>;
+var local_12: vec3<f32>;
+var local_13: vec3<f32>;
+var local_14: f32;
+var local_15: f32;
+var local_16: vec3<f32>;
+var local_17: vec3<f32>;
+var local_18: vec3<f32>;
+var local_19: vec3<f32>;
+let _e641 = given.uCue;
+let _e647 = given.uOwn[5i];
+let _e650 = given.uOwn[3i];
+let _e653 = given.uOwn[4i];
+let _e657 = given.uTime;
+param_34 = ((-0.012f - (0.03f * ((4f * _e641) * (1f - _e641)))) - (0.006f * sin((_e657 * 0.23f))));
+let _e662 = rot_f((&param_34));
+let _e663 = (*p_4);
+let _e664 = (_e662 * _e663);
+q_4 = _e664;
+let _e670 = ((0.02f + (0.15f * _e647)) + (0.004f * sin((_e657 * 0.31f))));
+let _e672 = q_4[1u];
+let _e673 = (_e672 - _e670);
+let _e674 = -(_e673);
+let _e676 = exp2((0.8f * _e647));
+let _e678 = exp2((1.2f * _e650));
+let _e681 = given.uOwn[1i];
+let _e686 = vec3(abs(_e681));
+let _e687 = mix(vec3<f32>(0.6f, 1f, 0.8f), select(vec3<f32>(0.4f, 0.5f, 1f), vec3<f32>(1f, 0.56f, 0.2f), vec3((_e681 < 0f))), _e686);
+if (_e673 > -0.001f) {
+let _e690 = (0.6f / (_e673 + 0.07f));
+let _e692 = q_4[0u];
+let _e695 = given.uTravel;
+param_35 = (vec2<f32>((_e692 * _e690), (_e690 + (_e695 * 0.006f))) * vec2<f32>(1f, 1.5f));
+let _e700 = nlS_f((&param_35));
+param_36 = 0.08f;
+param_37 = 0.36f;
+param_38 = ((_e700 + (0.45f * min(_e650, 0f))) + (0.2f * max(_e650, 0f)));
+let _e707 = nlUp_f((&param_36), (&param_37), (&param_38));
+param_39 = 0f;
+param_40 = 0.1f;
+param_41 = _e673;
+let _e708 = nlUp_f((&param_39), (&param_40), (&param_41));
+phi_6662_ = 0f;
+phi_6655_ = 0f;
+phi_6645_ = 0f;
+phi_6637_ = 0f;
+phi_6631_ = (_e707 * _e708);
+phi_6619_ = _e700;
+} else {
+let _e712 = ((0.2f * _e676) / max(_e674, 0.0015f));
+let _e714 = q_4[0u];
+let _e716 = vec2<f32>((_e714 * _e712), _e712);
+param_42 = ((_e716 * vec2<f32>(5f, 11f)) + vec2<f32>(0f, (_e657 * 0.16f)));
+let _e721 = noise_f((&param_42));
+param_43 = 14f;
+param_44 = 2f;
+param_45 = _e712;
+let _e724 = nlUp_f((&param_43), (&param_44), (&param_45));
+param_46 = ((_e716 * vec2<f32>(28f, 52f)) + vec2<f32>(3f, (_e657 * -0.23f)));
+let _e731 = noise_f((&param_46));
+param_47 = 4f;
+param_48 = 0.6f;
+param_49 = _e712;
+let _e735 = nlUp_f((&param_47), (&param_48), (&param_49));
+param_50 = ((_e716 * vec2<f32>(85f, 125f)) + vec2<f32>((_e657 * 0.2f), 9f));
+let _e741 = noise_f((&param_50));
+param_51 = 1.4f;
+param_52 = 0.4f;
+param_53 = _e712;
+let _e745 = nlUp_f((&param_51), (&param_52), (&param_53));
+param_54 = ((_e716 * vec2<f32>(190f, 330f)) + vec2<f32>(5f, (_e657 * 0.3f)));
+let _e751 = noise_f((&param_54));
+let _e759 = (((((0.6f * (_e721 - 0.5f)) + ((0.75f * _e724) * (_e731 - 0.5f))) + ((0.8f * _e735) * (_e741 - 0.5f))) + ((0.8f * _e745) * (_e751 - 0.5f))) * exp2((-1.6f * max(-(_e653), 0f))));
+param_55 = -0.15f;
+param_56 = 0.5f;
+param_57 = _e759;
+let _e760 = nlUp_f((&param_55), (&param_56), (&param_57));
+phi_6663_ = 0f;
+phi_6656_ = 0f;
+if (_e653 > 0f) {
+let _e764 = (_e716 * vec2<f32>(9f, 10f));
+phi_6615_ = 0f;
+phi_6614_ = 9f;
+phi_6613_ = 0i;
+loop {
+let _e768 = phi_6615_;
+let _e770 = phi_6614_;
+let _e772 = phi_6613_;
+local_5 = _e770;
+local_6 = _e768;
+local_7 = _e768;
+local_8 = _e770;
+if (_e772 < 4i) {
+let _e780 = (floor((_e764 - vec2<f32>(0.5f, 0.5f))) + vec2<f32>(f32((_e772 & 1i)), f32((_e772 >> u32(1i)))));
+param_58 = (_e780 + vec2<f32>(50f, 50f));
+let _e782 = nlHash_f((&param_58));
+h_2 = _e782;
+let _e791 = h_2[2u];
+param_59 = ((_e764 * 2.6f) + vec2((_e791 * 9f)));
+let _e795 = noise_f((&param_59));
+let _e799 = h_2[2u];
+let _e801 = ((length((((_e780 + vec2<f32>(0.3f, 0.3f)) + (_e782.xy * 0.4f)) - _e764)) * (0.85f + (0.35f * _e795))) - (0.06f * _e799));
+phi_6705_ = _e768;
+phi_6704_ = _e770;
+if (_e801 < _e770) {
+let _e803 = h_2[2u];
+phi_6705_ = _e803;
+phi_6704_ = _e801;
+}
+let _e805 = phi_6705_;
+let _e807 = phi_6704_;
+local_14 = _e805;
+local_15 = _e807;
+continue;
+} else {
+break;
+}
+continuing {
+let _e1874 = local_14;
+phi_6615_ = _e1874;
+let _e1877 = local_15;
+phi_6614_ = _e1877;
+phi_6613_ = (_e772 + 1i);
+}
+}
+param_60 = 0.4f;
+param_61 = 0.35f;
+let _e810 = local_5;
+param_62 = _e810;
+let _e811 = nlUp_f((&param_60), (&param_61), (&param_62));
+let _e815 = local_6;
+param_63 = (1f - _e653);
+param_64 = (1.3f - _e653);
+param_65 = (_e815 + 0.25f);
+let _e817 = nlUp_f((&param_63), (&param_64), (&param_65));
+param_66 = 9f;
+param_67 = 2f;
+param_68 = _e712;
+let _e819 = nlUp_f((&param_66), (&param_67), (&param_68));
+let _e822 = local_7;
+param_69 = 0.24f;
+param_70 = 0.36f;
+let _e826 = local_8;
+param_71 = _e826;
+let _e827 = nlUp_f((&param_69), (&param_70), (&param_71));
+phi_6663_ = ((_e811 * _e817) * _e819);
+phi_6656_ = ((0.6f + (0.7f * _e822)) + (0.6f * _e827));
+}
+let _e831 = phi_6663_;
+let _e833 = phi_6656_;
+phi_6662_ = _e831;
+phi_6655_ = _e833;
+phi_6645_ = (0.3f + (1.6f * _e760));
+phi_6637_ = _e759;
+phi_6631_ = 0f;
+phi_6619_ = 0f;
+}
+let _e835 = phi_6662_;
+let _e837 = phi_6655_;
+let _e839 = phi_6645_;
+let _e841 = phi_6637_;
+let _e843 = phi_6631_;
+let _e845 = phi_6619_;
+let _e848 = given.uOwn[2i];
+let _e849 = (0.65f * _e848);
+let _e852 = q_4[0u];
+phi_6694_ = vec3<f32>(0f, 0f, 0f);
+phi_6687_ = vec3<f32>(0f, 0f, 0f);
+phi_6668_ = vec3<f32>(0f, 0f, 0f);
+phi_6623_ = vec3<f32>(0f, 0f, 0f);
+phi_6617_ = 0i;
+loop {
+let _e856 = phi_6694_;
+let _e858 = phi_6687_;
+let _e860 = phi_6668_;
+let _e862 = phi_6623_;
+let _e864 = phi_6617_;
+local_9 = _e862;
+local_10 = _e862;
+local_11 = _e860;
+local_12 = _e858;
+local_13 = _e856;
+if (_e864 < 6i) {
+let _e866 = (_e864 / 3i);
+let _e867 = f32(_e866);
+let _e871 = (round((_e852 * 8.695652f)) + f32((_e864 - (3i * _e866))));
+let _e872 = (_e871 - 1f);
+param_72 = vec2<f32>((_e871 + 69f), (3f + _e867));
+let _e876 = nlHash_f((&param_72));
+h_3 = _e876;
+let _e878 = h_3[0u];
+let _e881 = h_3[2u];
+let _e885 = h_3[0u];
+let _e888 = (_e872 + (0.7f * (_e885 - 0.5f)));
+let _e890 = q_4[0u];
+let _e891 = (_e890 - (_e888 * 0.115f));
+let _e892 = abs(_e891);
+param_73 = (0.72f + _e849);
+param_74 = (_e849 + 0.62f);
+param_75 = fract(((_e878 * 13f) + (_e881 * 7f)));
+let _e894 = nlUp_f((&param_73), (&param_74), (&param_75));
+let _e896 = h_3[1u];
+let _e899 = h_3[1u];
+let _e901 = h_3[1u];
+let _e905 = (mix((0.0025f + (0.016f * _e896)), (0.018f + ((0.075f * _e899) * _e901)), _e867) * _e676);
+let _e908 = (0.1f + ((_e905 * 10f) / _e676));
+let _e915 = ((_e673 + _e905) - ((0.0015f * sin(((_e657 * 0.4f) + _e872))) * _e908));
+let _e917 = (0.02f * _e908);
+let _e918 = ((_e915 - 0.006f) - _e917);
+let _e919 = h_3[2u];
+let _e921 = i32((_e919 * 3.99f));
+let _e922 = h_3[2u];
+let _e928 = given.uEnergy;
+let _e935 = h_3[1u];
+param_76 = vec2<f32>(clamp((0.5f + (_e888 * 0.052272726f)), 0f, 1f), ((0.06f + (0.4f * _e867)) + (0.45f * _e935)));
+let _e939 = piece_f((&param_76));
+param_77 = _e921;
+let _e942 = nlV_f((&param_77));
+param_78 = clamp((0.5f + (_e888 * 0.0575f)), 0f, 1f);
+let _e948 = band_f((&param_78));
+let _e951 = given.uLevel;
+param_79 = _e921;
+let _e958 = nlInk_f((&param_79));
+param_80 = _e921;
+let _e960 = nlV_f((&param_80));
+param_81 = 0.13f;
+param_82 = 0.08f;
+param_83 = _e892;
+let _e969 = nlUp_f((&param_81), (&param_82), (&param_83));
+let _e970 = ((((_e687 * mix(vec3<f32>(1f, 1f, 1f), (_e958 * 1.8f), vec3((0.55f * clamp((_e960 * 1.4f), 0f, 1f))))) * ((0.3f + (0.4f * fract((_e922 * 7f)))) + ((0.35f + _e928) * (((_e939.w * 1.3f) + (1.6f * _e942)) + ((0.7f * _e948) * (0.4f + (0.6f * _e951))))))) * _e894) * _e969);
+phi_6722_ = _e856;
+phi_6720_ = _e858;
+phi_6709_ = _e862;
+if (_e915 > (-0.02f - (0.2f * max(max(_e650, _e647), 0f)))) {
+let _e976 = nlPx;
+let _e980 = ((0.001f + (0.65f * _e976)) + (0.0011f * _e908));
+let _e983 = max((_e892 - (0.008f * _e908)), 0f);
+let _e985 = (_e918 * _e918);
+let _e986 = ((_e983 * _e983) + _e985);
+let _e987 = max(_e918, 0f);
+let _e1008 = given.uTone;
+let _e1011 = (((0.002f + (0.005f * _e908)) + (0.05f * _e987)) * (1.4f - (0.8f * _e1008)));
+let _e1012 = h_3[0u];
+let _e1014 = h_3[0u];
+let _e1023 = given.uSpace;
+param_84 = -0.002f;
+param_85 = 0.01f;
+param_86 = _e918;
+let _e1035 = nlUp_f((&param_84), (&param_85), (&param_86));
+let _e1037 = h_3[0u];
+let _e1052 = (0.05f + _e917);
+let _e1057 = (_e845 - 0.5f);
+let _e1059 = ((((_e673 - 0.06f) - (_e905 * 2.5f)) * 2f) + (0.22f * _e1057));
+let _e1061 = (_e891 + (0.16f * _e1057));
+param_87 = 0.12f;
+param_88 = 0.02f;
+param_89 = _e892;
+let _e1071 = nlUp_f((&param_87), (&param_88), (&param_89));
+phi_6722_ = (_e856 + (_e970 * ((6f * exp((-(_e986) / (_e980 * _e980)))) + (0.2f * exp((-(sqrt(_e986)) / (0.004f + (0.012f * _e908))))))));
+phi_6720_ = (_e858 + ((_e970 * _e678) * (((exp((((-(_e891) * _e891) / (_e1011 * _e1011)) - (_e987 / ((((0.025f + ((0.07f * _e1012) * _e1014)) + (0.05f * _e908)) * (0.6f + (0.4f * _e678))) * (0.7f + (0.6f * _e1023)))))) * _e1035) * (0.05f + (0.3f * _e1037))) + (0.03f * exp((-(((_e891 * _e891) + _e985)) / (0.0008f + (0.006f * _e908))))))));
+phi_6709_ = (_e862 + (((_e970 * exp((-(((_e1061 * _e1061) + (_e1059 * _e1059))) / (_e1052 * _e1052)))) * 0.12f) * _e1071));
+}
+let _e1075 = phi_6722_;
+let _e1077 = phi_6720_;
+let _e1079 = phi_6709_;
+local_16 = _e1075;
+local_17 = _e1077;
+local_19 = _e1079;
+phi_6718_ = _e860;
+if (_e673 < 0.02f) {
+let _e1082 = max(-(_e915), 0f);
+let _e1086 = ((0.003f + (0.004f * _e908)) + (0.05f * _e1082));
+let _e1090 = (_e891 + (_e841 * (0.006f + (0.1f * _e1082))));
+param_90 = vec2<f32>((_e891 / (0.014f + (0.05f * _e908))), (_e915 / (0.003f + (0.012f * _e908))));
+let _e1098 = nlE_f((&param_90));
+param_91 = 0.001f;
+param_92 = -0.001f;
+param_93 = _e915;
+let _e1114 = nlUp_f((&param_91), (&param_92), (&param_93));
+phi_6718_ = (_e860 + (_e970 * (((0.14f * _e1098) * (0.4f + (0.6f * _e839))) + ((((0.8f * _e839) * exp((((-(_e1090) * _e1090) / (_e1086 * _e1086)) - (_e1082 / (0.025f + (0.08f * _e908)))))) * _e1114) / (1f + (14f * _e1082))))));
+}
+let _e1123 = phi_6718_;
+local_18 = _e1123;
+continue;
+} else {
+break;
+}
+continuing {
+let _e1895 = local_16;
+phi_6694_ = _e1895;
+let _e1898 = local_17;
+phi_6687_ = _e1898;
+let _e1901 = local_18;
+phi_6668_ = _e1901;
+let _e1904 = local_19;
+phi_6623_ = _e1904;
+phi_6617_ = (_e864 + 1i);
+}
+}
+let _e1125 = nlDu;
+let _e1128 = nlLit;
+let _e1129 = nlB1_;
+let _e1131 = abs(_e673);
+let _e1136 = ((vec3<f32>(0.003f, 0.0055f, 0.011f) + (vec3<f32>(0.03f, 0.03f, 0.08f) * _e1125)) + ((_e1129 * _e1128) * exp((_e1131 * -24f))));
+phi_6673_ = _e1136;
+if (_e673 > -0.01f) {
+param_94 = _e664;
+param_95 = 0.6f;
+let _e1138 = nlStars_f((&param_94), (&param_95));
+param_96 = 0.04f;
+param_97 = 0.12f;
+param_98 = _e673;
+let _e1139 = nlUp_f((&param_96), (&param_97), (&param_98));
+let _e1141 = nlNi;
+let _e1146 = (_e1136 + ((_e1138 * _e1139) * clamp((_e1141 - (2f * _e650)), 0f, 1f)));
+let _e1147 = nlDu;
+let _e1150 = nlNi;
+let _e1156 = nlLit;
+let _e1157 = nlB1_;
+let _e1164 = q_4[0u];
+let _e1172 = ((vec2<f32>((_e1164 - 0.46f), (_e673 - 0.15f)) + vec2((0.03f * (_e845 - 0.5f)))) * vec2<f32>(0.75f, 1.5f));
+let _e1174 = given.uHits;
+let _e1177 = given.uEnergy;
+let _e1180 = dot(_e1172, _e1172);
+let _e1191 = given.uLevel;
+let _e1199 = local_9;
+let _e1207 = given.uMic;
+let _e1211 = ((((((vec3<f32>(0.006f, 0.009f, 0.013f) + (vec3<f32>(0.06f, 0.045f, 0.08f) * _e1147)) + (vec3<f32>(0.012f, 0.016f, 0.024f) * _e1150)) * (0.3f + (1.2f * _e845))) + (((_e1157 * _e1156) * 0.12f) * exp((_e673 * -7f)))) + ((((vec3<f32>(0.7f, 0.8f, 1f) * _e1174) * (0.7f + _e1177)) * exp((_e1180 * -70f))) * (0.15f + ((1.6f * _e845) * _e845)))) + (((_e1199 + ((_e687 * (0.007f + (0.02f * _e1191))) * exp((_e673 * -4f)))) * ((((6f * _e845) * _e845) * _e845) + 0.2f)) * (1f + (0.4f * _e1207))));
+let _e1214 = given.uOwn[6i];
+let _e1215 = max(_e1214, 0f);
+phi_6625_ = _e1211;
+phi_6624_ = _e1146;
+if (_e1215 > 0f) {
+param_99 = _e673;
+let _e1217 = nlM_f((&param_99));
+let _e1218 = vec3(_e1215);
+param_100 = 0f;
+let _e1220 = nlM_f((&param_100));
+let _e1225 = local_10;
+phi_6625_ = mix(_e1211, ((_e1220 * (0.55f + (0.75f * _e845))) + _e1225), _e1218);
+phi_6624_ = mix(_e1146, _e1217, _e1218);
+}
+let _e1229 = phi_6625_;
+let _e1231 = phi_6624_;
+phi_6627_ = _e1229;
+phi_6626_ = _e1231;
+if (max(-(_e1214), 0f) > 0f) {
+let _e1235 = q_4[0u];
+param_101 = _e1235;
+param_102 = _e673;
+let _e1236 = nlNorth_f((&param_101), (&param_102));
+phi_6627_ = (_e1229 + (_e1236 * 0.25f));
+phi_6626_ = (_e1231 + _e1236);
+}
+let _e1241 = phi_6627_;
+let _e1243 = phi_6626_;
+phi_6673_ = mix(_e1243, _e1241, vec3((_e843 * (1f - (0.45f * _e1215)))));
+}
+let _e1250 = phi_6673_;
+let _e1253 = nlDu;
+let _e1255 = (0.6f + _e841);
+let _e1258 = nlLit;
+let _e1259 = nlB1_;
+let _e1267 = nlNi;
+let _e1269 = q_4[0u];
+let _e1271 = q_4[0u];
+let _e1282 = given.uOwn[6i];
+let _e1283 = max(_e1282, 0f);
+param_103 = (_e673 * -1.4f);
+let _e1285 = nlM_f((&param_103));
+let _e1290 = given.uHits;
+let _e1291 = (0.5f * _e1290);
+param_104 = 0f;
+param_105 = 0.3f;
+param_106 = _e841;
+let _e1292 = nlUp_f((&param_104), (&param_105), (&param_106));
+let _e1301 = (((((vec3<f32>(0.0014f, 0.003f, 0.0045f) * (1f + _e841)) + ((vec3<f32>(0.03f, 0.026f, 0.05f) * _e1253) * _e1255)) + ((((_e1259 * _e1258) * 0.5f) * exp((_e673 * 10f))) * _e1255)) + ((vec3<f32>(0.006f, 0.009f, 0.013f) * _e1267) * (0.5f + ((_e839 * exp(((-(_e1269) * _e1271) * 8f))) * 2f)))) + (((_e1285 * _e1283) * ((0.72f + (0.5f * _e841)) + (_e1291 * _e1292))) * mix(vec3<f32>(0.75f, 0.85f, 0.9f), vec3<f32>(1f, 1f, 1f), vec3(exp((_e673 * 5f))))));
+let _e1303 = max(-(_e1282), 0f);
+phi_6651_ = _e1301;
+if (_e1303 > 0f) {
+let _e1305 = q_4[0u];
+param_107 = (_e1305 + (0.02f * _e841));
+param_108 = ((_e673 * -0.8f) + (0.03f * _e841));
+let _e1311 = nlNorth_f((&param_107), (&param_108));
+param_109 = 0i;
+let _e1313 = nlInk_f((&param_109));
+phi_6651_ = (_e1301 + ((_e1311 + (_e1313 * (_e1303 * 0.05f))) * (0.3f + (0.55f * _e839))));
+}
+let _e1321 = phi_6651_;
+param_110 = 0i;
+let _e1325 = nlInk_f((&param_110));
+let _e1330 = nlDu;
+let _e1338 = local_11;
+let _e1343 = given.uKeys;
+param_111 = 0.2f;
+param_112 = 0.6f;
+param_113 = _e841;
+let _e1345 = nlUp_f((&param_111), (&param_112), (&param_113));
+let _e1351 = nlPx;
+param_114 = -(_e1351);
+let _e1353 = nlPx;
+param_115 = _e1353;
+param_116 = _e674;
+let _e1354 = nlUp_f((&param_114), (&param_115), (&param_116));
+let _e1359 = given.uRes[0u];
+let _e1363 = given.uRes[1u];
+param_117 = 0.3f;
+param_118 = 0.8f;
+param_119 = ((0.5f * _e1359) / _e1363);
+let _e1365 = nlUp_f((&param_117), (&param_118), (&param_119));
+let _e1369 = (mix(0.48f, 0.6f, _e1365) * exp2((-0.4f * _e647)));
+param_120 = (0.01f * sin((_e657 * 0.43f)));
+let _e1381 = rot_f((&param_120));
+let _e1385 = ((_e1381 * (_e664 - vec2<f32>(mix(-0.03f, -0.45f, _e1365), ((_e670 - (0.19f * _e676)) + (0.003f * sin((_e657 * 0.55f))))))) / vec2(_e1369));
+bl = _e1385;
+let _e1386 = nlPx;
+let _e1387 = (_e1386 / _e1369);
+let _e1389 = given.uEnergy;
+param_121 = vec2<f32>(0.28f, 0.5f);
+let _e1391 = piece_f((&param_121));
+let _e1394 = given.uLevel;
+let _e1399 = given.uMic;
+let _e1403 = (((0.6f + ((0.5f * _e1389) * (_e1391.w + _e1394))) + (0.5f * _e1399)) + (0.4f * _e641));
+let _e1406 = given.uOwn[7i];
+let _e1408 = max(-(_e1406), 0f);
+let _e1409 = (1f - _e1408);
+let _e1413 = (1f - (0.6f * _e1283));
+let _e1415 = (((mix(_e687, vec3<f32>(1f, 1f, 1f), vec3<f32>(0.3f, 0.3f, 0.3f)) * _e1403) * _e1413) * _e1409);
+let _e1417 = bl[0u];
+param_122 = 1.3f;
+param_123 = 0.5f;
+param_124 = abs(_e1417);
+let _e1419 = nlUp_f((&param_122), (&param_123), (&param_124));
+let _e1420 = (_e1419 * _e1409);
+let _e1422 = bl[1u];
+let _e1423 = step(_e1422, 0f);
+let _e1424 = bl[1u];
+let _e1426 = max(-(_e1424), 0f);
+let _e1427 = bl[0u];
+let _e1429 = bl[1u];
+param_125 = vec2<f32>((_e1427 * 1.35f), ((_e1429 + 0.08f) * 3.6f));
+let _e1437 = nlE_f((&param_125));
+let _e1445 = (mix(_e1250, ((mix(_e1321, ((((vec3<f32>(0.5f, 0.55f, 0.6f) * _e1283) * _e837) + ((vec3<f32>(0.035f, 0.05f, 0.06f) + (_e1325 * (_e1303 * 0.07f))) * _e837)) + (vec3<f32>(0.05f, 0.04f, 0.06f) * _e1330)), vec3(_e835)) + (_e1338 * (1f - (0.5f * _e835)))) + ((((_e687 * 0.4f) * _e1343) * _e1345) * exp((_e673 * 4f)))), vec3(_e1354)) + ((_e1415 * (_e1354 * _e1420)) * (((mix(vec3<f32>(0.4f, 0.95f, 0.85f), vec3<f32>(0.8f, 0.8f, 0.8f), _e686) * 0.13f) * _e1437) * ((0.25f + _e839) + ((2f * _e835) * _e837)))));
+let _e1446 = bl[0u];
+let _e1458 = mix(_e1385, vec2<f32>((_e1446 + (_e841 * (0.03f + (0.3f * _e1426)))), ((_e1426 * 0.92f) + ((_e841 * 0.5f) * (0.03f + _e1426)))), vec2(_e1423));
+m = _e1458;
+param_126 = _e1458;
+param_127 = ((_e1387 * (1f + _e1423)) + (0.03f * _e1423));
+let _e1463 = nlHull_f((&param_126), (&param_127));
+hu = _e1463;
+param_128 = _e1385;
+param_129 = _e1387;
+let _e1464 = nlRowLamps_f((&param_128), (&param_129));
+lamps = _e1464;
+let _e1466 = hu[0u];
+let _e1467 = bl[0u];
+param_130 = 0.62f;
+param_131 = 0.58f;
+param_132 = abs(_e1467);
+let _e1469 = nlUp_f((&param_130), (&param_131), (&param_132));
+let _e1471 = ((_e1466 * _e1469) * _e1420);
+let _e1473 = hu[1u];
+let _e1477 = bl[0u];
+let _e1479 = bl[0u];
+let _e1487 = (_e1283 * 0.25f);
+let _e1488 = hu[1u];
+param_133 = 0.1f;
+let _e1490 = nlM_f((&param_133));
+let _e1493 = (((((vec3<f32>(0.5f, 0.52f, 0.5f) * _e1473) * _e1415) + vec3<f32>(0.0015f, 0.0025f, 0.003f)) * (0.45f + (0.55f * exp(((-(_e1477) * _e1479) * 5f))))) + ((vec3<f32>(0.06f, 0.055f, 0.06f) * _e1283) + (_e1490 * (_e1487 * _e1488))));
+phi_6678_ = _e1471;
+phi_6675_ = _e1493;
+if (_e1406 > 0f) {
+let _e1496 = m[1u];
+let _e1499 = m[0u];
+let _e1501 = ((_e1496 - 0.13f) - (0.16f * _e1499));
+let _e1502 = (_e1501 * 1.6666666f);
+let _e1506 = abs((fract((_e1501 * 10f)) - 0.5f));
+let _e1510 = m[0u];
+let _e1512 = m[0u];
+let _e1525 = m[0u];
+param_134 = _e1387;
+param_135 = -(_e1387);
+param_136 = max(max((((_e1501 * 0.33333334f) - 0.2f) - _e1510), (((_e1512 - 0.29f) + ((_e1501 * 0.099999994f) * _e1502)) + ((_e1506 * 0.1f) * (2f - (2f * _e1506))))), (max((_e1501 * -1.6666666f), ((_e1502 - 1f) - (0.7f * _e1525))) * 0.6f));
+let _e1531 = nlUp_f((&param_134), (&param_135), (&param_136));
+let _e1532 = (_e1531 * _e1406);
+param_137 = 1i;
+let _e1538 = nlInk_f((&param_137));
+param_138 = (_e1458 * vec2<f32>(14f, 60f));
+let _e1545 = noise_f((&param_138));
+let _e1550 = abs((_e1502 - 0.2f));
+let _e1562 = nlNi;
+phi_6678_ = max(_e1471, ((_e1532 * _e1420) * (1f - (0.45f * _e1423))));
+phi_6675_ = mix(_e1493, (((((_e1538 * 1.6f) + vec3<f32>(0.03f, 0.03f, 0.03f)) * (1f - (0.55f * exp(((_e1506 * -2f) / (0.06f + (8f * _e1387))))))) * (0.8f + (0.2f * _e1545))) * ((((_e1415 * ((0.9f * exp((_e1550 * -3f))) + 0.1f)) + vec3((_e1283 * (0.5f + (_e1501 * 0.8333333f))))) + vec3((_e1562 * 0.12f))) + vec3<f32>(0.02f, 0.02f, 0.02f))), vec3((_e1532 * (1f - _e1471))));
+}
+let _e1578 = phi_6678_;
+let _e1580 = phi_6675_;
+param_139 = 1f;
+param_140 = 1.7f;
+let _e1582 = hu[1u];
+param_141 = _e1582;
+let _e1583 = nlUp_f((&param_139), (&param_140), (&param_141));
+let _e1591 = (1f - _e1423);
+let _e1594 = bl[1u];
+let _e1596 = bl[0u];
+let _e1598 = bl[0u];
+param_142 = (0.0016f + _e1387);
+param_143 = 0f;
+param_144 = abs(((_e1594 - 0.281f) - ((0.17f * _e1596) * _e1598)));
+let _e1602 = nlUp_f((&param_142), (&param_143), (&param_144));
+let _e1604 = bl[0u];
+let _e1612 = ((_e1385 - vec2<f32>(0f, 0.29f)) * vec2<f32>(1f, 1.6f));
+let _e1614 = lamps[0u];
+let _e1617 = lamps[1u];
+let _e1620 = (_e1426 - 0.34f);
+let _e1626 = m[0u];
+param_145 = 0.48f;
+param_146 = 0.3f;
+param_147 = abs(_e1626);
+let _e1628 = nlUp_f((&param_145), (&param_146), (&param_147));
+param_148 = -0.05f;
+param_149 = 0.5f;
+param_150 = (_e841 + (0.06f * max(-(_e653), 0f)));
+let _e1634 = nlUp_f((&param_148), (&param_149), (&param_150));
+let _e1649 = dot(_e1612, _e1612);
+let _e1654 = bl[0u];
+let _e1656 = bl[0u];
+let _e1659 = bl[1u];
+param_151 = 0.1f;
+param_152 = 0.45f;
+let _e1666 = bl[1u];
+param_153 = _e1666;
+let _e1667 = nlUp_f((&param_151), (&param_152), (&param_153));
+let _e1671 = (((mix(_e1445, mix(mix(_e1580, (vec3<f32>(0.9f, 0.42f, 0.13f) * _e1403), vec3(_e1583)), (_e1445 * 0.3f), vec3(_e1423)), vec3(_e1578)) * (1f - ((((0.5f * _e1591) * _e1602) * step(abs(_e1604), 0.37f)) * _e1409))) + (_e1415 * mix(((_e1614 * 5f) + (_e1617 * 0.9f)), (((((1.5f * exp(((-11f * _e1620) * _e1620))) * _e1628) * _e1634) * (1f - (0.9f * _e835))) * (1f - (0.6f * _e1578))), _e1423))) + (((_e1415 * (1f - (0.85f * _e1578))) * _e678) * ((0.07f * exp((_e1649 * -6f))) + ((0.06f * exp((((-(_e1654) * _e1656) * 9f) - (max((_e1659 - 0.3f), 0f) * 2.2f)))) * _e1667))));
+phi_6698_ = _e1423;
+phi_6697_ = _e1578;
+phi_6682_ = _e1671;
+if (_e1409 < 1f) {
+let _e1674 = q_4[0u];
+let _e1675 = (_e1674 - mix(0f, -0.4f, _e1365));
+let _e1676 = q_4[1u];
+let _e1679 = ((_e1676 - _e670) + (0.05f * _e676));
+let _e1681 = (-(_e1675) * _e1675);
+param_154 = vec2<f32>((_e1675 * 26f), 2f);
+let _e1694 = noise_f((&param_154));
+param_155 = vec2<f32>((_e1675 * 90f), 5f);
+let _e1698 = noise_f((&param_155));
+t = vec2<f32>(_e1675, (_e1679 - 0.13f));
+let _e1709 = vec2<f32>(_e1675, (_e1679 - 0.335f));
+l = _e1709;
+let _e1710 = nlPx;
+param_156 = -(_e1710);
+let _e1715 = nlPx;
+param_157 = _e1715;
+param_158 = ((((((0.15f * exp((_e1681 * 30f))) + (0.05f * exp((((0.22f - _e1675) * (_e1675 - 0.22f)) * 160f)))) + (((0.05f * _e1694) + (0.02f * _e1698)) * exp((_e1681 * 14f)))) - 0.03f) - abs(_e1679)) - 0.01f);
+let _e1716 = nlUp_f((&param_156), (&param_157), (&param_158));
+let _e1717 = nlPx;
+let _e1720 = t[0u];
+let _e1724 = t[1u];
+let _e1727 = t[1u];
+let _e1732 = nlPx;
+param_159 = _e1732;
+param_160 = -(_e1717);
+param_161 = max(((abs(_e1720) - 0.019f) + (0.04f * _e1724)), (abs((_e1727 - 0.1f)) - 0.1f));
+let _e1733 = nlUp_f((&param_159), (&param_160), (&param_161));
+let _e1734 = step(_e1679, 0f);
+let _e1735 = nlDu;
+let _e1737 = nlNi;
+param_162 = 0.6f;
+let _e1741 = rot_f((&param_162));
+param_163 = ((_e1741 * _e664) * vec2<f32>(50f, 160f));
+let _e1744 = noise_f((&param_163));
+let _e1760 = t[0u];
+param_164 = -0.015f;
+param_165 = 0.015f;
+param_166 = -(_e1760);
+let _e1762 = nlUp_f((&param_164), (&param_165), (&param_166));
+param_167 = 4i;
+let _e1766 = nlInk_f((&param_167));
+let _e1768 = t[1u];
+param_168 = 0.45f;
+param_169 = 0.55f;
+param_170 = (abs((fract((_e1768 * 12f)) - 0.5f)) * 2f);
+let _e1774 = nlUp_f((&param_168), (&param_169), (&param_170));
+let _e1784 = l[1u];
+let _e1786 = l[1u];
+let _e1789 = l[0u];
+let _e1795 = l[0u];
+let _e1803 = dot(_e1709, _e1709);
+let _e1808 = given.uPad;
+let _e1825 = sqrt(_e1803);
+phi_6698_ = 0f;
+phi_6697_ = max((_e1578 * _e1591), ((_e1716 * (1f - _e1734)) * _e1408));
+phi_6682_ = (mix(mix(_e1671, ((vec3<f32>(0.004f, 0.006f, 0.008f) + vec3(((((_e1735 * 0.03f) + (_e1737 * 0.02f)) + _e1487) * (0.3f + _e1744)))) * mix(1f, 0.5f, _e1734)), vec3(((_e1716 * _e1408) * (1f - (0.35f * _e1734))))), (((vec3<f32>(0.05f, 0.05f, 0.05f) + vec3((_e1283 * 0.7f))) * (0.6f + (0.5f * _e1762))) * mix(vec3<f32>(1f, 1f, 1f), (_e1766 * 0.6f), vec3(_e1774))), vec3((_e1733 * _e1408))) + (((mix(_e687, vec3<f32>(1f, 0.85f, 0.6f), vec3<f32>(0.5f, 0.5f, 0.5f)) * (((((_e1403 - 0.2f) + (0.7f * _e1394)) + (0.5f * _e1808)) * (1f + _e1291)) * _e1408)) * _e1413) * ((((exp((((-(_e1784) * _e1786) / pow((0.004f + (0.07f * abs(_e1789))), 2f)) - ((abs(_e1795) * 1.1f) / max(abs(cos((_e657 * 0.11f))), 0.06f)))) * (0.1f + (0.16f * _e678))) + (5f * exp((_e1803 * -12500f)))) + (0.35f * exp((_e1825 * -33.333336f)))) + ((((_e1354 * 0.5f) * _e839) * exp((-(pow((abs((_e1675 + (0.1f * _e841))) / max((0.02f + (_e673 * -0.1f)), 0.001f)), 2f)) - (_e673 * -5f)))) * (1f - _e1716)))));
+}
+let _e1857 = phi_6698_;
+let _e1859 = phi_6697_;
+let _e1861 = phi_6682_;
+let _e1863 = local_12;
+let _e1865 = local_13;
+return (_e1861 + ((_e1863 + _e1865) * (1f - (_e1859 * (1f - _e1857)))));
+}
+fn nlLamp_f(k_2: ptr<function, f32>) -> vec3<f32> {
+var phi_6551_: vec3<f32>;
+let _e494 = (*k_2);
+let _e497 = given.uOwn[1i];
+(*k_2) = clamp((_e494 + (0.75f * _e497)), 0f, 1f);
+let _e501 = (*k_2);
+if (_e501 < 0.5f) {
+let _e503 = (*k_2);
+phi_6551_ = mix(vec3<f32>(1f, 0.36f, 0.07f), vec3<f32>(1f, 0.68f, 0.34f), vec3((_e503 * 2f)));
+} else {
+let _e507 = (*k_2);
+phi_6551_ = mix(vec3<f32>(1f, 0.68f, 0.34f), vec3<f32>(0.66f, 0.92f, 1f), vec3(((_e507 * 2f) - 1f)));
+}
+let _e513 = phi_6551_;
+return _e513;
+}
+fn nlRow_f(d: ptr<function, f32>, s: ptr<function, f32>, n: ptr<function, vec2<f32>>, gap: ptr<function, f32>, seed: ptr<function, f32>) -> f32 {
+var param_171: vec2<f32>;
+var param_172: f32;
+var param_173: f32;
+var param_174: f32;
+let _e502 = (*n);
+let _e503 = nlF;
+let _e504 = (_e502 / _e503);
+let _e506 = (*n)[1u];
+let _e509 = (*n)[0u];
+let _e511 = nlF;
+let _e512 = (vec2<f32>(-(_e506), _e509) / _e511);
+let _e513 = dot(_e512, _e512);
+let _e514 = (*d);
+let _e517 = ((_e514 * dot(_e504, _e512)) / _e513);
+let _e518 = (*s);
+let _e519 = (_e518 + _e517);
+let _e520 = (*gap);
+let _e522 = round((_e519 / _e520));
+let _e523 = (*gap);
+let _e525 = (_e523 * sqrt(_e513));
+let _e526 = (*d);
+let _e528 = (*gap);
+let _e533 = ((_e504 * _e526) + (_e512 * ((_e519 - (_e528 * _e522)) - _e517)));
+let _e534 = (*d);
+let _e535 = (*n);
+let _e536 = nlF;
+let _e539 = (_e534 / length((_e535 * _e536)));
+let _e540 = nlR;
+let _e541 = nlR;
+let _e542 = (_e540 * _e541);
+let _e547 = (*seed);
+param_171 = vec2<f32>(_e522, _e547);
+let _e549 = hash21_f((&param_171));
+let _e557 = nlR;
+param_172 = 2.4f;
+param_173 = 4.5f;
+param_174 = _e525;
+let _e562 = nlUp_f((&param_172), (&param_173), (&param_174));
+return mix((exp(((-(_e539) * _e539) / _e542)) * min(0.6f, ((1.4f * _e557) / _e525))), (exp((-(dot(_e533, _e533)) / _e542)) * (0.45f + (1.1f * _e549))), _e562);
+}
+fn nlSt_f(x_3: ptr<function, f32>, s_1: ptr<function, f32>, n_1: ptr<function, vec2<f32>>, wide: ptr<function, f32>, gap_1: ptr<function, f32>, seed_1: ptr<function, f32>) -> f32 {
+var param_175: f32;
+var param_176: f32;
+var param_177: f32;
+var param_178: vec2<f32>;
+var param_179: f32;
+var param_180: f32;
+var param_181: f32;
+var param_182: f32;
+var param_183: f32;
+var param_184: vec2<f32>;
+var param_185: f32;
+var param_186: f32;
+let _e511 = (*x_3);
+let _e512 = (*wide);
+let _e514 = round((_e511 / _e512));
+let _e515 = (*wide);
+let _e516 = (*n_1);
+let _e517 = nlF;
+let _e520 = (_e515 / length((_e516 * _e517)));
+let _e521 = (*gap_1);
+let _e523 = (*n_1)[1u];
+let _e526 = (*n_1)[0u];
+let _e528 = nlF;
+let _e532 = nlR;
+let _e536 = nlR;
+let _e540 = (min(1f, ((1.77f * _e532) / _e520)) * min(1f, ((1.77f * _e536) / (_e521 * length((vec2<f32>(-(_e523), _e526) / _e528))))));
+param_175 = 1.6f;
+param_176 = 4.5f;
+param_177 = _e520;
+let _e541 = nlUp_f((&param_175), (&param_176), (&param_177));
+if (_e541 <= 0f) {
+return (_e540 * 0.7f);
+}
+let _e544 = (*seed_1);
+param_178 = vec2<f32>(_e514, (_e544 + 7f));
+let _e547 = hash21_f((&param_178));
+param_179 = 0.25f;
+param_180 = 0.5f;
+param_181 = _e547;
+let _e548 = nlUp_f((&param_179), (&param_180), (&param_181));
+let _e551 = (*x_3);
+let _e552 = (*wide);
+let _e555 = (*s_1);
+let _e558 = (*seed_1);
+param_182 = (_e551 - (_e552 * _e514));
+param_183 = (_e555 + (3.1f * _e514));
+let _e560 = (*n_1);
+param_184 = _e560;
+let _e561 = (*gap_1);
+param_185 = _e561;
+param_186 = (_e558 + _e514);
+let _e562 = nlRow_f((&param_182), (&param_183), (&param_184), (&param_185), (&param_186));
+return mix((_e540 * 0.7f), ((0.12f + _e548) * _e562), _e541);
+}
+fn nlLand_f(q_5: ptr<function, vec2<f32>>, d_1: ptr<function, f32>, edge: ptr<function, vec3<f32>>) -> vec3<f32> {
+var g_1: vec2<f32>;
+var gg: vec2<f32>;
+var param_187: f32;
+var param_188: f32;
+var param_189: f32;
+var param_190: vec2<f32>;
+var param_191: vec2<f32>;
+var param_192: vec2<f32>;
+var param_193: f32;
+var param_194: f32;
+var param_195: f32;
+var param_196: f32;
+var param_197: f32;
+var param_198: f32;
+var r1_: vec2<f32>;
+var param_199: vec2<f32>;
+var h_4: vec3<f32>;
+var param_200: vec2<f32>;
+var sn: vec2<f32>;
+var sc: vec2<f32>;
+var pc: vec4<f32>;
+var param_201: vec2<f32>;
+var param_202: i32;
+var param_203: f32;
+var param_204: i32;
+var param_205: i32;
+var param_206: f32;
+var param_207: f32;
+var param_208: f32;
+var param_209: vec2<f32>;
+var param_210: f32;
+var w: vec2<f32>;
+var param_211: f32;
+var param_212: f32;
+var param_213: f32;
+var param_214: f32;
+var param_215: f32;
+var param_216: vec2<f32>;
+var param_217: f32;
+var param_218: f32;
+var param_219: f32;
+var param_220: f32;
+var param_221: f32;
+var param_222: vec2<f32>;
+var param_223: f32;
+var param_224: f32;
+var param_225: f32;
+var e_1: vec2<f32>;
+var param_226: f32;
+var param_227: f32;
+var param_228: f32;
+var param_229: f32;
+var param_230: f32;
+var param_231: vec2<f32>;
+var param_232: f32;
+var param_233: f32;
+var param_234: f32;
+var param_235: f32;
+var param_236: vec2<f32>;
+var param_237: f32;
+var param_238: f32;
+var param_239: f32;
+var param_240: f32;
+var param_241: f32;
+var param_242: f32;
+var param_243: f32;
+var param_244: f32;
+var param_245: f32;
+var param_246: f32;
+var param_247: f32;
+var param_248: vec2<f32>;
+var param_249: f32;
+var param_250: f32;
+var param_251: f32;
+var param_252: f32;
+var param_253: f32;
+var param_254: f32;
+var param_255: f32;
+var param_256: f32;
+var param_257: f32;
+var param_258: vec2<f32>;
+var param_259: f32;
+var param_260: f32;
+var n2_: vec2<f32>;
+var param_261: f32;
+var param_262: f32;
+var param_263: f32;
+var param_264: f32;
+var param_265: f32;
+var param_266: vec2<f32>;
+var param_267: f32;
+var param_268: f32;
+var param_269: f32;
+var param_270: f32;
+var param_271: vec2<f32>;
+var param_272: f32;
+var param_273: f32;
+var param_274: f32;
+var param_275: i32;
+var param_276: f32;
+var param_277: f32;
+var param_278: vec2<f32>;
+var param_279: f32;
+var param_280: f32;
+var param_281: f32;
+var param_282: f32;
+var param_283: vec2<f32>;
+var param_284: f32;
+var param_285: f32;
+var param_286: f32;
+var param_287: f32;
+var param_288: vec2<f32>;
+var param_289: f32;
+var param_290: f32;
+var hh: vec3<f32>;
+var param_291: vec2<f32>;
+var h2_: vec3<f32>;
+var param_292: vec2<f32>;
+var param_293: vec2<f32>;
+var param_294: f32;
+var param_295: f32;
+var param_296: f32;
+var param_297: f32;
+var param_298: i32;
+var param_299: i32;
+var param_300: f32;
+var param_301: f32;
+var param_302: f32;
+var param_303: f32;
+var param_304: f32;
+var param_305: f32;
+var param_306: vec2<f32>;
+var param_307: vec2<f32>;
+var param_308: f32;
+var param_309: f32;
+var param_310: f32;
+var param_311: f32;
+var param_312: vec2<f32>;
+var param_313: f32;
+var param_314: vec2<f32>;
+var param_315: f32;
+var param_316: f32;
+var param_317: f32;
+var param_318: f32;
+var param_319: f32;
+var param_320: f32;
+var param_321: f32;
+var param_322: f32;
+var fe: vec2<f32>;
+var fh: vec3<f32>;
+var param_323: vec2<f32>;
+var param_324: i32;
+var param_325: f32;
+var param_326: f32;
+var param_327: f32;
+var param_328: f32;
+var param_329: f32;
+var param_330: f32;
+var param_331: i32;
+var param_332: i32;
+var param_333: i32;
+var param_334: f32;
+var param_335: f32;
+var param_336: f32;
+var param_337: f32;
+var param_338: f32;
+var param_339: vec2<f32>;
+var param_340: f32;
+var param_341: f32;
+var param_342: f32;
+var param_343: f32;
+var phi_6554_: vec2<f32>;
+var phi_6559_: f32;
+var phi_6558_: f32;
+var phi_6557_: vec2<f32>;
+var phi_6556_: vec2<f32>;
+var phi_6555_: i32;
+var phi_6583_: f32;
+var phi_6582_: f32;
+var phi_6580_: i32;
+var phi_6589_: vec2<f32>;
+var phi_6586_: vec2<f32>;
+var phi_6602_: f32;
+var phi_6591_: vec2<f32>;
+var phi_6601_: f32;
+var phi_6599_: f32;
+var phi_6590_: vec2<f32>;
+var phi_6587_: vec2<f32>;
+var local_20: vec2<f32>;
+var local_21: vec2<f32>;
+var local_22: f32;
+var local_23: f32;
+var phi_6560_: f32;
+var phi_6563_: f32;
+var phi_6567_: vec3<f32>;
+var phi_6566_: i32;
+var phi_6577_: f32;
+var phi_6576_: f32;
+var phi_6575_: f32;
+var phi_6574_: vec3<f32>;
+var local_24: vec3<f32>;
+var local_25: vec2<f32>;
+var phi_6573_: vec3<f32>;
+var phi_6572_: vec3<f32>;
+var local_26: f32;
+var local_27: f32;
+var local_28: vec2<f32>;
+var local_29: vec2<f32>;
+var local_30: f32;
+var local_31: f32;
+var local_32: vec2<f32>;
+var local_33: vec2<f32>;
+var local_34: vec3<f32>;
+let _e669 = given.uOwn[3i];
+let _e672 = given.uOwn[4i];
+let _e675 = given.uOwn[5i];
+let _e677 = exp2((1.2f * _e675));
+let _e678 = (*d_1);
+let _e679 = (_e677 / _e678);
+let _e683 = nlPx;
+nlF = (vec2<f32>(_e679, ((_e679 * _e679) / _e677)) * _e683);
+let _e686 = given.uTone;
+let _e690 = nlPx;
+nlR = ((0.62f + (0.26f * (1f - _e686))) + (0.0009f / (_e690 * (0.6f + (0.25f * _e679)))));
+let _e697 = given.uTravel;
+let _e699 = ((vec2<f32>(0.3f, 1f) * _e697) * 0.0042f);
+let _e701 = (*q_5)[0u];
+let _e704 = (vec2<f32>((_e701 * _e679), _e679) + _e699);
+g_1 = _e704;
+gg = _e704;
+let _e706 = g_1[0u];
+let _e708 = g_1[1u];
+let _e710 = (_e706 - (0.3f * _e708));
+let _e711 = g_1[1u];
+let _e716 = (_e711 + (0.45f * sin(((_e710 * 1.7f) + 0.6f))));
+let _e719 = ((_e716 * 0.95f) + 0.5f);
+let _e724 = ((_e716 * 2.1f) + 1f);
+let _e729 = (1f + min(_e672, 0f));
+let _e730 = g_1[1u];
+let _e735 = g_1[1u];
+let _e746 = (((((_e710 + (0.25f * sin((_e730 * 1.3f)))) + (0.12f * sin(((_e735 * 3.1f) + _e710)))) + 0.3f) + (((60f * _e729) * _e729) * _e729)) + _e729);
+let _e749 = g_1[1u];
+let _e753 = ((abs((((_e710 + 0.35f) - (0.5f * sin(_e719))) - (0.22f * sin(_e724)))) - 0.085f) - (0.03f * sin((_e749 * 0.8f))));
+if (_e753 < _e746) {
+phi_6554_ = vec2<f32>(1f, (-0.3f - ((0.48f * cos(_e719)) + (0.46f * cos(_e724)))));
+} else {
+phi_6554_ = vec2<f32>(1f, -0.2f);
+}
+let _e764 = phi_6554_;
+let _e766 = (min(_e753, _e746) / length(_e764));
+let _e767 = normalize(_e764);
+let _e768 = nlF;
+let _e770 = length((_e767 * _e768));
+param_187 = -(_e770);
+param_188 = (_e770 + 0.004f);
+param_189 = _e766;
+let _e773 = nlUp_f((&param_187), (&param_188), (&param_189));
+let _e774 = g_1;
+param_190 = ((_e774 * 0.45f) + vec2<f32>(3f, 3f));
+let _e777 = noise_f((&param_190));
+let _e779 = g_1;
+param_191 = ((_e779 * 1.25f) + vec2<f32>(9f, 9f));
+let _e782 = noise_f((&param_191));
+let _e785 = g_1;
+param_192 = ((_e785 * 4.5f) + vec2<f32>(2f, 2f));
+let _e788 = noise_f((&param_192));
+let _e798 = given.uOwn[2i];
+param_193 = 1.5f;
+param_194 = 7f;
+param_195 = _e679;
+let _e802 = nlUp_f((&param_193), (&param_194), (&param_195));
+param_196 = 0.42f;
+param_197 = 0.78f;
+param_198 = ((((0.62f * _e777) + (0.38f * _e782)) + (((0.1f * _e788) + (0.13f * exp(((-(_e766) * _e766) * 3f)))) + (0.26f * _e798))) + (0.07f * _e802));
+let _e805 = nlUp_f((&param_196), (&param_197), (&param_198));
+let _e806 = (_e805 * _e805);
+let _e807 = g_1[1u];
+let _e811 = g_1[0u];
+let _e816 = g_1[1u];
+let _e819 = g_1[0u];
+let _e826 = g_1;
+let _e827 = (_e826 + ((vec2<f32>(sin(((_e807 * 2.1f) + 1f)), sin((_e811 * 1.7f))) * 0.13f) + (vec2<f32>(sin((_e816 * 7.3f)), sin(((_e819 * 6.1f) + 2f))) * 0.03f)));
+g_1 = _e827;
+let _e828 = (_e827 * 1.25f);
+r1_ = vec2<f32>(9f, 9f);
+phi_6559_ = 99f;
+phi_6558_ = 99f;
+phi_6557_ = vec2<f32>(9f, 9f);
+phi_6556_ = vec2<f32>(0f, 0f);
+phi_6555_ = -1i;
+loop {
+let _e831 = phi_6559_;
+let _e833 = phi_6558_;
+let _e835 = phi_6557_;
+let _e837 = phi_6556_;
+let _e839 = phi_6555_;
+local_20 = _e837;
+local_21 = _e835;
+local_22 = _e833;
+local_23 = _e831;
+local_25 = _e837;
+if (_e839 <= 1i) {
+phi_6583_ = _e833;
+phi_6582_ = _e831;
+phi_6580_ = -1i;
+phi_6589_ = _e835;
+phi_6586_ = _e837;
+loop {
+let _e842 = phi_6583_;
+let _e844 = phi_6582_;
+let _e846 = phi_6580_;
+let _e848 = phi_6589_;
+let _e850 = phi_6586_;
+local_26 = _e844;
+local_27 = _e842;
+local_28 = _e848;
+local_29 = _e850;
+if (_e846 <= 1i) {
+let _e855 = (floor(_e828) + vec2<f32>(f32(_e846), f32(_e839)));
+param_199 = _e855;
+let _e857 = nlHash_f((&param_199));
+let _e861 = (((_e855 + vec2<f32>(0.12f, 0.12f)) + (_e857.xy * 0.76f)) - _e828);
+let _e862 = dot(_e861, _e861);
+if (_e862 < _e844) {
+let _e864 = r1_;
+r1_ = _e861;
+phi_6601_ = _e844;
+phi_6599_ = _e862;
+phi_6590_ = _e864;
+phi_6587_ = _e855;
+} else {
+phi_6602_ = _e842;
+phi_6591_ = _e848;
+if (_e862 < _e842) {
+phi_6602_ = _e862;
+phi_6591_ = _e861;
+}
+let _e867 = phi_6602_;
+let _e869 = phi_6591_;
+phi_6601_ = _e867;
+phi_6599_ = _e844;
+phi_6590_ = _e869;
+phi_6587_ = _e850;
+}
+let _e871 = phi_6601_;
+let _e873 = phi_6599_;
+let _e875 = phi_6590_;
+let _e877 = phi_6587_;
+local_30 = _e871;
+local_31 = _e873;
+local_32 = _e875;
+local_33 = _e877;
+continue;
+} else {
+break;
+}
+continuing {
+let _e1736 = local_30;
+phi_6583_ = _e1736;
+let _e1739 = local_31;
+phi_6582_ = _e1739;
+phi_6580_ = (_e846 + 1i);
+let _e1743 = local_32;
+phi_6589_ = _e1743;
+let _e1746 = local_33;
+phi_6586_ = _e1746;
+}
+}
+continue;
+} else {
+break;
+}
+continuing {
+let _e1723 = local_26;
+phi_6559_ = _e1723;
+let _e1726 = local_27;
+phi_6558_ = _e1726;
+let _e1729 = local_28;
+phi_6557_ = _e1729;
+let _e1732 = local_29;
+phi_6556_ = _e1732;
+phi_6555_ = (_e839 + 1i);
+}
+}
+let _e881 = local_20;
+param_200 = (_e881 + vec2<f32>(41f, 41f));
+let _e883 = nlHash_f((&param_200));
+h_4 = _e883;
+let _e884 = r1_;
+let _e886 = local_21;
+let _e887 = (_e886 - _e884);
+let _e889 = normalize((_e887 + vec2<f32>(0.0001f, 0.0001f)));
+sn = _e889;
+let _e891 = sn[1u];
+let _e894 = sn[0u];
+let _e897 = local_22;
+let _e899 = local_23;
+let _e905 = (((0.5f * (_e897 - _e899)) / max(length(_e887), 0.05f)) * 0.8f);
+let _e907 = g_1;
+sc = (((_e884 * vec2<f32>(0.8f, 0.8f)) + _e907) - _e699);
+let _e911 = sc[1u];
+let _e912 = max(_e911, 0.3f);
+let _e914 = sc[0u];
+let _e917 = (0.5f + ((_e914 / _e912) * 0.5555556f));
+param_201 = clamp(vec2<f32>(_e917, pow(clamp(((_e677 / _e912) * 1.3333334f), 0f, 1f), 0.6f)), vec2<f32>(0.01f, 0.01f), vec2<f32>(0.99f, 0.99f));
+let _e924 = piece_f((&param_201));
+pc = _e924;
+let _e926 = h_4[2u];
+let _e928 = i32((_e926 * 3.99f));
+let _e930 = pc[3u];
+param_202 = _e928;
+let _e932 = nlV_f((&param_202));
+param_203 = clamp(_e917, 0f, 1f);
+let _e936 = band_f((&param_203));
+let _e939 = given.uLevel;
+let _e943 = (((_e930 * 1.5f) + (0.9f * _e932)) + ((0.8f * _e936) * (0.4f + (0.6f * _e939))));
+let _e945 = given.uCue;
+let _e946 = (*d_1);
+let _e947 = (0.75f * _e945);
+let _e950 = (*d_1);
+let _e958 = given.uEnergy;
+let _e962 = ((0.42f + (1.6f * (_e945 * exp(((-20f * (_e946 - _e947)) * (_e950 - _e947)))))) + ((0.45f + (1.2f * _e958)) * _e943));
+param_204 = _e928;
+let _e963 = nlInk_f((&param_204));
+param_205 = _e928;
+let _e965 = nlV_f((&param_205));
+let _e971 = _e924.xyz;
+let _e974 = pc[3u];
+let _e975 = pc[3u];
+let _e980 = pc[3u];
+let _e985 = mix(mix(vec3<f32>(1f, 1f, 1f), (_e963 * 1.8f), vec3((0.28f * clamp((_e965 * 1.5f), 0f, 1f)))), (((_e971 * _e971) * 2.4f) / vec3(max((_e974 * _e975), 0.05f))), vec3((0.22f * clamp((_e980 * 1.5f), 0f, 1f))));
+param_206 = 1.5f;
+param_207 = 6f;
+param_208 = _e679;
+let _e986 = nlUp_f((&param_206), (&param_207), (&param_208));
+let _e989 = given.uTime;
+let _e991 = (*q_5)[0u];
+let _e993 = (*d_1);
+param_209 = vec2<f32>((_e991 * 60f), (_e993 * 300f));
+let _e996 = noise_f((&param_209));
+let _e1005 = ((0.16f * _e679) * _e679);
+let _e1013 = (1f / (1f + ((0.05f * _e679) * _e679)));
+let _e1015 = h_4[0u];
+param_210 = ((1.5f * _e1015) - 0.75f);
+let _e1018 = rot_f((&param_210));
+let _e1019 = g_1;
+let _e1020 = (_e1018 * _e1019);
+w = _e1020;
+param_211 = 0f;
+param_212 = 0.03f;
+param_213 = _e905;
+let _e1023 = nlUp_f((&param_211), (&param_212), (&param_213));
+let _e1026 = h_4[1u];
+let _e1028 = (0.072f + (0.035f * _e1026));
+let _e1029 = h_4[0u];
+let _e1032 = w[0u];
+param_214 = _e1032;
+let _e1034 = w[1u];
+param_215 = _e1034;
+param_216 = (vec2<f32>(1f, 0f) * _e1018);
+param_217 = _e1028;
+param_218 = 0.03f;
+param_219 = (_e1029 * 90f);
+let _e1035 = nlSt_f((&param_214), (&param_215), (&param_216), (&param_217), (&param_218), (&param_219));
+let _e1037 = h_4[1u];
+let _e1040 = w[1u];
+param_220 = _e1040;
+let _e1041 = w[0u];
+param_221 = _e1041;
+param_222 = (vec2<f32>(0f, 1f) * _e1018);
+param_223 = (_e1028 * 1.6f);
+param_224 = 0.034f;
+param_225 = ((_e1037 * 90f) + 50f);
+let _e1042 = nlSt_f((&param_220), (&param_221), (&param_222), (&param_223), (&param_224), (&param_225));
+let _e1044 = (_e1035 + (0.8f * _e1042));
+let _e1047 = given.uOwn[7i];
+phi_6560_ = _e1044;
+if (_e1047 > 0f) {
+let _e1049 = r1_;
+let _e1052 = ((length(_e1049) * 0.8f) + 0.0001f);
+let _e1054 = r1_[1u];
+let _e1056 = r1_[0u];
+let _e1058 = atan2(_e1054, (_e1056 + 0.00001f));
+let _e1059 = (_e1028 * 0.8f);
+let _e1062 = max(round((_e1052 / _e1059)), 1f);
+let _e1064 = ((_e1028 * 5.0265484f) * _e1062);
+let _e1071 = round((_e1058 * 1.2732395f));
+let _e1074 = (_e1049 / vec2((_e1052 * 1.25f)));
+e_1 = _e1074;
+let _e1075 = nlF;
+param_226 = 1.6f;
+param_227 = 4.5f;
+param_228 = (_e1059 / length((_e1074 * _e1075)));
+let _e1079 = nlUp_f((&param_226), (&param_227), (&param_228));
+let _e1084 = h_4[0u];
+param_229 = (_e1052 - (_e1059 * _e1062));
+param_230 = ((_e1058 * _e1059) * _e1062);
+param_231 = _e1074;
+param_232 = (_e1064 / floor(((_e1064 * 33.333336f) + 1f)));
+param_233 = (_e1062 + (_e1084 * 90f));
+let _e1087 = nlRow_f((&param_229), (&param_230), (&param_231), (&param_232), (&param_233));
+let _e1094 = e_1[1u];
+let _e1097 = e_1[0u];
+param_234 = ((_e1058 - (_e1071 * 0.7853982f)) * _e1052);
+param_235 = _e1052;
+param_236 = vec2<f32>(-(_e1094), _e1097);
+param_237 = 0.03f;
+param_238 = _e1071;
+let _e1099 = nlRow_f((&param_234), (&param_235), (&param_236), (&param_237), (&param_238));
+param_239 = (_e1028 * 0.4f);
+param_240 = _e1059;
+param_241 = _e1052;
+let _e1101 = nlUp_f((&param_239), (&param_240), (&param_241));
+let _e1104 = nlR;
+let _e1106 = nlF;
+phi_6560_ = mix(_e1044, mix((min(1f, (((1.77f * _e1104) * length((_e1074 * _e1106))) / _e1059)) * 0.5f), ((1.3f * _e1087) + (_e1099 * _e1101)), _e1079), _e1047);
+}
+let _e1116 = phi_6560_;
+let _e1118 = max(-(_e1047), 0f);
+let _e1119 = (1f - _e1118);
+let _e1121 = h_4[2u];
+let _e1123 = h_4[2u];
+param_242 = (0.25f * _e1121);
+param_243 = (0.35f + (0.4f * _e1123));
+param_244 = _e806;
+let _e1126 = nlUp_f((&param_242), (&param_243), (&param_244));
+let _e1127 = h_4[1u];
+if (_e1127 < 0.7f) {
+let _e1129 = h_4[1u];
+phi_6563_ = (0.1f + (0.25f * _e1129));
+} else {
+let _e1132 = h_4[0u];
+phi_6563_ = (0.4f + (0.6f * _e1132));
+}
+let _e1136 = phi_6563_;
+param_245 = _e1136;
+let _e1137 = nlLamp_f((&param_245));
+let _e1138 = (_e1137 * _e985);
+let _e1148 = g_1;
+param_246 = (_e905 - 0.004f);
+param_247 = dot(_e1148, vec2<f32>(-(_e891), _e894));
+param_248 = _e889;
+param_249 = 0.026f;
+param_250 = 3f;
+let _e1150 = nlRow_f((&param_246), (&param_247), (&param_248), (&param_249), (&param_250));
+param_251 = 0.3f;
+let _e1151 = nlLamp_f((&param_251));
+param_252 = 0f;
+param_253 = 0.25f;
+param_254 = _e806;
+let _e1156 = nlUp_f((&param_252), (&param_253), (&param_254));
+param_255 = 0.55f;
+let _e1166 = nlLamp_f((&param_255));
+param_256 = (_e766 - 0.022f);
+param_257 = _e716;
+param_258 = _e767;
+param_259 = 0.034f;
+param_260 = 5f;
+let _e1168 = nlRow_f((&param_256), (&param_257), (&param_258), (&param_259), (&param_260));
+let _e1179 = gg[1u];
+let _e1181 = gg[0u];
+let _e1185 = (_e1179 + (0.3f * sin((_e1181 * 0.7f))));
+let _e1187 = round((_e1185 * 0.43478262f));
+let _e1189 = (_e1185 - (2.3f * _e1187));
+let _e1190 = gg[0u];
+let _e1195 = normalize(vec2<f32>((0.21f * cos((_e1190 * 0.7f))), 1f));
+let _e1196 = gg[0u];
+let _e1197 = gg[1u];
+let _e1200 = gg[1u];
+let _e1204 = ((_e1196 - (0.62f * _e1197)) + (0.35f * sin((_e1200 * 0.6f))));
+let _e1206 = round((_e1204 * 0.32258067f));
+let _e1209 = gg[1u];
+let _e1215 = normalize(vec2<f32>(1f, (-0.62f + (0.21f * cos((_e1209 * 0.6f))))));
+n2_ = _e1215;
+let _e1217 = n2_[0u];
+let _e1218 = ((_e1204 - (3.1f * _e1206)) * _e1217);
+param_261 = -0.5f;
+param_262 = 0f;
+param_263 = _e746;
+let _e1219 = nlUp_f((&param_261), (&param_262), (&param_263));
+param_264 = (abs(_e1189) - 0.008f);
+let _e1225 = gg[0u];
+param_265 = _e1225;
+param_266 = (_e1195 * sign((_e1189 + 0.000001f)));
+param_267 = 0.032f;
+param_268 = _e1187;
+let _e1226 = nlRow_f((&param_264), (&param_265), (&param_266), (&param_267), (&param_268));
+let _e1227 = gg[1u];
+param_269 = _e1218;
+param_270 = (_e1227 * 1.15f);
+param_271 = _e1215;
+param_272 = 0.034f;
+param_273 = (_e1206 + 40f);
+let _e1230 = nlRow_f((&param_269), (&param_270), (&param_271), (&param_272), (&param_273));
+param_274 = 0.45f;
+let _e1232 = nlLamp_f((&param_274));
+param_275 = 3i;
+let _e1233 = nlInk_f((&param_275));
+let _e1235 = given.uPhrase;
+let _e1253 = (_e989 * 0.011f);
+let _e1255 = gg[0u];
+param_276 = (_e1189 - 0.002f);
+param_277 = (_e1255 + _e1253);
+param_278 = _e1195;
+param_279 = 0.061f;
+param_280 = (_e1187 + 60f);
+let _e1258 = nlRow_f((&param_276), (&param_277), (&param_278), (&param_279), (&param_280));
+let _e1260 = gg[1u];
+param_281 = (_e1218 - 0.006f);
+param_282 = ((_e1260 * 1.15f) + _e1253);
+param_283 = _e1215;
+param_284 = 0.053f;
+param_285 = (_e1206 + 80f);
+let _e1264 = nlRow_f((&param_281), (&param_282), (&param_283), (&param_284), (&param_285));
+let _e1267 = gg[0u];
+param_286 = (_e1189 + 0.002f);
+param_287 = (_e1267 - _e1253);
+param_288 = _e1195;
+param_289 = 0.071f;
+param_290 = (_e1187 + 90f);
+let _e1270 = nlRow_f((&param_286), (&param_287), (&param_288), (&param_289), (&param_290));
+let _e1275 = given.uKeys;
+let _e1284 = max(log2(_e679), 0f);
+phi_6567_ = ((((((((((_e1138 * _e962) * (_e1116 * _e1119)) * 3f) * (_e1023 * _e773)) * _e1126) * exp((-0.07f * _e679))) + (((((((((_e1151 * _e1150) * 3f) * _e773) * _e806) * _e1156) * (0.5f + (0.5f * _e962))) * _e1013) * mix(vec3<f32>(1f, 1f, 1f), _e985, vec3<f32>(0.5f, 0.5f, 0.5f))) * _e1119)) + ((((_e1166 * _e1168) * 2.2f) * (0.25f + (0.75f * _e806))) * (0.6f + (0.4f * _e962)))) + ((((((mix(_e1232, _e1233, vec3((0.3f * _e1235))) * (_e1226 + _e1230)) * (1.7f + (1.6f * _e1235))) * _e1013) * (0.25f + (0.75f * sqrt(_e806)))) * _e1219) * (0.1f + (0.9f * _e1119)))) + ((((((vec3<f32>(1f, 0.95f, 0.82f) * (_e1258 + _e1264)) + (vec3<f32>(1f, 0.1f, 0.05f) * _e1270)) * (0.35f + (3.5f * _e1275))) * 1.4f) * _e1013) * _e1219));
+phi_6566_ = 0i;
+loop {
+let _e1287 = phi_6567_;
+let _e1289 = phi_6566_;
+local_24 = _e1287;
+if (_e1289 < 2i) {
+let _e1292 = (floor(_e1284) + f32(_e1289));
+let _e1296 = nlPx;
+let _e1305 = (vec2<f32>(exp2(_e1292), ((exp2((2f * _e1292)) * 0.8f) / _e677)) * max(0.015f, (6f * _e1296)));
+let _e1306 = (_e704 / _e1305);
+let _e1307 = floor(_e1306);
+param_291 = (_e1307 + vec2((_e1292 * 17f)));
+let _e1311 = nlHash_f((&param_291));
+hh = _e1311;
+param_292 = ((_e1307 + vec2((_e1292 * 31f))) + vec2<f32>(7f, 7f));
+let _e1316 = nlHash_f((&param_292));
+h2_ = _e1316;
+let _e1323 = nlF;
+let _e1324 = (((((_e1306 - _e1307) - vec2<f32>(0.12f, 0.12f)) - (_e1311.xy * 0.76f)) * _e1305) / _e1323);
+let _e1326 = hh[2u];
+param_293 = (_e704 * 9f);
+let _e1329 = noise_f((&param_293));
+let _e1334 = hh[2u];
+param_294 = _e1334;
+param_295 = (_e1326 + 0.2f);
+param_296 = (0.03f + ((0.6f + (0.4f * _e1329)) * _e806));
+let _e1335 = nlUp_f((&param_294), (&param_295), (&param_296));
+let _e1337 = h2_[1u];
+let _e1338 = h2_[1u];
+let _e1339 = (_e1337 * _e1338);
+let _e1341 = (_e1339 * (_e1339 * _e1339));
+let _e1343 = h2_[2u];
+let _e1345 = i32((_e1343 * 3.99f));
+let _e1347 = h2_[0u];
+param_297 = (_e1347 * 0.95f);
+let _e1349 = nlLamp_f((&param_297));
+param_298 = _e1345;
+let _e1350 = nlInk_f((&param_298));
+param_299 = _e1345;
+let _e1352 = nlV_f((&param_299));
+let _e1355 = (_e1349 * (vec3<f32>(1f, 1f, 1f) + ((_e1350 * 2f) * _e1352)));
+let _e1356 = nlR;
+let _e1359 = (_e1356 * (0.8f + (0.7f * _e1341)));
+phi_6577_ = _e1341;
+phi_6576_ = _e1335;
+phi_6575_ = _e1359;
+phi_6574_ = _e1355;
+if (_e1119 < 1f) {
+let _e1362 = h2_[1u];
+let _e1366 = h2_[1u];
+let _e1368 = h2_[1u];
+let _e1372 = h2_[2u];
+let _e1376 = h2_[0u];
+let _e1380 = hh[0u];
+phi_6577_ = mix(_e1341, (0.2f + ((0.6f * _e1366) * _e1368)), _e1118);
+phi_6576_ = (_e1335 * mix(1f, step(0.55f, _e1372), _e1118));
+phi_6575_ = (_e1359 * (1f + ((_e1118 * 0.9f) * _e1362)));
+phi_6574_ = (_e1355 * mix(vec3<f32>(1f, 1f, 1f), (vec3<f32>(1f, 0.62f, 0.36f) * (0.8f + (0.2f * sin(((_e989 * (0.7f + _e1376)) + (40f * _e1380)))))), vec3(_e1118)));
+}
+let _e1391 = phi_6577_;
+let _e1393 = phi_6576_;
+let _e1395 = phi_6575_;
+let _e1397 = phi_6574_;
+param_300 = 0f;
+param_301 = -0.5f;
+param_302 = _e746;
+let _e1406 = nlUp_f((&param_300), (&param_301), (&param_302));
+param_303 = 1.5f;
+param_304 = 5f;
+param_305 = _e679;
+let _e1410 = nlUp_f((&param_303), (&param_304), (&param_305));
+local_34 = (_e1287 + ((((((((_e1397 * exp((-(dot(_e1324, _e1324)) / (_e1395 * _e1395)))) * _e1393) * (1f - abs((_e1284 - _e1292)))) * max(_e773, (0.02f * _e1406))) * ((0.16f + (0.24f * _e1410)) + (7f * _e1391))) * (0.4f + (0.6f * _e962))) * (1f + _e1005)) / vec3((1f + ((0.022f * _e679) * _e679)))));
+continue;
+} else {
+break;
+}
+continuing {
+let _e1761 = local_34;
+phi_6567_ = _e1761;
+phi_6566_ = (_e1289 + 1i);
+}
+}
+let _e1430 = local_24;
+let _e1431 = (_e1430 * ((1f - ((0.3f * _e986) * (0.5f + (0.5f * sin(((_e989 * 1.3f) + (40f * _e996))))))) * (1f / (1f + (_e1005 / (_e677 * _e677))))));
+param_306 = (_e704 * 4f);
+let _e1433 = noise_f((&param_306));
+param_307 = (_e704 * vec2<f32>(11f, 7f));
+let _e1436 = noise_f((&param_307));
+let _e1438 = (_e1433 + _e1436);
+let _e1440 = nlDu;
+let _e1443 = nlNi;
+let _e1448 = clamp(_e672, 0f, 1f);
+let _e1453 = nlDu;
+let _e1467 = nlLit;
+let _e1468 = nlB2_;
+let _e1471 = nlNi;
+param_308 = 0.9f;
+param_309 = 0f;
+let _e1474 = (*d_1);
+param_310 = _e1474;
+let _e1475 = nlUp_f((&param_308), (&param_309), (&param_310));
+let _e1479 = vec3(_e773);
+param_311 = 0.35f;
+let _e1481 = nlLamp_f((&param_311));
+let _e1485 = abs(_e766);
+let _e1492 = (*q_5)[0u];
+let _e1494 = (*d_1);
+param_312 = vec2<f32>((_e1492 * 90f), (_e1494 * 22f));
+let _e1497 = noise_f((&param_312));
+let _e1505 = min(_e669, 0f);
+let _e1509 = given.uSpace;
+let _e1515 = (1f - exp(((-(_e679) * (((0.045f + (0.05f * clamp(_e669, 0f, 1f))) + (0.03f * _e1505)) - (0.02f * _e1509))) / _e677)));
+param_313 = 0.12f;
+let _e1516 = nlLamp_f((&param_313));
+let _e1520 = given.uMic;
+let _e1527 = (*edge);
+let _e1532 = mix((_e1431 + (mix((vec3<f32>(0.0015f, 0.003f, 0.006f) + ((((_e1468 * _e1467) * 0.35f) + (vec3<f32>(0.05f, 0.065f, 0.09f) * _e1471)) * _e1475)), (((((vec3<f32>(0.0022f, 0.0034f, 0.006f) + (vec3<f32>(0.01f, 0.012f, 0.03f) * _e1440)) + (vec3<f32>(0.003f, 0.005f, 0.009f) * _e1443)) * (0.5f + (0.5f * _e1438))) + (((vec3<f32>(0.08f, 0.11f, 0.17f) * _e1448) * (0.2f + (_e1438 * 0.4f))) * (1f + _e1453))) + (((((_e1138 * _e806) * _e1126) * _e962) * (0.011f + (0.03f * clamp(_e798, 0f, 1f)))) * (1f + (1.5f * _e1448)))), _e1479) + ((((((_e1481 * 0.06f) * _e806) * _e962) * exp((_e1485 * -35.714283f))) * (1f - _e773)) * _e1497))), (((_e1516 * ((0.012f + (0.02f * _e939)) + (0.03f * _e1520))) * (1f + (0.35f * _e798))) + (_e1527 * 0.07f)), vec3((_e1515 * 0.92f)));
+let _e1533 = (*d_1);
+let _e1534 = (0.36f / _e1533);
+let _e1535 = (*q_5)[0u];
+let _e1539 = ((vec2<f32>(_e1535, 1f) * _e1534) + (_e699 * 4.5f));
+param_314 = (_e1539 * vec2<f32>(1.7f, 2.2f));
+let _e1541 = nlS_f((&param_314));
+let _e1542 = max(_e669, 0f);
+param_315 = (0.56f - (0.36f * _e1542));
+param_316 = (0.86f - (0.18f * _e1542));
+param_317 = (_e1541 + (0.2f * _e1505));
+let _e1549 = nlUp_f((&param_315), (&param_316), (&param_317));
+param_318 = (9f + (20f * _e1542));
+param_319 = 1.5f;
+param_320 = _e1534;
+let _e1552 = nlUp_f((&param_318), (&param_319), (&param_320));
+let _e1557 = nlDu;
+let _e1560 = nlNi;
+param_321 = 0.5f;
+let _e1564 = nlLamp_f((&param_321));
+param_322 = 0.15f;
+let _e1574 = nlLamp_f((&param_322));
+let _e1577 = ((((vec3<f32>(0.012f, 0.016f, 0.026f) + (vec3<f32>(0.06f, 0.05f, 0.1f) * _e1557)) + (vec3<f32>(0.04f, 0.05f, 0.07f) * _e1560)) + (((_e1137 * 0.02f) + ((((_e1564 * 0.2f) * _e1542) * _e1542) * (0.5f + (1.2f * _e939)))) * _e806)) + ((_e1574 * 0.016f) * _e962));
+let _e1580 = given.uOwn[6i];
+let _e1581 = max(_e1580, 0f);
+phi_6573_ = _e1577;
+phi_6572_ = _e1532;
+if (_e1581 > 0f) {
+let _e1583 = (_e1020 * vec2<f32>(4.6f, 3.1f));
+let _e1588 = (_e1583 + (sin((_e1583.yx * 1.7f)) * 0.12f));
+fe = abs((fract(_e1588) - vec2<f32>(0.5f, 0.5f)));
+let _e1594 = local_25;
+param_323 = (floor(_e1588) + (_e1594 * 7f));
+let _e1597 = nlHash_f((&param_323));
+fh = _e1597;
+let _e1599 = fh[0u];
+param_324 = (1i + i32((3.99f * _e1599)));
+let _e1603 = nlInk_f((&param_324));
+param_325 = 0.3f;
+param_326 = 0.05f;
+let _e1607 = nlF[1u];
+param_327 = _e1607;
+let _e1608 = nlUp_f((&param_325), (&param_326), (&param_327));
+let _e1610 = nlF[0u];
+let _e1613 = nlF[1u];
+let _e1617 = fh[1u];
+let _e1623 = fe[0u];
+let _e1625 = fe[1u];
+param_328 = (0.5f - ((0.03f + (5f * _e1610)) + (2f * _e1613)));
+param_329 = 0.5f;
+param_330 = max(_e1623, _e1625);
+let _e1627 = nlUp_f((&param_328), (&param_329), (&param_330));
+param_331 = 1i;
+let _e1632 = nlInk_f((&param_331));
+param_332 = 2i;
+let _e1633 = nlInk_f((&param_332));
+param_333 = 3i;
+let _e1635 = nlInk_f((&param_333));
+let _e1663 = (*d_1);
+param_334 = (0.8f * _e1663);
+let _e1665 = nlM_f((&param_334));
+let _e1669 = given.uHits;
+let _e1673 = (*q_5)[0u];
+param_335 = 0.35f;
+param_336 = 0f;
+param_337 = abs((_e1673 + 0.15f));
+let _e1676 = nlUp_f((&param_335), (&param_336), (&param_337));
+param_338 = 0f;
+let _e1681 = nlM_f((&param_338));
+param_339 = ((_e1539 + vec2<f32>(0.35f, 0.1f)) * vec2<f32>(1.7f, 2.2f));
+let _e1691 = nlS_f((&param_339));
+param_340 = 0.6f;
+param_341 = 0.9f;
+param_342 = _e1691;
+let _e1692 = nlUp_f((&param_340), (&param_341), (&param_342));
+let _e1696 = vec3(_e1581);
+param_343 = 0f;
+let _e1698 = nlM_f((&param_343));
+phi_6573_ = mix(_e1577, ((vec3<f32>(0.35f, 0.35f, 0.35f) + (_e1698 * 0.9f)) * (0.55f + (0.7f * _e1541))), _e1696);
+phi_6572_ = mix(_e1532, (mix(mix(((_e1665 * ((0.75f + (_e1438 * 0.1f)) + (0.5f * _e1669))) * (1f + (_e1676 * 0.4f))), ((mix(mix((mix((vec3<f32>(0.036f, 0.048f, 0.018f) + (((_e1632 + _e1633) + _e1635) * 0.09f)), (mix(vec3<f32>(0.12f, 0.16f, 0.06f), (_e1603 * 0.5f), vec3<f32>(0.7f, 0.7f, 0.7f)) * ((0.6f + (0.5f * _e1617)) * (1f - ((0.6f * _e1608) * _e1627)))), vec3((0.25f + (0.75f * _e1608)))) * (0.75f + (_e1438 * 0.225f))), (vec3<f32>(0.78f, 0.84f, 0.95f) * (0.6f + (_e1438 * 0.2f))), vec3((_e1448 * 0.85f))), vec3<f32>(0.5f, 0.44f, 0.37f), vec3(((0.55f * _e806) * _e1126))) * (1f + ((0.5f * _e943) * _e806))) + min((_e1431 * 0.4f), vec3<f32>(0.5f, 0.5f, 0.5f))), _e1479), (_e1681 * 0.95f), vec3(clamp((_e1515 * (0.62f + (0.2f * _e669))), 0f, 1f))) * (1f - (0.4f * _e1692))), _e1696);
+}
+let _e1706 = phi_6573_;
+let _e1708 = phi_6572_;
+return mix(_e1708, ((_e1706 * (0.6f + (0.8f * _e1541))) * (1f + ((4.5f * _e1542) * max((_e1541 - 0.4f), 0f)))), vec3(((_e1549 * _e1552) * (0.62f + (0.35f * _e1542)))));
+}
+fn nlWindow_f(p_5: ptr<function, vec2<f32>>) -> vec3<f32> {
+var q_6: vec2<f32>;
+var param_344: f32;
+var param_345: f32;
+var param_346: f32;
+var param_347: f32;
+var param_348: f32;
+var param_349: f32;
+var param_350: vec2<f32>;
+var param_351: f32;
+var param_352: f32;
+var param_353: f32;
+var param_354: f32;
+var param_355: f32;
+var param_356: f32;
+var param_357: f32;
+var param_358: vec2<f32>;
+var param_359: vec2<f32>;
+var param_360: vec2<f32>;
+var param_361: vec2<f32>;
+var param_362: f32;
+var param_363: f32;
+var param_364: f32;
+var param_365: f32;
+var param_366: f32;
+var param_367: f32;
+var param_368: f32;
+var param_369: f32;
+var param_370: vec2<f32>;
+var param_371: f32;
+var param_372: f32;
+var param_373: f32;
+var param_374: f32;
+var param_375: vec2<f32>;
+var param_376: f32;
+var param_377: vec3<f32>;
+var param_378: f32;
+var param_379: f32;
+var param_380: f32;
+var wd: vec2<f32>;
+var param_381: f32;
+var param_382: f32;
+var param_383: f32;
+var param_384: f32;
+var param_385: f32;
+var param_386: f32;
+var param_387: f32;
+var phi_6603_: vec3<f32>;
+var phi_6604_: vec3<f32>;
+let _e541 = given.uCue;
+let _e544 = ((4f * _e541) * (1f - _e541));
+let _e547 = given.uOwn[5i];
+let _e550 = given.uOwn[3i];
+let _e553 = given.uOwn[4i];
+let _e557 = given.uTime;
+param_344 = ((-0.075f - (0.05f * _e544)) - (0.012f * sin((_e557 * 0.05f))));
+let _e562 = rot_f((&param_344));
+let _e563 = (*p_5);
+let _e564 = (_e562 * _e563);
+q_6 = _e564;
+let _e573 = q_6[0u];
+let _e575 = q_6[0u];
+let _e579 = q_6[1u];
+let _e580 = ((((0.25f - (0.06f * _e547)) - (0.02f * _e544)) - (((0.06f + (0.05f * max(_e547, 0f))) * _e573) * _e575)) - _e579);
+let _e582 = max(-(_e580), 0f);
+let _e583 = nlDu;
+param_345 = -0.9f;
+param_346 = 0.5f;
+let _e586 = q_6[0u];
+param_347 = _e586;
+let _e587 = nlUp_f((&param_345), (&param_346), (&param_347));
+let _e590 = nlLit;
+let _e592 = nlB1_;
+let _e598 = nlB1_;
+let _e604 = nlB2_;
+let _e611 = ((vec3<f32>(0.0035f, 0.006f, 0.017f) + (vec3<f32>(0.035f, 0.03f, 0.09f) * _e583)) + (((((_e592 * 4f) * exp((_e582 * -60f))) + ((_e598 * 0.5f) * exp((_e582 * -18f)))) + ((_e604 * 0.6f) * exp((_e582 * -7f)))) * (_e590 * (0.55f + (0.45f * _e587)))));
+let _e614 = given.uOwn[6i];
+phi_6603_ = _e611;
+if (max(-(_e614), 0f) > 0f) {
+let _e618 = q_6[0u];
+param_348 = _e618;
+param_349 = _e582;
+let _e619 = nlNorth_f((&param_348), (&param_349));
+phi_6603_ = (_e611 + _e619);
+}
+let _e622 = phi_6603_;
+let _e623 = nlNi;
+param_350 = _e564;
+param_351 = max(_e623, -(_e550));
+let _e626 = nlStars_f((&param_350), (&param_351));
+param_352 = 0.05f;
+param_353 = 0.2f;
+param_354 = _e582;
+let _e627 = nlUp_f((&param_352), (&param_353), (&param_354));
+let _e630 = q_6[0u];
+let _e632 = (_e630 + (0.0008f * _e557));
+param_355 = 0.35f;
+param_356 = -0.35f;
+let _e636 = q_6[0u];
+param_357 = _e636;
+let _e637 = nlUp_f((&param_355), (&param_356), (&param_357));
+param_358 = vec2<f32>((_e632 * 4f), 1f);
+let _e641 = noise_f((&param_358));
+param_359 = vec2<f32>((_e632 * 15f), 4f);
+let _e647 = noise_f((&param_359));
+param_360 = vec2<f32>((_e632 * 22f), (_e582 * 40f));
+let _e653 = noise_f((&param_360));
+param_361 = vec2<f32>((_e632 * 55f), ((_e582 * 90f) + 3f));
+let _e659 = noise_f((&param_361));
+let _e661 = ((_e653 * 0.6f) + (_e659 * 0.4f));
+let _e662 = ((((-0.016f + (0.07f * min(_e550, 0f))) + ((0.085f * _e637) * (0.15f + _e641))) + (0.034f * _e647)) - _e582);
+param_362 = 0f;
+param_363 = 0.012f;
+param_364 = _e662;
+let _e663 = nlUp_f((&param_362), (&param_363), (&param_364));
+let _e666 = (_e663 * (0.62f + (0.36f * _e661)));
+let _e667 = nlDu;
+let _e670 = nlLit;
+let _e671 = nlB1_;
+param_365 = 0f;
+param_366 = 0.02f;
+param_367 = _e662;
+let _e674 = nlUp_f((&param_365), (&param_366), (&param_367));
+let _e678 = nlLit;
+let _e680 = nlB2_;
+let _e688 = (((_e564 - vec2<f32>(-0.36f, 0f)) * vec2<f32>(0.8f, 0f)) + (vec2<f32>(0f, (_e582 - 0.045f)) * 1.5f));
+let _e690 = given.uHits;
+let _e693 = given.uEnergy;
+let _e697 = dot(_e688, _e688);
+let _e711 = exp((_e697 * -22f));
+let _e713 = (mix((_e622 + (_e626 * _e627)), ((((vec3<f32>(0.007f, 0.012f, 0.02f) + (vec3<f32>(0.04f, 0.025f, 0.05f) * _e667)) + (((_e671 * _e670) * 0.35f) * (1f - _e674))) + (_e680 * (0.1f * _e678))) + ((((vec3<f32>(0.75f, 0.8f, 1f) * _e690) * (0.8f + (1.2f * _e693))) * exp((_e697 * -55f))) * (0.25f + ((2f * _e661) * _e661)))), vec3(_e666)) + ((vec3<f32>(0.1f, 0.12f, 0.17f) * _e690) * _e711));
+let _e714 = max(_e614, 0f);
+phi_6604_ = _e713;
+if (_e714 > 0f) {
+param_368 = _e582;
+let _e716 = nlM_f((&param_368));
+param_369 = 0f;
+let _e717 = nlM_f((&param_369));
+phi_6604_ = mix(_e713, mix(_e716, ((_e717 * (0.75f + (0.4f * _e661))) + vec3(((0.9f * _e690) * _e711))), vec3((_e666 * 0.7f))), vec3(_e714));
+}
+let _e731 = phi_6604_;
+let _e733 = q_6[0u];
+param_370 = vec2<f32>((_e733 * 4f), 2f);
+let _e736 = noise_f((&param_370));
+let _e740 = nlLit;
+let _e741 = nlB2_;
+param_371 = 0.3f;
+let _e745 = nlM_f((&param_371));
+let _e749 = nlPx;
+param_372 = -(_e749);
+let _e752 = nlPx;
+param_373 = _e752;
+param_374 = ((clamp(_e553, 0f, 1f) * (0.02f + (0.06f * _e736))) - _e582);
+let _e753 = nlUp_f((&param_372), (&param_373), (&param_374));
+param_375 = _e564;
+param_376 = max(_e580, 0.0006f);
+param_377 = _e622;
+let _e760 = nlLand_f((&param_375), (&param_376), (&param_377));
+let _e761 = nlPx;
+param_378 = 0f;
+param_379 = (0.004f + _e761);
+param_380 = _e580;
+let _e763 = nlUp_f((&param_378), (&param_379), (&param_380));
+let _e766 = (*p_5);
+let _e767 = (_e766 - vec2<f32>(0.42f, -0.215f));
+wd = vec2<f32>(0.8985675f, -0.4388353f);
+let _e769 = wd[1u];
+let _e772 = wd[0u];
+let _e774 = dot(_e767, vec2<f32>(0.8985675f, -0.4388353f));
+let _e775 = dot(_e767, vec2<f32>(-(_e769), _e772));
+let _e777 = (0.03f * _e774);
+let _e778 = ((_e775 - 0.012f) - _e777);
+let _e782 = nlPx;
+let _e791 = nlPx;
+param_381 = _e791;
+param_382 = -(_e782);
+param_383 = max(max(_e778, ((-0.012f - (0.34f * _e774)) - _e775)), (-(_e774) - (0.02f * sin((_e775 * 60f)))));
+let _e792 = nlUp_f((&param_381), (&param_382), (&param_383));
+let _e793 = nlLit;
+let _e794 = nlB1_;
+let _e797 = nlDu;
+let _e804 = nlNi;
+let _e813 = nlPx;
+let _e827 = nlPx;
+param_384 = 0f;
+param_385 = 0.02f;
+param_386 = (-(_e778) - _e777);
+let _e834 = nlUp_f((&param_384), (&param_385), (&param_386));
+let _e838 = nlLit;
+let _e839 = nlB1_;
+let _e842 = nlNi;
+let _e848 = nlPx;
+param_387 = 0.25f;
+let _e859 = nlM_f((&param_387));
+let _e865 = length((_e766 - vec2<f32>(0.41599998f, -0.209f)));
+let _e868 = given.uKind[4i];
+let _e873 = given.uMic;
+return (mix(mix(mix(_e731, ((vec3<f32>(0.006f, 0.009f, 0.016f) + ((_e741 * _e740) * 0.2f)) + ((_e745 * _e714) * 0.75f)), vec3((_e753 * clamp((_e553 * 8f), 0f, 1f)))), _e760, vec3(_e763)), ((((((vec3<f32>(0.006f, 0.009f, 0.014f) + ((((_e794 * _e793) * 0.25f) + (vec3<f32>(0.03f, 0.03f, 0.03f) * _e797)) * exp((_e778 * 30f)))) + ((vec3<f32>(0.02f, 0.025f, 0.035f) * _e804) * 0.5f)) * (1f - (0.5f * exp((-(abs(((_e775 + 0.004f) + (0.2f * _e774)))) / ((0.6f * _e813) + 0.0006f)))))) * (1f - ((0.35f * exp((-(abs((fract(((_e774 * 5f) + _e775)) - 0.5f))) / (8f * _e827)))) * _e834))) + ((((_e839 * _e838) * 0.9f) + (vec3<f32>(0.06f, 0.07f, 0.09f) * _e842)) * exp((-(abs((_e778 + 0.002f))) / (0.0016f + _e848))))) + (_e859 * (_e714 * (0.35f + (0.5f * exp((_e778 * 20f))))))), vec3(_e792)) + ((mix(vec3<f32>(1f, 0.12f, 0.06f), _e868, vec3<f32>(0.15f, 0.15f, 0.15f)) * ((0.7f + (0.8f * _e541)) + (0.3f * _e873))) * (((4f * exp(((-(_e865) * _e865) * 62500f))) + (0.2f * exp((_e865 * -83.333336f)))) + (0.02f * exp((_e865 * -16.666668f))))));
+}
+fn render_f(p_6: ptr<function, vec2<f32>>) -> vec3<f32> {
+var param_388: vec2<f32>;
+var param_389: vec2<f32>;
+var param_390: vec3<f32>;
+var phi_6723_: vec3<f32>;
+let _e499 = given.uRes[1u];
+nlPx = (1f / _e499);
+let _e503 = given.uOwn[0i];
+nlDu = clamp(-(_e503), 0f, 1f);
+nlNi = clamp(_e503, 0f, 1f);
+let _e508 = given.uTime;
+let _e514 = given.uDrone;
+let _e517 = nlNi;
+let _e522 = given.uVar;
+nlLit = ((((0.5f + (0.06f * sin((_e508 * 0.07f)))) + (0.8f * _e514)) * (1f - (0.88f * _e517))) * (1f - (0.35f * _e522)));
+let _e529 = nlDu;
+nlB1_ = mix((vec3<f32>(0.075f, 0.16f, 0.1f) * (1f - (0.45f * _e522))), vec3<f32>(0.4f, 0.16f, 0.14f), vec3(_e529));
+let _e532 = nlDu;
+nlB2_ = mix(vec3<f32>(0.012f, 0.045f, 0.06f), vec3<f32>(0.14f, 0.08f, 0.2f), vec3(_e532));
+if (_e522 < 0.5f) {
+let _e536 = (*p_6);
+param_388 = _e536;
+let _e537 = nlWindow_f((&param_388));
+phi_6723_ = _e537;
+} else {
+let _e538 = (*p_6);
+param_389 = _e538;
+let _e539 = nlBoats_f((&param_389));
+phi_6723_ = _e539;
+}
+let _e541 = phi_6723_;
+param_390 = _e541;
+let _e542 = screenOf_f((&param_390));
+return _e542;
+}
+fn worldStand_f(p_7: ptr<function, vec2<f32>>) -> vec2<f32> {
+var param_391: f32;
+var phi_6724_: f32;
+let _e497 = given.uStand[0u];
+param_391 = _e497;
+let _e498 = rot_f((&param_391));
+let _e499 = (*p_7);
+(*p_7) = (_e498 * _e499);
+let _e503 = given.uBend[0u];
+if (_e503 > 1.5f) {
+let _e505 = (6.2831855f / _e503);
+let _e506 = (*p_7);
+let _e507 = length(_e506);
+if (_e507 > 0.00001f) {
+let _e510 = (*p_7)[1u];
+let _e512 = (*p_7)[0u];
+phi_6724_ = atan2(_e510, _e512);
+} else {
+phi_6724_ = 0f;
+}
+let _e515 = phi_6724_;
+let _e522 = abs(((_e515 - (floor((_e515 / _e505)) * _e505)) - (3.1415927f / _e503)));
+(*p_7) = (vec2<f32>(cos(_e522), sin(_e522)) * _e507);
+}
+let _e529 = given.uBend[1u];
+let _e531 = (*p_7);
+let _e532 = (*p_7);
+let _e537 = (*p_7);
+(*p_7) = (_e537 * max(0.2f, (1f + ((0.55f * _e529) * dot(_e531, _e532)))));
+let _e541 = given.uBend[2u];
+let _e544 = (*p_7)[1u];
+let _e547 = given.uTime;
+let _e551 = (*p_7)[1u];
+let _e559 = (*p_7)[0u];
+let _e564 = (*p_7)[0u];
+let _e573 = (*p_7);
+(*p_7) = (_e573 + (vec2<f32>((sin(((_e544 * 9f) + (_e547 * 0.53f))) + (0.6f * sin(((_e551 * 21f) - (_e547 * 0.71f))))), (sin(((_e559 * 8f) - (_e547 * 0.47f))) + (0.6f * sin(((_e564 * 19f) + (_e547 * 0.67f)))))) * (0.02f * _e541)));
+let _e575 = (*p_7);
+let _e578 = given.uStand[3u];
+let _e582 = given.uStand;
+return ((_e575 / vec2(_e578)) + _e582.yz);
+}
+fn main_1() {
+var param_392: vec2<f32>;
+var param_393: vec2<f32>;
+var param_394: vec3<f32>;
+var param_395: vec2<f32>;
+var param_396: vec3<f32>;
+var param_397: f32;
+var param_398: vec3<f32>;
+var param_399: vec2<f32>;
+var phi_6546_: vec2<f32>;
+var phi_6547_: vec3<f32>;
+let _e502 = gl_FragCoord_1[0u];
+let _e505 = given.uRes[1u];
+let _e507 = gl_FragCoord_1[1u];
+let _e509 = gl_FragCoord_1;
+let _e514 = vec4<f32>(_e502, (_e505 - _e507), _e509.z, _e509.w).xy;
+let _e516 = given.uRes;
+let _e520 = ((_e514 - (_e516 * 0.5f)) / vec2(_e505));
+let _e522 = given.uSize;
+let _e525 = (_e520 / vec2((0.5f + _e522)));
+let _e527 = given.uWorld;
+let _e528 = (_e527 > 0.5f);
+phi_6546_ = _e525;
+if _e528 {
+param_392 = _e525;
+let _e529 = worldStand_f((&param_392));
+phi_6546_ = _e529;
+}
+let _e531 = phi_6546_;
+param_393 = _e531;
+let _e532 = render_f((&param_393));
+let _e533 = max(_e532, vec3<f32>(0f, 0f, 0f));
+phi_6547_ = _e533;
+if _e528 {
+param_394 = _e533;
+param_395 = _e520;
+let _e534 = worldColour_f((&param_394), (&param_395));
+phi_6547_ = _e534;
+}
+let _e536 = phi_6547_;
+param_396 = _e536;
+let _e538 = given.uHue;
+param_397 = _e538;
+let _e539 = hueShift_f((&param_396), (&param_397));
+param_398 = _e539;
+let _e540 = grade_f((&param_398));
+let _e542 = given.uTime;
+param_399 = (_e514 + vec2((fract(_e542) * 91.7f)));
+let _e547 = hash21_f((&param_399));
+let _e552 = clamp((_e540 + vec3(((_e547 - 0.5f) * 0.003921569f))), vec3<f32>(0f, 0f, 0f), vec3<f32>(1f, 1f, 1f));
+fragColor = vec4<f32>(_e552.x, _e552.y, _e552.z, 1f);
+return;
+}
+@fragment
+fn main(@builtin(position) gl_FragCoord: vec4<f32>) -> @location(0) vec4<f32> {
+gl_FragCoord_1 = gl_FragCoord;
+main_1();
+let _e3 = fragColor;
+return _e3;
+}

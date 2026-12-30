@@ -1,4 +1,4 @@
-// Generated from live-mix at the package.json pin: node mac/visuals/styles.mjs /path/to/live-mix
+// Styles, presets and device names from live-mix 3e6fae9577f3ae357c286e70a29feb3af2d79d79.
 namespace town.visuals
 
 const STYLES: str = r#"{"groups":[{"id":"dots","name":"Dots"},
