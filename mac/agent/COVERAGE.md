@@ -155,7 +155,7 @@ unchanged depth, age and seed, and where a request for several undos stops.
 | resolve_proposals | part | Drop makes no edit. Keep paints the named proposals or all that fit, under the same ids, in one edit. No audio status. |
 | get_mix, set_sound_mix, set_channel_mix, set_control | part | The strips already in the piece and master level. `input.monitor` is the inverse of input mute. Checked on a Mac at 0.49 and 0.5, out of range and with undo, without listening to a microphone. No merged routing, tool states, meters, effects or reverb. Neither get_mix nor get_state lists devices, including those silent here. |
 | undo, redo | part | Several steps, one ask at a time. Reports the count taken and canUndo and canRedo from the next labels, not the sizes of the stacks. No wait for fresh audio renders after a tempo change. |
-| set_transport, seek | part | Play here, stop and seek. No pause, placed start, brace or pass count. The test answers a seek, not the engine. |
+| set_transport, seek | part | Play here, from the placed position or from the start, pause, stop and seek. Reports the resulting state, playhead, placed position and pass. Linux tests supply Desk answers, not engine playback. No loop brace in the report. |
 | set_loop | yes | Changes the switch and settles the lane lengths in one step. The Linux test switches off independently looping lanes and undoes the edit. |
 | set_outside_agent | yes | Reports the agents and both connection commands. Only the app can reopen a closed door. |
 | get_guide, get_notes, find_tools | yes | The local guide, two pages of notes, lookup by name, area or words. Find can ask for matches with their actions and places from the web guide, including controls missing on the Mac. No remote station is connected. |
