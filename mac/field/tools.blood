@@ -1,46 +1,173 @@
 namespace town.field
 
-fn tools(mut v: ui.View<Msg>, l: town.pro.Look, w: f32, length: f32, painting: bool) {
+struct Cell { title: str, x: f32, y: f32 = 0.0, w: f32 }
+
+/// The same cells drive the row, the sheet under More, hit testing and the info view.
+fn cells(w: f32, open: bool, bpm: bool) -> Vec<Cell> {
+    let row: Vec<Cell> = []
+    let keys = w >= 1500.0
+    let names = w >= 900.0
+    let x = 9.0f32
+    let tools: [(str, f32, f32); 5] = [("Select",67.0,77.0), ("Paint",60.0,71.0), ("Erase",64.0,75.0), ("Automate",86.0,97.0), ("Sketch",70.0,81.0)]
+    for (title, normal, wide) in move tools {
+        let size = if keys { wide } else if names { normal } else { 26.4 }
+        row.push(Cell { title, x, w: size })
+        x += size
+    }
+    // Widths at which the piece row fits another rank, measured with the browser's bar-row.
+    let shift = if keys { 55.0f32 } else if names { 0.0f32 } else { -216.0f32 }
+    let saved = if bpm { 21.0f32 } else { 0.0f32 }
+    let room = w - shift + saved
+    let more = w + saved < 1799.0
+    let follow = w + saved >= 1127.0
+    let age = w + saved >= 1301.0
+    let seed = w + saved >= (if keys { 1518.0f32 } else { 1424.0f32 })
+    let vibe = room >= 957.0
+    let shrink = std.num.max(0.0f32, 1081.0 - room)
+    let vibe_w = std.num.max(218.0f32, 280.0 - std.f32.round(shrink * 0.59))
+    let depth_w = if vibe { std.num.min(194.0f32, room - 607.0 - vibe_w) } else { std.num.min(194.0f32, room - 591.0) }
+    let right = w - (if more { 48.0f32 } else { 102.0f32 })
+    let follow_w = if keys { 69.0f32 } else { 30.0f32 }
+    let extra = if w + saved >= 1745.0 { 227.0f32 } else if w + saved >= 1686.0 { 167.0f32 } else { 0.0f32 }
+    let start = 542.0 + shift + extra - saved
+    let hidden: Vec<Cell> = []
+    let parts: [(str, bool, f32, f32, f32); 10] = [
+        ("Piece", w - shift >= 459.0, 368.0 + shift, 46.0, 46.0),
+        (if bpm { "Bars" } else { "Length" }, room >= 567.0, 426.0 + shift, 100.0 - saved, 100.0 - saved),
+        ("Double", extra == 227.0, 591.0 - saved, 56.0, 114.0),
+        ("Repeats", extra > 0.0, start - 167.0, 151.0, 151.0),
+        ("Vibe", vibe, start, vibe_w, 232.0),
+        ("Depth", room >= 723.0, start + (if vibe { vibe_w + 16.0 } else { 0.0 }), depth_w, 161.0),
+        ("Age", age, start + 506.0, 158.0, 158.0),
+        ("Seed", seed, start + (if w >= 1866.0 { 747.0f32 } else { 680.0f32 }), 107.0, 107.0),
+        ("Follow", follow, right - follow_w, follow_w, 69.0),
+        ("Zoom", !more, w - 86.0, 78.0, 78.0)
+    ]
+    for (title, shown, left, width, folded) in move parts {
+        if shown { row.push(Cell { title, x: left, w: width }) }
+        else if open { hidden.push(Cell { title, x: 0.0, w: folded }) }
+    }
+    if more { row.push(Cell { title: "More", x: w - 40.0, w: 32.0 }) }
+    let y = 40.0f32
+    x = w - 20.0
+    while hidden.try_pop() is .Some(c) {
+        if x - c.w < 20.0 && x < w - 20.0 { y += 40.0; x = w - 20.0 }
+        x -= c.w
+        row.push(Cell { title: c.title.clone(), x, y, w: c.w })
+        x -= if c.title == "Repeats" { 10.0 } else { 16.0 }
+    }
+    row
+}
+
+fn tool_at(w: f32, open: bool, bpm: bool, x: f32, y: f32) -> (str, f32) {
+    for c in cells(w, open, bpm) {
+        if x >= c.x && x < c.x + c.w && y >= c.y + 6.0 && y < c.y + 34.0 { return (c.title.clone(), x - c.x) }
+    }
+    ("", 0.0)
+}
+
+fn tools(mut v: ui.View<Msg>, l: town.pro.Look, w: f32, s: State, desk: town.desk.Town) {
+    let row = cells(w, s.more, meter(desk.piece.session.score).bpm)
     rect(mut v, 0.0, l.bar - 1.0, w, 1.0, l.line, 0.0)
-    rect(mut v, l.space, 6.0, 348.0, 28.0, l.raised, l.radius)
-    if painting { rect(mut v, 76.0, 7.0, 60.0, 26.0, l.accent, l.radius) }
-    else { rect(mut v, 9.0, 7.0, 67.0, 26.0, l.accent, l.radius) }
-    for i in 0u64..3 { rect(mut v, w - 30.5 + i.to_f32() * 5.0, 18.5, 3.0, 3.0, l.text, 1.5) }
-    if w >= 460.0 { rect(mut v, 368.0, l.space, 46.0, l.row, l.panel.mix_srgb(l.accent, 0.22), l.radius) }
-    if w >= 566.0 {
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(468.0, l.space, 58.0, l.row), fill: l.sunken, radius: l.radius, border_color: l.edge, border_w: 1.0 })
-    }
-    if w >= 814.0 { rect(mut v, 574.0, l.space, 72.0, l.row, l.raised, l.radius) }
-    tool(mut v, l, 9.0, "Select", if painting { l.text } else { l.on_accent })
-    tool(mut v, l, 76.0, "Paint", if painting { l.on_accent } else { l.text })
-    tool(mut v, l, 136.0, "Erase", l.text)
-    tool(mut v, l, 200.0, "Automate", l.text)
-    tool(mut v, l, 286.0, "Sketch", l.text)
-    if w >= 460.0 {
-        words(mut v, "piece", 376.0, 12.0, "Piece", l.words(l.accent, l.text_size))
-    }
-    if w >= 566.0 {
-        words(mut v, "length", 426.0, 13.0, "Length", l.words(l.muted, l.label_size))
-        let value = "${length.to_u64()}"
-        let width = v.measure_text(value, ui.Font { scale: l.text_size })
-        words(mut v, "seconds", 508.0 - width, 12.0, value, l.words(l.text, l.text_size))
-        words(mut v, "unit", 512.0, 13.0, "s", l.words(l.muted, l.hint_size))
-    }
-    if w >= 814.0 {
-        words(mut v, "vibe", 542.0, 13.0, "Vibe", l.words(l.muted, l.label_size))
-        words(mut v, "clean", 582.0, 12.0, "Clean", l.words(l.text, l.text_size))
-        v.stack("menu", placed(627.0, 15.0)) { mut v => icon(mut v, "menu", l.muted) }
-        fader(mut v, l, 654.0, 72.0, 0.7, l.edge, "70%")
-    }
-    if w >= 991.0 {
-        words(mut v, "amount", 790.0, 13.0, "Depth", l.words(l.muted, l.label_size))
-        fader(mut v, l, 828.0, w - 924.0, 1.0, l.muted, "100%")
+    rect(mut v, l.space, 6.0, row[4].x + row[4].w - 8.0, 28.0, l.raised, l.radius)
+    let active = if s.painting { 1u64 } else { 0u64 }
+    rect(mut v, row[active].x, 7.0, row[active].w, 26.0, l.accent, l.radius)
+    let left = w
+    let bottom = 0.0f32
+    for c in row { if c.y > 0.0 { left = std.num.min(left, c.x); bottom = std.num.max(bottom, c.y) } }
+    if bottom > 0.0 { rect(mut v, left - 12.0, l.bar, w - left + 4.0, bottom, l.panel, l.radius) }
+    for i in 0u64..row.len() {
+        let c = row[i]
+        v.stack(c.title, placed(c.x, c.y)) { mut v =>
+            v.stack("cell", ui.Box { h: .Fill }) { mut v =>
+                if i < 5 {
+                    let ink = if i == active { l.on_accent } else if i < 2 { l.text } else { l.off }
+                    v.stack("icon", placed(l.space, 14.0)) { mut v => icon(mut v, c.title, ink) }
+                    if w >= 900.0 { words(mut v, "label", 26.0, 12.0, c.title, l.words(ink, l.text_size)) }
+                    if w >= 1500.0 { words(mut v, "key", c.w - 13.0, 14.0, "${i + 1}", l.words(ink, l.hint_size)) }
+                } else { setting(mut v, l, c, s, desk) }
+            }
+        }
     }
 }
 
-fn tool(mut v: ui.View<Msg>, l: town.pro.Look, x: f32, title: str, ink: ui.Color) {
-    v.stack(title, placed(x + l.space, 14.0)) { mut v => icon(mut v, title, ink) }
-    words(mut v, "label$title", x + 26.0, 12.0, title, l.words(ink, l.text_size))
+fn setting(mut v: ui.View<Msg>, l: town.pro.Look, c: Cell, s: State, desk: town.desk.Town) {
+    let score = desk.piece.session.score
+    let label = l.words(l.off, l.label_size)
+    let text = l.words(l.off, l.text_size)
+    match c.title {
+        "Piece" => {
+            rect(mut v, 0.0, 8.0, c.w, l.row, l.panel.mix_srgb(l.accent, 0.18), l.radius)
+            words(mut v, "title", 8.0, 12.0, "Piece", l.words(l.accent, l.text_size))
+        }
+        "Bars" => {
+            let bars = std.f64.round((score.transport.brace.length_sec ?? 32.0) / beat(score) / meter(score).bar).to_u64()
+            rect(mut v, 30.0, 8.0, 49.0, l.row, l.sunken, l.radius)
+            words(mut v, "title", 0.0, 13.0, "Bars", label)
+            words(mut v, "value", 52.0, 12.0, "$bars", text)
+        }
+        "Length" => {
+            rect(mut v, 42.0, 8.0, 58.0, l.row, l.sunken, l.radius)
+            words(mut v, "title", 0.0, 13.0, "Length", label)
+            words(mut v, "value", 61.0, 12.0, "${(score.transport.brace.length_sec ?? 32.0).to_u64()} s", text)
+        }
+        "Vibe" => {
+            rect(mut v, 32.0, 8.0, 84.0, l.row, l.raised, l.radius)
+            words(mut v, "title", 0.0, 13.0, "Vibe", label)
+            words(mut v, "name", 40.0, 12.0, "Clean", text)
+            v.stack("menu", placed(98.0, 14.0)) { mut v => icon(mut v, "menu", l.off) }
+            fader(mut v, l, 124.0, c.w - 172.0, 0.7, l.off, "70%")
+        }
+        "Depth" => {
+            let depth = depth_of(desk)
+            words(mut v, "title", 0.0, 13.0, "Depth", label)
+            fader(mut v, l, 38.0, c.w - 86.0, depth.to_f32(), l.off, "${std.f64.round(depth * 100.0).to_u64()}%")
+        }
+        "Age" => {
+            let age = (score.meta ?? .Null).get("age") catch { _ => .Null }
+            let rows = (age.get("rows") catch { _ => .Null }).as_f64() ?? 0.0
+            rect(mut v, 29.0, 8.0, 129.0, l.row, l.raised, l.radius)
+            let i = if rows == 4.0 { 3.0f32 } else { rows.to_f32() }
+            rect(mut v, if i == 0.0 { 30.0 } else { 54.0 + i * 26.0 }, 9.0, if i == 0.0 { 49.0 } else { 26.0 }, 22.0, l.edge.with_alpha(0.24), l.radius)
+            words(mut v, "title", 0.0, 13.0, "Age", label)
+            words(mut v, "ages", 38.0, 12.0, "Never     1     2     4", text)
+        }
+        "Seed" => {
+            rect(mut v, 34.0, 8.0, 73.0, l.row, l.raised, l.radius)
+            rect(mut v, 35.0, 9.0, 47.0, 22.0, l.sunken, l.radius)
+            words(mut v, "title", 0.0, 13.0, "Seed", label)
+            words(mut v, "value", 42.0, 12.0, "${(score.transport.seed ?? 0.0).to_u64()}", text)
+            words(mut v, "roll", 88.0, 12.0, "⚄", text)
+        }
+        "More" => {
+            rect(mut v, 0.0, 8.0, c.w, l.row, l.raised, l.radius)
+            words(mut v, "open", 10.0, 10.0, "…", l.words(l.text, l.text_size))
+        }
+        "Follow" => {
+            let ink = if s.held { l.warn } else if s.follow { l.accent } else { l.muted }
+            v.stack("arrow", placed(9.0, 14.0)) { mut v => icon(mut v, "Follow", ink) }
+            if c.w > 30.0 { words(mut v, "title", 25.0, 12.0, "Follow", l.words(ink, l.text_size)) }
+        }
+        "Zoom" => {
+            rect(mut v, 0.0, 8.0, c.w, l.row, l.raised, l.radius)
+            let ink = if s.zoom <= 1.0 { l.off } else { l.text }
+            words(mut v, "out", 7.0, 12.0, "−", l.words(ink, l.text_size))
+            let value = if std.f32.floor(s.zoom) == s.zoom { "${s.zoom.to_u64()}×" } else { "${std.f32.round(s.zoom * 10.0) / 10.0}×" }
+            words(mut v, "value", 30.0, 13.0, value, l.words(ink, l.hint_size))
+            words(mut v, "in", 63.0, 12.0, "+", l.words(l.text, l.text_size))
+        }
+        "Double" => {
+            rect(mut v, 0.0, 8.0, c.w, l.row, l.raised, l.radius)
+            words(mut v, "title", 8.0, 12.0, if c.w > 56.0 { "Double the length" } else { "Double" }, label)
+        }
+        "Repeats" => {
+            rect(mut v, 47.0, 8.0, 104.0, l.row, l.raised, l.radius)
+            words(mut v, "title", 0.0, 13.0, "Repeats", label)
+            words(mut v, "value", 56.0, 12.0, "Every pass", text)
+            v.stack("menu", placed(132.0, 14.0)) { mut v => icon(mut v, "menu", l.off) }
+        }
+        _ => {}
+    }
 }
 
 fn fader(mut v: ui.View<Msg>, l: town.pro.Look, x: f32, width: f32, value: f32, ink: ui.Color, label: str) {
@@ -59,6 +186,12 @@ fn icon(mut v: ui.View<Msg>, kind: str, ink: ui.Color) {
     v.canvas("icon", ui.Size { w: 12.0, h: 12.0 }) { mut c, _ =>
         let pen = ui.canvas.StrokeStyle { ink, width: 1.2, caps: ui.CAP_ROUND }
         match kind {
+            "Follow" => {
+                c.line(pt(1.0, 6.0), pt(7.0, 6.0), pen)
+                c.line(pt(5.0, 4.0), pt(7.0, 6.0), pen)
+                c.line(pt(5.0, 8.0), pt(7.0, 6.0), pen)
+                c.line(pt(10.0, 2.0), pt(10.0, 10.0), pen)
+            }
             "Select" => {
                 c.line(pt(2.0, 1.0), pt(2.0, 10.0), pen)
                 c.line(pt(2.0, 1.0), pt(10.0, 7.5), pen)

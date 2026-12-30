@@ -15,7 +15,7 @@ fn list_strokes(mut answer: std.json.ObjectBuilder, desk: town.desk.Town, args: 
     let length = score.transport.brace.length_sec ?? 32.0
     let step = beat(score)
     answer.push("loopLengthSec", number(length)); answer.push("snapSec", number(step))
-    answer.push("bpm", number(60.0 / step)); answer.push("bars", number(length / step / 4.0))
+    answer.push("bpm", number(60.0 / step)); answer.push("bars", number(length / step / meter(score).bar))
     answer.push("fieldRows", number(24.0)); answer.push("depth", number(depth_of(desk)))
     answer.push("seed", number(score.transport.seed ?? 0.0))
     let meta = score.meta ?? .Null
@@ -75,7 +75,7 @@ fn perform(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: t
             if args.get_view("zoom") is .Some(n) {
                 zoom_at_head(mut s, desk, (n.as_f64() ?? 1.0).to_f32())
             }
-            if args.get_view("follow") is .Some(b) { s.follow = b.as_bool() ?? false }
+            if args.get_view("follow") is .Some(b) { s.follow = b.as_bool() ?? false; s.held = false }
             answer.push("follow", .Bool { value: s.follow }); answer.push("zoom", number(hundredths(s.zoom.to_f64())))
             answer.push("secondsInView", number(hundredths((desk.piece.session.score.transport.brace.length_sec ?? 32.0) / s.zoom.to_f64())))
         }
