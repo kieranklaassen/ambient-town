@@ -150,9 +150,10 @@ test "a replacement key continues the talk, runs calls in order and never appear
         c.answer(town.desk.Answer { id: 13, outcome: .Refused { why: "Nothing left." } }, desk, mut out)
         assert c.active == 3
         let second = Turn.new(a, LOCAL, tools, json(array(c.history)), 2)
-        town.net.TestControl.push(scripted(200, r#"{"content":[{"type":"text","text":"Done sk-ant-made-up-test-1234"}]}"#))
+        town.net.TestControl.push(scripted(200, r#"{"content":[{"type":"text","text":"Done sk-ant-made-up-test-1234\nThe first call failed.\nThe second moved the playhead.\nThe third could not undo.\nThe piece is still the same.\nWhat would you like to hear?"}]}"#))
         c.hear(3, json(second.look(2)), desk, mut out)
-        assert !c.busy() && c.lines.contains("Done [key]")
+        assert !c.busy() && c.turns[3].starts_with("Done [key]")
+        assert c.turns[2] == "seek · failed\nseek · done\nundo · failed"
         let sent = town.net.TestControl.sent()
         assert sent.len() == 3 && sent[2].header("x-api-key") == .Some(FAKE.clone())
         let history = field(json(sent[2].body.to_str()?), "messages")
@@ -163,11 +164,18 @@ test "a replacement key continues the talk, runs calls in order and never appear
         assert text(results.at(1)?, "tool_use_id") == "b" && text(results.at(2)?, "content").contains("Nothing left.")
         assert !array(c.history).contains(FAKE) && !c.wire.output.to_str()?.contains(FAKE) && !c.key_status.encode().contains(FAKE)
         let s = State { chat: c.clone() }
-        let scene = ui.Scene.open<Msg>(256, 304.0, 500.0)
+        let scene = ui.Scene.open<Msg>(256, 304.0, 390.0)
         let shell = ui.Window.headless(.Dark)
         let _ = scene.step_with(s, mut shell, ui.OutlineText {}, { state, mut v => draw(state, desk, mut v) })
         let drawn = scene.slab.v.decl.bytes.to_str()?
         assert drawn.contains("Done [key]") && !drawn.contains(FAKE)
+        let pane = ui.key("talk")
+        let messages = pane.child("messages-${c.serial}-${c.turns.len()}")
+        let .Some(visible) = scene.rect_of(messages) else { assert false; return }
+        let .Some(answer) = scene.rect_of(messages.child("turn-3")) else { assert false; return }
+        assert answer.y == visible.y && answer.y + answer.h <= visible.y + visible.h
+        assert visible.h > 220.0 && scene.rect_of(pane.child("settings")) is .None
+        assert scene.rect_of(pane.child("draft")) is .Some(draft) && draft.y >= visible.y + visible.h
         c.draft = "Once more."
         c.send(desk)
         c.hear(4, json(r#"{"content":[{"type":"tool_use","name":"undo","id":"d","input":{}},{"type":"tool_use","name":"undo","id":"e","input":{}}]}"#), desk, mut out)
@@ -178,8 +186,45 @@ test "a replacement key continues the talk, runs calls in order and never appear
         c.send(desk)
         c.halt(true)
         c.hear(5, json(r#"{"content":[{"type":"tool_use","name":"undo","id":"f","input":{}}]}"#), desk, mut out)
-        assert c.history.is_empty() && c.lines.is_empty() && out.all.len() == 3
+        assert c.history.is_empty() && c.turns.is_empty() && out.all.len() == 3
     }
+}
+
+test "key settings replace the talk and leave the draft and status in place on return" {
+    provide { std.Unsafe } { provide { System, std.os.Libc, std.sys.SystemFs, std.sys.Clock.Fixed } {
+        let desk = sample()?
+        let s = State { chat: Chat { open: true, draft: "Keep this", status: "Stopped." }, connect: json(r#"{"claudeCode":"claude mcp add --scope user ambient-live -- /Applications/town-stdio","codex":"codex mcp add ambient-live -- /Applications/town-stdio"}"#) }
+        let out = town.desk.Asks.new(.Agent, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        let pane = ui.key("talk")
+        let scene = ui.Scene.open<Msg>(256, 304.0, 390.0)
+        let shell = ui.Window.headless(.Dark)
+        for settings in [false, true, false] {
+            if settings != s.showing_settings { on(mut s, desk, .Settings, mut out, mut cmds) }
+            scene.invalidate()
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, { state, mut v => draw(state, desk, mut v) })
+            let words = scene.slab.v.decl.bytes.to_str()?
+            if settings {
+                assert words.contains("Claude Code") && words.contains("Codex") && words.contains("Paste API key")
+                assert scene.rect_of(pane.child("draft")) is .None
+                for key in ["claudeCode", "codex"] {
+                    let id = pane.child("settings").child(key)
+                    let .Some(r) = scene.rect_of(id) else { assert false; return }
+                    let x = r.x + 10.0
+                    let y = r.y + r.h / 2.0
+                    let events: Vec<ui.Input> = [.Down { x, y }, .Up { x, y }, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }, .Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } }]
+                    for event in events {
+                        scene.input_with(mut s, event, { state, mut v => draw(state, desk, mut v) }, { mut _, move _, move sink => sink })
+                    }
+                    assert scene.focused() == id && scene.clipboard == text(s.connect, key)
+                }
+            } else {
+                assert words.contains("No API key") && words.contains("Add API key") && words.contains("Keep this")
+                assert scene.rect_of(pane.child("status")) is .Some(status) && scene.rect_of(pane.child("draft")) is .Some(draft) && status.y + status.h <= draft.y
+                assert scene.rect_of(pane.child("actions")) is .Some(actions) && actions.y + actions.h <= 390.0
+            }
+        }
+    } }
 }
 
 test "the private socket takes a paste, answers an errand and cancels on close" {

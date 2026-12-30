@@ -9,6 +9,7 @@ pub enum Msg {
     Wake
     Poll
     Toggle
+    Settings
     Draft(str)
     Send
     Stop
@@ -16,6 +17,7 @@ pub enum Msg {
     Give(str)
     Forget
     Outside
+    RestoreCommand
     Info { title: str, words: str }
     /// Comes once for each `out.ask(..)`, with the number that gave.
     Answer(town.desk.Answer)
@@ -31,6 +33,7 @@ pub struct State {
     pending: Vec<Call> = []
     watched: bool = false
     settings: Vec<u64> = []
+    showing_settings: bool = false
     chat: Chat = Chat {}
     connect: std.json.Value = .Null
 }
@@ -148,8 +151,10 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             }
             s.answered(desk, answer); if s.wire.output.is_empty() { return }
         }
-        .Toggle => { s.chat.open = !s.chat.open; return }
+        .Toggle => { s.chat.open = !s.chat.open; s.showing_settings = false; return }
+        .Settings => { s.showing_settings = !s.showing_settings; return }
         .Draft(words) => { s.chat.draft = move words; return }
+        .RestoreCommand => return
         .Info { title, words } => { let _ = out.ask(.Say { title, text: move words }); return }
         .Outside => {
             let _ = out.ask(.Have { part: .Agent, tool: "set_outside_agent", with: json("{\"on\":${!s.ready}}") })
