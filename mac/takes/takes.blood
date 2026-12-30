@@ -2,6 +2,7 @@
 namespace town.takes
 
 pub enum Msg {
+    ListenTimeout(u64)
     Ways
     VoicePage(str)
     VoiceAmount(str, town.pro.NumberEvent)
@@ -32,6 +33,7 @@ pub struct Ghost {
 }
 
 pub struct State {
+    audience: Option<Audience> = .None
     sing: Sing = Sing {}
     wave: Wave = Wave {}
     buttons: Map<u64, bool> = Map.new()
@@ -123,6 +125,7 @@ priv fn errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out:
     let id = e.id
     let from = member(e.with, "from").as_str() ?? ""
     match e.tool {
+        "listen" => return listen_order(mut s, desk, e, mut out)
         "set_record_mode" | "set_sing" => sing_order(mut s.sing, desk, e, mut out)
         "map_voice" | "unmap_voice" => move_order(mut s.sing, desk, e, mut out)
         "open_instrument" => {
@@ -154,6 +157,7 @@ priv fn errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out:
             else if s.arming.is_some() { refuse(mut out, id, "Recording is already being started. Ask again in a moment.") }
             else {
                 s.arming = .Some(id)
+                if s.audience is .Some(q) { finish_listen(mut s, desk, q.token, .Refused { why: "Recording took over the audio stream." }, mut out) }
                 s.pin = .None
                 s.off_polls = 0
                 if desk.inputs[0] is .Off || desk.inputs[0] is .Refused { .. } {
@@ -209,6 +213,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     if changed {
         let why = "Another piece was opened before this could finish."
         s.sing.release(mut out)
+        if s.audience is .Some(a) { refuse(mut out, a.id, why) }
         if s.sing.moves.pending is .Some((_, e)) { refuse(mut out, e.id, why) }
         if s.sing.opening is .Some((_, id, _)) { refuse(mut out, id, why) }
         if s.arming is .Some(id) { refuse(mut out, id, why) }
@@ -242,6 +247,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     let action: Action = .Sync
     let files: Option<Vec<str>> = .None
     match move msg {
+        .ListenTimeout(token) => finish_listen(mut s, desk, token, .Refused { why: "The audio engine did not send a complete stretch in time." }, mut out)
         .Ways => s.sing.view = false
         .VoicePage(page) => s.sing.page = move page
         .VoiceAmount(key, event) => voice_amount(mut s.sing, key, move event, mut cmds)
@@ -262,7 +268,9 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             if s.arming.is_some() && s.opening.is_none() && desk.inputs[0] is .Off { s.off_polls += 1 }
         }
         .Answer(a) => {
-            if s.sing.moves.pending is .Some((ask, _)) && ask == a.id { move_answer(mut s.sing, desk, a, mut out) }
+            if s.audience is .Some(q) && (q.start == .Some(a.id) || q.phrase == .Some(a.id)) {
+                if a.outcome is .Refused { why } { finish_listen(mut s, desk, q.token, .Refused { why: why.clone() }, mut out) }
+            } else if s.sing.moves.pending is .Some((ask, _)) && ask == a.id { move_answer(mut s.sing, desk, a, mut out) }
             else if s.sing.opening is .Some((ask, id, next)) && ask == a.id {
                 let settings = next.clone()
                 s.sing.opening = .None
@@ -341,6 +349,12 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     for extra in sung_channels(voice, tap) { if !taps.contains(extra) { taps.push(extra.clone()) } }
     if voice.on && input && !taps.contains(.DryInput) { taps.push(.DryInput) }
     if (s.recording || (s.finishing && input)) && !taps.contains(tap) { taps.push(tap.clone()) }
+    if action is .Capture(c) { cmds.after(std.time.millis(((c.seconds+8.0)*1000.0).to_i64()), .ListenTimeout(c.token)) }
+    let audience: Option<u64> = .None
+    if s.audience is .Some(q) {
+        audience = .Some(q.token)
+        for f in q.taps { if !taps.contains(f) { taps.push(f.clone()) } }
+    }
     let listen = taps != s.listening
     if listen {
         s.listening = taps.clone()
@@ -354,6 +368,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         // Env is not shareable. Only library jobs need the window to resolve HOME.
         let library = files.is_some() || send || (chunk is .Some(p) && p.last is .Some(t) && t.library)
         let job = Job {
+            audience
             voice: voice.clone(), generation: s.sing.generation
             dir: if library { folder() } else { .None }
             next: if files.is_some() || send { next_id(desk.piece.session.score, reserved(s, desk.piece.session)) } else { 0 }, files
@@ -368,6 +383,10 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     while bench.results.try_recv() is .Ok(update) {
         s.sent -= 1
         if update.number != desk.piece.number { continue }
+        if update.listened is .Some((token, reply)) {
+            finish_listen(mut s, desk, token, reply.clone(), mut out)
+            cmds.send(.Poll)
+        }
         if update.generation == s.sing.generation && s.sing.settings.on {
             if update.hits is .Some(hits) { s.sing.hits = move hits }
             for edge in update.edges { s.sing.play(edge, mut out) }

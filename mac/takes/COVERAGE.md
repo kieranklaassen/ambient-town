@@ -60,7 +60,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Choose how readily a turn of the voice is a new note: quick, even or steady | set_sing | part | Tests count frames to the first note for each choice and check a slow drift. No human singer tried. |
 | Have how loud the voice is set how loud each sung note plays | set_sing | part | Tested on synthetic audio in Blood, not on a singer. |
 | Give a knob or a fader to the vowel the voice shapes, or to how loud it is, so that singing moves it | map_voice, unmap_voice, set_sing | part | On the Mac, Pick a knob assigned loudness to Perform tone. The bridge read 1 during a BlackHole tone and 0.5 in silence. The list replaces picking on the control itself. |
-| Put a filter on the Keys that opens as the vowel opens | map_voice | part | Asks Panels to add the filter. The satellite's catalog had no filter and the request was refused. |
+| Put a filter on the Keys that opens as the vowel opens | map_voice | yes | On the Mac with the KKF filter installed, synthetic oh and ah through BlackHole moved Filter Frequency from 44.7% to 79.3%. Undo removed the filter in one step. |
 | Choose the two vowels a knob goes between, or learn them from the voice | set_sing | part | Blood tests use synthetic vowels. No human singer tried. |
 | Shape the sound with the voice while the hands play: sung notes off, the knobs still moved | set_sing | part | On the Mac, Perform tone moved with Play notes off. No simultaneous keyboard trial. |
 | Keep the voice itself too when keeping sung notes | set_sing | part | Sing keeps both channels independently of the top bar. No joined test yet. |

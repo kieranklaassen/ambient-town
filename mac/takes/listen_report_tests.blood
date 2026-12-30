@@ -1,0 +1,95 @@
+namespace town.takes
+
+priv fn report_part(kind: str, info: str, amplitude: f32) -> ListenPart {
+    let audio = town.sound.Frames { rate: 48000.0, left: [], right: [] }
+    for i in 0..12000u64 {
+        let x = if i%48 < 24 { amplitude } else { -amplitude }
+        audio.left.push(x); audio.right.push(x)
+    }
+    ListenPart { kind: kind.clone(), info: std.json.Value.parse(info) catch { _ => .Null }, audio }
+}
+
+test "Listen report sorts the channels but keeps chain order and compares against the actual input to each effect" {
+    let parts = [
+        report_part("main", r#"{"channel":"master","seconds":0.25}"#, 0.0625),
+        report_part("channel", r#"{"channel":"instrument","name":"Keys"}"#, 0.0),
+        report_part("before", "{}", 0.5),
+        report_part("after", r#"{"deviceId":"delay","name":"Delay","id":"a"}"#, 0.25),
+        report_part("channel", r#"{"channel":"sound","name":"Sea","soundId":3}"#, 0.125),
+        report_part("before", "{}", 0.125),
+        report_part("after", r#"{"deviceId":"delay","name":"Delay","id":"b"}"#, 0.0625),
+        report_part("channel", r#"{"channel":"sound","name":"Rain","soundId":4}"#, 0.5)
+    ]
+    let report = report_listen(parts, .Null)
+    assert text(report, "heard") == "master" && member(report, "change") is .Null && member(report, "timeline") is .Null
+    let channels = report.get("channels")?
+    assert number(channels.at(0)?, "soundId") == .Some(4.0) && text(channels.at(1)?, "name") == "Sea" && listen_flag(channels.at(2)?, "silent")
+    let chain = report.get("chain")?
+    assert number(chain.get("in")?, "levelDb") == .Some(-6.0)
+    let effects = chain.get("effects")?
+    assert effects.len() == 2 && number(effects.at(0)?, "index") == .Some(0.0) && number(effects.at(0)?, "changeDb") == .Some(-6.0)
+    assert number(effects.at(1)?.get("afterVibe")?, "levelDb") == .Some(-18.1) && number(effects.at(1)?, "changeDb") == .Some(-6.0)
+}
+
+test "Listen report takes finite display values in label order, skips pictures and groups numbered rows but not pairs" {
+    let effect = report_part("after", r#"{"units":["dB","","","","","","",""]}"#, 0.25)
+    effect.labels = ["Reduction", "Curve 1 to 4", "Band 1", "Band 2", "Band 3", "Voice 1 age", "Voice 2 age", "Missing"]
+    effect.shown = [-6.04, 2.0, 1.0, 2.0, 3.0, 0.25, 0.5, std.f32.INFINITY, -2.0, 3.0, 3.0, 4.0, 5.0, 0.25, 0.5, std.f32.INFINITY]
+    let report = report_listen([report_part("main", r#"{"channel":"instrument"}"#, 0.25), report_part("before", "{}", 0.25), effect], .Null)
+    let readings = report.get("chain")?.get("effects")?.at(0)?.get("readings")?
+    assert readings.len() == 4 && text(readings.get("Reduction")?, "unit") == "dB"
+    assert number(readings.get("Reduction")?, "low") == .Some(-6.0) && number(readings.get("Reduction")?, "average") == .Some(-4.0)
+    let row = readings.get("Band 1 to 3")?.get("each")?
+    assert row.len() == 3 && row.at(0)?.as_f64() == .Some(2.0) && row.at(2)?.as_f64() == .Some(4.0)
+    assert number(readings.get("Voice 1 age")?, "value") == .Some(0.25) && number(readings.get("Voice 2 age")?, "value") == .Some(0.5)
+}
+
+test "Listen report distinguishes small moves, doubling and silence on a muted sound" {
+    let info = r#"{"channel":"sound","name":"Rain","soundId":10,"seconds":0.25,"sinceSec":5.2}"#
+    let previous = report_listen([report_part("main", info, 0.25)], .Null)
+    let same = report_listen([report_part("main", info, 0.251)], previous)
+    assert listen_flag(same.get("change")?, "same") && number(same.get("change")?, "sinceSec") == .Some(5.0)
+    let loud = report_listen([report_part("main", info, 0.5)], previous)
+    let change = loud.get("change")?
+    // Previous is the report, not the waveform: the mid band reads -13.0 then -6.9.
+    assert number(change, "averageDb") == .Some(6.0) && number(change.get("bands")?, "mid") == .Some(6.1)
+    assert text(loud.get("sound")?, "name") == "Rain" && member(loud, "channels") is .Null
+    let silent = report_listen([report_part("main", r#"{"channel":"sound","strip":{"mute":true}}"#, 0.0)], loud)
+    assert member(silent, "change") is .Null && silent.get("notes")?.at(0)?.as_str() == .Some("Silent: nothing above -70 dBFS came out. This sound is muted (set_sound_mix).")
+    let hot = report_part("main", info, 1.0)
+    for x in mut hot.audio.right { x = -x }
+    let notes = report_listen([hot], silent).get("notes")?
+    assert notes.len() == 3 && text(previous, "heard") == "sound"
+    assert notes.at(1)?.as_str() == .Some("The two sides work against each other (correlation under 0): on one speaker part of this cancels.")
+    assert notes.at(2)?.as_str() == .Some("The last listen to this channel was silent, so there is nothing to compare with.")
+}
+
+test "Listen report names the chord key but checks a tone against the captured pentatonic scale" {
+    let r = rig()?
+    r.desk.piece.session.score.meta = .Some(std.json.Value.parse(r#"{"key":{"root":2,"scale":"major-pentatonic"}}"#)?)
+    let key = listen_key(r.desk)
+    r.desk.piece.session.score.meta = .Some(std.json.Value.parse(r#"{"key":{"root":2,"scale":"major"}}"#)?)
+    let audio = town.sound.Frames { rate: 48000.0, left: [], right: [] }
+    for i in 0..48000u64 {
+        let angle = std.f64.TAU * i.to_f64() / audio.rate
+        audio.left.push((0.25 * std.f64.sin(angle*392.0) + 0.1 * std.f64.sin(angle*447.0)).to_f32())
+    }
+    let parts = [ListenPart { kind: "main", info: .Null, audio }]
+    let report = report_listen(parts, .Null, key)
+    assert text(report, "key") == "D major"
+    let tones = report.get("spectrum")?.get("tones")?
+    assert text(tones.at(0)?, "note") == "G4" && tones.at(0)?.get("inKey")?.as_bool() == .Some(false)
+    assert text(tones.at(1)?, "note") == "A4" && number(tones.at(1)?, "cents") == .Some(27.0) && listen_flag(tones.at(1)?, "inKey")
+    let major = report_listen(parts, .Null, listen_key(r.desk))
+    assert listen_flag(major.get("spectrum")?.get("tones")?.at(0)?, "inKey")
+}
+
+test "Listen report names the key in silence and defaults an invalid scale to C major" {
+    let r = rig()?
+    let parts = [report_part("main", "{}", 0.0)]
+    r.desk.piece.session.score.meta = .Some(std.json.Value.parse(r#"{"key":{"root":3,"scale":"in-sen"}}"#)?)
+    assert text(report_listen(parts, .Null, listen_key(r.desk)), "key") == "E♭ Phrygian"
+    r.desk.piece.session.score.meta = .Some(std.json.Value.parse(r#"{"key":{"root":3,"scale":"unknown"}}"#)?)
+    assert text(report_listen(parts, .Null, listen_key(r.desk)), "key") == "C major"
+    assert text(report_listen(parts, .Null), "key") == "C major"
+}

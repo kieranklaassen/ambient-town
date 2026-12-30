@@ -1,0 +1,130 @@
+namespace town.takes
+
+// Like Hearing({begins: true}): half a window of silence before frame zero,
+// half-overlapping windows thereafter. The stretch ends in music, not a cut.
+priv fn listen_power(audio: town.sound.Frames, count: u64, size: u64) -> Vec<f64> {
+    let half = size / 2
+    let power: Vec<f64> = Vec.filled(half, 0.0)
+    let window: Vec<f64> = []
+    let cosine: Vec<f64> = []; let sine: Vec<f64> = []
+    let reverse: Vec<u64> = [0]
+    for i in 0..size {
+        let angle = std.f64.TAU * i.to_f64() / size.to_f64()
+        window.push(0.5 - 0.5 * std.f64.cos(angle))
+        if i < half { cosine.push(std.f64.cos(angle)); sine.push(-std.f64.sin(angle)) }
+        if i > 0 { let j = reverse[i/2] / 2 + (i % 2) * half; reverse.push(j) }
+    }
+    let re: Vec<f64> = Vec.filled(size, 0.0); let im: Vec<f64> = Vec.filled(size, 0.0)
+    for w in 0..std.num.max(1u64, count / half) {
+        for side in 0..(if audio.right.is_empty() { 1u64 } else { 2u64 }) {
+            // Put the window straight into bit-reversed order for the radix-2 FFT.
+            for i in 0..size {
+                let at = w * half + i
+                let x = if at < half || at >= count + half { 0.0f32 }
+                    else if side == 0 { audio.left[at-half] } else { audio.right[at-half] }
+                re[reverse[i]] = if x.is_finite() { x.to_f64() * window[i] } else { 0.0 }
+                im[reverse[i]] = 0.0
+            }
+            let width = 2u64
+            while width <= size {
+                let stride = size / width
+                let start = 0u64
+                while start < size {
+                    for k in 0..(width/2) {
+                        let a = start + k; let b = a + width/2
+                        let c = cosine[k*stride]; let s = sine[k*stride]
+                        let r = re[b]*c - im[b]*s; let t = re[b]*s + im[b]*c
+                        re[b] = re[a] - r; im[b] = im[a] - t
+                        re[a] += r; im[a] += t
+                    }
+                    start += width
+                }
+                width *= 2
+            }
+            for i in 1..half { power[i] += re[i]*re[i] + im[i]*im[i] }
+        }
+    }
+    power
+}
+
+@derive(std.Json)
+struct HeardTone { hz: f64, note: str, cents: f64, db: f64 }
+
+priv fn listen_tones(power: [f64], windows: u64, bin: f64, scale: f64, mut frequencies: Vec<f64>) -> Vec<HeardTone> {
+    let tones: Vec<HeardTone> = []
+    if scale <= 0.0 { return tones }
+    let threshold = std.f64.pow(10.0, if windows < 4 { 1.8 } else { 1.2 })
+    let around: Vec<f64> = []
+    let best: Vec<(f64, f64)> = []
+    for i in 4..(power.len()-4) {
+        let hz = i.to_f64()*bin
+        if hz < 30.0 || hz > 16000.0 { continue }
+        let here = power[i]
+        if here <= power[i-1] || here < power[i+1] { continue }
+        let highest = here; let lobe = 0.0f64
+        for j in (i-3)..(i+4) {
+            highest = std.f64.max(highest, power[j])
+            if j > i-3 && j < i+3 { lobe += power[j] }
+        }
+        if highest > here { continue }
+        // Three semitones on either side, leaving the peak itself out.
+        let reach = std.num.max(8u64, (i.to_f64() * (std.f64.pow(2.0, 0.25)-1.0)).ceil().to_u64())
+        around.clear()
+        for j in (if i > reach { i-reach } else { 1u64 })..std.num.min(power.len(), i+reach+1) {
+            if j < i-3 || j > i+3 { around.push(power[j]) }
+        }
+        around.sort()
+        let median = (around[(around.len()-1)/2] + around[around.len()/2]) / 2.0
+        if here < median * threshold { continue }
+        let before = std.f64.log10(std.f64.max(power[i-1], 1e-300))
+        let after = std.f64.log10(std.f64.max(power[i+1], 1e-300))
+        let curve = before - 2.0 * here.log10() + after
+        let offset = if curve < 0.0 { std.num.clamp(0.5*(before-after)/curve, -0.5, 0.5) } else { 0.0 }
+        let rank = 0u64
+        while rank < best.len() && best[rank].0 >= lobe { rank += 1 }
+        if rank < 6 {
+            best.insert(rank, (lobe, (i.to_f64()+offset)*bin)) catch { _ => { continue } }
+            if best.len() > 6 { let _ = best.try_remove(6) }
+        }
+    }
+    let names = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
+    for (level, hz) in best {
+        if level < best[0].0 / 1000.0 { break }
+        frequencies.push(hz)
+        let exact = 69.0 + 12.0 * std.f64.log2(hz / 440.0)
+        let key = (exact+0.5).floor().to_u64()
+        tones.push(HeardTone { hz: rounded(hz, 10.0), note: "${names[key%12]}${key/12-1}", cents: ((exact-key.to_f64())*100.0+0.5).floor(), db: rounded(10.0*(level*scale).log10(), 10.0) })
+    }
+    tones
+}
+
+struct ListenSpectrum { bands: Vec<(str, f64)>, most: str, brightness: f64, tones: Vec<HeardTone> }
+
+fn listen_spectrum(audio: town.sound.Frames, count: u64, moving: f64, brief: bool, mut frequencies: Vec<f64>) -> ListenSpectrum {
+    let size = if brief { 4096u64 } else { 16384u64 }
+    let power = listen_power(audio, count, size)
+    let bin = audio.rate / size.to_f64()
+    let all = 0.0f64; let total = 0.0f64; let weighted = 0.0f64
+    let edges = [20.0f64, 60.0, 250.0, 500.0, 2000.0, 4000.0, 10000.0, 20000.0]
+    let names = ["sub", "bass", "lowMid", "mid", "highMid", "high", "air"]
+    let sums: Vec<f64> = Vec.filled(7, 0.0)
+    let band = 0u64
+    for i in 2..power.len() {
+        all += power[i]
+        let hz = i.to_f64() * bin
+        if hz < edges[0] { continue }
+        total += power[i]; weighted += power[i] * hz
+        while band < 7 && hz >= edges[band+1] { band += 1 }
+        if band < 7 { sums[band] += power[i] }
+    }
+    let scale = if all > 0.0 { moving / all } else { 0.0 }
+    let bands: Vec<(str, f64)> = []
+    let most = 0u64
+    for i in 0..7u64 {
+        if scale > 0.0 && sums[i] > sums[most] { most = i }
+        bands.push((names[i].clone(), rounded(10.0 * std.f64.max(1e-10, sums[i]*scale).log10(), 10.0)))
+    }
+    let brightness = if total > 0.0 { (weighted / total + 0.5).floor() } else { 0.0 }
+    let tones = if brief { [] } else { listen_tones(power, count/(size/2), bin, scale, mut frequencies) }
+    ListenSpectrum { bands, most: names[most].clone(), brightness, tones }
+}

@@ -1,0 +1,49 @@
+namespace town.takes
+
+/// Only the saved key crosses to the listening worker, not the whole score.
+/// The report names the chord mode but tests tones against the actual lock.
+pub struct ListenKey {
+    root: u64 = 0, mode: str = "major", steps: Vec<u64> = [0, 2, 4, 5, 7, 9, 11]
+}
+
+pub fn listen_key(desk: town.desk.Town) -> ListenKey {
+    let .Some(meta) = desk.piece.session.score.meta else { return ListenKey {} }
+    let .Some(key) = meta.get_view("key") else { return ListenKey {} }
+    let .Some(n) = number(key, "root") else { return ListenKey {} }
+    if !(n >= 0.0 && n <= 11.0 && n.floor() == n) { return ListenKey {} }
+    let root = n.to_u64()
+    match text(key, "scale") {
+        "major" => ListenKey { root }
+        "minor" => ListenKey { root, mode: "minor", steps: [0, 2, 3, 5, 7, 8, 10] }
+        "dorian" => ListenKey { root, mode: "Dorian", steps: [0, 2, 3, 5, 7, 9, 10] }
+        "lydian" => ListenKey { root, mode: "Lydian", steps: [0, 2, 4, 6, 7, 9, 11] }
+        "mixolydian" => ListenKey { root, mode: "Mixolydian", steps: [0, 2, 4, 5, 7, 9, 10] }
+        "major-pentatonic" => ListenKey { root, steps: [0, 2, 4, 7, 9] }
+        "minor-pentatonic" => ListenKey { root, mode: "minor", steps: [0, 3, 5, 7, 10] }
+        "hirajoshi" => ListenKey { root, mode: "minor", steps: [0, 2, 3, 7, 8] }
+        "in-sen" => ListenKey { root, mode: "Phrygian", steps: [0, 1, 5, 7, 10] }
+        "whole-tone" => ListenKey { root, mode: "Lydian", steps: [0, 2, 4, 6, 8, 10] }
+        _ => ListenKey {}
+    }
+}
+
+fn listen_in_key(mut report: Map<str, std.json.Value>, read: Measurement, key: ListenKey) {
+    let names = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
+    report.insert("key", value("${names[key.root]} ${key.mode}"))
+    if read.frequencies.is_empty() { return }
+    let spectrum = member(read.report, "spectrum")
+    let tones = member(spectrum, "tones")
+    let named: Vec<std.json.Value> = []
+    for i in 0..read.frequencies.len() {
+        // Match the Equal note and cents already set by listen_tones. The Hz
+        // in the public JSON is rounded and can cross a semitone boundary.
+        let note = (69.5 + 12.0 * std.f64.log2(read.frequencies[i]/440.0)).floor().to_u64()
+        let tone = tones.at(i) catch { _ => { return } }
+        let row = fields(tone)
+        row.insert("inKey", value(key.steps.contains((note+12-key.root)%12)))
+        named.push(value(row))
+    }
+    let updated = fields(spectrum)
+    updated.insert("tones", value(named))
+    report.insert("spectrum", value(updated))
+}

@@ -1,0 +1,82 @@
+namespace town.takes
+
+priv struct Display {
+    label: str, unit: str, prefix: str = "", digits: str = "", suffix: str = ""
+    low: f64 = std.f64.INFINITY, high: f64 = std.f64.NEG_INFINITY
+    sum: f64 = 0.0, count: u64 = 0
+}
+
+// Only a single number identifies a member of a row. A label ending in
+// a range names points packed into a picture rather than a meter.
+priv fn meter_label(mut d: Display) -> bool {
+    let bytes = std.bytes.of_str(d.label)
+    let i = 0u64; let runs = 0u64; let last = 0u64
+    while i < bytes.len() {
+        if bytes[i] < 48 || bytes[i] > 57 { i += 1; continue }
+        let start = i
+        while i < bytes.len() && bytes[i] >= 48 && bytes[i] <= 57 { i += 1 }
+        if runs > 0 && i == bytes.len() && std.text.from_utf8_lossy(bytes.slice(last, start)) == " to " { return false }
+        runs += 1; last = i
+        if runs == 1 {
+            d.prefix = std.text.from_utf8_lossy(bytes.slice(0, start))
+            d.digits = std.text.from_utf8_lossy(bytes.slice(start, i))
+            d.suffix = std.text.from_utf8_lossy(bytes.slice(i, bytes.len()))
+        } else { d.digits = "" }
+    }
+    true
+}
+
+fn listen_readings(part: ListenPart) -> std.json.Value {
+    let units = member(part.info, "units")
+    let displays: Vec<Display> = []
+    for i in 0..part.labels.len() {
+        let unit = units.at(i) catch { _ => .Null }
+        let d = Display { label: part.labels[i].clone(), unit: unit.as_str() ?? "" }
+        if d.label == "" || !meter_label(mut d) { continue }
+        let j = i
+        while j < part.shown.len() {
+            let x = part.shown[j].to_f64()
+            j += part.labels.len()
+            if !x.is_finite() { continue }
+            d.low = std.f64.min(d.low, x); d.high = std.f64.max(d.high, x)
+            d.sum += x; d.count += 1
+        }
+        if d.count > 0 { displays.push(move d) }
+    }
+    if displays.is_empty() { return .Null }
+    let readings = std.json.object()
+    let grouped = Vec.filled(displays.len(), false)
+    for i in 0..displays.len() {
+        if grouped[i] { continue }
+        let d = displays[i]
+        let scale = if d.unit == "dB" { 10.0f64 } else { 1000.0f64 }
+        let row: Vec<u64> = []
+        if d.digits != "" {
+            for j in i..displays.len() {
+                let other = displays[j]
+                if other.digits != "" && other.prefix == d.prefix && other.suffix == d.suffix { row.push(j) }
+            }
+        }
+        let item = std.json.object()
+        let label = d.label.clone()
+        if row.len() >= 3 {
+            let each: Vec<f64> = []
+            for j in row {
+                grouped[j] = true
+                each.push(rounded(displays[j].sum / displays[j].count.to_f64(), scale))
+            }
+            label = "${d.prefix}${d.digits} to ${displays[row[row.len()-1]].digits}${d.suffix}"
+            item.push("each", value(each))
+        } else {
+            let low = rounded(d.low, scale); let high = rounded(d.high, scale)
+            if low == high { item.push("value", value(low)) }
+            else {
+                item.push("low", value(low)); item.push("high", value(high))
+                item.push("average", value(rounded(d.sum / d.count.to_f64(), scale)))
+            }
+        }
+        if d.unit != "" { item.push("unit", value(d.unit)) }
+        readings.push(label, std.json.ObjectBuilder.finish(move item))
+    }
+    std.json.ObjectBuilder.finish(move readings)
+}

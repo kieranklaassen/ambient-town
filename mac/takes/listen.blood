@@ -1,0 +1,130 @@
+namespace town.takes
+
+struct Audience {
+    id: u64, token: u64, taps: Vec<town.desk.From>
+    restore: Option<town.desk.Playing> = .None, at: f64, placed: f64
+    phrase: Option<u64> = .None, start: Option<u64> = .None
+}
+
+struct Capture {
+    token: u64, owner: str, seconds: f64, lead: f64, playing: bool, brace: Brace, length: f64
+    taps: Vec<town.desk.From> = [], parts: Vec<ListenPart> = []
+    first: Option<u64> = .None, at: Option<f64> = .None, end: f64 = 0.0
+    key: ListenKey = ListenKey {}
+}
+
+fn Capture.add(mut c: Capture, move tap: town.desk.From, kind: str, move info: std.json.Value, move labels: Vec<str> = []) {
+    if c.taps.contains(tap) { return }
+    c.taps.push(move tap)
+    c.parts.push(ListenPart { kind: kind.clone(), info, audio: town.sound.Frames { left: [], right: [], rate: 48000.0 }, labels })
+}
+
+priv fn listen_track(t: town.score.Track) -> (str, str, str, Option<u64>) {
+    match t {
+        .Audio { id, name, destination, .. } => {
+            let owner = if destination is .Group { id: bus, .. } && bus.starts_with("channel-") { bus.clone() } else { id.clone() }
+            let sample: Option<u64> = if id.starts_with("brush-") { .Some(std.num.parse_u64(id[6..]) catch { _ => 0 }) } else { .None }
+            (owner, name.clone(), "sound", sample)
+        }
+        .Live { id, name, .. } => (id.clone(), name.clone(), "input", .None)
+        .Instrument { id, name, .. } => (id.clone(), name.clone(), "instrument", .None)
+    }
+}
+
+priv fn listen_from(owner: str) -> town.desk.From {
+    match owner { "master" => .Master, "synth" => .Keys, "input" => .Input, _ => .Strip { owner: owner.clone() } }
+}
+
+fn listen_order(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) -> Action {
+    let id = e.id
+    if s.audience.is_some() { refuse(mut out, id, "Another listen is still running."); return .Sync }
+    if s.recording || s.arming.is_some() || s.finishing { refuse(mut out, id, "Finish recording before changing the listen channels."); return .Sync }
+    let notes = member(e.with, "notes")
+    let phrase = !(notes is .Null)
+    let channel = member(e.with, "channel").as_str() ?? if phrase { "instrument" } else { "master" }
+    let sample = member(e.with, "soundId").as_u64()
+    if (channel == "sound") != sample.is_some() { refuse(mut out, id, "Give soundId only with the sound channel, which needs it."); return .Sync }
+    let info: Map<str, std.json.Value> = Map.new()
+    let length = 0.0
+    if phrase {
+        let .List { items } = notes else { refuse(mut out, id, "Give a list of notes."); return .Sync }
+        for i in 0..items.len() { length = std.f64.max(length, (number(items[i], "atSec") ?? 0.0) + (number(items[i], "durSec") ?? 0.0)) }
+        let p: Map<str, std.json.Value> = Map.new(); p.insert("notes", value(items.len())); p.insert("lengthSec", value(length))
+        info.insert("phrase", value(p))
+    }
+    let seconds = number(e.with, "seconds") ?? if phrase { std.f64.min(length + 2.0, 60.0) } else { 4.0 }
+    if seconds < 0.5 || seconds > 60.0 { refuse(mut out, id, "Listen for half a second to sixty seconds."); return .Sync }
+    let play = member(e.with, "play").as_bool() ?? !phrase
+    let from = number(e.with, "fromSec")
+    let score = desk.piece.session.score
+    let brace = bounds(score, if score.tempo.is_empty() { 120.0 } else { score.tempo[0].bpm })
+    let lead = 0.0; let placed = desk.placed_sec
+    if from is .Some(x) {
+        if !play || x < 0.0 || (!brace.looping && x >= brace.end-0.05) { refuse(mut out, id, "Choose a position inside the piece with play on."); return .Sync }
+        let start = if x < brace.start || x >= brace.end { brace.start } else { x }
+        lead = std.f64.min(1.0, start-brace.start); placed = start-lead
+    }
+    let owner = match channel { "master" => "master", "instrument" => "synth", "input" => "input", "sound" => "", _ => { refuse(mut out, id, "Choose master, sound, instrument or input."); return .Sync } }
+    if sample.is_some() {
+        for t in score.tracks {
+            let (track, name, _, n) = listen_track(t)
+            if n == sample { owner = track.clone(); info.insert("soundId", value(n)); info.insert("name", value(name)); break }
+        }
+        if owner == "" { refuse(mut out, id, "That sound has no channel in the piece."); return .Sync }
+    }
+    let playing = play || desk.playing is .Playing
+    info.insert("channel", value(channel)); info.insert("seconds", value(seconds)); info.insert("played", value(playing)); info.insert("enabled", value(desk.inputs[0] is .On { .. }))
+    let token = out.next
+    let c = Capture { token, owner: owner.clone(), seconds, lead, playing, brace, length: score.transport.brace.length_sec ?? 32.0, key: listen_key(desk) }
+    c.add(listen_from(owner), "main", .Null)
+    c.add(.Before { owner: owner.clone() }, "before", .Null)
+    let selected: Option<town.score.Strip> = .None
+    let effects: Vec<town.score.Device> = []
+    if channel == "master" { effects = score.master.inserts.clone() }
+    for t in score.tracks {
+        let (track, name, kind, n) = listen_track(t)
+        if channel == "master" {
+            let meta: Map<str, std.json.Value> = Map.new(); meta.insert("name", value(name)); meta.insert("channel", value(kind))
+            if n.is_some() { meta.insert("soundId", value(n)) }
+            c.add(listen_from(track), "channel", value(meta))
+        } else if track == owner {
+            match t { .Audio { strip, .. } | .Instrument { strip, .. } | .Live { strip, .. } => selected = .Some(strip.clone()) }
+        }
+    }
+    for g in score.groups { if g.id == owner { selected = .Some(g.strip.clone()) } }
+    if selected is .Some(strip) {
+        let mix: Map<str, std.json.Value> = Map.new()
+        mix.insert("level", value(strip.level)); mix.insert("pan", value(strip.pan))
+        mix.insert("mute", value(strip.mute)); mix.insert("solo", value(strip.solo))
+        info.insert("strip", value(mix)); effects = strip.inserts.clone()
+    }
+    c.parts[0].info = value(info)
+    for d in effects {
+        let meta: Map<str, std.json.Value> = Map.new(); meta.insert("deviceId", value(d.device_id)); meta.insert("bypass", value(d.bypass))
+        let labels: Vec<str> = []
+        if desk.catalog.find(d.device_id) is .Some(about) { labels = about.shown.clone(); meta.insert("name", value(about.name)) }
+        else { meta.insert("name", value(d.device_id)) }
+        c.add(.After { device: d.id.clone() }, "after", value(meta), move labels)
+    }
+    if c.taps.len() > 48 || seconds*c.taps.len().to_f64() > 900.0 { refuse(mut out, id, "Too many channels for this stretch. Listen to one channel or a shorter stretch."); return .Sync }
+    let a = Audience { id, token, taps: c.taps.clone(), at: desk.at, placed }
+    if from.is_some() { let _ = out.ask(.Seek { sec: placed }) }
+    if play && !(desk.playing is .Playing) { a.restore = .Some(desk.playing.clone()); a.start = .Some(out.ask(.Play)) }
+    if phrase {
+        let args: Map<str, std.json.Value> = Map.new(); args.insert("notes", notes.clone())
+        a.phrase = .Some(out.ask(.Have { part: .Play, tool: "play_notes", with: value(args) }))
+    }
+    s.audience = .Some(move a)
+    .Capture(move c)
+}
+
+fn finish_listen(mut s: State, desk: town.desk.Town, token: u64, move outcome: town.desk.Outcome, mut out: town.desk.Asks) {
+    let .Some(a) = s.audience else { return }
+    if a.token != token { return }
+    if a.restore is .Some(was) && desk.playing is .Playing && desk.placed_sec == a.placed && !s.recording && s.arming.is_none() {
+        let _ = out.ask(if was is .Paused { .Pause } else { .Stop })
+        let _ = out.ask(.Seek { sec: a.at })
+    }
+    let _ = out.ask(.Reply { to: a.id, outcome: move outcome })
+    s.audience = .None
+}

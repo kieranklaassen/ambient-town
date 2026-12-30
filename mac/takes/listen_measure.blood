@@ -1,0 +1,133 @@
+namespace town.takes
+
+/// The public tool reports rounded numbers. The caller needs exact frequencies
+/// for tuning and the unrounded diagnostics for its notes, not in the JSON.
+pub struct Measurement {
+    pub report: std.json.Value
+    pub frequencies: Vec<f64> = []
+    pub overs: u64 = 0, pub broken: u64 = 0, pub dc: f64 = 0.0
+    pub average_db: f64 = std.f64.NEG_INFINITY
+}
+
+pub fn measure_listen(audio: town.sound.Frames) -> std.json.Value { measure_details(audio).report }
+pub fn measure_details(audio: town.sound.Frames) -> Measurement { read_listen(audio, false, false) }
+
+/// A point in the chain. A channel under the master adds mostIn and widthDb.
+pub fn measure_step(audio: town.sound.Frames) -> std.json.Value { read_listen(audio, true, false).report }
+pub fn measure_channel(audio: town.sound.Frames) -> std.json.Value { read_listen(audio, true, true).report }
+
+priv fn listen_db(db: f64) -> std.json.Value {
+    if db.is_finite() { std.json.Value.from_f64(rounded(db, 10.0)) } else { .Null }
+}
+
+priv fn power_db(power: f64) -> f64 {
+    if power > 0.0 { 10.0 * power.log10() } else { std.f64.NEG_INFINITY }
+}
+
+// Ports' BS.1770 meter takes two finite sides. Only make a copy if needed.
+priv fn listen_loudness(audio: town.sound.Frames, broken: u64) -> town.ports.Level {
+    if broken == 0 && !audio.right.is_empty() { return town.ports.measure(audio) }
+    let clean = audio.clone()
+    if clean.right.is_empty() { clean.right = clean.left.clone() }
+    if broken > 0 {
+        for x in mut clean.left { if !x.is_finite() { x = 0.0 } }
+        for x in mut clean.right { if !x.is_finite() { x = 0.0 } }
+    }
+    town.ports.measure(clean)
+}
+
+priv fn listen_motion(hops: [f64], mean: f64, mut level: std.json.ObjectBuilder) -> std.json.Value {
+    let loud = if hops.len() < 4 { mean } else { 0.0 }
+    let quiet = if hops.len() < 4 { mean } else { std.f64.INFINITY }
+    for i in 3..hops.len() {
+        let block = (hops[i-3]+hops[i-2]+hops[i-1]+hops[i])/4.0
+        loud = std.f64.max(loud, block); quiet = std.f64.min(quiet, block)
+    }
+    level.push("loudestDb", listen_db(power_db(loud)))
+    level.push("quietestDb", listen_db(power_db(quiet)))
+    let step = std.num.max(1u64, (hops.len()+11)/12)
+    let db: Vec<f64> = []
+    for i in 0..(hops.len()/step) {
+        let sum = 0.0f64
+        for j in 0..step { sum += hops[i*step+j] }
+        db.push(rounded(std.f64.max(-120.0, power_db(sum/step.to_f64())), 10.0))
+    }
+    let motion = std.json.object()
+    motion.push("stepSec", std.json.Value.from_f64(step.to_f64()/10.0))
+    motion.push("db", value(db))
+    std.json.ObjectBuilder.finish(move motion)
+}
+
+priv fn read_listen(audio: town.sound.Frames, brief: bool, channel: bool) -> Measurement {
+    let silent = std.json.object()
+    silent.push("silent", value(true))
+    let result = Measurement { report: std.json.ObjectBuilder.finish(move silent) }
+    let n = if audio.right.is_empty() { audio.left.len() } else { std.num.min(audio.left.len(), audio.right.len()) }
+    if n == 0 || !audio.rate.is_finite() || audio.rate <= 0.0 { return result }
+    let hop = std.num.max(1u64, (audio.rate*0.1).round().to_u64())
+    let hops: Vec<f64> = []; let sum = 0.0f64
+    let left = 0.0f64; let right = 0.0f64; let both = 0.0f64
+    let mid = 0.0f64; let side = 0.0f64; let peak = 0.0f64
+    let dc_l = 0.0f64; let dc_r = 0.0f64
+    for i in 0..n {
+        let l = audio.left[i].to_f64()
+        let r = if audio.right.is_empty() { l } else { audio.right[i].to_f64() }
+        if !l.is_finite() || !r.is_finite() {
+            result.broken += 1
+            if !l.is_finite() { l = 0.0 }
+            if !r.is_finite() { r = 0.0 }
+        }
+        let high = std.f64.max(std.f64.abs(l), std.f64.abs(r))
+        peak = std.f64.max(peak, high)
+        if high >= 1.0 { result.overs += 1 }
+        left += l*l; right += r*r; both += l*r
+        dc_l += l; dc_r += r
+        mid += (l+r)*(l+r)*0.25; side += (l-r)*(l-r)*0.25
+        if !brief {
+            sum += (l*l+r*r)*0.5
+            if (i+1)%hop == 0 { hops.push(sum/hop.to_f64()); sum = 0.0 }
+        }
+    }
+    dc_l /= n.to_f64(); dc_r /= n.to_f64()
+    result.dc = (dc_l+dc_r)*0.5
+    let mean = (left+right)*0.5/n.to_f64()
+    result.average_db = power_db(mean)
+    let peak_db = power_db(peak*peak)
+    if peak_db <= -70.0 { return result }
+    let moving = std.f64.max(0.0, mean - (dc_l*dc_l+dc_r*dc_r)*0.5)
+    let spec = listen_spectrum(audio, n, moving, brief, mut result.frequencies)
+    let balance = std.num.clamp(power_db(right)-power_db(left), -60.0, 60.0)
+    let one = std.f64.abs(balance) >= 60.0
+    let width = power_db(side)-power_db(mid)
+    let wide: std.json.Value = if one || width <= -60.0 { .Null } else { listen_db(std.f64.min(60.0, width)) }
+    let report = std.json.object()
+    if brief {
+        report.push("levelDb", listen_db(result.average_db))
+        report.push("peakDb", listen_db(peak_db))
+        report.push("brightnessHz", value(spec.brightness))
+        if channel { report.push("mostIn", value(spec.most)); report.push("widthDb", wide) }
+    } else {
+        let meter = listen_loudness(audio, result.broken)
+        let level = std.json.object()
+        level.push("peakDb", listen_db(peak_db))
+        level.push("truePeakDb", listen_db(20.0 * meter.true_peak.log10()))
+        level.push("averageDb", listen_db(result.average_db))
+        let motion = listen_motion(hops, mean, mut level)
+        level.push("lufs", listen_db(meter.integrated_lufs))
+        report.push("level", std.json.ObjectBuilder.finish(move level))
+        let spectrum = std.json.object()
+        for (name, db) in spec.bands { spectrum.push(name, value(db)) }
+        spectrum.push("mostIn", value(spec.most))
+        spectrum.push("brightnessHz", value(spec.brightness))
+        spectrum.push("tones", value(spec.tones))
+        report.push("spectrum", std.json.ObjectBuilder.finish(move spectrum))
+        let stereo = std.json.object()
+        stereo.push("widthDb", wide)
+        stereo.push("correlation", if one { .Null } else { value(rounded(both/std.f64.sqrt(left*right), 100.0)) })
+        stereo.push("balanceDb", listen_db(balance))
+        report.push("stereo", std.json.ObjectBuilder.finish(move stereo))
+        report.push("overTime", motion)
+    }
+    result.report = std.json.ObjectBuilder.finish(move report)
+    result
+}

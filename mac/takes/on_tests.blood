@@ -40,6 +40,30 @@ priv fn done(id: u64) -> Msg { .Answer(town.desk.Answer { id, outcome: .Done }) 
 priv fn denied(id: u64) -> Msg { .Answer(town.desk.Answer { id, outcome: .Refused { why: "Not allowed." } }) }
 priv fn live() -> town.desk.Input { .On { rate: 1000.0, latency_sec: 0.0, level: 0.5, dropped: 0 } }
 
+test "Listen cuts the lead and tail from every tap, then restores a paused playhead" {
+    provide { std.sys.Host } {
+        let b = Bench.new(); defer b.release()
+        let r = rig()?
+        r.desk.at = 9.0; r.desk.playing = .Paused
+        r.send(b, order(7, "listen", r#"{"fromSec":2.25,"seconds":0.5}"#))
+        assert r.out.all[0].ask is .Seek { sec } && sec == 1.25 && r.out.all[1].ask is .Play
+        assert r.state.listening.contains(.Keys) && r.state.listening.contains(.Master)
+        r.desk.playing = .Playing; r.desk.placed_sec = 1.25
+        r.send(b, order(8, "listen", "{}"))
+        assert r.out.all.any({ q => q.ask is .Reply { to: 8, outcome: .Refused { .. } } })
+        let batch: Vec<town.desk.Heard> = []
+        for (first, n, gain) in [(0u64, 1000u64, 1.0f32), (1000, 500, 0.25), (1500, 333, 1.0)] {
+            for f in r.state.listening { batch.push(heard(f, first, .Some(1.25+first.to_f64()/1000.0), 1, n, gain)) }
+        }
+        r.send(b, .Heard(move batch)); r.drain(b)
+        assert r.out.all.any({ q => q.ask is .Pause })
+        assert r.out.all.any({ q => q.ask is .Seek { sec } && sec == 9.0 })
+        assert r.out.all.any({ q => q.ask is .Reply { to: 7, outcome: .Told(v) } && number(member(v,"level"),"peakDb") == .Some(-12.0) && number(member(v,"timeline"),"fromSec") == .Some(2.25) })
+        r.send(b, .Poll)
+        assert r.state.listening.contains(.Keys) && !r.state.listening.contains(.Master)
+    }
+}
+
 test "Record skips lost takes named by a cue, a made sound and an instrument" {
     provide { std.sys.Host } {
         for (cue, source, take) in [(9u64, 3u64, 5u64), (5, 9, 3), (3, 5, 9)] {
