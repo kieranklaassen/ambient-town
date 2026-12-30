@@ -23,7 +23,10 @@ part does with them. The measures and states are in [Pro UI](../../docs/pro-ui.m
 | Tick a box | yes | The box and its words make one button. |
 | Use a chip | no | |
 | Type in a field or search a list | no | |
-| Open a menu under a button or at the pointer and walk its rows | part | Control-click opens it at the pointer. The arrows wrap and skip rows that are off. A choice stays open. Folded parts and rows of cells are missing. |
+| Open a menu under a button or at the pointer and walk its rows | yes | Control-click opens it at the pointer. The arrows wrap and skip headings, notes and controls that are off. A choice stays open. Pass `Town.turns` to `Menu.take` and draw `Menu.at(turns)` to dismiss on resize or loss of focus. |
+| Open and shut parts of a menu | yes | A click, Enter or Space toggles a part. `Menu.folds` remembers the open parts between menus. Notes wrap at spaces. |
+| Pick from a row of cells | yes | Actions, choices, signs and switches wrap onto more lines as needed. Each enabled cell is a stop. The mark follows its id when other rows change. A cell keeps the menu open unless `shuts` is set. |
+| Drag an amount in a menu or step it down and up | no | The scale and figure in Randomize are missing. |
 | Scroll a long menu | yes | The arrows, Home and End bring the whole marked row into view. The wheel and trackpad scroll by hand. Enter and Space do nothing if the marked row is out of view or cut off. |
 | Open a panel | no | |
 
@@ -49,6 +52,23 @@ Home, both wraps and the arrows, and the wheel scrolled it. Enter did nothing
 while the marked row was out of view, and a click after scrolling pressed the
 row under the pointer. The menu has not been tried in the app itself, nor with
 a screen reader.
+
+On Linux, scene tests cover folding, walking and picking cells, wrapping cells
+and notes, and closing on a change of `Town.turns`. The stroke menu was looked
+at in Graphite, Paper and Dusk in headless renders. The Way note took the same
+three lines as on the web in a separate Graphite render.
+
+In a Mac window with a real pointer and keys, clicks and keys opened and shut
+parts, and the menu remembered them after Escape. Adding turns kept the ring
+on +. After a click on a chord the arrows went on from it, and a clicked
+heading showed no second mark. With three parts open in a low window, End,
+Home, the arrows and the wheel scrolled the menu. It shut when another app
+came to the front and when the window was resized, and stayed shut. This was
+the page of controls: the parts and cells have not been tried in the app
+itself, nor with a screen reader.
+
+Jost has no flat, natural or sharp sign, and a Mac took them from a wide face.
+The three Jost files now carry those of Noto Sans Symbols.
 
 The dropdown, segmented choice, tabs, joined buttons and ticks were compared
 at rest with the web in Graphite, Paper and Dusk in headless renders on Linux.
