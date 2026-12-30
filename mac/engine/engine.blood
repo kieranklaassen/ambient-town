@@ -37,6 +37,7 @@ pub fn Engine.new(sounds: str) -> town.engine.Engine needs { town.sound.Library,
 
 /// After five milliseconds even the last release from before SAFE has finished.
 pub fn Engine.show(mut e: town.engine.Engine, score: town.score.Score, catalog: town.sound.Catalog) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    collect_cues(e.clock, false)
     let safe = heard(e.clock, SAFE)
     if safe != 0 {
         let waiting = std.mem.replace(mut e.retired, [])
@@ -176,6 +177,7 @@ fn nothing() -> town.sound.Frames { town.sound.Frames { rate: RATE, left: [], ri
 pub fn Engine.finish(move e: Engine) needs { town.sound.Library, std.Unsafe } {
     if e.speakers || e.last_input != 0 { tell(e.clock, QUIT, 1); return }
     clear_previews(e.clock, 0)
+    collect_cues(e.clock, true)
     for p in e.plugs.wakes.values_view() { town.sound.Library.free(p) }
     for p in e.waiting { town.sound.Library.free(p) }
     if e.listen_at != 0 { town.sound.Library.free(e.listen_at) }

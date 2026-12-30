@@ -51,6 +51,12 @@ the bounce. It comes up over 5 ms. `hush` and replacement let the old sound
 leave over 30 ms. Callback tests passed on Linux and macOS 27. The app sends
 `Hear` and polls `heard_at` on the window thread.
 
+`cue` takes any loaded source, even outside the piece. Up to 32 strikes
+overlap into `Painted`, at their own rate even with tape moving or stopped.
+They keep the recording they started with and stay out of a bounce. The
+Linux and macOS 27 callback tests cover both a `clips` group and no group.
+The app and Library handle a factory sound that still needs rendering.
+
 On Linux, `listen` and `heard` carry ten seconds per source. When full,
 the ring keeps the oldest unread sound. The next `first` shows the gap.
 Tests cover stopped sound, seeks to the same place, loop and tempo changes,

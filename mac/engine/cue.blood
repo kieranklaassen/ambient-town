@@ -1,0 +1,75 @@
+namespace town.engine
+
+const CUES: u64 = 32
+priv const PAD: u64 = 40
+priv const FIRED: u64 = 41
+priv const ENDED: u64 = 42
+
+/// Each pad entry owns a pin until the callback gives it back. Short cues
+/// can finish before long ones, so a returned entry can be reused in any order.
+fn collect_cues(clock: u64, all: bool) needs { town.sound.Library, std.Unsafe } {
+    let pad = word(clock, PAD)
+    if pad == 0 { return }
+    for i in 0..CUES {
+        let entry = pad + 24 * i
+        if all || heard(entry, 0) == 0 {
+            unpin(word(entry, 1)); put(entry, 1, 0)
+        }
+    }
+    if all { town.sound.Library.free(pad) }
+}
+
+/// Fire the version of the source under the hand now, even if the piece
+/// has no stroke for it. A later replacement cannot change a ringing cue.
+pub fn Engine.cue(mut e: Engine, source: str) -> bool needs { town.sound.Library, std.Unsafe } {
+    let .Some(slot) = e.sources.get_cloned(source) else { return false }
+    let data = word(slot, 0)
+    if data == 0 || word(data, 0) == 0 { return false }
+    let rate = std.f64.from_bits(word(data, 1))
+    if rate <= 0.0 || !std.f64.is_finite(rate) { return false }
+    let pad = word(e.clock, PAD)
+    if pad == 0 {
+        pad = town.sound.Library.zeroed(CUES, 24)
+        if pad == 0 { return false }
+        tell(e.clock, PAD, pad)
+    }
+    collect_cues(e.clock, false)
+    for i in 0..CUES {
+        let entry = pad + i * 24
+        if word(entry, 1) != 0 { continue }
+        put(data - 8, 0, word(data - 8, 0) + 1)
+        put(entry, 1, data); put(entry, 2, 0)
+        tell(entry, 0, 1)
+        tell(e.clock, FIRED, word(e.clock, FIRED) + 1)
+        return true
+    }
+    false
+}
+
+fn cueing(clock: u64) -> bool needs { std.Unsafe } {
+    clock != 0 && heard(clock, FIRED) != word(clock, ENDED)
+}
+
+fn fire(clock: u64, p: u64, n: u64) needs { std.Unsafe } {
+    let pad = word(clock, PAD)
+    for i in 0..CUES {
+        let entry = pad + i * 24
+        if heard(entry, 0) == 0 { continue }
+        let data = word(entry, 1)
+        let size = word(data, 0)
+        let step = std.f64.from_bits(word(data, 1))
+        let elapsed = word(entry, 2)
+        for j in 0..n {
+            let x = elapsed.to_f64() * step
+            if x >= size.to_f64() { break }
+            let at = x.to_u64(); let t = (x - at.to_f64()).to_f32()
+            write(p, j, read(p, j) + sample(data + 16, size, at, t))
+            write(p, j + BLOCK, read(p, j + BLOCK) + sample(data + 16 + size * 4, size, at, t))
+            elapsed += 1
+        }
+        if elapsed.to_f64() * step >= size.to_f64() {
+            tell(entry, 0, 0)
+            put(clock, ENDED, word(clock, ENDED) + 1)
+        } else { put(entry, 2, elapsed) }
+    }
+}
