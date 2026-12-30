@@ -1,0 +1,1561 @@
+/// Unit and integration tests for `town.cloud` using `town.net.Test`, `Keychain.Memory`,
+/// `std.sys.MemFs`, `std.sys.Env.Test`, and both `drain_bench` and real `work(bench)` threads.
+namespace town.cloud
+
+priv const TEST_SERVER: str = "https://test.ambient.local"
+priv const TEST_KEPT: str = "/kept-cloud-test"
+priv const TEST_TOKEN: str = "tok_super_secret_device_9988776655"
+priv const TEST_MINIMAL_SCORE: str = "{\"format\":3,\"id\":\"sc-1\",\"name\":\"Drift\",\"transport\":{\"loop\":{\"enabled\":false,\"lengthSec\":null},\"quantize\":\"none\"},\"tempo\":[{\"atSec\":0,\"bpm\":90}],\"master\":{\"level\":1,\"inserts\":[]},\"sources\":[],\"tracks\":[],\"elementTracks\":[],\"groups\":[],\"returns\":[],\"lanes\":[],\"modulators\":[],\"routes\":[],\"scenes\":[],\"slots\":[]}"
+
+priv fn path_exists(p: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(p) catch { _ => false }
+}
+
+priv fn test_score() -> town.score.Score {
+    match try std.json.decode<town.score.Score>(TEST_MINIMAL_SCORE) {
+        .Ok(sc) => sc
+        .Err(_) => {
+            assert(false)
+            town.score.Score {
+                id: "empty"
+                name: "empty"
+                transport: town.score.Transport {
+                    brace: town.score.Loop { enabled: false, length_sec: .None }
+                    quantize: .Str { value: "none" }
+                }
+                tempo: []
+                master: town.score.Master { level: 1.0, inserts: [] }
+                sources: []
+                tracks: []
+                element_tracks: []
+                groups: []
+                returns: []
+                lanes: []
+                modulators: []
+                routes: []
+                scenes: []
+                slots: []
+            }
+        }
+    }
+}
+
+priv fn test_doc(number: u64) -> town.score.Document {
+    let empty_list = std.json.Value.List { items: std.buf.new<std.json.Value>() }
+    town.score.Document {
+        session: town.score.Session {
+            format: "ambient-town-session"
+            version: 1u64
+            name: "Drift"
+            saved_at: .Str { value: "2026-12-30T10:00:00Z" }
+            score: test_score()
+            made: empty_list.clone()
+            takes: empty_list
+            files: .None
+        }
+        assets: Map.new()
+        number
+    }
+}
+
+priv fn test_town(doc: town.score.Document, unsaved: bool) -> town.desk.Town {
+    town.desk.Town {
+        piece: doc.clone()
+        catalog: town.sound.Catalog { sounds: [] }
+        levels: Map.new()
+        shapes: Map.new()
+        perform: town.desk.Perform { levels: Map.new() }
+        unsaved
+    }
+}
+
+priv fn ok_json(status: u16, json: str) -> town.net.Script {
+    let raw: [u8] = json
+    let body: Vec<u8> = Vec.with_capacity_u8(raw.len)
+    body.push_bytes(raw)
+    .Answer(town.net.Answer {
+        status
+        headers: [town.net.Header { name: "Content-Type", value: "application/json" }]
+        body: move body
+    })
+}
+
+priv fn ok_bytes(status: u16, bytes: [u8]) -> town.net.Script {
+    let body: Vec<u8> = Vec.with_capacity_u8(bytes.len)
+    body.push_bytes(bytes)
+    .Answer(town.net.Answer {
+        status
+        headers: [town.net.Header { name: "Content-Type", value: "application/octet-stream" }]
+        body: move body
+    })
+}
+
+priv fn req_body_str(req: town.net.Request) -> str {
+    std.text.from_utf8(req.body.clone()) catch { _ => "" }
+}
+
+priv fn assert_upload(req: town.net.Request, uid: str, filename: str, mime: str, audio: [u8]) {
+    let header = req.header("Content-Type") ?? ""
+    let prefix = "multipart/form-data; boundary="
+    assert(header.len() > prefix.len())
+    let boundary = slice_str(header, prefix.len(), header.len())
+    assert(header == "$prefix$boundary")
+    let expected: Vec<u8> = []
+    expected.push_bytes("--$boundary\r\nContent-Disposition: form-data; name=\"uid\"\r\n\r\n$uid\r\n")
+    expected.push_bytes("--$boundary\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"$filename\"\r\nContent-Type: $mime\r\n\r\n")
+    expected.push_bytes(audio)
+    expected.push_bytes("\r\n--$boundary--\r\n")
+    assert(req.body == expected)
+}
+
+/// Runs one `on` turn followed by draining the bench and pumping `Look` until quiescent
+/// (or until `max_rounds` ticks). Collects every `Ask` emitted.
+priv fn drive(
+    mut s: State,
+    desk: town.desk.Town,
+    move msg: Msg,
+    bench: Bench,
+    mut all_asks: Vec<town.desk.Request>,
+    max_rounds: u64,
+) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, town.net.Net, Keychain } {
+    let asks = town.desk.Asks.new(.Cloud, all_asks.len() + 1u64)
+    let cmds = ui.Cmds.new<Msg>()
+    on(mut s, desk, move msg, bench, mut asks, mut cmds)
+    for req in move asks.all { all_asks.push(move req) }
+    for _r in 0..max_rounds {
+        drain_bench(bench)
+        let asks2 = town.desk.Asks.new(.Cloud, all_asks.len() + 1u64)
+        let cmds2 = ui.Cmds.new<Msg>()
+        on(mut s, desk, .Look, bench, mut asks2, mut cmds2)
+        for req in move asks2.all { all_asks.push(move req) }
+        drain_bench(bench)
+        if !has_inflight(s) {
+            // One final Look to pick up any result produced by the last drain_bench.
+            let asks3 = town.desk.Asks.new(.Cloud, all_asks.len() + 1u64)
+            let cmds3 = ui.Cmds.new<Msg>()
+            on(mut s, desk, .Look, bench, mut asks3, mut cmds3)
+            for req in move asks3.all { all_asks.push(move req) }
+            if !has_inflight(s) { break }
+        }
+    }
+}
+
+/// Asserts that `secret` does not appear in any kept file, any emitted Ask, or any error/notice text.
+priv fn assert_secret_nowhere(dir: str, s: State, asks: [town.desk.Request], secret: str) needs { std.sys.Fs } {
+    // 1. Check `account.json` was NEVER written (today's app's file).
+    let legacy = "$dir/account.json"
+    assert(!path_exists(legacy))
+
+    // 2. Check every kept file on disk.
+    let files: Vec<str> = [
+        "$dir/$CLOUD_ACCOUNT_FILE"
+        "$dir/$CLOUD_LINK_FILE"
+    ]
+    for p in s.pending { files.push("$dir/$CLOUD_PENDING_DIR/${p.key}/$CLOUD_PENDING_FILE") }
+    for path in files {
+        if path_exists(path) {
+            if (try std.sys.Fs.read(path)) is .Ok(bytes) {
+                let txt = std.text.from_utf8(bytes) catch { _ => "" }
+                assert(!contains_str(txt, secret))
+            }
+        }
+    }
+
+    // 3. Check State user-visible texts.
+    if s.error is .Some(e) { assert(!contains_str(e, secret)) }
+    if s.notice is .Some(n) { assert(!contains_str(n, secret)) }
+    if s.keychain_note is .Some(k) { assert(!contains_str(k, secret)) }
+
+    // 4. Check every Ask emitted (Reply, Say, Replace, etc.).
+    for req in asks {
+        match req.ask {
+            .Reply { outcome, .. } => match outcome {
+                .Told(val) => assert(!contains_str(val.encode(), secret))
+                .Refused { why } => assert(!contains_str(why, secret))
+                .Done | .Rendered(_) | .Picked(_) => {}
+            }
+            .Say { title, text } => {
+                assert(!contains_str(title, secret))
+                assert(!contains_str(text, secret))
+            }
+            _ => {}
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Allowlist tests (every ALLOWED row + near misses)
+// ---------------------------------------------------------------------------
+
+test "allowlist accepts every ALLOWED row and rejects near misses" {
+    let uid = "AbCd_0123-efGH"
+    let acct_rows: Vec<(str, str)> = [
+        ("GET", "/arrangements")
+        ("POST", "/arrangements")
+        ("GET", "/arrangements/42")
+        ("PATCH", "/arrangements/42")
+        ("DELETE", "/arrangements/42")
+        ("GET", "/arrangements/42/shares")
+        ("POST", "/arrangements/42/shares")
+        ("DELETE", "/arrangements/42/shares/9")
+        ("DELETE", "/arrangements/42/shares/mine")
+        ("POST", "/arrangements/42/copy")
+        ("GET", "/arrangements/42/takes")
+        ("POST", "/arrangements/42/takes")
+        ("GET", "/arrangements/42/takes/abc-123")
+        ("GET", "/arrangements/42/sound_files")
+        ("POST", "/arrangements/42/sound_files")
+        ("GET", "/arrangements/42/sound_files/deadbeef-01")
+        ("GET", "/takes")
+        ("POST", "/takes")
+        ("GET", "/takes/take-0123")
+        ("GET", "/sound_files")
+        ("POST", "/sound_files")
+        ("GET", "/sound_files/file-99")
+        ("PATCH", "/account")
+        ("GET", "/invitations")
+        ("POST", "/invitations")
+        ("DELETE", "/invitations/7")
+        ("GET", "/published")
+        ("POST", "/published")
+        ("PUT", "/published/$uid/audio?offset=0")
+        ("PUT", "/published/$uid/piece?offset=1048576")
+        ("DELETE", "/published/$uid")
+        ("GET", "/soundcloud/connection")
+        ("DELETE", "/soundcloud/connection")
+        ("POST", "/soundcloud/draft")
+        ("POST", "/soundcloud/uploads")
+        ("GET", "/soundcloud/uploads/$uid")
+        ("PUT", "/soundcloud/uploads/$uid/audio?offset=4096")
+        ("POST", "/soundcloud/uploads/$uid/retry")
+        ("GET", "/library")
+        ("POST", "/library")
+        ("DELETE", "/library/5")
+        ("GET", "/exports")
+        ("POST", "/exports")
+        ("PUT", "/exports/$uid/audio?offset=512")
+        ("DELETE", "/exports/$uid")
+    ]
+    assert(acct_rows.len() == 45u64)
+    for (m, p) in acct_rows {
+        assert(allowed(.Account, m, p))
+        // Gate.Device cannot reach Account paths.
+        assert(!allowed(.Device, m, p))
+    }
+
+    // Device gate allows ONLY POST/GET/DELETE /device; Account gate cannot reach /device.
+    assert(allowed(.Device, "POST", "/device"))
+    assert(allowed(.Device, "GET", "/device"))
+    assert(allowed(.Device, "DELETE", "/device"))
+    assert(!allowed(.Account, "POST", "/device"))
+    assert(!allowed(.Account, "GET", "/device"))
+    assert(!allowed(.Account, "DELETE", "/device"))
+    assert(!allowed(.Device, "PATCH", "/device"))
+    assert(!allowed(.Device, "PUT", "/device"))
+
+    // Near misses: another method, longer path, `..`, query, encoded slash, uppercase uid, trailing newline.
+    let bad: Vec<(str, str)> = [
+        // Wrong method
+        ("DELETE", "/arrangements")
+        ("PUT", "/arrangements/1")
+        ("GET", "/account")
+        ("POST", "/account")
+        ("DELETE", "/takes/abc123")
+        ("POST", "/takes/abc123")
+        ("POST", "/arrangements/1/takes/abc123")
+        ("GET", "/published/$uid")
+        ("POST", "/exports/$uid/audio?offset=0")
+        // Longer path / trailing slash
+        ("GET", "/arrangements/")
+        ("GET", "/arrangements/1/extra")
+        ("GET", "/arrangements/1/shares/2/extra")
+        ("GET", "/takes/abc/extra")
+        ("PATCH", "/account/password")
+        // Path traversal `..`
+        ("GET", "/arrangements/../device")
+        ("GET", "/takes/..")
+        ("GET", "/arrangements/1/takes/../secret")
+        ("GET", "/sound_files/a..b")
+        // Disallowed query
+        ("GET", "/arrangements?all=1")
+        ("GET", "/takes/abc?download=1")
+        ("PATCH", "/account?admin=1")
+        ("PUT", "/published/$uid/audio?offset=0&x=1")
+        ("PUT", "/published/$uid/audio?offset=")
+        ("PUT", "/published/$uid/audio?offset=1234567890123")
+        ("PUT", "/published/$uid/audio")
+        // Encoded slash
+        ("GET", "/takes/abc%2fdef")
+        ("GET", "/takes/abc%2Fdef")
+        ("DELETE", "/published/abcd%2fefgh")
+        // Uppercase uid where lowercase-only `[0-9a-z-]{1,64}` is required
+        ("GET", "/takes/ABC123")
+        ("GET", "/takes/take_1")
+        ("GET", "/sound_files/DeadBeef")
+        ("GET", "/arrangements/5/takes/Upper")
+        ("GET", "/arrangements/5/sound_files/MixedCase")
+        // UID too short for published/exports/soundcloud (min 8)
+        ("DELETE", "/published/short77")
+        ("DELETE", "/exports/short77")
+        ("GET", "/soundcloud/uploads/short77")
+        // Trailing newline / CR / spaces / prefix
+        ("GET", "/arrangements\n")
+        ("GET", "/arrangements\r\n")
+        ("GET", " /arrangements")
+        ("GET", "/arrangements ")
+        ("GET", "/takes/abc123\n")
+        // Non-numeric arrangement id
+        ("GET", "/arrangements/abc")
+        ("DELETE", "/arrangements/1/shares/abc")
+        // Disallowed internal endpoints
+        ("GET", "/agent/key")
+        ("GET", "/desktop_update")
+    ]
+    for (m, p) in bad {
+        assert(!allowed(.Account, m, p))
+        assert(!allowed(.Device, m, p))
+    }
+    assert(!allowed(.Device, "POST", "/device\n"))
+    assert(!allowed(.Device, "POST", "/device?a=1"))
+    assert(!allowed(.Device, "POST", "/device/extra"))
+}
+
+// ---------------------------------------------------------------------------
+// 2. Lazy startup, sign-in, wrong password, unreachable, 401 later, keychain rules
+// ---------------------------------------------------------------------------
+
+test "lazy startup sends nothing and empty TOWN_SERVER refuses errands" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+
+        // With no kept sign-in, Begin sends NOTHING to the server.
+        drive(mut s, desk, .Begin, bench, mut asks, 5u64)
+        assert(s.started)
+        assert(s.account is .None)
+        assert(town.net.TestControl.sent().is_empty())
+
+        // With TOWN_SERVER="", server is None and errands refuse with ERRAND_NO_SERVER.
+        std.sys.Env.TestControl.set("TOWN_SERVER", "")
+        let s2 = State {}
+        let asks2: Vec<town.desk.Request> = []
+        drive(mut s2, desk, .Begin, bench, mut asks2, 5u64)
+        assert(s2.server is .None)
+        drive(mut s2, desk, .Do(town.desk.Errand { id: 77u64, tool: "list_saved_sessions", with: .Null }), bench, mut asks2, 5u64)
+        assert(town.net.TestControl.sent().is_empty())
+        let got_refusal = false
+        for req in asks2 {
+            if req.ask is .Reply { to: 77u64, outcome: .Refused { why } } {
+                assert(why == ERRAND_NO_SERVER)
+                got_refusal = true
+            }
+        }
+        assert(got_refusal)
+    }
+}
+
+test "sign-in, wrong password, unreachable, server binding and 401 later" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+
+        drive(mut s, desk, .Begin, bench, mut asks, 5u64)
+
+        // 1. Wrong password -> 401 on POST /device shows server error, empties password immediately.
+        s.email_input = "mara@example.com"
+        s.password_field.set("wrong-pass")
+        town.net.TestControl.push(ok_json(401u16, "{\"error\":\"That email and password did not match.\"}"))
+        drive(mut s, desk, .SubmitSignIn, bench, mut asks, 6u64)
+        assert(s.password_field.value.is_empty())
+        assert(s.account is .None)
+        assert(!has_token(s))
+        assert(s.error == .Some("That email and password did not match."))
+        assert(KeychainTestCtrl.count() == 0u64)
+
+        // Verify User-Agent header was sent.
+        let sent1 = town.net.TestControl.sent()
+        assert(sent1.len() == 1u64)
+        assert(sent1[0].header("User-Agent") == .Some(USER_AGENT))
+        assert(sent1[0].url == "$TEST_SERVER/device")
+        assert(sent1[0].method == "POST")
+        assert(req_body_str(sent1[0]) == "{\"email_address\":\"mara@example.com\",\"password\":\"wrong-pass\"}")
+
+        // 2. Unreachable server on sign-in.
+        s.password_field.set("made-up-password-1")
+        town.net.TestControl.push(.Fail(.NotReachable))
+        drive(mut s, desk, .SubmitSignIn, bench, mut asks, 6u64)
+        assert(s.password_field.value.is_empty())
+        assert(s.account is .None)
+        assert(s.error == .Some("test.ambient.local could not be reached."))
+
+        // 3. Successful sign-in: stores token ONLY in keychain, metadata in cloud-account.json, never account.json.
+        s.password_field.set("made-up-password-1")
+        town.net.TestControl.push(ok_json(201u16, "{\"account\":{\"email\":\"mara@example.com\",\"name\":\"Mara\",\"id\":\"acct_mara\",\"invites\":false},\"token\":\"$TEST_TOKEN\"}"))
+        town.net.TestControl.push(ok_json(200u16, "{\"arrangements\":[],\"shared\":[],\"account\":\"acct_mara\"}"))
+        drive(mut s, desk, .SubmitSignIn, bench, mut asks, 10u64)
+        assert(s.password_field.value.is_empty())
+        assert(has_token(s))
+        assert(s.account is .Some(a) && a.email == "mara@example.com" && a.name == .Some("Mara"))
+        assert(KeychainTestCtrl.contains(KEYCHAIN_SERVICE, TEST_SERVER))
+        assert(path_exists("$TEST_KEPT/$CLOUD_ACCOUNT_FILE"))
+        assert_secret_nowhere(TEST_KEPT, s, asks.view_of(), TEST_TOKEN)
+
+        // 4. Sign-in belongs to one server: a different TOWN_SERVER does NOT load Mara's sign-in.
+        std.sys.Env.TestControl.set("TOWN_SERVER", "https://other.ambient.local")
+        let s_other = State {}
+        let asks_other: Vec<town.desk.Request> = []
+        drive(mut s_other, desk, .Begin, bench, mut asks_other, 6u64)
+        assert(s_other.account is .None)
+        assert(!has_token(s_other))
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+
+        // 5. A 401 later (e.g. on list_saved_sessions errand) signs out, clears keychain and refuses errand.
+        town.net.TestControl.push(ok_json(401u16, "{\"error\":\"Sign in to save sessions and open them again.\"}"))
+        drive(mut s, desk, .Do(town.desk.Errand { id: 88u64, tool: "list_saved_sessions", with: .Null }), bench, mut asks, 10u64)
+        assert(s.account is .None)
+        assert(!has_token(s))
+        assert(!KeychainTestCtrl.contains(KEYCHAIN_SERVICE, TEST_SERVER))
+        assert(!path_exists("$TEST_KEPT/$CLOUD_ACCOUNT_FILE"))
+        assert_secret_nowhere(TEST_KEPT, s, asks.view_of(), TEST_TOKEN)
+        let saw_401_refusal = false
+        for req in asks {
+            if req.ask is .Reply { to: 88u64, outcome: .Refused { .. } } { saw_401_refusal = true }
+        }
+        assert(saw_401_refusal)
+    }
+}
+
+test "keychain locked keeps in-memory sign-in and reports note" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+
+        drive(mut s, desk, .Begin, bench, mut asks, 5u64)
+
+        KeychainTestCtrl.set_always_error(.Some(.AccessDenied))
+        s.email_input = "mara@example.com"
+        s.password_field.set("made-up-password-1")
+        town.net.TestControl.push(ok_json(201u16, "{\"account\":{\"email\":\"mara@example.com\",\"name\":\"Mara\",\"id\":\"acct_mara\",\"invites\":false},\"token\":\"$TEST_TOKEN\"}"))
+        town.net.TestControl.push(ok_json(200u16, "{\"arrangements\":[],\"shared\":[],\"account\":\"acct_mara\"}"))
+        drive(mut s, desk, .SubmitSignIn, bench, mut asks, 10u64)
+
+        // Sign-in still holds until the app closes, with a clear sentence explaining why.
+        assert(has_token(s))
+        assert(s.account is .Some(_))
+        assert(s.keychain_note is .Some(note) && contains_str(note, "keychain"))
+        assert(KeychainTestCtrl.count() == 0u64)
+        assert_secret_nowhere(TEST_KEPT, s, asks.view_of(), TEST_TOKEN)
+    }
+}
+
+test "another build can update the keychain but cannot read the sign-in back" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+        let original = State {}
+        sign_in_helper(mut original, desk, bench, mut asks, "{}")
+        let path = "$TEST_KEPT/$CLOUD_ACCOUNT_FILE"
+        let before = std.sys.Fs.read(path) catch { _ => [] }
+        assert(!before.is_empty())
+
+        KeychainTestCtrl.use_other_build()
+        let s = State {}
+        drive(mut s, desk, .Begin, bench, mut asks, 5u64)
+        s.email_input = "mara@example.com"
+        s.password_field.set("test")
+        town.net.TestControl.push(ok_json(201u16, "{\"account\":{\"email\":\"mara@example.com\",\"name\":\"Mara K\",\"id\":\"acct_mara\"},\"token\":\"made-up-new-token\"}"))
+        town.net.TestControl.push(ok_json(200u16, "{}"))
+        drive(mut s, desk, .SubmitSignIn, bench, mut asks, 10u64)
+        assert(has_token(s) && s.account is .Some(_))
+        assert(contains_str(sheet_text(s, desk), "holds until the app closes"))
+        assert((std.sys.Fs.read(path) catch { _ => [] }) == before)
+        assert_secret_nowhere(TEST_KEPT, s, asks.view_of(), "made-up-new-token")
+
+        let sent = town.net.TestControl.sent().len()
+        let restarted = State {}
+        drive(mut restarted, desk, .Begin, bench, mut asks, 5u64)
+        assert(!has_token(restarted) && restarted.account is .None)
+        assert(town.net.TestControl.sent().len() == sent)
+        let text = sheet_text(restarted, desk)
+        assert(contains_str(text, "keychain did not give the sign-in back. Sign in again."))
+        assert(!contains_str(text, "holds until the app closes"))
+    }
+}
+
+test "sign-out clears keychain first even when server is unreachable" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+
+        drive(mut s, desk, .Begin, bench, mut asks, 5u64)
+        s.email_input = "mara@example.com"
+        s.password_field.set("made-up-password-1")
+        town.net.TestControl.push(ok_json(201u16, "{\"account\":{\"email\":\"mara@example.com\",\"name\":\"Mara\",\"id\":\"acct_mara\",\"invites\":false},\"token\":\"$TEST_TOKEN\"}"))
+        town.net.TestControl.push(ok_json(200u16, "{\"arrangements\":[],\"shared\":[],\"account\":\"acct_mara\"}"))
+        drive(mut s, desk, .SubmitSignIn, bench, mut asks, 10u64)
+        assert(KeychainTestCtrl.contains(KEYCHAIN_SERVICE, TEST_SERVER))
+
+        let sent_before = town.net.TestControl.sent().len()
+        // Server is unreachable for DELETE /device.
+        town.net.TestControl.push(.Fail(.NotReachable))
+
+        // Step 1: send Msg.SignOut only (do NOT run Look yet) -> DELETE /device must NOT be sent before keychain delete!
+        let a1 = town.desk.Asks.new(.Cloud, 100u64)
+        let c1 = ui.Cmds.new<Msg>()
+        on(mut s, desk, .SignOut, bench, mut a1, mut c1)
+        assert(s.account is .None)
+        assert(!has_token(s))
+        assert(town.net.TestControl.sent().len() == sent_before)
+
+        // Step 2: drain bench -> keychain is deleted FIRST!
+        drain_bench(bench)
+        assert(!KeychainTestCtrl.contains(KEYCHAIN_SERVICE, TEST_SERVER))
+        assert(KeychainTestCtrl.delete_count() >= 1u64)
+        assert(!path_exists("$TEST_KEPT/$CLOUD_ACCOUNT_FILE"))
+        assert(town.net.TestControl.sent().len() == sent_before)
+
+        // Step 3: Look picks up SignInCleared and fires DELETE /device, which fails offline harmlessly.
+        drive(mut s, desk, .Look, bench, mut asks, 6u64)
+        let sent_after = town.net.TestControl.sent()
+        assert(sent_after.len() == sent_before + 1u64)
+        let del_req = sent_after[sent_before]
+        assert(del_req.method == "DELETE")
+        assert(del_req.url == "$TEST_SERVER/device")
+        assert(del_req.header("Authorization") == .Some("Bearer $TEST_TOKEN"))
+        assert(s.account is .None)
+        assert(!has_token(s))
+        assert(s.sign_out_token.is_empty())
+        assert_secret_nowhere(TEST_KEPT, s, asks.view_of(), TEST_TOKEN)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Helper to sign in a fresh test state
+// ---------------------------------------------------------------------------
+
+priv fn sign_in_helper(
+    mut s: State,
+    desk: town.desk.Town,
+    bench: Bench,
+    mut asks: Vec<town.desk.Request>,
+    list_json: str,
+) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, town.net.Net, town.net.TestControl, Keychain } {
+    drive(mut s, desk, .Begin, bench, mut asks, 5u64)
+    s.email_input = "mara@example.com"
+    s.password_field.set("made-up-password-1")
+    town.net.TestControl.push(ok_json(201u16, "{\"account\":{\"email\":\"mara@example.com\",\"name\":\"Mara\",\"id\":\"acct_mara\",\"invites\":false},\"token\":\"$TEST_TOKEN\"}"))
+    town.net.TestControl.push(ok_json(200u16, list_json))
+    drive(mut s, desk, .SubmitSignIn, bench, mut asks, 10u64)
+    assert(s.account is .Some(_))
+}
+
+priv fn sheet_text(s: State, desk: town.desk.Town) -> str {
+    let view = ui.View.new<Msg>(128, 1000.0, 800.0)
+    draw_account_sheet(s, desk, mut view)
+    std.text.from_utf8(view.decl.bytes.clone()) catch { _ => "" }
+}
+
+test "a failed list is not an empty list" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+        drive(mut s, desk, .Begin, bench, mut asks, 5u64)
+        s.email_input = "mara@example.com"
+        s.password_field.set("test")
+        town.net.TestControl.push(ok_json(201u16, "{\"account\":{\"email\":\"mara@example.com\",\"id\":\"acct_mara\"},\"token\":\"$TEST_TOKEN\"}"))
+        town.net.TestControl.push(.Fail(.NotReachable))
+        drive(mut s, desk, .SubmitSignIn, bench, mut asks, 10u64)
+        assert(s.error is .Some(_) && !contains_str(sheet_text(s, desk), "Nothing saved yet"))
+        town.net.TestControl.push(ok_json(200u16, "{\"arrangements\":[]}"))
+        drive(mut s, desk, .Shown, bench, mut asks, 10u64)
+        assert(contains_str(sheet_text(s, desk), "Nothing saved yet"))
+    }
+}
+
+test "two offline pieces survive a third save and another account" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+        sign_in_helper(mut s, desk, bench, mut asks, "{}")
+        s.piece_name_input = "Fog"
+        town.net.TestControl.push(.Fail(.NotReachable))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 8u64)
+        assert(s.notice is .Some(note) && contains_str(note, "kept on this Mac"))
+        let first = "$TEST_KEPT/$CLOUD_PENDING_DIR/${s.pending[0].key}/$CLOUD_PENDING_FILE"
+        desk.piece.number = 2u64
+        desk.piece.session.score.name = "Rain score"
+        s.piece_name_input = "Rain"
+        town.net.TestControl.push(.Fail(.TimedOut))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 8u64)
+        assert(s.pending.len() == 2u64 && s.pending[0].key != s.pending[1].key)
+        let second = "$TEST_KEPT/$CLOUD_PENDING_DIR/${s.pending[1].key}/$CLOUD_PENDING_FILE"
+        desk.piece.number = 3u64
+        s.piece_name_input = "Wind"
+        town.net.TestControl.push(ok_json(201u16, "{\"id\":31,\"name\":\"Wind\",\"revision\":0}"))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 8u64)
+        assert(path_exists(first) && path_exists(second))
+        assert(piece_standing_label(s, desk) == "in step")
+        assert(contains_str(sheet_text(s, desk), "2 saves wait on this Mac: “Fog”, “Rain”"))
+        town.net.TestControl.push(ok_json(204u16, ""))
+        drive(mut s, desk, .SignOut, bench, mut asks, 8u64)
+        let before = town.net.TestControl.sent().len()
+        let fresh = State {}
+        drive(mut fresh, desk, .Begin, bench, mut asks, 8u64)
+        fresh.email_input = "jo@example.com"
+        fresh.password_field.set("test")
+        town.net.TestControl.push(ok_json(201u16, "{\"account\":{\"email\":\"jo@example.com\",\"id\":\"acct_jo\"},\"token\":\"made-up\"}"))
+        town.net.TestControl.push(ok_json(200u16, "{\"account\":\"acct_jo\",\"arrangements\":[],\"shared\":[]}"))
+        drive(mut fresh, desk, .SubmitSignIn, bench, mut asks, 15u64)
+        assert(town.net.TestControl.sent().len() == before + 2u64)
+        assert(path_exists(first) && path_exists(second))
+        assert(fresh.notice is .None && fresh.error is .None && fresh.link is .None)
+        assert(!contains_str(sheet_text(fresh, desk), "Fog") && !contains_str(sheet_text(fresh, desk), "Rain"))
+        assert(piece_standing_label(fresh, desk) == "not in account")
+        town.net.TestControl.push(ok_json(204u16, ""))
+        drive(mut fresh, desk, .SignOut, bench, mut asks, 8u64)
+        fresh.email_input = "mara@example.com"
+        fresh.password_field.set("test")
+        town.net.TestControl.push(ok_json(201u16, "{\"account\":{\"email\":\"mara@example.com\",\"id\":\"acct_mara\"},\"token\":\"$TEST_TOKEN\"}"))
+        town.net.TestControl.push(ok_json(200u16, "{\"account\":\"acct_mara\"}"))
+        town.net.TestControl.push(ok_json(201u16, "{\"id\":41,\"name\":\"Fog\",\"revision\":0}"))
+        town.net.TestControl.push(ok_json(201u16, "{\"id\":42,\"name\":\"Rain\",\"revision\":0}"))
+        drive(mut fresh, desk, .SubmitSignIn, bench, mut asks, 15u64)
+        let sent = town.net.TestControl.sent()
+        assert(sent.len() == before + 7u64)
+        let a = req_body_str(sent[before + 5u64])
+        let b = req_body_str(sent[before + 6u64])
+        assert((contains_str(a, "Fog") && contains_str(b, "Rain score")) || (contains_str(b, "Fog") && contains_str(a, "Rain score")))
+        assert(!path_exists(first) && !path_exists(second))
+    }
+}
+
+test "a waiting clash stays on disk until a copy is safe" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+        sign_in_helper(mut s, desk, bench, mut asks, "{}")
+        s.piece_name_input = "Dusk"
+        town.net.TestControl.push(ok_json(201u16, "{\"id\":7,\"name\":\"Dusk\",\"revision\":1}"))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 8u64)
+        desk.piece.session.score.name = "My version"
+        desk.unsaved = true
+        town.net.TestControl.push(.Fail(.NotReachable))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 8u64)
+        let file = "$TEST_KEPT/$CLOUD_PENDING_DIR/${s.pending[0].key}/$CLOUD_PENDING_FILE"
+        let row = "{\"id\":7,\"name\":\"Dusk\",\"revision\":2}"
+        let list = "{\"arrangements\":[$row],\"account\":\"acct_mara\"}"
+        let clash = "{\"current\":$row,\"error\":\"Newer\"}"
+        town.net.TestControl.push(ok_json(200u16, list))
+        town.net.TestControl.push(ok_json(409u16, clash))
+        drive(mut s, desk, .Do(town.desk.Errand { id: 1u64, tool: "sync_session", with: .Null }), bench, mut asks, 10u64)
+        assert(path_exists(file) && s.newer is .Some(n) && n.mine)
+        let other = test_town(test_doc(2u64), false)
+        for status in [500u16, 201u16] {
+            town.net.TestControl.push(ok_json(200u16, list))
+            town.net.TestControl.push(ok_json(409u16, clash))
+            town.net.TestControl.push(ok_json(status, "{\"id\":8,\"name\":\"Dusk 2\",\"revision\":0}"))
+            drive(mut s, other, .Do(town.desk.Errand { id: status.to_u64(), tool: "sync_session", with: .Null }), bench, mut asks, 12u64)
+            let sent = town.net.TestControl.sent()
+            let copy = sent[sent.len() - 1u64]
+            assert(copy.method == "POST" && copy.url == "$TEST_SERVER/arrangements")
+            assert(contains_str(req_body_str(copy), "Dusk 2") && contains_str(req_body_str(copy), "My version"))
+            assert(!contains_str(req_body_str(copy), "revision"))
+            assert(path_exists(file) == (status == 500u16))
+            assert(s.newer is .None && s.link is .None)
+        }
+        assert(s.notice is .Some(note) && contains_str(note, "Dusk 2"))
+    }
+}
+
+test "choosing theirs drops the waiting save only after replacement succeeds" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(7u64), false)
+        let asks: Vec<town.desk.Request> = []
+        sign_in_helper(mut s, desk, bench, mut asks, "{}")
+        s.piece_name_input = "Dusk"
+        town.net.TestControl.push(ok_json(201u16, "{\"id\":3,\"name\":\"Dusk\",\"revision\":1}"))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 8u64)
+        desk.edits += 1u64
+        desk.unsaved = true
+        desk.piece.session.score.name = "Mine"
+        town.net.TestControl.push(.Fail(.NotReachable))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 8u64)
+        let file = "$TEST_KEPT/$CLOUD_PENDING_DIR/${s.pending[0].key}/$CLOUD_PENDING_FILE"
+        let row = "{\"id\":3,\"name\":\"Dusk\",\"revision\":2}"
+        let list = "{\"arrangements\":[$row],\"account\":\"acct_mara\"}"
+        town.net.TestControl.push(ok_json(200u16, list))
+        town.net.TestControl.push(ok_json(409u16, "{\"current\":$row,\"error\":\"Newer\"}"))
+        drive(mut s, desk, .Do(town.desk.Errand { id: 1u64, tool: "sync_session", with: .Null }), bench, mut asks, 10u64)
+        assert(s.newer is .Some(_) && path_exists(file))
+        for success in [false, true] {
+            town.net.TestControl.push(ok_json(200u16, "{\"id\":3,\"name\":\"Dusk\",\"revision\":2,\"score\":$TEST_MINIMAL_SCORE}"))
+            drive(mut s, desk, .SettleTheirs, bench, mut asks, 10u64)
+            let req = asks[asks.len() - 1u64]
+            assert(req.ask is .Replace(_) && path_exists(file))
+            if success {
+                desk.piece.number += 1u64
+                desk.unsaved = false
+            }
+            let outcome: town.desk.Outcome = if success { .Done } else { .Refused { why: "Could not open." } }
+            drive(mut s, desk, .Answer(town.desk.Answer { id: req.id, outcome }), bench, mut asks, 8u64)
+            assert(path_exists(file) != success)
+        }
+        let before = town.net.TestControl.sent().len()
+        town.net.TestControl.push(ok_json(200u16, list))
+        drive(mut s, desk, .Do(town.desk.Errand { id: 2u64, tool: "sync_session", with: .Null }), bench, mut asks, 10u64)
+        assert(town.net.TestControl.sent().len() == before + 1u64 && s.newer is .None)
+    }
+}
+
+test "a missing asset stops a waiting save and a failed write promises nothing" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+        sign_in_helper(mut s, desk, bench, mut asks, "{}")
+        s.piece_name_input = "Dusk"
+        desk.piece.session.takes = std.json.Value.parse("[{\"uid\":\"voice\",\"file\":\"audio/voice.wav\"}]") catch { _ => .Null }
+        let _ = desk.piece.assets.insert("audio/voice.wav", [1u8, 2u8])
+        let dir = "$TEST_KEPT/$CLOUD_PENDING_DIR"
+        assert((try std.sys.Fs.write(dir, [1u8])) is .Ok(_))
+        town.net.TestControl.push(.Fail(.NotReachable))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 10u64)
+        assert(s.notice is .None && s.error is .Some(e) && contains_str(e, "could not be kept"))
+        assert(s.pending.is_empty() && s.busy is .Idle)
+        assert((try std.sys.Fs.remove(dir)) is .Ok(_))
+        town.net.TestControl.push(.Fail(.NotReachable))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 10u64)
+        let folder = "$dir/${s.pending[0].key}"
+        assert((try std.sys.Fs.remove("$folder/asset-0.bin")) is .Ok(_))
+        let before = town.net.TestControl.sent().len()
+        let restarted = State {}
+        town.net.TestControl.push(ok_json(200u16, "{\"account\":{\"email\":\"mara@example.com\",\"id\":\"acct_mara\"}}"))
+        town.net.TestControl.push(ok_json(200u16, "{\"account\":\"acct_mara\"}"))
+        drive(mut restarted, desk, .Begin, bench, mut asks, 12u64)
+        assert(town.net.TestControl.sent().len() == before + 2u64)
+        assert(path_exists("$folder/$CLOUD_PENDING_FILE"))
+        assert(restarted.pending_error is .Some(e) && contains_str(e, "could not be read"))
+    }
+}
+
+test "only a matching score opens a newer save by me at startup, reopening Account only asks" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+        sign_in_helper(mut s, desk, bench, mut asks, "{}")
+        s.piece_name_input = "Fog"
+        town.net.TestControl.push(ok_json(201u16, "{\"id\":7,\"name\":\"Fog\",\"revision\":1}"))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 8u64)
+        let link = std.sys.Fs.read("$TEST_KEPT/$CLOUD_LINK_FILE") catch { _ => [] }
+        let digest = std.enc.hex_str(std.crypto.sha256(std.json.encode(desk.piece.session.score)))
+        assert(contains_str(std.text.from_utf8(link) catch { _ => "" }, digest))
+        let me = "{\"account\":{\"email\":\"mara@example.com\",\"id\":\"acct_mara\"}}"
+        let list = "{\"arrangements\":[{\"id\":7,\"name\":\"Fog\",\"latest\":2,\"revision\":1,\"saved_by\":{\"you\":true}}]}"
+        let other = State {}
+        town.net.TestControl.push(ok_json(200u16, me))
+        town.net.TestControl.push(ok_json(200u16, "{\"arrangements\":[{\"id\":7,\"name\":\"Fog\",\"latest\":2,\"saved_by\":{\"you\":false,\"name\":\"Jo\"}}]}"))
+        drive(mut other, desk, .Begin, bench, mut asks, 8u64)
+        assert(asks.is_empty() && other.newer is .Some(nw) && nw.saved_by == .Some(.Some("Jo")))
+        let fresh = State {}
+        town.net.TestControl.push(ok_json(200u16, me))
+        town.net.TestControl.push(ok_json(200u16, list))
+        town.net.TestControl.push(ok_json(200u16, "{\"id\":7,\"name\":\"Fog\",\"revision\":2,\"score\":$TEST_MINIMAL_SCORE}"))
+        drive(mut fresh, desk, .Begin, bench, mut asks, 12u64)
+        assert(asks.len() == 1u64 && asks[0].ask is .Replace(_))
+        desk.piece.number = 2u64
+        drive(mut fresh, desk, .Answer(town.desk.Answer { id: asks[0].id, outcome: .Done }), bench, mut asks, 5u64)
+        let before = town.net.TestControl.sent().len()
+        for i in 0..2u64 {
+            desk.sheet = .Account
+            town.net.TestControl.push(ok_json(200u16, "{\"arrangements\":[{\"id\":7,\"name\":\"Fog\",\"latest\":3,\"saved_by\":{\"you\":true}}]}"))
+            drive(mut fresh, desk, .Shown, bench, mut asks, 8u64)
+            assert(fresh.newer is .Some(_) && asks.len() == 1u64)
+            assert(town.net.TestControl.sent().len() == before + i + 1u64)
+        }
+    }
+}
+
+priv layer TwoHoursEast: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn sleep(_d: std.time.Duration) { () }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 7200 }
+}
+
+test "saved times use the local day on both sides of midnight" {
+    provide { TwoHoursEast } {
+        assert(saved_when("1969-12-31T23:05:00Z", std.sys.Clock.wall()) == "01:05")
+        assert(saved_when("1969-12-31T21:05:00Z", std.sys.Clock.wall()) == "31 Dec 1969")
+    }
+}
+
+test "an edit during a save stays changed, a later save catches up" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+        sign_in_helper(mut s, desk, bench, mut asks, "{}")
+        s.piece_name_input = "Fog"
+        desk.unsaved = true
+        desk.edits += 1u64
+        desk.piece.session.score.name = "Before"
+        town.net.TestControl.push(ok_json(201u16, "{\"id\":22,\"name\":\"Fog\",\"updated_at\":\"2026-12-30T10:00:00Z\",\"revision\":4}"))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 0u64)
+        desk.edits += 1u64
+        desk.piece.session.score.name = "Later"
+        drive(mut s, desk, .Look, bench, mut asks, 10u64)
+        assert(contains_str(req_body_str(town.net.TestControl.sent()[2]), "Before"))
+        assert(piece_standing_label(s, desk) == "changed here")
+        drive(mut s, desk, .AskOpenOwn(10i64), bench, mut asks, 0u64)
+        assert(s.confirm is .Some(_))
+        drive(mut s, desk, .ConfirmCancel, bench, mut asks, 0u64)
+        town.net.TestControl.push(ok_json(200u16, "{\"id\":22,\"name\":\"Fog\",\"updated_at\":\"2026-12-30T10:01:00Z\",\"revision\":5}"))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 10u64)
+        assert(contains_str(req_body_str(town.net.TestControl.sent()[3]), "Later"))
+        assert(piece_standing_label(s, desk) == "in step")
+        town.net.TestControl.push(.Fail(.NotReachable))
+        drive(mut s, desk, .AskOpenOwn(10i64), bench, mut asks, 5u64)
+        assert(s.confirm is .None && town.net.TestControl.sent().len() == 5u64)
+        desk.edits += 1u64
+        desk.unsaved = false
+        town.net.TestControl.push(.Fail(.NotReachable))
+        drive(mut s, desk, .AskOpenOwn(10i64), bench, mut asks, 5u64)
+        assert(s.confirm is .None && town.net.TestControl.sent().len() == 6u64)
+        desk.piece.number += 1u64
+        drive(mut s, desk, .Look, bench, mut asks, 1u64)
+        assert(s.link_mark == desk.edits)
+    }
+}
+
+test "losing authorization while preparing a save answers once" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+        sign_in_helper(mut s, desk, bench, mut asks, "{}")
+        let args = std.json.Value.parse("{\"name\":\"Dusk\"}") catch { _ => .Null }
+        drive(mut s, desk, .Do(town.desk.Errand { id: 76u64, tool: "save_session", with: args }), bench, mut asks, 0u64)
+        s.token.clear()
+        drive(mut s, desk, .Look, bench, mut asks, 6u64)
+        assert(s.busy is .Idle && s.error is .Some(_))
+        assert(asks.len() == 1u64 && asks[0].ask is .Reply { to: 76u64, outcome: .Refused { .. } })
+        assert(town.net.TestControl.sent().len() == 2u64)
+    }
+}
+
+test "sign out reports a failed keychain delete" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+        sign_in_helper(mut s, desk, bench, mut asks, "{}")
+        KeychainTestCtrl.set_next_error(.Some(.AccessDenied))
+        town.net.TestControl.push(ok_json(204u16, ""))
+        drive(mut s, desk, .SignOut, bench, mut asks, 10u64)
+        assert(KeychainTestCtrl.contains(KEYCHAIN_SERVICE, TEST_SERVER))
+        assert(s.keychain_note is .Some(note) && contains_str(note, "could not be removed"))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Conflict (409) refuses overwrite and keeps everything intact; settle works
+// ---------------------------------------------------------------------------
+
+test "save over newer version (409) refuses and loses nothing; settle_newer_save works" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+
+        sign_in_helper(mut s, desk, bench, mut asks, "{\"arrangements\":[],\"shared\":[],\"account\":\"acct_mara\"}")
+
+        // First save creates id=10, revision=3.
+        s.piece_name_input = "Drift"
+        town.net.TestControl.push(ok_json(201u16, "{\"id\":10,\"name\":\"Drift\",\"updated_at\":\"2026-12-30T10:00:00Z\",\"revision\":3}"))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 10u64)
+        assert(s.link is .Some(lk) && lk.id == .Some(10i64) && lk.revision == .Some(3i64))
+        let score = std.json.encode(desk.piece.session.score)
+        let fields = "\"name\":\"Drift\",\"score\":$score,\"made\":[],\"takes\":[],\"files\":[]"
+        let created = town.net.TestControl.sent()[2]
+        assert(created.method == "POST" && created.url == "$TEST_SERVER/arrangements")
+        assert(req_body_str(created) == "{$fields}")
+
+        // Second save hits 409 conflict (server is at revision 5, saved by Joost).
+        let sent_before = town.net.TestControl.sent().len()
+        town.net.TestControl.push(ok_json(409u16, "{\"error\":\"This session was saved from somewhere else since it was opened here.\",\"current\":{\"id\":10,\"name\":\"Drift\",\"updated_at\":\"2026-12-30T10:05:00Z\",\"revision\":5,\"saved_by\":{\"name\":\"Joost\",\"you\":false}}}"))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 10u64)
+
+        // Verify PATCH sent revision=3.
+        let sent = town.net.TestControl.sent()
+        let patch_req = sent[sent_before]
+        assert(patch_req.method == "PATCH")
+        assert(patch_req.url == "$TEST_SERVER/arrangements/10")
+        assert(req_body_str(patch_req) == "{\"revision\":3,$fields}")
+        let patch_json = std.json.Value.parse(req_body_str(patch_req)) catch { _ => .Null }
+        assert(json_i64_field(patch_json, "revision") == .Some(3i64))
+
+        // Nothing overwritten: clash state is populated, link stays at revision 3 and marked behind.
+        assert(s.newer is .Some(nw) && nw.theirs.revision == .Some(5i64) && nw.mine)
+        assert(s.link is .Some(lk) && lk.revision == .Some(3i64) && lk.behind)
+
+        // Choosing "Keep mine" via settle_newer_save errand sends PATCH with revision=5!
+        let sent_before_settle = town.net.TestControl.sent().len()
+        town.net.TestControl.push(ok_json(200u16, "{\"id\":10,\"name\":\"Drift\",\"updated_at\":\"2026-12-30T10:06:00Z\",\"revision\":6}"))
+        let args = std.json.Value.parse("{\"keep\":\"mine\"}") catch { _ => .Null }
+        drive(mut s, desk, .Do(town.desk.Errand { id: 501u64, tool: "settle_newer_save", with: args }), bench, mut asks, 10u64)
+        let settle_req = town.net.TestControl.sent()[sent_before_settle]
+        let settle_json = std.json.Value.parse(req_body_str(settle_req)) catch { _ => .Null }
+        assert(json_i64_field(settle_json, "revision") == .Some(5i64))
+        assert(s.newer is .None)
+        assert(s.link is .Some(lk) && lk.revision == .Some(6i64) && !lk.behind)
+        assert_secret_nowhere(TEST_KEPT, s, asks.view_of(), TEST_TOKEN)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Offline save kept whole on disk survives a restart and sends with revision
+// ---------------------------------------------------------------------------
+
+test "offline save survives restart and flushes with original revision check" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+
+        sign_in_helper(mut s, desk, bench, mut asks, "{\"arrangements\":[],\"shared\":[],\"account\":\"acct_mara\"}")
+
+        // Initial save succeeds (id=22, revision=4).
+        s.piece_name_input = "Fog"
+        town.net.TestControl.push(ok_json(201u16, "{\"id\":22,\"name\":\"Fog\",\"updated_at\":\"2026-12-30T10:00:00Z\",\"revision\":4}"))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 10u64)
+        assert(s.link is .Some(lk) && lk.id == .Some(22i64) && lk.revision == .Some(4i64))
+
+        // Next save fails because server is unreachable -> queued whole on disk!
+        town.net.TestControl.push(.Fail(.NotReachable))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 10u64)
+        assert(s.pending.len() == 1u64)
+        let path = "$TEST_KEPT/$CLOUD_PENDING_DIR/${s.pending[0].key}/$CLOUD_PENDING_FILE"
+        assert(path_exists(path))
+        assert(s.link is .Some(lk) && lk.behind)
+        assert_secret_nowhere(TEST_KEPT, s, asks.view_of(), TEST_TOKEN)
+
+        // Simulate a complete app restart: brand new State {}, same MemFs and Keychain.Memory!
+        let s_restarted = State {}
+        let asks_r: Vec<town.desk.Request> = []
+        let sent_before_restart = town.net.TestControl.sent().len()
+
+        // Startup sends GET /device, GET /arrangements, and then automatically flushes PATCH /arrangements/22!
+        town.net.TestControl.push(ok_json(200u16, "{\"account\":{\"email\":\"mara@example.com\",\"name\":\"Mara\",\"id\":\"acct_mara\",\"invites\":false}}"))
+        town.net.TestControl.push(ok_json(200u16, "{\"arrangements\":[{\"id\":22,\"name\":\"Fog\",\"updated_at\":\"2026-12-30T10:00:00Z\",\"revision\":4,\"latest\":4}],\"shared\":[],\"account\":\"acct_mara\"}"))
+        town.net.TestControl.push(ok_json(200u16, "{\"id\":22,\"name\":\"Fog\",\"updated_at\":\"2026-12-30T10:10:00Z\",\"revision\":5}"))
+        let other = test_town(test_doc(1u64), false)
+        other.piece.session.score.name = "Different"
+        drive(mut s_restarted, other, .Begin, bench, mut asks_r, 20u64)
+
+        // Confirm PATCH /arrangements/22 was sent automatically with revision=4, and pending save cleared!
+        let sent = town.net.TestControl.sent()
+        let found_flush = false
+        for i in sent_before_restart..sent.len() {
+            let r = sent[i]
+            if r.method == "PATCH" && r.url == "$TEST_SERVER/arrangements/22" {
+                let body = std.json.Value.parse(req_body_str(r)) catch { _ => .Null }
+                assert(json_i64_field(body, "revision") == .Some(4i64))
+                found_flush = true
+            }
+        }
+        assert(found_flush)
+        assert(s_restarted.pending.is_empty())
+        assert(!path_exists(path))
+        assert(s_restarted.link is .None)
+        assert(piece_standing_label(s_restarted, other) == "not in account")
+        assert_secret_nowhere(TEST_KEPT, s_restarted, asks_r.view_of(), TEST_TOKEN)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Late answers after opening another piece or signing out do not touch new state
+// ---------------------------------------------------------------------------
+
+test "late answers ignored when piece or account changed" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk1 = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+
+        sign_in_helper(mut s, desk1, bench, mut asks, "{\"arrangements\":[],\"shared\":[],\"account\":\"acct_mara\"}")
+
+        // Start opening session 42 while on piece.number == 1; script takes 1 pending step before answering.
+        let piece_json = "{\"id\":42,\"name\":\"OldPiece\",\"updated_at\":\"2026-12-30T10:00:00Z\",\"revision\":2,\"score\":$TEST_MINIMAL_SCORE,\"made\":[],\"takes\":[],\"files\":[]}"
+        let raw_piece: [u8] = piece_json
+        let piece_body: Vec<u8> = Vec.with_capacity_u8(raw_piece.len)
+        piece_body.push_bytes(raw_piece)
+        town.net.TestControl.push(.Steps {
+            progress: [(0u64, 10u64)]
+            then: .Answered(town.net.Answer { status: 200u16, headers: [], body: move piece_body })
+        })
+
+        let a_start = town.desk.Asks.new(.Cloud, 1u64)
+        let c_start = ui.Cmds.new<Msg>()
+        on(mut s, desk1, .AskOpenOwn(42i64), bench, mut a_start, mut c_start)
+        assert(s.open_pipe is .Some(_))
+
+        // Before the answer arrives, the person opens another piece (number == 2)!
+        let desk2 = test_town(test_doc(2u64), false)
+        let asks_after: Vec<town.desk.Request> = []
+        drive(mut s, desk2, .Look, bench, mut asks_after, 12u64)
+
+        // Verify NO Ask.Replace was emitted and s.link was NOT touched!
+        for req in asks_after {
+            assert(!(req.ask is .Replace(_)))
+        }
+        assert(s.link is .None)
+        assert(s.busy is .Idle)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. Audio uploaded once, before piece; 96 MB limit; mid-upload failure leaves piece untouched
+// ---------------------------------------------------------------------------
+
+test "audio uploaded once before piece, file stripped from takes, mid-upload error leaves piece intact" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+
+        let doc = test_doc(1u64)
+        doc.session.takes = std.json.Value.parse("[{\"uid\":\"take-1\",\"name\":\"Voice 1\",\"file\":\"audio/take-1.wav\",\"sampleId\":2001},{\"uid\":\"take-2\",\"name\":\"Voice 2\",\"file\":\"audio/take-2.wav\",\"sampleId\":2002}]") catch { _ => .Null }
+        doc.session.files = .Some(std.json.Value.parse("[{\"uid\":\"file-1\",\"name\":\"rain.mp3\",\"file\":\"audio/files/file-1.mp3\",\"type\":\"audio/mpeg\",\"sampleId\":-1}]") catch { _ => .Null })
+        doc.assets.insert("audio/take-1.wav", [1u8, 2u8, 3u8, 4u8])
+        doc.assets.insert("audio/take-2.wav", [5u8, 6u8, 7u8, 8u8])
+        doc.assets.insert("audio/files/file-1.mp3", [9u8, 10u8, 11u8])
+        let desk = test_town(doc, false)
+        let asks: Vec<town.desk.Request> = []
+
+        sign_in_helper(mut s, desk, bench, mut asks, "{\"arrangements\":[],\"shared\":[],\"account\":\"acct_mara\"}")
+
+        let sent_start = town.net.TestControl.sent().len()
+        // Server already has take-1, lacks take-2, lacks file-1.
+        town.net.TestControl.push(ok_json(200u16, "{\"takes\":[\"take-1\"]}"))
+        town.net.TestControl.push(ok_json(201u16, "{\"uid\":\"take-2\"}"))
+        town.net.TestControl.push(ok_json(200u16, "{\"sound_files\":[]}"))
+        town.net.TestControl.push(ok_json(201u16, "{\"uid\":\"file-1\"}"))
+        town.net.TestControl.push(ok_json(201u16, "{\"id\":30,\"name\":\"WithAudio\",\"updated_at\":\"2026-12-30T10:00:00Z\",\"revision\":0}"))
+
+        s.piece_name_input = "WithAudio"
+        drive(mut s, desk, .SavePiece, bench, mut asks, 20u64)
+
+        let sent = town.net.TestControl.sent()
+        assert(sent.len() == sent_start + 5u64)
+        // Exact order: GET /takes -> POST /takes (take-2 only!) -> GET /sound_files -> POST /sound_files -> POST /arrangements
+        assert(sent[sent_start].method == "GET" && sent[sent_start].url == "$TEST_SERVER/takes")
+        assert(sent[sent_start + 1u64].method == "POST" && sent[sent_start + 1u64].url == "$TEST_SERVER/takes")
+        assert_upload(sent[sent_start + 1u64], "take-2", "take-2.wav", "audio/wav", [5u8, 6u8, 7u8, 8u8])
+        assert(sent[sent_start + 2u64].method == "GET" && sent[sent_start + 2u64].url == "$TEST_SERVER/sound_files")
+        assert(sent[sent_start + 3u64].method == "POST" && sent[sent_start + 3u64].url == "$TEST_SERVER/sound_files")
+        assert_upload(sent[sent_start + 3u64], "file-1", "file-1", "audio/mpeg", [9u8, 10u8, 11u8])
+        assert(sent[sent_start + 4u64].method == "POST" && sent[sent_start + 4u64].url == "$TEST_SERVER/arrangements")
+
+        // Verify `file` was stripped from `takes` while kept on `files`.
+        let piece_body = std.json.Value.parse(req_body_str(sent[sent_start + 4u64])) catch { _ => .Null }
+        let takes_str = match piece_body.get_view("takes") {
+            .Some(v) => v.to_owned().encode()
+            .None => ""
+        }
+        assert(!contains_str(takes_str, "audio/take-1.wav"))
+        assert(!contains_str(takes_str, "\"file\""))
+        let files_str = match piece_body.get_view("files") {
+            .Some(v) => v.to_owned().encode()
+            .None => ""
+        }
+        assert(contains_str(files_str, "audio/files/file-1.mp3"))
+
+        // If an audio upload fails mid-way (500), PATCH /arrangements is NEVER sent!
+        let sent_mid = town.net.TestControl.sent().len()
+        town.net.TestControl.push(ok_json(200u16, "{\"takes\":[]}"))
+        town.net.TestControl.push(ok_json(500u16, "{\"error\":\"Storage hiccup\"}"))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 15u64)
+        assert(town.net.TestControl.sent().len() == sent_mid + 2u64)
+        assert(s.error == .Some("Storage hiccup"))
+        assert(s.link is .Some(lk) && lk.revision == .Some(0i64))
+    }
+}
+
+test "take over 96 MB refused before sending and names take" {
+    assert(check_take_size("Fine", TAKE_BYTES_MAX) is .Ok(()))
+    match check_take_size("Late night piano", TAKE_BYTES_MAX + 1u64) {
+        .Err(msg) => {
+            assert(contains_str(msg, "Late night piano"))
+            assert(contains_str(msg, "96 MB"))
+        }
+        .Ok(_) => assert(false)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 7. Unknown fields in score, made, takes, files survive open -> save round-trip
+// ---------------------------------------------------------------------------
+
+test "unknown fields in score and made survive open and save roundtrip" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+
+        sign_in_helper(mut s, desk, bench, mut asks, "{\"arrangements\":[],\"shared\":[],\"account\":\"acct_mara\"}")
+
+        let rich_score = "{\"format\":3,\"id\":\"sc-7\",\"name\":\"Mystery\",\"transport\":{\"loop\":{\"enabled\":false,\"lengthSec\":null},\"seed\":123,\"quantize\":\"none\"},\"tempo\":[{\"atSec\":0,\"bpm\":90}],\"master\":{\"level\":1,\"inserts\":[]},\"sources\":[],\"tracks\":[],\"elementTracks\":[],\"groups\":[],\"returns\":[],\"lanes\":[],\"modulators\":[],\"routes\":[],\"scenes\":[],\"slots\":[],\"futureMagic\":{\"nested\":42,\"tag\":\"keep-me\"}}"
+        let server_doc = "{\"id\":7,\"name\":\"Mystery\",\"updated_at\":\"2026-12-30T10:00:00Z\",\"revision\":2,\"score\":$rich_score,\"made\":[{\"id\":\"m1\",\"unknownRecipeField\":\"yes\"}],\"takes\":[],\"files\":[]}"
+
+        town.net.TestControl.push(ok_json(200u16, server_doc))
+        drive(mut s, desk, .AskOpenOwn(7i64), bench, mut asks, 15u64)
+
+        // Find the Ask.Replace and extract the assembled Document; answer .Done!
+        let replace_ask_id: u64 = 0u64
+        let opened_doc: Option<town.score.Document> = .None
+        for req in asks {
+            if req.ask is .Replace(doc) {
+                replace_ask_id = req.id
+                opened_doc = .Some(doc.clone())
+            }
+        }
+        assert(replace_ask_id > 0u64)
+        let .Some(doc2) = opened_doc else { assert(false); return }
+        let desk2 = test_town(doc2, false)
+        drive(mut s, desk2, .Answer(town.desk.Answer { id: replace_ask_id, outcome: .Done }), bench, mut asks, 8u64)
+        assert(s.link is .Some(lk) && lk.id == .Some(7i64) && lk.revision == .Some(2i64))
+        assert(desk2.piece.session.score.transport.seed == .Some(123.0))
+        desk2.piece.session.score.transport.seed = .None
+
+        // Save the opened piece back and inspect the JSON body sent to PATCH /arrangements/7!
+        let sent_before_save = town.net.TestControl.sent().len()
+        town.net.TestControl.push(ok_json(200u16, "{\"id\":7,\"name\":\"Mystery\",\"updated_at\":\"2026-12-30T10:05:00Z\",\"revision\":3}"))
+        drive(mut s, desk2, .SavePiece, bench, mut asks, 15u64)
+
+        let patch_req = town.net.TestControl.sent()[sent_before_save]
+        assert(patch_req.method == "PATCH" && patch_req.url == "$TEST_SERVER/arrangements/7")
+        let body_str = req_body_str(patch_req)
+        assert(contains_str(body_str, "futureMagic"))
+        assert(contains_str(body_str, "keep-me"))
+        assert(!contains_str(body_str, "\"seed\""))
+        assert(contains_str(body_str, "unknownRecipeField"))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 8. Shared piece audio paths, 404 silent sound, and 403 share: "ended"
+// ---------------------------------------------------------------------------
+
+test "shared piece uses arrangement audio paths, names 404 silent sound, and handles 403 share ended" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+
+        sign_in_helper(
+            mut s,
+            desk,
+            bench,
+            mut asks,
+            "{\"arrangements\":[],\"shared\":[{\"id\":99,\"name\":\"SharedSky\",\"updated_at\":\"2026-12-30T09:00:00Z\",\"revision\":4,\"by\":\"Joost\",\"opened\":false}],\"account\":\"acct_mara\"}",
+        )
+
+        // Open shared piece 99 with 1 take (200) and 1 sound file (404 -> silent!).
+        let sent_start = town.net.TestControl.sent().len()
+        let shared_doc = "{\"id\":99,\"name\":\"SharedSky\",\"updated_at\":\"2026-12-30T09:00:00Z\",\"revision\":4,\"score\":$TEST_MINIMAL_SCORE,\"made\":[],\"takes\":[{\"uid\":\"shared-take-1\",\"name\":\"Flute\",\"sampleId\":2001}],\"files\":[{\"uid\":\"shared-file-1\",\"name\":\"Gone.mp3\",\"file\":\"audio/files/shared-file-1.mp3\",\"type\":\"audio/mpeg\",\"sampleId\":-1}]}"
+        town.net.TestControl.push(ok_json(200u16, shared_doc))
+        town.net.TestControl.push(ok_bytes(200u16, [0x52u8, 0x49u8, 0x46u8, 0x46u8]))
+        town.net.TestControl.push(ok_json(404u16, "{\"error\":\"That sound's file is not in your account.\"}"))
+
+        drive(mut s, desk, .AskOpenShared(99i64), bench, mut asks, 20u64)
+
+        let sent = town.net.TestControl.sent()
+        assert(sent[sent_start].url == "$TEST_SERVER/arrangements/99")
+        assert(sent[sent_start + 1u64].url == "$TEST_SERVER/arrangements/99/takes/shared-take-1")
+        assert(sent[sent_start + 2u64].url == "$TEST_SERVER/arrangements/99/sound_files/shared-file-1")
+
+        // Verify assembled Document restored `file` on take and holds take bytes in assets!
+        let replace_id: u64 = 0u64
+        let assembled_opt: Option<town.score.Document> = .None
+        for req in asks {
+            if req.ask is .Replace(doc) {
+                replace_id = req.id
+                assembled_opt = .Some(doc.clone())
+            }
+        }
+        assert(replace_id > 0u64)
+        let .Some(doc2) = assembled_opt else { assert(false); return }
+        assert((try doc2.assets.get("audio/shared-take-1.wav")) is .Ok(_))
+        assert(contains_str(doc2.session.takes.encode(), "audio/shared-take-1.wav"))
+
+        let desk2 = test_town(doc2, false)
+        drive(mut s, desk2, .Answer(town.desk.Answer { id: replace_id, outcome: .Done }), bench, mut asks, 8u64)
+        assert(s.silent.len() == 1u64 && s.silent[0].name == "Gone.mp3")
+        assert(s.link is .Some(lk) && lk.shared_by == .Some("Joost"))
+
+        // Saving over the shared piece checks `/arrangements/99/takes`, and on 403 share: "ended" keeps piece here!
+        let sent_save = town.net.TestControl.sent().len()
+        town.net.TestControl.push(ok_json(200u16, "{\"takes\":[\"shared-take-1\"]}"))
+        town.net.TestControl.push(ok_json(403u16, "{\"error\":\"Joost no longer shares this piece with you.\",\"share\":\"ended\"}"))
+        drive(mut s, desk2, .SavePiece, bench, mut asks, 15u64)
+
+        assert(town.net.TestControl.sent()[sent_save].url == "$TEST_SERVER/arrangements/99/takes")
+        assert(s.ended is .Some(e) && e.by == "Joost" && e.name == "SharedSky")
+        assert(s.link is .None)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 9. Agent errands: all 7 tools, no sign-in/out, no other person's email
+// ---------------------------------------------------------------------------
+
+test "agent errands work, refuse sign-in/out, and leak no other person email or token" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+
+        sign_in_helper(
+            mut s,
+            desk,
+            bench,
+            mut asks,
+            "{\"arrangements\":[{\"id\":1,\"name\":\"Dawn\",\"updated_at\":\"2026-12-30T08:00:00Z\",\"revision\":1,\"latest\":1,\"shared_with\":1}],\"shared\":[{\"id\":2,\"name\":\"Dusk\",\"updated_at\":\"2026-12-30T09:00:00Z\",\"revision\":2,\"by\":\"Joost\",\"opened\":true}],\"account\":\"acct_mara\"}",
+        )
+
+        // 1. Agent cannot sign in or out.
+        drive(mut s, desk, .Do(town.desk.Errand { id: 10u64, tool: "sign_out", with: .Null }), bench, mut asks, 5u64)
+        drive(mut s, desk, .Do(town.desk.Errand { id: 11u64, tool: "sign_in", with: .Null }), bench, mut asks, 5u64)
+        assert(s.account is .Some(_))
+
+        // 2. list_saved_sessions returns sessions & sharedWithYou with no email addresses.
+        town.net.TestControl.push(ok_json(200u16, "{\"arrangements\":[{\"id\":1,\"name\":\"Dawn\",\"updated_at\":\"2026-12-30T08:00:00Z\",\"revision\":1,\"latest\":1,\"shared_with\":1}],\"shared\":[{\"id\":2,\"name\":\"Dusk\",\"updated_at\":\"2026-12-30T09:00:00Z\",\"revision\":2,\"by\":\"Joost\",\"opened\":true}],\"account\":\"acct_mara\"}"))
+        drive(mut s, desk, .Do(town.desk.Errand { id: 12u64, tool: "list_saved_sessions", with: .Null }), bench, mut asks, 10u64)
+
+        // 3. set_account_name read (no args) and update.
+        drive(mut s, desk, .Do(town.desk.Errand { id: 13u64, tool: "set_account_name", with: .Null }), bench, mut asks, 5u64)
+        town.net.TestControl.push(ok_json(200u16, "{\"account\":{\"email\":\"mara@example.com\",\"name\":\"Mara K\",\"id\":\"acct_mara\",\"invites\":false}}"))
+        let rename_args = std.json.Value.parse("{\"name\":\"Mara K\"}") catch { _ => .Null }
+        drive(mut s, desk, .Do(town.desk.Errand { id: 14u64, tool: "set_account_name", with: rename_args }), bench, mut asks, 10u64)
+        let rename = town.net.TestControl.sent()[3]
+        assert(rename.method == "PATCH" && rename.url == "$TEST_SERVER/account")
+        assert(req_body_str(rename) == "{\"name\":\"Mara K\"}")
+
+        // 4. delete_saved_session refuses deleting someone else's shared piece (id=2), succeeds on own (id=1).
+        let del_shared = std.json.Value.parse("{\"sessionId\":2}") catch { _ => .Null }
+        drive(mut s, desk, .Do(town.desk.Errand { id: 15u64, tool: "delete_saved_session", with: del_shared }), bench, mut asks, 5u64)
+        town.net.TestControl.push(ok_json(204u16, ""))
+        let del_own = std.json.Value.parse("{\"sessionId\":1}") catch { _ => .Null }
+        drive(mut s, desk, .Do(town.desk.Errand { id: 16u64, tool: "delete_saved_session", with: del_own }), bench, mut asks, 10u64)
+
+        // 5. sync_session on unlinked piece reports inAccount: false.
+        town.net.TestControl.push(ok_json(200u16, "{\"arrangements\":[],\"shared\":[],\"account\":\"acct_mara\"}"))
+        drive(mut s, desk, .Do(town.desk.Errand { id: 17u64, tool: "sync_session", with: .Null }), bench, mut asks, 10u64)
+
+        // Verify exact replies and zero leakage of token or other person's email.
+        let saw_list = false
+        let saw_read_name = false
+        let saw_set_name = false
+        let saw_refuse_del_shared = false
+        let saw_del_own = false
+        let saw_sync = false
+        for req in asks {
+            if req.ask is .Reply { to, outcome } {
+                let text = match outcome {
+                    .Told(v) => v.encode()
+                    .Refused { why } => why.clone()
+                    .Done | .Rendered(_) | .Picked(_) => ""
+                }
+                assert(!contains_str(text, "joost@example.com"))
+                assert(!contains_str(text, TEST_TOKEN))
+                if to == 12u64 { saw_list = outcome is .Told(_) && contains_str(text, "sharedWithYou") }
+                if to == 13u64 { saw_read_name = outcome is .Told(_) && contains_str(text, "Mara") }
+                if to == 14u64 { saw_set_name = outcome is .Told(_) && contains_str(text, "Mara K") }
+                if to == 15u64 { saw_refuse_del_shared = outcome is .Refused { .. } }
+                if to == 16u64 { saw_del_own = outcome is .Told(_) && contains_str(text, "\"deleted\":1") }
+                if to == 17u64 { saw_sync = outcome is .Told(_) && contains_str(text, "\"inAccount\":false") }
+            }
+        }
+        assert(saw_list && saw_read_name && saw_set_name && saw_refuse_del_shared && saw_del_own && saw_sync)
+        assert_secret_nowhere(TEST_KEPT, s, asks.view_of(), TEST_TOKEN)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 10. Real concurrent Bench worker thread with shareable Keychain.Memory
+// ---------------------------------------------------------------------------
+
+test "bench runs keychain and file persistence on a real worker thread" {
+    provide { std.tasks.PoolTasks, std.sys.MemFs, Keychain.Memory } {
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        scope {
+            let worker = fork { work(bench) }
+            let acc = Account { email: "mara@example.com", name: .Some("Mara"), id: .Some("acct_mara"), invites: false }
+            let tok_raw: [u8] = TEST_TOKEN
+            let tok: Vec<u8> = Vec.with_capacity_u8(tok_raw.len)
+            tok.push_bytes(tok_raw)
+            let _ = bench.jobs.send(.SaveSignIn {
+                dir: "/bench-thread-dir"
+                server: TEST_SERVER
+                account: acc
+                token: move tok
+            })
+            let saved_res = try bench.results.recv()
+            assert(saved_res is .Ok(.SignInSaved { keychain_error: .None }))
+            assert(KeychainTestCtrl.contains(KEYCHAIN_SERVICE, TEST_SERVER))
+
+            let _ = bench.jobs.send(.LoadStartup {
+                dir: "/bench-thread-dir"
+                server: .Some(TEST_SERVER)
+                score: test_score(), number: 1u64, mark: 0u64
+            })
+            let loaded_res = try bench.results.recv()
+            assert(loaded_res is .Ok(.StartupLoaded { account: .Some(_), token: .Some(_), keychain_error: .None, .. }))
+
+            Bench.close(bench)
+            worker.join_ok()
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 11. Folder rules, legacy account.json ignored, immediate password clearing,
+//     and 404 own-piece retry vs different-account refusal
+// ---------------------------------------------------------------------------
+
+test "kept folder defaults to Application Support, ignores legacy account.json, clears password immediately" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("HOME", "/Users/mara")
+        std.sys.Env.TestControl.unset("TOWN_KEPT")
+        assert(resolve_kept_dir() == "/Users/mara/Library/Application Support/Ambient Town")
+
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        assert(resolve_kept_dir() == TEST_KEPT)
+
+        // Pre-seed today's Electron app `account.json` with a token: must NEVER be read or overwritten!
+        let _ = try std.sys.Fs.make_dir_all(TEST_KEPT)
+        let legacy_path = "$TEST_KEPT/account.json"
+        let legacy_content = "{\"server\":\"$TEST_SERVER\",\"token\":\"legacy_electron_tok\",\"email\":\"old@example.com\"}"
+        let legacy_raw: [u8] = legacy_content
+        let legacy_bytes: Vec<u8> = Vec.with_capacity_u8(legacy_raw.len)
+        legacy_bytes.push_bytes(legacy_raw)
+        let _ = try std.sys.Fs.write(legacy_path, legacy_bytes)
+
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+
+        drive(mut s, desk, .Begin, bench, mut asks, 5u64)
+        // Legacy account.json was NOT read: still signed out and sent zero requests!
+        assert(s.account is .None)
+        assert(!has_token(s))
+        assert(town.net.TestControl.sent().is_empty())
+
+        // Password field is emptied IMMEDIATELY when SubmitSignIn runs (even while POST /device is still pending!).
+        s.email_input = "mara@example.com"
+        s.password_field.set("one-shot-secret-pw")
+        town.net.TestControl.push(.Hold {})
+        let a_sub = town.desk.Asks.new(.Cloud, 1u64)
+        let c_sub = ui.Cmds.new<Msg>()
+        on(mut s, desk, .SubmitSignIn, bench, mut a_sub, mut c_sub)
+        assert(s.password_field.value.is_empty())
+        assert(s.sign_in_req is .Some(_))
+
+        // Legacy account.json is still untouched byte-for-byte.
+        if (try std.sys.Fs.read(legacy_path)) is .Ok(read_back) {
+            let txt = std.text.from_utf8(read_back) catch { _ => "" }
+            assert(txt == legacy_content)
+        } else {
+            assert(false)
+        }
+    }
+}
+
+test "own piece 404 from same account retries afresh as POST; from different account refuses" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+
+        sign_in_helper(mut s, desk, bench, mut asks, "{\"arrangements\":[],\"shared\":[],\"account\":\"acct_mara\"}")
+
+        // Save piece -> id=50, revision=1.
+        s.piece_name_input = "Echo"
+        town.net.TestControl.push(ok_json(201u16, "{\"id\":50,\"name\":\"Echo\",\"updated_at\":\"2026-12-30T10:00:00Z\",\"revision\":1}"))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 10u64)
+        assert(s.link is .Some(lk) && lk.id == .Some(50i64))
+
+        // Case 1: 404 from same account (`acct_mara`) -> retries once as POST /arrangements!
+        let sent_before = town.net.TestControl.sent().len()
+        town.net.TestControl.push(ok_json(404u16, "{\"error\":\"No such session.\",\"account\":\"acct_mara\"}"))
+        town.net.TestControl.push(ok_json(201u16, "{\"id\":51,\"name\":\"Echo\",\"updated_at\":\"2026-12-30T10:01:00Z\",\"revision\":0}"))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 15u64)
+        let sent = town.net.TestControl.sent()
+        assert(sent.len() == sent_before + 2u64)
+        assert(sent[sent_before].method == "PATCH" && sent[sent_before].url == "$TEST_SERVER/arrangements/50")
+        assert(sent[sent_before + 1u64].method == "POST" && sent[sent_before + 1u64].url == "$TEST_SERVER/arrangements")
+        assert(s.link is .Some(lk) && lk.id == .Some(51i64))
+
+        // Case 2: 404 from a DIFFERENT account (`acct_other`) -> does NOT retry as POST!
+        let sent_before2 = town.net.TestControl.sent().len()
+        town.net.TestControl.push(ok_json(404u16, "{\"error\":\"No such session.\",\"account\":\"acct_other\"}"))
+        drive(mut s, desk, .SavePiece, bench, mut asks, 15u64)
+        assert(town.net.TestControl.sent().len() == sent_before2 + 1u64)
+        assert(s.error == .Some("No such session."))
+    }
+}
+
+test "save_session and open_session errands work and refuse invalid shared rename" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let bench = Bench.new()
+        defer Bench.release(move bench)
+        let s = State {}
+        let desk = test_town(test_doc(1u64), false)
+        let asks: Vec<town.desk.Request> = []
+
+        sign_in_helper(mut s, desk, bench, mut asks, "{\"arrangements\":[],\"shared\":[{\"id\":70,\"name\":\"Breeze\",\"updated_at\":\"2026-12-30T09:00:00Z\",\"revision\":2,\"by\":\"Joost\",\"opened\":false}],\"account\":\"acct_mara\"}")
+
+        // save_session with no name on never-saved piece refuses.
+        drive(mut s, desk, .Do(town.desk.Errand { id: 201u64, tool: "save_session", with: .Null }), bench, mut asks, 5u64)
+
+        // save_session with name succeeds.
+        town.net.TestControl.push(ok_json(201u16, "{\"id\":60,\"name\":\"Mist\",\"updated_at\":\"2026-12-30T10:00:00Z\",\"revision\":0}"))
+        let save_args = std.json.Value.parse("{\"name\":\"Mist\"}") catch { _ => .Null }
+        drive(mut s, desk, .Do(town.desk.Errand { id: 202u64, tool: "save_session", with: save_args }), bench, mut asks, 10u64)
+
+        // open_session on shared piece 70 emits Replace, and after Answer(.Done) replies with whose="Joost".
+        let sh_doc = "{\"id\":70,\"name\":\"Breeze\",\"updated_at\":\"2026-12-30T09:00:00Z\",\"revision\":2,\"score\":$TEST_MINIMAL_SCORE,\"made\":[],\"takes\":[],\"files\":[]}"
+        town.net.TestControl.push(ok_json(200u16, sh_doc))
+        let open_args = std.json.Value.parse("{\"sessionId\":70}") catch { _ => .Null }
+        drive(mut s, desk, .Do(town.desk.Errand { id: 203u64, tool: "open_session", with: open_args }), bench, mut asks, 15u64)
+
+        let rep_id: u64 = 0u64
+        let rep_doc: Option<town.score.Document> = .None
+        for req in asks {
+            if req.ask is .Replace(d) { rep_id = req.id; rep_doc = .Some(d.clone()) }
+        }
+        assert(rep_id > 0u64)
+        let .Some(doc_sh) = rep_doc else { assert(false); return }
+        let desk_sh = test_town(doc_sh, false)
+        drive(mut s, desk_sh, .Answer(town.desk.Answer { id: rep_id, outcome: .Done }), bench, mut asks, 8u64)
+
+        // save_session with a name and copy=false on someone else's shared piece is refused!
+        let bad_rename = std.json.Value.parse("{\"name\":\"MyBreeze\"}") catch { _ => .Null }
+        drive(mut s, desk_sh, .Do(town.desk.Errand { id: 204u64, tool: "save_session", with: bad_rename }), bench, mut asks, 5u64)
+
+        let saw_201 = false
+        let saw_202 = false
+        let saw_203 = false
+        let saw_204 = false
+        for req in asks {
+            if req.ask is .Reply { to, outcome } {
+                if to == 201u64 { saw_201 = outcome is .Refused { .. } }
+                if to == 202u64 { saw_202 = outcome is .Told(v) && contains_str(v.encode(), "\"sessionId\":60") }
+                if to == 203u64 { saw_203 = outcome is .Told(v) && contains_str(v.encode(), "\"whose\":\"Joost\"") }
+                if to == 204u64 { saw_204 = outcome is .Refused { why } && contains_str(why, "Joost") }
+            }
+        }
+        assert(saw_201 && saw_202 && saw_203 && saw_204)
+    }
+}

@@ -6,36 +6,36 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Save the session to the account under a name, rename it, or save a copy | save_session | no |  |
-| See the sessions saved to the account and open one | list_saved_sessions, open_session | no |  |
-| Delete a saved session | delete_saved_session | no |  |
+| Save the session to the account under a name, rename it, or save a copy | save_session | part | Saving and recovery as a copy after restart worked on a Mac against Rails. Linux tests cover edits during a save, separate offline saves by account, missing audio and failed writes. Renaming still needs a Mac check. |
+| See the sessions saved to the account and open one | list_saved_sessions, open_session | part | Opening worked on a Mac against Rails. The new sheet messages and open confirmation still need a Mac check. |
+| Delete a saved session | delete_saved_session | part | Inline confirmation, `DELETE /arrangements/:id`, and errand tested on Linux; live Mac run is unproven. |
 | Keep a session that is on a file in the account too, so one press saves both | save_session_file | no |  |
-| See whether the account has a newer save of the session than the one here, from another machine or a browser | sync_session | no |  |
-| Choose between the session here and a newer save of it in the account | settle_newer_save | no |  |
+| See whether the account has a newer save of the session than the one here, from another machine or a browser | sync_session | part | Startup and sign-in can open your newer save if nothing changed here. Opening Account checks again but only asks. Linux tests cover startup, score and account matching, sheet checks and `sync_session`. No window focus event or live Mac check. |
+| Choose between the session here and a newer save of it in the account | settle_newer_save | part | A clash worked on a Mac against Rails. Linux tests cover keeping a waiting save until its copy is safe or the chosen replacement opens. The latter still needs a Mac check. |
 | Share a saved piece with another person | share_session | no |  |
 | See who a piece is shared with, who can open it | share_session | no |  |
 | End a share: stop sharing a piece with someone | share_session | no |  |
-| See the pieces other people shared with you | list_saved_sessions | no |  |
-| Open a piece that was shared with you | open_session | no |  |
-| Save over a shared piece, so the others get it | save_session | no |  |
+| See the pieces other people shared with you | list_saved_sessions | part | Shown under Shared with you in the Account sheet and in `list_saved_sessions`; live Mac run is unproven. |
+| Open a piece that was shared with you | open_session | part | Linux tests cover `/arrangements/<id>/...` audio paths and `Ask.Replace`. Not tried in a Mac window. |
+| Save over a shared piece, so the others get it | save_session | part | Uploads audio via `/arrangements/<id>/...` and PATCHes with revision; live Mac run is unproven. |
 | Take a copy of a shared piece as your own | copy_shared_session | no |  |
 | Take a piece that was shared with you off your list | share_session | no |  |
 | Be told that someone shared a piece with you, and go to it | list_saved_sessions | no |  |
-| See that someone else saved a shared piece since | sync_session, settle_newer_save, get_state | no |  |
-| See that a share has ended, and keep what you have | get_state, save_session | no |  |
-| See whose piece is on the field, yours or shared | get_state | no |  |
+| See that someone else saved a shared piece since | sync_session, settle_newer_save, get_state | part | Clash panel, `sync_session`, and `settle_newer_save` implemented and tested on Linux; `get_state` lives in `agent` and live Mac run is unproven. |
+| See that a share has ended, and keep what you have | get_state, save_session | part | 403 `share: "ended"` and 404 keep the piece here and show the notice; `get_state` lives in `agent` and live Mac run is unproven. |
+| See whose piece is on the field, yours or shared | get_state | part | Shown in the Account sheet; `get_state` lives in `agent` and live Mac run is unproven. |
 | See the stations: every open copy of the app signed in to the account, and which of them is the main station | get_stations | no |  |
 | See which station this one is, whether it is in control mode, and where what is done on it is heard | get_state, get_stations | no |  |
 | Answer the offer a station gets when another one already plays: Control mode, or Play here | set_station | no |  |
 | Enter control mode: make this station a silent remote of the main station | set_station | no |  |
 | Leave control mode and play here again, on this station's own piece | set_station | no |  |
 | Read on a remote what is done on the main station, what is done here, and what is switched off until Play here | get_state | no |  |
-| See and change the name other people see of you | set_account_name | no |  |
+| See and change the name other people see of you | set_account_name | part | Your name row in Account sheet and `set_account_name` errand tested on Linux; live Mac run is unproven. |
 | Invite someone by their email address | invite_person | no |  |
 | Copy an invitation's address and send it to the person invited; put the note that shows it away |  | no |  |
 | See your invitations, and cancel one that waits | invite_person | no |  |
 | Accept an invitation: set a name and a password |  | no |  |
-| Sign in and out |  | no |  |
+| Sign in and out |  | part | Sign-in and sign-out worked on a Mac against Rails. A rebuilt app could update the keychain item but not read or delete it. Linux tests cover both warnings and 401 sign-out. The new warnings still need a Mac check. |
 
 ## Input, MIDI and export
 
