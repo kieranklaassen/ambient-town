@@ -13,5 +13,8 @@ Package {
         Dep { name: "town.play", allow_ffi: true, caps: [.Env, .Fs] }
         Dep { name: "town.sound", allow_ffi: true }
     ]
-    ffi: Ffi { symbols: ["@indirect"] }
+    ffi: Ffi {
+        symbols: ["@indirect", "AudioFileOpenWithCallbacks", "AudioFileClose", "ExtAudioFile*", "town_local_read", "town_local_size", "pread"]
+        macos: Link { frameworks: ["AudioToolbox"] }
+    }
 }

@@ -71,6 +71,7 @@ pub fn draw(s: town.library.State, desk: town.desk.Town, mut v: ui.View<town.lib
             }
             match s.mode {
                 .Samples => match s.browser.source {
+                    .Local => draw_list(mut v, s.local, s.preview, desk, l)
                     .Takes => draw_list(mut v, s.takes, s.preview, desk, l)
                     .Made => draw_list(mut v, s.made, s.preview, desk, l)
                     _ => draw_list(mut v, s.browser, s.preview, desk, l)
