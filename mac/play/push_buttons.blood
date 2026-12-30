@@ -1,0 +1,277 @@
+namespace town.play
+
+priv fn push_step(desk: town.desk.Town, forward: bool, mut out: town.desk.Asks) {
+    let strokes = town.piece.strokes(desk.piece.session.score)
+    if strokes.is_empty() { return }
+    strokes.sort_by({ a,b => if a.start_sec < b.start_sec { .Less } else if a.start_sec > b.start_sec { .Greater } else if a.row < b.row { .Less } else if a.row > b.row { .Greater } else { .Equal } })
+    let selected = push_selected(desk)
+    let i = 0u64
+    if strokes.find_index({ x => x.id == selected }) is .Some(at) { i = (at+(if forward { 1 } else { strokes.len()-1 }))%strokes.len() }
+    else if forward { i = strokes.find_index({ x => x.start_sec+x.duration_sec > desk.at }) ?? 0 }
+    else { i = strokes.len()-1; for j in 0u64..strokes.len() { if strokes[j].start_sec <= desk.at { i = j } } }
+    let _ = out.ask(.Take(.Clips { ids: [strokes[i].id.clone()] }))
+}
+
+priv fn push_scene(mut s: State, desk: town.desk.Town, button: u64, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    if s.push.settings.pads == "chords" {
+        let action: ChordAction = match button {
+            4 => .Play(!s.player.playing), 5 => .Hold(s.chords.hold.is_none())
+            6 => .Drift(!chords_of(desk.piece.session.score).drift), 7 => .Generate(.None)
+            _ => .Pick(button)
+        }
+        chord_action(mut s,desk,action,mut out,mut cmds)
+        return
+    }
+    if s.push.settings.pads != "perform" {
+        let marks = town.piece.length_base(desk.piece.session.score).markers
+        if button < marks.len() {
+            if s.push.held[118] { let _ = out.ask(.Have { part: .Field, tool: "remove_marker", with: one_arg("marker",maker_json(button+1)) }) }
+            else { let _ = out.ask(.Seek { sec: marks[button].sec }) }
+        } else if button == marks.len() { let _ = out.ask(.Have { part: .Field, tool: "set_marker", with: one_arg("positionSec",maker_json(desk.at)) }) }
+        return
+    }
+    if button == 7 { s.deck.rig.reset(0.5); return }
+    let i = s.push.top+button
+    if i == s.deck.rig.set.scenes.len() { s.deck.run(desk,"capture_scene",std.json.object().finish(),mut out); return }
+    if i >= s.deck.rig.set.scenes.len() { return }
+    let id = s.deck.rig.set.scenes[i].id.clone()
+    if s.push.held[118] { s.deck.run(desk,"remove_scene",one_arg("scene",maker_json(id)),mut out) }
+    else if s.push.held[88] { s.deck.run(desk,"edit_scene",change_scene(id,"duplicate",maker_json(true)),mut out) }
+    else if s.deck.rig.queued == .Some(id.clone()) { s.deck.rig.queued = .None }
+    else { s.deck.run(desk,"go_to_scene",one_arg("scene",maker_json(id)),mut out) }
+}
+
+priv fn push_open(mut p: Push, desk: town.desk.Town, path: Option<str>, mut out: town.desk.Asks) {
+    let action = path.clone() ?? "New"
+    if (path.is_none() || desk.unsaved) && (p.confirm != action || desk.now_ns >= p.deadline) {
+        p.confirm = action.clone(); p.deadline = desk.now_ns+4_000_000_000
+        p.say("Press again to open $action",desk.now_ns); p.until = p.deadline; return
+    }
+    p.confirm = ""; p.until = 0
+    let _ = out.ask(if path.is_some() { .Open { path: path.clone() } } else { .New })
+}
+
+priv fn push_double(desk: town.desk.Town, mut out: town.desk.Asks) {
+    let score = desk.piece.session.score
+    let ids: Vec<str> = []
+    for x in town.piece.strokes(score) { ids.push("push-${desk.now_ns}-${x.id}") }
+    let edit = town.piece.duplicate_loop(score,ids) catch { _ => return }
+    let _ = out.ask(.Edit(move edit))
+}
+
+priv fn push_soft(mut s: State, desk: town.desk.Town, upper: bool, i: u64, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    let score = desk.piece.session.score
+    let n = s.push.bank+i
+    let page = s.push.settings.page.clone()
+    let empty = std.json.object().finish()
+    match page {
+        "scale" => {
+            if i == 0 && upper { s.push.settings.layout = if s.push.settings.layout == "in-key" { "chromatic" } else { "in-key" } }
+            else if i == 0 { dispatch(mut s,desk,.ToggleScaleLock,mut out,mut cmds) }
+            else if i <= 6 { dispatch(mut s,desk,.SetKeyRoot { root: i.to_i32()-1+(if upper { 0 } else { 6 }) },mut out,mut cmds) }
+        }
+        "chords" => {
+            let action: ChordAction = if upper {
+                match i {
+                    0 => .Play(!s.player.playing), 1 => .Hold(s.chords.hold.is_none()), 2 => .Drift(!chords_of(score).drift)
+                    3 => .Generate(.None), 4 => .Generate(.Some(target(s))), _ => return
+                }
+            } else if i < 4 { .Pick(i) } else if i < 6 { .Nudge(if i == 4 { -1 } else { 1 }) } else { return }
+            chord_action(mut s,desk,action,mut out,mut cmds)
+        }
+        "perform" | "mix" => {
+            if !upper {
+                let tracks = with_keys(s.deck.rig)
+                if n >= tracks.len() { return }
+                if page == "mix" { let _ = out.ask(.Take(.Strip { owner: tracks[n].clone() })); return }
+                let grid = s.deck.rig.set.quantize.clone()
+                let next = if s.deck.rig.heading(tracks[n]) > 0.0 { 0.0f64 } else { 1.0 }
+                s.deck.rig.ride(tracks[n],next,grid)
+            } else if i < 2 { s.push.sounds = i == 1 }
+            else if page == "perform" {
+                let follow = !s.deck.rig.set.follow
+                let id = s.deck.rig.scene.clone() ?? s.deck.picked.clone()
+                match i {
+                    2 => s.deck.run(desk,"set_perform_options",one_arg("followRules",maker_json(follow)),mut out)
+                    3 => s.deck.run(desk,"capture_scene",empty,mut out)
+                    4 => s.deck.run(desk,"edit_scene",change_scene(id,"updateFromNow",maker_json(true)),mut out)
+                    5 => s.deck.rig.reset(0.5)
+                    _ => {}
+                }
+            }
+        }
+        "setup" => {
+            if !upper && i < 3 { let pages = ["sets","export","piece"]; s.push.page(pages[i]) }
+            else if upper && i == 2 { let _ = out.ask(.Have { part: .Ports, tool: "measure_latency", with: empty }) }
+            else if upper && i == 3 { s.push.settings.beat = !s.push.settings.beat }
+            else if upper && i == 4 { dispatch(mut s,desk,.ToggleComputerKeys,mut out,mut cmds) }
+        }
+        "stroke" => {
+            if upper && i < 4 { push_edit_stroke(desk,8+i,0.0,mut out) }
+            else if upper && i < 6 { push_step(desk,i == 5,mut out) }
+            else if !upper && i == 2 { let _ = out.ask(.Take(.Nothing)) }
+            else if !upper && i == 0 && push_stroke(desk) is .Some(x) {
+                for src in score.sources { if src.id == x.source { let _ = out.ask(.Brush(.Some(src.clone()))) } }
+            }
+        }
+        "piece" => {
+            if upper && i == 0 {
+                let edit = town.piece.loop_on(score,!score.transport.brace.enabled) catch { _ => return }
+                let _ = out.ask(.Edit(move edit))
+            } else if upper && i == 6 { push_double(desk,mut out) }
+            else if upper && i == 7 { let _ = out.ask(.Have { part: .Field, tool: "set_marker", with: one_arg("positionSec",maker_json(desk.at)) }) }
+            else if !upper && i == 2 { let _ = out.ask(.Seek { sec: 0.0 }) }
+            else if !upper && i >= 3 {
+                let tools = ["select","paint","erase","automate","sketch"]
+                let _ = out.ask(.Have { part: .Field, tool: "set_paint_tool", with: one_arg("tool",maker_json(tools[i-3])) })
+            }
+        }
+        "sets" => {
+            if upper && i == 0 { let _ = out.ask(.Save) }
+            if upper && i == 1 { push_open(mut s.push,desk,.None,mut out) }
+            if !upper && n < desk.recent.len() { push_open(mut s.push,desk,.Some(desk.recent[n].clone()),mut out) }
+        }
+        "export" => if i == 0 {
+            if upper { let _ = out.ask(.Have { part: .Ports, tool: "export_audio", with: empty }) } else { s.push.page("sets") }
+        }
+        "browse" => if !upper && n < score.sources.len() { let _ = out.ask(.Brush(.Some(score.sources[n].clone()))) }
+        "device" => if !upper && i < 4 {
+            let tabs = [town.desk.Tab.Keys,.Sound,.Mic,.Mix]; let _ = out.ask(.Turn(tabs[i]))
+        }
+        _ => {}
+    }
+}
+
+fn push_control(mut s: State, desk: town.desk.Town, cc: u8, value: u8, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    if cc == 14 || (cc >= 70 && cc <= 79) {
+        let by = if value < 64 { value.to_i32() } else { value.to_i32()-128 }
+        if by == 0 || s.push.help { return }
+        if cc == 14 { push_tempo(desk.piece.session.score,by.to_f64(),mut out) }
+        else if cc == 70 { push_bank(mut s,desk,by) }
+        else if cc < 79 { push_turn(mut s,desk,cc.to_u64()-71,by,mut out,mut cmds) }
+        else { push_op(.SetStrip { owner: "master", param: "level", value: std.f64.clamp(desk.piece.session.score.master.level+by.to_f64()/100.0,0.0,2.0) },mut out) }
+        return
+    }
+    let score = desk.piece.session.score
+    if cc == 64 {
+        let notes: Vec<Sound> = []
+        s.router.pedal("push",value >= 64,mut notes)
+        emit_sounds(mut s,desk,move notes,mut out); return
+    }
+    if cc == 90 && !s.push.help {
+        if value == 0 && s.push.held[90] && !s.push.length_used {
+            let edit = town.piece.loop_on(score,!score.transport.brace.enabled) catch { _ => return }
+            let _ = out.ask(.Edit(move edit))
+        }
+        s.push.length_used = false
+    }
+    s.push.held[cc.to_u64()] = value > 0
+    if value == 0 { return }
+    let shift = s.push.held[49]
+    if cc == 81 || (cc == 30 && shift) { s.push.help = !s.push.help; return }
+    if s.push.help {
+        for (id,b) in push_buttons(s,desk,push_display(s,desk)) { if cc == id { s.push.say(b.does,desk.now_ns); return } }
+        return
+    }
+    if cc >= 36 && cc <= 43 { push_scene(mut s,desk,43-cc.to_u64(),mut out,mut cmds); return }
+    if cc >= 102 && cc <= 109 {
+        if s.push.held[90] {
+            s.push.length_used = true
+            let sizes = [1u64,2,4,8,16,32,64,128]
+            let edit = town.piece.bars(score,.None,sizes[cc.to_u64()-102]) catch { _ => return }
+            let _ = out.ask(.Edit(move edit))
+        } else { push_soft(mut s,desk,true,cc.to_u64()-102,mut out,mut cmds) }
+        return
+    }
+    if cc >= 20 && cc <= 27 { push_soft(mut s,desk,false,cc.to_u64()-20,mut out,mut cmds); return }
+    let pads = s.push.settings.pads.clone()
+    match cc {
+        3 => {
+            if s.push.tap is .Some(at) && desk.now_ns > at {
+                let bpm = 60e9/(desk.now_ns-at).to_f64()
+                if bpm >= 20.0 && bpm <= 300.0 { push_tempo(score,bpm-bpm_of(score),mut out) }
+            }
+            s.push.tap = .Some(desk.now_ns)
+        }
+        9 => s.push.settings.beat = !s.push.settings.beat
+        28 => { let _ = out.ask(.Take(.Strip { owner: "master" })) }
+        29 => {
+            if pads == "perform" && s.deck.rig.queued.is_some() { s.deck.rig.queued = .None; return }
+            if s.player.playing { chord_action(mut s,desk,.Play(false),mut out,mut cmds) }
+            let notes: Vec<Sound> = []; s.router.release_latched(mut notes); emit_sounds(mut s,desk,move notes,mut out)
+            s.preview.stop(desk,mut out); let _ = out.ask(.Hush)
+        }
+        30 => s.push.page("setup")
+        31 => s.push.settings.layout = if s.push.settings.layout == "in-key" { "chromatic" } else { "in-key" }
+        32 | 33 | 52 | 53 | 111 => if cc != 111 || s.push.model == 2 { s.push.page("browse") }
+        34 => s.push.page("piece")
+        35 => s.push.page("export")
+        44 | 45 => {
+            let by = (if cc == 44 { -240.0f64 } else { 240.0 })/bpm_of(score)/(if shift { 4.0 } else { 1.0 })
+            let _ = out.ask(.Seek { sec: std.f64.clamp(desk.at+by,0.0,desk.piece.session.score.transport.brace.length_sec ?? 32.0) })
+        }
+        46 | 47 => if pads == "perform" {
+            let by = if shift { 7i32 } else { 1 }
+            let top = s.push.top.to_i32() + (if cc == 46 { -by } else { by })
+            s.push.top = std.num.clamp(top,0,std.num.max(0,s.deck.rig.set.scenes.len().to_i32()-6)).to_u64()
+        } else { push_step(desk,cc == 47,mut out) }
+        48 | 91 => {
+            if shift { let _ = out.ask(.Take(.Nothing)); return }
+            if cc == 91 && push_stroke(desk) is .Some(x) { let _ = out.ask(.Seek { sec: x.start_sec }); return }
+            let ids: Vec<str> = []
+            for x in town.piece.strokes(score) { if x.start_sec <= desk.at && x.start_sec+x.duration_sec > desk.at { ids.push(x.id.clone()) } }
+            if !ids.is_empty() {
+                let selected = push_selected(desk)
+                let n = if ids.find_index({ id => id == selected }) is .Some(i) { (i+1)%ids.len() } else { 0u64 }
+                let _ = out.ask(.Take(.Clips { ids: [ids[n].clone()] }))
+            }
+        }
+        50 => {
+            if pads == "notes" { s.push.settings.pads = "chords"; s.push.page("chords") }
+            else { s.push.settings.pads = "notes"; s.push.page("device") }
+        }
+        51 => {
+            if pads == "field" { s.push.settings.pads = "perform"; s.push.page("perform"); let _ = out.ask(.Turn(.Perform)) }
+            else {
+                s.push.settings.pads = "field"
+                if s.push.settings.page == "perform" { let old = s.push.previous.clone(); s.push.page(old) }
+            }
+        }
+        54 | 55 => {
+            let by = if cc == 54 { -1i32 } else { 1 }
+            if pads == "field" { push_edit_stroke(desk,2,-by.to_f64(),mut out) }
+            else { s.push.settings.octave = std.num.clamp(s.push.settings.octave+by,-1,7) }
+        }
+        56 => dispatch(mut s,desk,.ToggleLatch,mut out,mut cmds)
+        57 => s.push.settings.accent = !s.push.settings.accent
+        58 => s.push.page("scale")
+        59 => dispatch(mut s,desk,.MapMode(.Midi),mut out,mut cmds)
+        60 | 61 => {
+            let owner = if desk.hand is .Strip { owner: id } { id.clone() } else if push_stroke(desk) is .Some(x) { "brush-${x.source}" } else { return }
+            let .Some(strip) = push_strip(score,owner) else { return }
+            if cc == 60 { push_op(.Mute { owner, mute: !strip.mute },mut out) } else { push_op(.Solo { owner, solo: !strip.solo },mut out) }
+        }
+        62 | 63 => push_bank(mut s,desk,if cc == 62 { -1 } else { 1 })
+        65 => if pads == "perform" { s.deck.run(desk,"capture_scene",std.json.object().finish(),mut out) }
+            else { let _ = out.ask(.Have { part: .Takes, tool: "keep_played", with: std.json.object().finish() }) }
+        80 => s.push.page("sets")
+        82 => { let _ = out.ask(.Save) }
+        83 => dispatch(mut s,desk,.ToggleScaleLock,mut out,mut cmds)
+        85 => { let _ = out.ask(if desk.playing is .Playing { .Stop } else { .Play }) }
+        69 | 86 => if shift { let _ = out.ask(.Have { part: .Takes, tool: "keep_played", with: std.json.object().finish() }) }
+            else { let _ = out.ask(.Have { part: .Takes, tool: "set_recording", with: one_arg("recording",maker_json(desk.takes.recording is .Off)) }) }
+        87 | 92 => if (cc == 87) == (s.push.model == 2) { push_open(mut s.push,desk,.None,mut out) }
+        89 => if shift { push_edit_stroke(desk,11,0.0,mut out) } else { let _ = out.ask(.Have { part: .Field, tool: "set_paint_tool", with: one_arg("tool",maker_json("automate")) }) }
+        110 => { s.push.page("device"); let _ = out.ask(.Turn(.Sound)) }
+        112 => { s.push.page("mix"); let _ = out.ask(.Turn(.Mix)) }
+        113 => s.push.page("stroke")
+        116 => if push_stroke(desk) is .Some(x) {
+            let grid = (if shift { 240.0f64 } else { 60.0 })/bpm_of(score)
+            let edit = town.piece.change(score,[x.quantize(grid,score.transport.brace.length_sec ?? 32.0)],[],"Quantize stroke") catch { _ => return }
+            let _ = out.ask(.Edit(move edit))
+        }
+        117 => push_double(desk,mut out)
+        119 => { let _ = out.ask(if shift { .Redo } else { .Undo }) }
+        _ => {}
+    }
+}

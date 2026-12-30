@@ -1,0 +1,32 @@
+namespace town.play
+
+fn push_panel(s: State, desk: town.desk.Town, l: town.pro.Look, mut v: ui.View<Msg>) {
+    let p = s.push.settings
+    let available = push_pair(desk).is_some()
+    let label = if p.connected { "Disconnect" } else { "Connect Push" }
+    let status = if s.push.input != "" { "Push ${s.push.model} · MIDI" } else if p.connected { "Waiting for Push" } else if available { "Push ready" } else { "No Push 2 or 3 found" }
+    v.row("push",ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        town.pro.button(mut v,"connect",label,town.pro.Press { off: !available && !p.connected },info_of(label,"Use the MIDI ports of a Push 2 or 3 in controller mode. Disconnect releases the notes and returns the ports. The USB screen is unavailable."),l,say,.PushSet(one_arg("connected",maker_json(!p.connected))))
+        v.text("status",status,v.style(l.words(l.muted,l.label_size)))
+        v.rect("space",ui.Box { w: .Fill }); v.decorative()
+        for (id,name,hint) in [("notes","Notes","Play the instrument across all eight rows."),("chords","Chords","Swap chords above and play notes below."),("field","Field","Select a stroke or paint an empty pad."),("perform","Perform","Play scenes, sounds and cues with the pads.")] {
+            let args = std.json.object()
+            args.push("pads",maker_json(id))
+            if id == "chords" || id == "perform" { args.push("page",maker_json(id)) }
+            town.pro.chosen(mut v,id,name,town.pro.Press { on: p.pads == id },info_of(name,hint),l,say,.PushSet(args.finish()))
+        }
+    }
+    v.row("pad-options",ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        for (id,name) in [("in-key","In key"),("chromatic","Chromatic")] {
+            town.pro.chosen(mut v,id,name,town.pro.Press { on: p.layout == id },info_of(name,"Choose only the notes of the scale or every semitone on the note pads."),l,say,.PushSet(one_arg("layout",maker_json(id))))
+        }
+        v.text("octave","Octave ${p.octave}",v.style(l.words(l.text,l.label_size)))
+        for (delta,name) in [(-1i32,"−"),(1,"+")] {
+            let n = p.octave+delta
+            town.pro.button(mut v,name,name,town.pro.Press { off: n < -1 || n > 7 },info_of("Pad octave","Shift the Push pads one octave without moving the keyboard."),l,say,.PushSet(one_arg("octave",maker_json(n))))
+        }
+        for (id,name,on,hint) in [("accent","Accent",p.accent,"Play at full strength regardless of pad velocity."),("beat","Beat light",p.beat,"Flash the beat on the controller during playback.")] {
+            town.pro.tick(mut v,id,name,town.pro.Press { on },info_of(name,hint),l,say,.PushSet(one_arg(id,maker_json(!on))))
+        }
+    }
+}

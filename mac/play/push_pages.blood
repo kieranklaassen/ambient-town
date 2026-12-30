@@ -1,0 +1,132 @@
+namespace town.play
+
+@derive(std.Json)
+struct PushCell { name: str, value: str }
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+struct PushDisplay {
+    title: str, status: str, upper_buttons: Vec<str> = Vec.filled(8,"")
+    lower_buttons: Vec<str> = Vec.filled(8,""), encoders: Vec<Option<PushCell>> = Vec.filled(8,.None)
+    @std.Json(omit_empty) note: Option<str> = .None
+    @std.Json(omit_empty) message: Option<str> = .None
+}
+
+fn PushDisplay.cell(mut d: PushDisplay, i: u64, name: str, value: str) {
+    d.encoders[i] = .Some(PushCell { name: name.clone(), value: value.clone() })
+}
+
+fn push_device(desk: town.desk.Town) -> Option<town.score.Device> {
+    for t in desk.piece.session.score.tracks {
+        if t is .Instrument { id, device, .. } && id == SYNTH_TRACK { return .Some(device.clone()) }
+    }
+    .None
+}
+
+fn push_strip(score: town.score.Score, owner: str) -> Option<town.score.Strip> {
+    for t in score.tracks {
+        match t {
+            .Audio { id, strip, .. } | .Instrument { id, strip, .. } | .Live { id, strip, .. } => if id == owner { return .Some(strip.clone()) }
+        }
+    }
+    .None
+}
+
+fn push_stroke(desk: town.desk.Town) -> Option<town.piece.Stroke> {
+    let id = push_selected(desk)
+    for x in town.piece.strokes(desk.piece.session.score) { if x.id == id { return .Some(x.clone()) } }
+    .None
+}
+
+fn push_display(s: State, desk: town.desk.Town) -> PushDisplay {
+    let p = s.push.settings
+    let score = desk.piece.session.score
+    let key = key_of(score)
+    let bpm = bpm_of(score)
+    let status = if desk.playing is .Playing { "Playing" } else { "Stopped" }
+    let d = PushDisplay { title: p.page.clone(), status: "${note_name(key.root)} ${key.scale.label()} · $bpm bpm · $status" }
+    if desk.now_ns < s.push.until { d.message = .Some(s.push.message.clone()) }
+    let top: Vec<str> = []
+    let bottom: Vec<str> = []
+    match p.page {
+        "scale" => {
+            d.title = "Scale"; top = ["In key"]; bottom = ["Lock keys"]
+            for n in 0i32..6i32 { top.push(note_name(n)); bottom.push(note_name(n+6)) }
+            d.cell(0,"Scale",key.scale.label()); d.cell(1,"Root",note_name(key.root)); d.cell(2,"Pad octave","${p.octave}")
+        }
+        "chords" => {
+            let c = sounding_chords(s,score)
+            d.title = "Chords"; top = [if s.player.playing { "Stop" } else { "Play" },"Hold","Drift","New","Another"]
+            for x in chord_names(c,key,s.chords.hold) { bottom.push(x.label.clone()) }
+            bottom.push("Previous"); bottom.push("Next")
+            d.cell(0,"Feel",feel_of(c.feel).label); d.cell(1,"Rhythm",chord_rhythm_label(c.rhythm))
+            d.cell(2,"Length","${chord_length_bars(c.length)} bars"); d.cell(3,"Octave","${c.octave}")
+            d.cell(4,"Colour",chord_colour_label(c.feel,c.colours[target(s)])); d.cell(5,"Chord",bottom[target(s)])
+        }
+        "perform" | "mix" => {
+            let r = s.deck.rig
+            let live = p.page == "perform"
+            d.title = if live { "Perform" } else { "Mix" }
+            if live { top = ["Dials","Sounds","Follow","Capture","Update","Reset"] }
+            else { top = ["Levels","Pans"] }
+            let tracks = with_keys(r)
+            for i in 0u64..8u64 {
+                let n = i+s.push.bank
+                if n >= tracks.len() { break }
+                let name = track_name(score,tracks[n]); bottom.push(name.clone())
+                if !live {
+                    if push_strip(score,tracks[n]) is .Some(strip) { d.cell(i,name,if s.push.sounds { "${strip.pan}" } else { "${strip.level}" }) }
+                } else if s.push.sounds { d.cell(i,name,"${js_round(r.heading(tracks[n])*100.0)}%") }
+            }
+            if live && !s.push.sounds {
+                for i in 0u64..3u64 { d.cell(i,dial_title(DIALS[i]),"${js_round((r.dials.get_cloned(DIALS[i].clone()) ?? rest_of(DIALS[i]))*100.0)}%") }
+                d.cell(3,"Go on",grid_name(r.set.quantize)); d.cell(4,"Morph over","${r.set.morph_bars} bars")
+                d.cell(5,"Follow rules",if r.set.follow { "On" } else { "Off" })
+            }
+        }
+        "piece" => {
+            d.title = "Piece"; top = ["Loop","","","","","","Double","Marker"]
+            bottom = ["","","To start","Select","Paint","Erase","Automate","Sketch"]
+            d.cell(0,"Tempo","$bpm"); d.cell(1,"Length","${town.piece.length_base(score).bars} bars"); d.cell(3,"Seed","${seed_of(score)}")
+        }
+        "stroke" => {
+            d.title = "Stroke"; top = ["Mute","Reverse","To playhead","Clear auto","Previous","Next"]; bottom = ["Brush","","Deselect"]
+            if push_stroke(desk) is .Some(x) {
+                d.title = "Stroke · ${x.name}"
+                let labels = ["Start","Length","Row","Height","Level","Fade in","Fade out","Chance"]
+                let values = [x.start_sec,x.duration_sec,x.row.to_f64(),x.rows.to_f64(),x.gain_db,x.fade_in_sec,x.fade_out_sec,x.chance]
+                for i in 0u64..8u64 { d.cell(i,labels[i],"${values[i]}") }
+            } else { d.note = .Some("Select a stroke") }
+        }
+        "setup" => {
+            d.title = "Setup"; top = ["","","Measure","Beat light","Keys play"]; bottom = ["Sessions","Export","Piece"]
+            d.cell(6,"Pad lights","${js_round((p.led_brightness ?? 1.0)*100.0)}%")
+            d.cell(7,"Display","${js_round((p.display_brightness ?? 1.0)*100.0)}%")
+        }
+        "sets" | "browse" => {
+            let sets = p.page == "sets"
+            d.title = if sets { "Sessions" } else { "Sounds" }
+            if sets { top = ["Save","New"] }
+            for i in 0u64..8u64 {
+                let n = s.push.bank+i
+                if sets && n < desk.recent.len() { bottom.push("Open"); d.cell(i,"Session",desk.recent[n]) }
+                if !sets && n < score.sources.len() { let id = score.sources[n].id; bottom.push("Brush"); d.cell(i,"Sound",source_name(score,id) ?? id.clone()) }
+            }
+            if bottom.is_empty() { d.note = .Some(if sets { "No recent sessions" } else { "No sounds in this piece" }) }
+        }
+        "export" => { d.title = "Export"; top = ["Export"]; bottom = ["Sessions"]; d.note = .Some("Export the piece as audio") }
+        _ => {
+            d.title = "Keys"; bottom = ["Keys","Sound","Mic","Master"]
+            if push_device(desk) is .Some(device) && desk.catalog.find(device.device_id) is .Some(about) {
+                d.title = "Keys · ${about.name}"; top = [about.name.clone()]
+                for i in 0u64..8u64 {
+                    let n = s.push.bank+i
+                    if n >= about.knobs.len() { break }
+                    let k = about.knobs[n]
+                    d.cell(i,k.name,"${device.params.get_cloned(k.key.clone()) ?? k.start}${k.unit}")
+                }
+            } else { d.note = .Some("No instrument controls available") }
+        }
+    }
+    for i in 0u64..top.len() { d.upper_buttons[i] = top[i].clone() }
+    for i in 0u64..bottom.len() { d.lower_buttons[i] = bottom[i].clone() }
+    d
+}
