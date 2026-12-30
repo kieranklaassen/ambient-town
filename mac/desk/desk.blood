@@ -53,11 +53,16 @@ pub struct Town {
     /// The names of the devices an input can open. None until the Mac has been asked.
     pub input_devices: Option<Vec<str>> = .None
     pub input_choice: town.desk.InputChoice = town.desk.InputChoice {}
+    /// All CoreMIDI display names, independent of the keyboard picker.
+    pub midi_inputs: Vec<str> = []
+    pub midi_outputs: Vec<str> = []
     pub output: town.desk.Output = town.desk.Output {}
     pub takes: town.desk.Takes = town.desk.Takes {}
     pub perform: town.desk.Perform
     /// The file the piece is on, if it is on one.
     pub file: Option<str> = .None
+    /// Session files the person picked, newest first.
+    pub recent: Vec<str> = []
     pub unsaved: bool = false
     /// Rises with each change to the piece, also with an undo.
     pub edits: u64 = 0
@@ -158,6 +163,8 @@ pub struct Heard {
     pub first: u64
     /// Where in the piece it sounded, with the latency taken off. None while the piece stands still.
     pub at: Option<f64>
+    /// Frames already subtracted from `at`. Record waits this long at Stop.
+    pub lag_frames: u64 = 0
     /// Seconds of the piece for each second of sound. A block is cut where this changes.
     pub speed: f64 = 1.0
     /// Whether this is the first block after a seek, also a seek to where the piece already was.
@@ -235,6 +242,12 @@ pub struct Errand { pub id: u64, pub tool: str, pub with: std.json.Value }
 
 /// What a part can ask for. An agent's tools ask for the same things.
 pub enum Ask {
+    /// Connects a piece device to its helper, or disconnects it.
+    Plug { device: str, link: Option<u64> }
+    /// Replaces the native part of the catalog in one turn.
+    PlugIns { found: Vec<town.sound.About> }
+    /// Keeps the plug-in's private bytes without adding an undo step.
+    Keep { device: str, state: str }
     Edit(town.score.Edit)
     /// A change while a hand still moves. The next `Edit` of the same part makes one step of all of them, and its `Cancel` puts the piece back. What another part asks meanwhile waits until then.
     Moving(town.score.Edit)
@@ -293,6 +306,9 @@ pub enum Ask {
     Have { part: town.desk.Part, tool: str, with: std.json.Value }
     /// What became of an `Errand`.
     Reply { to: u64, outcome: town.desk.Outcome }
+    MidiPorts { inputs: Vec<str>, outputs: Vec<str> }
+    /// Keep one controller connected alongside the selected keyboard. None releases it.
+    ReserveMidi(Option<str>)
     /// Whole MIDI messages, as bytes. What comes in goes from `ports` to `play`, and what goes out goes to `ports`.
     MidiIn { port: str, bytes: Vec<u8> }, MidiOut { port: str, bytes: Vec<u8> }
     /// A port was unplugged. `play` lets go of all it held.
@@ -305,6 +321,8 @@ pub enum Ask {
     CallOff
     /// Without a path the Mac asks the person for one. `Refused` with no `why` is a person who thought better of it.
     New, Open { path: Option<str> }, Save, SaveAs { path: Option<str> }
+    /// Keep a local recovery copy without overwriting a file or sending it to an account.
+    Recover
     /// Puts a piece that came from the account or a station in place of this one.
     Replace(town.score.Document)
     Show(town.desk.Sheet), Turn(town.desk.Tab), Side(town.desk.Side), Browser(bool), Talk(bool), Focus(bool)

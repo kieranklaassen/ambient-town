@@ -15,6 +15,8 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 On macOS 27 the Devices button in the status bar and Export in the top bar opened these sheets with Panels `ad5c4354`. Escape and a click outside closed them. The checks used a virtual MIDI keyboard, BlackHole and an aggregate device, not physical hardware. VoiceOver was not tested.
 
+Ports lists all MIDI input and output names on the desk. Play can reserve one input alongside the keyboard picker. With the picker off, a virtual CoreMIDI source sent a note to the reserved input and releasing it sent `MidiGone`. This does not lock the device against other apps. A read-only Blood probe found no Push USB interface on the Mac satellite. Display transfers are not implemented.
+
 The app bundle needs `NSMicrophoneUsageDescription`. With an output that also takes input, macOS can ask at launch. The window and agent stayed usable during the prompt. With BlackHole on both sides, mute the Mic strip to avoid feeding the output back into itself. Changing the buffer during a take can lose input while the engine refills it.
 
 | What a person does | Agent's tools | Works | What is missing |

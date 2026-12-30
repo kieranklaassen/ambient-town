@@ -63,7 +63,12 @@ pub struct About {
 }
 
 @std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
-pub struct Catalog { pub rate: f64 = 48000.0, pub sounds: Vec<town.sound.About> }
+pub struct Catalog {
+    pub rate: f64 = 48000.0
+    pub sounds: Vec<town.sound.About>
+    /// The player supplies the recording. This library is not a menu choice.
+    pub zone_sampler: Option<town.sound.About> = .None
+}
 
 pub fn Catalog.find(c: town.sound.Catalog, id: str) -> Option<view town.sound.About> {
     for i in 0..c.sounds.len() { if c.sounds[i].id == id { return c.sounds.get_view(i) } }

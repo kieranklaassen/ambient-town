@@ -300,18 +300,15 @@ pub fn status(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pa
                     mut v,
                     "focus",
                     "Focus",
-                    false,
+                    desk.focus,
                     true,
                     s.hovered_info,
                     Info {
                         key: "status:focus"
                         title: "Focus mode"
-                        text: "Puts the top bar, the browser, the bottom bar and the status bar away, and leaves the field with one bar under it: a hand of five sounds to draw with, dealt by lot. Leave, at the end of that bar, brings everything back as it was."
+                        text: "Puts the bars and browser away to leave the field more room. Escape brings them back."
                     },
-                    .NotYet {
-                        title: "Focus mode"
-                        text: "The new app cannot enter focus mode yet."
-                    },
+                    .Focus,
                     l
                 )
 

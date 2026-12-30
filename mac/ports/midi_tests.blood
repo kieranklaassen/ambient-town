@@ -51,3 +51,29 @@ test "only the missing input goes away, once, and a picked name can return" {
     assert out.all[2].ask is .MidiGone { port: "Pads" }
     assert keys(out.all[3].ask, [0x90, 61, 100])
 }
+
+test "a reserved controller follows hotplug alongside a named keyboard and while keyboards are off" {
+    let s = State {}
+    let out = town.desk.Asks.new(.Ports, 1)
+    let pads = Source { id: 11, name: "Pads" }
+    let piano = Source { id: 10, name: "Keys" }
+    s.choose(.Named("Keys"), mut out)
+    s.reserve(.Some("Pads"), mut out)
+    s.list([pads.clone(), piano.clone()], mut out)
+    s.receive(10, [0x90, 60, 100], mut out)
+    s.receive(11, [0xf0, 1], mut out)
+    s.choose(.None, mut out)
+    s.receive(11, [2, 0xf7], mut out)
+    assert out.all.len() == 3 && keys(out.all[0].ask, [0x90, 60, 100])
+    assert out.all[1].ask is .MidiGone { port: "Keys" }
+    assert out.all[2].ask is .MidiIn { port: "Pads", bytes } && std.bytes.eq(bytes, [0xf0, 1, 2, 0xf7])
+    s.list([piano.clone()], mut out)
+    assert out.all[3].ask is .MidiGone { port: "Pads" }
+    s.list([piano, pads], mut out)
+    s.receive(11, [0x90, 42, 80], mut out)
+    assert out.all[4].ask is .MidiIn { port: "Pads", .. }
+    s.reserve(.None, mut out)
+    s.receive(11, [0x90, 44, 80], mut out)
+    assert out.all.len() == 6 && out.all[5].ask is .MidiGone { port: "Pads" }
+    assert s.input is .None
+}

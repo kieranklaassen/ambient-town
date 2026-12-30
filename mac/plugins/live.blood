@@ -1,0 +1,205 @@
+namespace town.plugins
+
+/// Describes a class in the units a piece uses. The index stays the host's even across hidden rows.
+pub fn about(id: str, item: Found, knobs: Vec<Knob>) -> town.sound.About {
+    let kind = if item.instrument { "instrument" } else { "effect" }
+    let rows: Vec<town.sound.Knob> = []
+    for k in knobs {
+        if !k.automatable || k.bypass { continue }
+        let high = (std.num.max(2, k.choices.len()) - 1).to_f64()
+        let start = k.initial * high
+        rows.push(town.sound.Knob { key: "p${k.id}", index: k.index, name: k.name.clone(), unit: k.label.clone(), least: 0.0, most: high, scale: 1.0 / high, start: if k.choices.is_empty() { start } else { start.round() }, choices: k.choices.clone() })
+    }
+    town.sound.About { id: id.clone(), name: item.name.clone(), kind: kind.clone(), category: kind, notes: item.instrument, floats: 0, knobs: move rows, presets: [], samples: [] }
+}
+
+// A device id may come back after undo or in another document. Only this opening's
+// token crosses the bench. In particular an old Hidden cannot overwrite a new state.
+struct Live {
+    device: str, class: str, name: str, token: str, number: u64, delay: u64
+    state: Option<str>, item: Option<Found>, failed: str = "", attached: bool = false
+    shown: bool = false, ticks: u64 = 0, dirty: bool = false
+    saves: Vec<u64> = [], captures: Vec<u64> = [], windows: Vec<(u64, bool)> = []
+}
+
+fn devices(score: town.score.Score) -> Vec<town.score.Device> {
+    let all: Vec<town.score.Device> = []
+    for t in score.tracks {
+        if t is .Instrument { device, .. } && device.device_id.starts_with("native:") { all.push(device.clone()) }
+        match t {
+            .Instrument { strip, .. } | .Audio { strip, .. } | .Live { strip, .. } => add(mut all, strip.inserts)
+        }
+    }
+    for g in score.groups { add(mut all, g.strip.inserts) }
+    for r in score.returns {
+        if r.device.device_id.starts_with("native:") { all.push(r.device.clone()) }
+        add(mut all, r.strip.inserts)
+    }
+    add(mut all, score.master.inserts)
+    move all
+}
+
+priv fn add(mut all: Vec<town.score.Device>, rows: Vec<town.score.Device>) {
+    for d in rows { if d.device_id.starts_with("native:") { all.push(d.clone()) } }
+}
+
+fn retire(mut s: State, b: Bench, token: str) {
+    if !token.is_empty() && !close(b, token) { s.closing.push(token.clone()) }
+}
+
+priv fn detach(mut s: State, b: Bench, mut l: Live, mut out: town.desk.Asks, why: str) {
+    if l.attached { let _ = out.ask(.Plug { device: l.device.clone(), link: .None }) }
+    for w in l.windows { let _ = out.ask(.Reply { to: w.0, outcome: .Refused { why: "${l.name}: $why" } }) }
+    l.windows.clear()
+    retire(mut s, b, l.token)
+    l.token = ""
+    l.attached = false
+    l.failed = "${l.name}: $why"
+    s.publish = true
+}
+
+priv fn reconcile(mut s: State, desk: town.desk.Town, b: Bench, mut out: town.desk.Asks) {
+    let delay = std.num.max(512, std.num.max(s.kept.buffer, desk.output.frames.to_u64()))
+    let old = std.mem.replace(mut s.live, [])
+    for d in devices(desk.piece.session.score) {
+        let item: Option<Found> = .None
+        for f in s.found { if "native:${f.identifier}" == d.device_id { item = .Some(f.clone()); break } }
+        let kept = false
+        for i in 0..old.len() {
+            let l = old[i]
+            if l.device != d.id { continue }
+            let same = l.number == desk.piece.number && l.class == d.device_id && l.delay == delay && l.state == d.state && l.item == item
+            if old.try_remove(i) is .Some(prev) {
+                if same { s.live.push(move prev); kept = true }
+                else { detach(mut s, b, mut prev, mut out, "The device was replaced.") }
+            }
+            break
+        }
+        if kept { continue }
+        s.serial += 1
+        let name = if item is .Some(f) { f.name.clone() } else { d.device_id.clone() }
+        let l = Live { device: d.id.clone(), class: d.device_id.clone(), state: d.state.clone(), token: "live:${s.serial}", number: desk.piece.number, delay, item: item.clone(), name }
+        if item is .Some(f) && !s.missing {
+            let ok = open(b, l.token, f.selector, f.cid, delay, false)
+            if d.state is .Some(bytes) { ok = ok && ask(b, l.token, .Restore { state: bytes.clone() }) }
+            if !ok || !ask(b, l.token, .Knobs) { detach(mut s, b, mut l, mut out, "Could not start the plug-in.") }
+            l.dirty = d.state is .None
+        } else {
+            l.token = ""
+            l.failed = "${l.name} is not available."
+            s.publish = true
+        }
+        if !l.failed.is_empty() { let _ = out.ask(.Say { title: "Plug-in", text: l.failed.clone() }) }
+        s.live.push(move l)
+    }
+    for l in move old { detach(mut s, b, mut l, mut out, "The device was removed.") }
+}
+
+priv fn catalog(mut s: State, score: town.score.Score, mut out: town.desk.Asks) {
+    let found: Vec<town.sound.About> = []
+    for item in s.found {
+        let id = "native:${item.identifier}"
+        let rows = s.known.get(id) ?? []
+        let a = about(id, item, rows)
+        for l in s.live {
+            if l.class != id { continue }
+            if l.attached { a.missing = ""; break }
+            if !l.failed.is_empty() { a.missing = l.failed.clone() }
+        }
+        found.push(move a)
+    }
+    for l in s.live {
+        if l.item is .Some(_) { continue }
+        let seen = false
+        for a in found { if a.id == l.class { seen = true; break } }
+        if seen { continue }
+        let notes = false
+        for t in score.tracks { if t is .Instrument { device, .. } && device.device_id == l.class { notes = true; break } }
+        let kind = if notes { "instrument" } else { "effect" }
+        found.push(town.sound.About { id: l.class.clone(), name: l.name.clone(), kind: kind.clone(), category: kind, notes, floats: 0, knobs: [], presets: [], samples: [], missing: l.failed.clone() })
+    }
+    let _ = out.ask(.PlugIns { found: move found })
+    s.publish = false
+}
+
+priv fn remember(mut l: Live, state: str, mut out: town.desk.Asks) {
+    if state.is_empty() || l.state == .Some(state.clone()) { return }
+    l.state = .Some(state.clone())
+    let _ = out.ask(.Keep { device: l.device.clone(), state: state.clone() })
+}
+
+priv fn changed(s: State, l: Live, score: town.score.Score, index: u32, value: f64, mut out: town.desk.Asks) {
+    let .Some(rows) = s.known.get_view(l.class) else { return }
+    for k in rows.view_of() {
+        if k.index != index || !k.automatable || k.bypass { continue }
+        let param = "p${k.id}"
+        for lane in score.lanes { if lane.target is .Device { device, param: key, .. } && device == l.device && key == param { return } }
+        let x = if k.choices.is_empty() { value } else { (value * (k.choices.len() - 1).to_f64()).round() }
+        for d in devices(score) {
+            if d.id == l.device && (d.params.get(param) ?? -1.0).to_f32() == x.to_f32() { return }
+        }
+        let _ = out.ask(.Edit(town.score.Edit { label: "${l.name}: ${k.name}", operations: [.SetParam { device: l.device.clone(), param, value: x }] }))
+        return
+    }
+}
+
+priv fn receive(mut s: State, mut l: Live, desk: town.desk.Town, b: Bench, move event: Event, mut out: town.desk.Asks) {
+    match move event.reply {
+        .Knobs { params } => {
+            s.known.insert(l.class.clone(), move params)
+            s.publish = true
+            l.attached = true
+            let _ = out.ask(.Plug { device: l.device.clone(), link: .Some(event.link) })
+        }
+        .Latency { .. } => if l.attached { let _ = out.ask(.Plug { device: l.device.clone(), link: .Some(event.link) }) }
+        .Changed { index, value } => if l.shown {
+            changed(s, l, desk.piece.session.score, index, value, mut out)
+            l.dirty = true
+        }
+        .Saved { state } => if l.saves.try_remove(0) is .Some(id) {
+            if id == 0 || saved(mut s, id, l, state.is_empty()) { remember(mut l, state, mut out) }
+        }
+        .Captured { state, params } => if l.captures.try_remove(0) is .Some(id) { captured(mut s, b, l, id, move state, move params) }
+        .Shown { .. } => { l.shown = true; window_answer(mut l, mut out, true, "") }
+        .Hidden { user, state } => {
+            l.shown = false
+            remember(mut l, state, mut out)
+            if !user { window_answer(mut l, mut out, false, "") }
+        }
+        .NoWindow => window_answer(mut l, mut out, false, "${l.name} has no window of its own.")
+        .Error { .. } => {
+            // The bench keeps stderr for the terminal. It can include an entire
+            // plug-in banner and must not reach the info view or a tool reply.
+            let why = if l.item is .Some(f) && f.instrument { "The plug-in stopped. Its track is silent." } else { "The plug-in stopped. Its effect is bypassed." }
+            detach(mut s, b, mut l, mut out, why)
+            let _ = out.ask(.Say { title: "Plug-in", text: l.failed.clone() })
+        }
+        _ => {}
+    }
+}
+
+fn update(mut s: State, desk: town.desk.Town, b: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>, tick: bool) {
+    while !s.closing.is_empty() && close(b, s.closing[0]) { let _ = s.closing.try_remove(0) }
+    reconcile(mut s, desk, b, mut out)
+    let batch = events(b)
+    for event in move batch {
+        let index = s.live.len()
+        for i in 0..s.live.len() { if s.live[i].token == event.device { index = i; break } }
+        if s.live.try_remove(index) is .Some(l) {
+            receive(mut s, mut l, desk, b, move event, mut out)
+            s.live.push(move l)
+        } else { copy_reply(mut s, move event) }
+    }
+    if s.publish { catalog(mut s, desk.piece.session.score, mut out) }
+    let active = !s.closing.is_empty() || !s.copies.is_empty()
+    for l in mut s.live {
+        if l.token.is_empty() { continue }
+        active = true
+        if tick && l.shown { l.ticks += 1 }
+        if l.attached && (l.dirty || l.ticks >= 75) && l.saves.is_empty() && ask(b, l.token, .Save) {
+            l.saves.push(0); l.dirty = false; l.ticks = 0
+        }
+    }
+    advance(mut s, desk, b)
+    if active && !s.polling { s.polling = true; cmds.after(std.time.millis(40), .Poll) }
+}

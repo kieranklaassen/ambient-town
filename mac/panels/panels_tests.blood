@@ -84,7 +84,7 @@ test "set_layout validates every field before changing anything and refuses unsu
         assert s.bottom
 
         // Valid field followed by unsupported field: must refuse and change nothing.
-        let bad_args = std.json.Value.parse(r#"{"infoView":false,"barOpen":false,"browserShown":false}"#)?
+        let bad_args = std.json.Value.parse(r#"{"infoView":false,"barOpen":false,"browserShown":false,"agentPane":"floating"}"#)?
         let out1 = town.desk.Asks.new(.Panels, 1)
         let cmds1 = ui.Cmds.new<town.panels.Msg>()
         town.panels.on(mut s, desk, .Do(town.desk.Errand { id: 10, tool: "set_layout", with: bad_args }), mut out1, mut cmds1)
@@ -93,7 +93,7 @@ test "set_layout validates every field before changing anything and refuses unsu
         assert out1.all.len() == 1
         let .Reply { to, outcome: .Refused { why } } = out1.all[0].ask else { assert false; return }
         assert to == 10
-        assert std.text.contains(why, "browserShown")
+        assert std.text.contains(why, "agentPane")
 
         // Supported fields all valid: applies and replies with layout state.
         let ok_args = std.json.Value.parse(r#"{"infoView":false,"barOpen":true,"stripView":"perform"}"#)?
@@ -265,7 +265,12 @@ test "File closes on a choice or Escape at the window, and Save As asks for a fr
         let _ = send(mut s, desk, .ToggleMenu(.File))
         assert send(mut s, desk, .SaveAs).all[0].ask is .SaveAs { path: .None }
         assert s.menu is .None
-        assert send(mut s, desk, .NewPiece).all[0].ask is .New
+        assert send(mut s, desk, .NewPiece).all.is_empty() && s.menu is .ConfirmNew
+        let .Send(cancel) = hears(s, desk, input(.Key { key: .Escape, repeat: false })) else { assert false; return }
+        assert send(mut s, desk, move cancel).all.is_empty() && s.menu is .None
+        assert send(mut s, desk, .ConfirmNew).all.is_empty()
+        let _ = send(mut s, desk, .NewPiece)
+        assert send(mut s, desk, .ConfirmNew).all[0].ask is .New
         assert send(mut s, desk, .OpenPiece).all[0].ask is .Open { path: .None }
         assert send(mut s, desk, .SavePiece).all[0].ask is .Save
         assert send(mut s, desk, .OpenSheet { sheet: .Export, title: "Export" }).all[0].ask is .Show(.Export)
@@ -601,5 +606,79 @@ test "a missing library explains silence, as does one that failed to load" {
         a.library = ""
         a.missing = "No library for this sound."
         assert silent(desk, a) == a.missing
+    }
+}
+
+test "layout switches follow the window and Escape leaves focus mode" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        assert send(mut s, desk, .Browser).all[0].ask is .Browser(false)
+        assert send(mut s, desk, .Agent).all[0].ask is .Talk(true)
+        assert send(mut s, desk, .Focus).all[0].ask is .Focus(true)
+        desk.focus = true
+        desk.talk = true
+        let .Send(leave) = hears(s, desk, input(.Key { key: .Escape, repeat: false })) else { assert false; return }
+        assert send(mut s, desk, move leave).all[0].ask is .Focus(false)
+        let args = std.json.Value.parse(r#"{"browserShown":false,"focus":false}"#)?
+        let out = send(mut s, desk, .Do(town.desk.Errand { id: 4, tool: "set_layout", with: args }))
+        assert out.all[0].ask is .Browser(false) && out.all[1].ask is .Focus(false)
+        assert out.all[2].ask is .Reply { outcome: .Told(val), .. } && val.get_view("agentOpen") is .Some(b) && b.as_bool() == .Some(true)
+    }
+}
+
+priv fn carried(x: f32, y: f32, dropped: bool = true, keys_x: f32 = 0.0) -> Msg {
+    let params: Map<str, f64> = Map.new()
+    params.insert("frequency", 4000.0)
+    let device = town.score.Device { id: "one", device_id: "filter", preset: .Some("gentle"), params }
+    .CarriedEffect { effect: town.desk.CarriedEffect { device, x, y, dropped }, width: 1280.0, height: 720.0, keys_x }
+}
+
+test "pickup opens the selected sound or Master; a drop uses the scrolled plate centres and never goes after Limit" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        let s = State { bottom: false }
+        desk.tab = .Mix
+        desk.hand = .Nothing
+        let open = send(mut s, desk, carried(20.0, 80.0, false))
+        assert s.bottom && open.all[0].ask is .Take(.Strip { owner }) && owner == "master" && open.all[1].ask is .Turn(.Sound)
+        desk.hand = .Strip { owner: "brush-1000000108" }
+        let sound = send(mut s, desk, carried(20.0, 80.0, false))
+        assert sound.all.len() == 1 && sound.all[0].ask is .Turn(.Sound)
+        desk.tab = .Sound
+        assert send(mut s, desk, carried(20.0, 80.0, false)).all.is_empty()
+        assert send(mut s, desk, carried(200.0, 500.0)).all.is_empty()
+        desk.browser = false
+        let left = send(mut s, desk, carried(200.0, 500.0))
+        assert left.all[0].ask is .Edit(add) && add.operations[0] is .AddDevice { owner, .. } && owner == "brush-1000000108"
+        desk.browser = true
+        desk.hand = .Strip { owner: "master" }
+        for (x, y) in [(900.0f32, 399.0f32), (900.0, 700.0), (412.0, 550.0), (530.0, 550.0), (1250.0, 550.0)] {
+            assert send(mut s, desk, carried(x, y)).all.is_empty()
+        }
+        let first = send(mut s, desk, carried(700.0, 550.0))
+        assert first.all[0].ask is .Edit(e) && e.operations[0] is .AddDevice { index: .Some(0), .. }
+        let _ = send(mut s, desk, .Rack(.Scroll { owner: "master", x: 160.0 }))
+        let middle = send(mut s, desk, carried(700.0, 550.0))
+        let .Edit(e) = middle.all[0].ask else { assert false; return }
+        let .AddDevice { owner, index: .Some(1), device } = e.operations[0] else { assert false; return }
+        assert owner == "master" && device.id == "filter-1" && device.preset == .Some("gentle") && device.params.get("frequency")? == 4000.0
+        let end = send(mut s, desk, carried(1170.0, 550.0))
+        assert end.all[0].ask is .Edit(last) && last.operations[0] is .AddDevice { index: .Some(2), .. }
+    }
+}
+
+test "a Keys drop measures from the scrolled origin, after the instrument and hidden trim" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        desk.tab = .Keys
+        let s = State {}
+        let strip = town.score.Strip { sends: [], inserts: [town.score.Device { id: "synth-trim", device_id: "utility", params: Map.new() }, town.score.Device { id: "filter-1", device_id: "filter", params: Map.new() }] }
+        desk.piece.session.score.tracks = [.Instrument { id: "synth", name: "Keys", destination: .Master, strip, device: town.score.Device { id: "voice", device_id: "sine", params: Map.new() } }]
+        assert send(mut s, desk, carried(450.0, 500.0, true, 520.0)).all.is_empty()
+        let drop = send(mut s, desk, carried(770.0, 500.0, true, 520.0))
+        assert drop.all[0].ask is .Edit(e) && e.operations[0] is .AddDevice { owner, index: .Some(1), device } && owner == "synth" && device.id == "filter-2"
+        let last = send(mut s, desk, carried(770.0, 500.0, true, 350.0))
+        assert last.all[0].ask is .Edit(e) && e.operations[0] is .AddDevice { index: .Some(2), .. }
     }
 }

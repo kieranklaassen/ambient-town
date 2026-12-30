@@ -103,10 +103,14 @@ pub fn named_chip<Msg>(mut v: ui.View<Msg>, key: str, label: str, how: town.pro.
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, gap: 5.0, align: .Center, style }) { mut v =>
         if how.colour is .Some(colour) {
             let dot = if how.off { ui.Color.mix_srgb(bg, colour, 0.5) } else { colour }
+            let rim = ui.Color.mix_srgb(colour, l.text, 0.55)
             v.canvas("dot", ui.Size { w: 8.0, h: 8.0 }) { mut c, _ =>
                 let mid = ui.canvas.Pt.new(4.0, 4.0)
                 if filled { c.arc(mid, 4.75, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 1.5, ink }) }
                 c.arc(mid, 2.0, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 4.0, ink: dot })
+                if !filled {
+                    c.arc(mid, 3.5, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 1.0, ink: if how.off { ui.Color.mix_srgb(bg, rim, 0.5) } else { rim } })
+                }
             }
         }
         let font = l.font(l.label_size, if how.on { .Medium } else { .Regular })

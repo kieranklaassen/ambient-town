@@ -5,7 +5,7 @@ namespace town.panels
 pub enum DragKind { Level, Pan }
 
 @derive(Copy, Eq)
-pub enum TopMenu { None, File, KeepSource, KeyRoot, KeyScale, Tuning, More, Rack }
+pub enum TopMenu { None, File, KeepSource, KeyRoot, KeyScale, Tuning, More, Rack, ConfirmNew }
 
 pub enum KeyChoice { Root(u8), Scale(str), Tuning(str) }
 
@@ -56,10 +56,15 @@ pub enum Msg {
     Menu(town.pro.MenuEvent)
     MenuInfo(town.pro.Info)
     Rack(RackMsg)
+    CarriedEffect { effect: town.desk.CarriedEffect, width: f32, height: f32, keys_x: f32 }
+    Browser
+    Agent
+    Focus
     CloseMenu
     ChangeKey(KeyChoice)
     GoPass(u64)
     NewPiece
+    ConfirmNew
     OpenPiece
     SavePiece
     SaveAs
@@ -319,6 +324,10 @@ priv fn score_has_device_id(score: town.score.Score, id: str) -> bool {
     for g in score.groups {
         for d in g.strip.inserts { if d.id == id { return true } }
     }
+    for r in score.returns {
+        if r.device.id == id { return true }
+        for d in r.strip.inserts { if d.id == id { return true } }
+    }
     false
 }
 
@@ -422,7 +431,7 @@ priv fn parse_json_or_null(raw: str) -> std.json.Value {
     std.json.Value.parse(raw) catch { std.json.Bad { .. } => std.json.Value.Null }
 }
 
-priv fn layout_json(s: State, tab: town.desk.Tab, shortcuts_open: bool) -> std.json.Value {
+priv fn layout_json(s: State, tab: town.desk.Tab, shortcuts_open: bool, browser: bool, talk: bool, focus: bool) -> std.json.Value {
     let strip_view = match tab {
         .Mix => "mix"
         .Perform => "perform"
@@ -433,6 +442,9 @@ priv fn layout_json(s: State, tab: town.desk.Tab, shortcuts_open: bool) -> std.j
     obj.push("mixer", std.json.Value.Bool { value: tab is .Mix && s.bottom })
     obj.push("barOpen", std.json.Value.Bool { value: s.bottom })
     obj.push("infoView", std.json.Value.Bool { value: s.info_open })
+    obj.push("browserShown", std.json.Value.Bool { value: browser })
+    obj.push("agentOpen", std.json.Value.Bool { value: talk })
+    obj.push("focus", std.json.Value.Bool { value: focus })
     obj.push("shortcutsOpen", std.json.Value.Bool { value: shortcuts_open })
     obj.finish()
 }
@@ -446,9 +458,7 @@ priv fn is_known_unsupported_layout_field(key: str) -> bool {
         || key == "deviceRows"
         || key == "agentPane"
         || key == "agentCols"
-        || key == "browserShown"
         || key == "randomizeOpen"
-        || key == "focus"
         || key == "focusBar"
         || key == "fullScreen"
         || key == "displaySize"
@@ -461,6 +471,8 @@ priv fn handle_set_layout(mut s: State, desk: town.desk.Town, errand: town.desk.
     let bar_open_arg: Option<bool> = .None
     let info_view_arg: Option<bool> = .None
     let shortcuts_arg: Option<bool> = .None
+    let browser = desk.browser
+    let focus = desk.focus
 
     match errand.with {
         .Null => {}
@@ -496,6 +508,12 @@ priv fn handle_set_layout(mut s: State, desk: town.desk.Town, errand: town.desk.
                         return
                     }
                     info_view_arg = .Some(b)
+                } else if k == "browserShown" || k == "focus" {
+                    let .Some(b) = v.as_bool() else {
+                        let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "Those arguments do not fit set_layout: $k expected a boolean." } })
+                        return
+                    }
+                    if k == "browserShown" { browser = b } else { focus = b }
                 } else if k == "shortcutsOpen" {
                     let .Some(b) = v.as_bool() else {
                         let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "Those arguments do not fit set_layout: shortcutsOpen expected a boolean." } })
@@ -533,11 +551,13 @@ priv fn handle_set_layout(mut s: State, desk: town.desk.Town, errand: town.desk.
         }
     }
     if info_view_arg is .Some(open) { s.info_open = open }
+    if browser != desk.browser { ask_named(mut s, mut out, "Browser", .Browser(browser)) }
     if bar_open_arg is .Some(open) {
         s.bottom = open
     } else if strip_view_arg is .Some(sv) && sv == "perform" {
         s.bottom = true
     }
+    if focus != desk.focus { ask_named(mut s, mut out, "Focus mode", .Focus(focus)) }
     if mixer_arg is .Some(want) {
         if want {
             if !(next_tab is .Mix) { s.prev_tab = next_tab }
@@ -558,7 +578,7 @@ priv fn handle_set_layout(mut s: State, desk: town.desk.Town, errand: town.desk.
         next_shortcuts = open
         let _ = out.ask(.Show(if open { town.desk.Sheet.Shortcuts } else { town.desk.Sheet.None }))
     }
-    let _ = out.ask(.Reply { to: errand.id, outcome: .Told(layout_json(s, next_tab, next_shortcuts)) })
+    let _ = out.ask(.Reply { to: errand.id, outcome: .Told(layout_json(s, next_tab, next_shortcuts, browser, desk.talk, focus)) })
 }
 
 /// Finds a sound by numeric id in the score: returns `(optional_track_id, optional_source, display_name)`.
@@ -800,6 +820,10 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
     match move msg {
         // The app sends `WatchPeaks` each time it has read the levels.
         .Begin | .WatchPeaks => sync_peaks(mut s, desk)
+        .CarriedEffect { effect, width, height, keys_x } => carry_effect(mut s, desk, move effect, width, height, keys_x, mut out)
+        .Browser => ask_named(mut s, mut out, "Browser", .Browser(!desk.browser))
+        .Agent => ask_named(mut s, mut out, "Agent", .Talk(!desk.talk))
+        .Focus => ask_named(mut s, mut out, "Focus mode", .Focus(!desk.focus))
         .ScrollMix(x) => s.scroll = x
         .ComputerKeys => {
             let with = parse_json_or_null(if desk.keys.computer { r#"{"on":false}"# } else { r#"{"on":true}"# })
@@ -891,6 +915,12 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
             }
         }
         .NewPiece => {
+            s.menu = .ConfirmNew
+            s.popup.take(.Open { key: "new", x: 0.0, y: 0.0 }, desk.turns)
+            cmds.focus(ui.Id.none())
+        }
+        .ConfirmNew => {
+            if !menu_open(s, desk) || !(s.menu is .ConfirmNew) { return }
             s.menu = .None
             ask_named(mut s, mut out, "New", .New)
         }
