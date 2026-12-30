@@ -418,6 +418,49 @@ priv fn report_memory() needs { std.sys.Fs, std.sys.Stdio } {
     }
 }
 
+test "Dexed can be found and picked after the static device index loads" {
+    provide { std.sys.Host } {
+        let desk = make_test_town(1, 120.0, "{}", move [])
+        desk.piece.session.score = town.piece.plain_score()
+        let bench = Bench.new("", "")
+        defer { Bench.release(move bench) }
+        let s = State.new()
+        s.devices = .Some(device_data(std.sys.Fs.read(bank_path())?)?)
+        let out = town.desk.Asks.new(.Library, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        let query = std.json.Value.parse(r#"{"query":"Dexed"}"#)?
+        desk.catalog.sounds.push(town.sound.About { id: "native:VST3-123", name: "Dexed", kind: "instrument", category: "instrument",
+            notes: true, floats: 0, knobs: [], presets: [], samples: [] })
+        on(mut s, desk, bench, .Do(town.desk.Errand { id: 1, tool: "list_devices", with: query.clone() }), mut out, mut cmds)
+        let .Reply { outcome: .Told(list), .. } = out.all[0].ask else { assert false; return }
+        assert list.get("total")?.as_u64() == .Some(1)
+        let id = list.get("devices")?.at(0)?.get("deviceId")?
+        assert id.as_str() == .Some("native:VST3-123")
+        let args = std.json.object()
+        args.push("deviceId", id)
+        let input = args.finish()
+        desk.catalog.sounds[0].knobs.push(town.sound.Knob { key: "p7", name: "Level", index: 0, least: 0.0, most: 1.0, start: 0.8, choices: [] })
+        on(mut s, desk, bench, .Do(town.desk.Errand { id: 2, tool: "get_device", with: input.clone() }), mut out, mut cmds)
+        assert out.all[1].ask is .Reply { outcome: .Told(value), .. } && value.encode().contains("p7")
+        on(mut s, desk, bench, .Do(town.desk.Errand { id: 3, tool: "set_instrument", with: input.clone() }), mut out, mut cmds)
+        assert out.all[2].ask is .Edit(edit) && edit.operations[0] is .ReplaceDevice { device, .. } && device.device_id == "native:VST3-123" && device.params.is_empty() && device.state.is_none()
+        let ticket = out.all[2].id
+        on(mut s, desk, bench, .Answer(town.desk.Answer { id: ticket, outcome: .Done }), mut out, mut cmds)
+        assert out.all[3].ask is .Reply { to: 3, outcome: .Told(_) }
+        desk.catalog.sounds[0].missing = "Could not open Dexed."
+        on(mut s, desk, bench, .Do(town.desk.Errand { id: 4, tool: "list_devices", with: move query }), mut out, mut cmds)
+        let .Reply { outcome: .Told(after), .. } = out.all[4].ask else { assert false; return }
+        assert after.get("total")?.as_u64() == .Some(0)
+        for i in 0..3 {
+            if i == 1 { desk.catalog.sounds[0].missing = ""; desk.catalog.sounds[0].kind = "effect" }
+            if i == 2 { desk.catalog.sounds.clear() }
+            out.all.clear()
+            on(mut s, desk, bench, .Do(town.desk.Errand { id: 5, tool: "set_instrument", with: input.clone() }), mut out, mut cmds)
+            assert out.all.len() == 1 && out.all[0].ask is .Reply { outcome: .Refused { .. }, .. }
+        }
+    }
+}
+
 test "Patch tabs rank today's searches and load onto a piece" {
     provide { std.Unsafe } {
         provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
