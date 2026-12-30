@@ -61,7 +61,7 @@ priv fn wheel_browser(mut s: State, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.
     let out = town.desk.Asks.new(.Library, 1)
     let desk = make_test_town(1, 120.0, "{}", move [])
     if s.browser.picked is .Some(ix) && s.browser.index is .Some(idx) { desk.brush = .Some(source_for_entry(idx.sounds[ix], desk.piece)) }
-    let _ = on_samples(mut s.browser, mut s.preview, desk, bench, move m, mut out, mut cmds)
+    provide { std.sys.Host } { on(mut s, desk, bench, move m, mut out, mut cmds) }
     Bench.release(move bench)
     cmds
 }
@@ -795,7 +795,7 @@ test "Shared preview cancels across tabs, uses the picked recipe and replies onl
         let ready = dummy_ready()
         ready.frames.rate = 2.0
         for job in [first[0].clone(), second[0].clone()] {
-            let _ = bench.results.send(Rendered { source: job.source.clone(), url: "", piece: 1, shift: 0, bpm: .None, tuning: "equal",
+            let _ = bench.results.send(Rendered { source: job.source.clone(), url: "", piece: 1, shift: 0, bpm: .None,
                 has_bpm: false, moves_with_key: false, preview: job.preview, outcome: .Ok(ready.clone()) })
             on(mut s, desk, bench, .Check, mut out, mut cmds)
             if job.preview == first[0].preview { assert out.all.len() == 1 }
@@ -814,7 +814,7 @@ test "Shared preview cancels across tabs, uses the picked recipe and replies onl
         on(mut s, desk, bench, .Do(town.desk.Errand { id: 92, tool: "audition_sound", with: args }), mut out, mut cmds)
         let third = drain_jobs(bench)
         assert third.len() == 1 && out.all.is_empty() && s.browser.picked.is_none()
-        let _ = bench.results.send(Rendered { source: "123", url: "factory:bell", piece: 1, shift: 0, bpm: .None, tuning: "equal",
+        let _ = bench.results.send(Rendered { source: "123", url: "factory:bell", piece: 1, shift: 0, bpm: .None,
             has_bpm: false, moves_with_key: false, preview: third[0].preview, outcome: .Ok(ready) })
         on(mut s, desk, bench, .Check, mut out, mut cmds)
         assert out.all.len() == 1 && out.all[0].ask is .Hear { from, .. } && from == 0.25
@@ -850,10 +850,83 @@ test "Shared preview cancels across tabs, uses the picked recipe and replies onl
     }
 }
 
+test "play_sample sends the full factory address and supplied holder to the shared player" {
+    provide { std.sys.Host } {
+        let desk = make_test_town(1, 120.0, r#"{"tunings":{"brush-456":{"name":"just","root":7}}}"#, move [])
+        let bench = Bench.new("", "")
+        defer { Bench.release(move bench) }
+        let s = State.new()
+        let out = town.desk.Asks.new(.Library, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        let row = SoundEntry { id: "bell", sample_id: "123", name: "Bell", group: "Bell", kind: "melodic", url: "factory:bell", number: 1,
+            description: "", family: .None, pack: .None, pack_name: "", duration_sec: 2.0, bpm: .None, loops: false,
+            why_silent: .None, name_lower: "bell", name_words: "bell", more_lower: "" }
+        let _ = bench.index.send(.Ok(Index { sounds: [row], packs: [], bank_count: 1 }))
+        on(mut s, desk, bench, .ReadIndex, mut out, mut cmds)
+        let args = std.json.Value.parse(r#"{"soundId":456,"url":"factory:bell~1~0-0-0-0~2@rising@1@50@0","fromSec":0.25}"#)?
+        on(mut s, desk, bench, .Do(town.desk.Errand { id: 71, tool: "play_sample", with: args }), mut out, mut cmds)
+        let jobs = drain_jobs(bench)
+        assert jobs.len() == 1 && jobs[0].preview.is_some() && jobs[0].source == "456" && jobs[0].url == "factory:bell~1~0-0-0-0~2@rising@1@50@0"
+        assert jobs[0].tuning == town.play.KeyTuning { tuning: .Just, root: 7 }
+        let ready = dummy_ready()
+        ready.frames.rate = 2.0
+        let _ = bench.results.send(Rendered { source: "456", url: jobs[0].url.clone(), piece: 1, shift: 0, bpm: jobs[0].bpm, tuning: jobs[0].tuning,
+            has_bpm: false, moves_with_key: true, preview: jobs[0].preview, outcome: .Ok(ready) })
+        on(mut s, desk, bench, .Check, mut out, mut cmds)
+        assert out.all.len() == 1 && out.all[0].ask is .Hear { from, .. } && from == 0.25
+        let id = out.all[0].id
+        on(mut s, desk, bench, .Answer(town.desk.Answer { id, outcome: .Done }), mut out, mut cmds)
+        assert out.all[1].ask is .Reply { to: 71, outcome: .Told(v) } && v.get_view("soundId") is .Some(n) && n.as_u64() == .Some(456)
+        on(mut s, desk, bench, .Do(town.desk.Errand { id: 72, tool: "stop_audition", with: std.json.object().finish() }), mut out, mut cmds)
+        assert out.all[2].ask is .Hush && out.all[3].ask is .Reply { to: 72, outcome: .Told(_) }
+    }
+}
+
+test "an unpainted cue gives frames once before Cue and ignores stale or failed jobs without disturbing preview" {
+    provide { std.sys.Host } {
+        let desk = make_test_town(1, 120.0, "{}", move [town.score.Source { id: "used", url: .Some("factory:pad") }])
+        let bench = Bench.new("", "")
+        defer { Bench.release(move bench) }
+        let s = State.new()
+        let out = town.desk.Asks.new(.Library, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        let row = SoundEntry { id: "bell", sample_id: "123", name: "Bell", group: "Bell", kind: "melodic", url: "factory:bell", number: 1,
+            description: "", family: .None, pack: .None, pack_name: "", duration_sec: 2.0, bpm: .None, loops: false,
+            why_silent: .None, name_lower: "bell", name_words: "bell", more_lower: "" }
+        let _ = bench.index.send(.Ok(Index { sounds: [row], packs: [], bank_count: 1 }))
+        on(mut s, desk, bench, .Begin, mut out, mut cmds)
+        on(mut s, desk, bench, .ReadIndex, mut out, mut cmds)
+        on(mut s, desk, bench, .HearRow(0), mut out, mut cmds)
+        let other = drain_jobs(bench)
+        assert other.len() == 2 && other[0].source == "used" && other[1].preview.is_some()
+        out.all.clear()
+        for id in ["used", "unknown"] { on(mut s, desk, bench, .Cue(id.clone()), mut out, mut cmds) }
+        for pass in 0..4 {
+            on(mut s, desk, bench, .Cue("123"), mut out, mut cmds)
+            on(mut s, desk, bench, .Cue("123"), mut out, mut cmds)
+            let jobs = drain_jobs(bench)
+            assert jobs.len() == 1 && jobs[0].cue && jobs[0].preview.is_none() && jobs[0].url == "factory:bell"
+            let job = jobs[0]
+            if pass == 0 { desk.piece.number += 1 }
+            if pass == 1 { desk.piece.session.score.meta = .Some(std.json.Value.parse(r#"{"tuning":{"name":"just","root":7}}"#)?) }
+            let result = Rendered { source: "123", url: job.url.clone(), piece: job.piece, shift: job.shift, bpm: job.bpm, tuning: job.tuning,
+                cue: true, has_bpm: false, moves_with_key: true, outcome: .Ok(dummy_ready()) }
+            if pass == 2 { result.outcome = .Err(.MissingDevice { id: "bell" }) }
+            let _ = bench.results.send(result.clone())
+            if pass == 3 { let _ = bench.results.send(move result) }
+            on(mut s, desk, bench, .Check, mut out, mut cmds)
+            if pass < 3 { assert out.all.is_empty() }
+        }
+        assert out.all.len() == 2 && out.all[0].ask is .Give { source: "123", .. } && out.all[1].ask is .Cue { source: "123" }
+        assert s.failed.is_empty() && s.preview.row == .Some((Mode.Samples, 0))
+    }
+}
+
 test "Samples picks and carries the piece's own source, and preview is separate from its render" {
     provide { std.sys.Host } {
         let desk = make_test_town(1, 120.0, "{}", move [town.score.Source { id: "mine", url: .Some("factory:wind") }])
         let bench = Bench.new("", "")
+        defer { Bench.release(move bench) }
         let s = State.new()
         let out = town.desk.Asks.new(.Library, 1)
         let cmds = ui.Cmds.new<Msg>()
@@ -885,6 +958,9 @@ test "Samples picks and carries the piece's own source, and preview is separate 
             let _ = scene.step_with(s, mut shell, ui.OutlineText {}, show_browser)
             scene.input_with(mut s, .Key { key: .Space }, show_browser, wheel_browser)
             assert s.preview.row.is_none()
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, show_browser)
+            scene.input_with(mut s, .Key { key: .Enter }, show_browser, wheel_browser)
+            assert s.browser.loading is .Some((_, 0))
         } else { assert false }
         on(mut s, desk, bench, .PlayOnClick, mut out, mut cmds)
         on(mut s, desk, bench, .PickRow(0), mut out, mut cmds)
@@ -904,7 +980,7 @@ test "Samples picks and carries the piece's own source, and preview is separate 
         drag.kind = .Cancel
         on(mut s, desk, bench, .DragRow { entry_ix: 0, ev: drag }, mut out, mut cmds)
         assert out.all.len() == 4 && out.all[3].ask is .Carry(.None)
-        for pass in 0..3 {
+        for pass in 0..4 {
             if pass == 2 {
                 on(mut s, desk, bench, .Volume(-20.0), mut out, mut cmds)
                 on(mut s, desk, bench, .PlayOnClick, mut out, mut cmds)
@@ -915,12 +991,12 @@ test "Samples picks and carries the piece's own source, and preview is separate 
             if pass == 0 { on(mut s, desk, bench, .StopPreview, mut out, mut cmds) }
             out.all.clear()
             let _ = bench.results.send(Rendered {
-                source: "mine", url: "factory:wind", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal",
+                source: "mine", url: "factory:wind", piece: 1, shift: 0, bpm: .Some(120.0),
                 has_bpm: false, moves_with_key: false, preview: jobs[0].preview, outcome: .Ok(dummy_ready())
             })
             on(mut s, desk, bench, .Check, mut out, mut cmds)
             if pass == 0 { assert out.all.is_empty() }
-            else if pass == 2 {
+            else if pass >= 2 {
                 assert out.all.len() == 1 && out.all[0].ask is .Hear { gain, from, .. } && gain == 0.1 && from == 0.0
                 let answer = town.desk.Answer { id: out.all[0].id, outcome: .Done }
                 on(mut s, desk, bench, .Answer(move answer), mut out, mut cmds)
@@ -928,8 +1004,19 @@ test "Samples picks and carries the piece's own source, and preview is separate 
                 assert s.preview.playing
                 on(mut s, desk, bench, .Scrub(0.5), mut out, mut cmds)
                 assert out.all[1].ask is .Hear { from, gain, .. } && from == 1.0 / 48000.0 && gain == 0.1
-                on(mut s, desk, bench, .HearRow(0), mut out, mut cmds)
-                assert !s.preview.playing && out.all.len() == 3 && out.all[2].ask is .Hush
+                if pass == 2 {
+                    on(mut s, desk, bench, .HearRow(0), mut out, mut cmds)
+                    assert !s.preview.playing && out.all.len() == 3 && out.all[2].ask is .Hush
+                    assert drain_jobs(bench).is_empty()
+                    continue
+                }
+                on(mut s, desk, bench, .LoadPicked, mut out, mut cmds)
+                assert !s.preview.playing && out.all.len() == 4 && out.all[2].ask is .Hush
+                let .Have { part: .Field, tool: "lay_across", with } = out.all[3].ask else { assert false; continue }
+                assert std.json.decode<town.score.Source>(with.get("source")?.encode())? == desk.piece.session.score.sources[0]
+                let lay = out.all[3].id
+                on(mut s, desk, bench, .Answer(town.desk.Answer { id: lay, outcome: .Refused { why: "No space here." } }), mut out, mut cmds)
+                assert s.browser.notice == "No space here."
                 assert drain_jobs(bench).is_empty()
             }
             else {
@@ -941,12 +1028,11 @@ test "Samples picks and carries the piece's own source, and preview is separate 
         }
         out.all.clear()
         let _ = bench.results.send(Rendered {
-            source: "mine", url: "factory:wind", piece: 1, shift: piece[0].shift, bpm: piece[0].bpm, tuning: piece[0].tuning.clone(),
+            source: "mine", url: "factory:wind", piece: 1, shift: piece[0].shift, bpm: piece[0].bpm, tuning: piece[0].tuning,
             has_bpm: false, moves_with_key: false, outcome: .Ok(dummy_ready())
         })
         on(mut s, desk, bench, .Check, mut out, mut cmds)
         assert out.all.len() == 2 && out.all[0].ask is .Give { .. } && out.all[1].ask is .Shape { .. }
-        Bench.release(move bench)
     }
 }
 
@@ -1000,11 +1086,11 @@ test "worker handles failing jobs then good job on PoolTasks and exits when clos
 
                     let ran = try {
                         // 1. Failing unknown URL.
-                        let _ = bench.jobs.send(town.library.Job { source: "s1", url: "factory:missing", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal" })
+                        let _ = bench.jobs.send(town.library.Job { source: "s1", url: "factory:missing", piece: 1, shift: 0, bpm: .Some(120.0) })
                         // 2. Failing missing device.
-                        let _ = bench.jobs.send(town.library.Job { source: "s2", url: "factory:needs-synth", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal" })
+                        let _ = bench.jobs.send(town.library.Job { source: "s2", url: "factory:needs-synth", piece: 1, shift: 0, bpm: .Some(120.0) })
                         // 3. Good job after two failures must still succeed.
-                        let _ = bench.jobs.send(town.library.Job { source: "s3", url: "factory:quiet-bypass", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal" })
+                        let _ = bench.jobs.send(town.library.Job { source: "s3", url: "factory:quiet-bypass", piece: 1, shift: 0, bpm: .Some(120.0) })
 
                         let r1 = bench.results.recv()?
                         assert r1.source == "s1"
@@ -1026,6 +1112,12 @@ test "worker handles failing jobs then good job on PoolTasks and exits when clos
                             }
                             .Err(_) => assert false
                         }
+                        for suffix in ["~1~0-0-0-0~2", "@rising@1@50@0", "~1~0-0-0-0~2@rising@1@50@0", "@bad", "~bad"] {
+                            let _ = bench.jobs.send(Job { source: "pass", url: "factory:needs-synth$suffix", piece: 1, shift: 2, bpm: .Some(90.0) })
+                            let result = bench.results.recv()?
+                            if suffix.contains("bad") { assert result.outcome is .Err(.InvalidVariation { .. }) }
+                            else { assert result.outcome == .Err(.MissingDevice { id: "no-such-device" }) }
+                        }
                         true
                     } catch {
                         _ => false
@@ -1046,9 +1138,9 @@ test "Bench.close drops queued jobs so work returns with no results" {
         provide { std.sys.Host } {
             provide { std.tasks.PoolTasks, town.sound.Library, town.sound.Dsp } {
                 let bench = town.library.Bench.new("no-sounds", "no-bank.zip")
-                let _ = bench.jobs.send(town.library.Job { source: "s1", url: "factory:a", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal" })
-                let _ = bench.jobs.send(town.library.Job { source: "s2", url: "factory:b", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal" })
-                let _ = bench.jobs.send(town.library.Job { source: "s3", url: "factory:c", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal" })
+                let _ = bench.jobs.send(town.library.Job { source: "s1", url: "factory:a", piece: 1, shift: 0, bpm: .Some(120.0) })
+                let _ = bench.jobs.send(town.library.Job { source: "s2", url: "factory:b", piece: 1, shift: 0, bpm: .Some(120.0) })
+                let _ = bench.jobs.send(town.library.Job { source: "s3", url: "factory:c", piece: 1, shift: 0, bpm: .Some(120.0) })
                 bench.close()
 
                 scope {
@@ -1061,6 +1153,32 @@ test "Bench.close drops queued jobs so work returns with no results" {
                 assert !got_result
             }
         }
+    }
+}
+
+test "on drops the old root when only a brush tuning changes" {
+    provide { std.sys.Host } {
+        let desk = make_test_town(1, 120.0, r#"{"tuning":{"name":"just","root":2}}"#, move [town.score.Source { id: "x", url: .Some("factory:pad") }])
+        let bench = Bench.new("", "")
+        defer { Bench.release(move bench) }
+        let s = State.new()
+        let out = town.desk.Asks.new(.Library, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        on(mut s, desk, bench, .Begin, mut out, mut cmds)
+        let first = drain_jobs(bench)
+        assert first.len() == 1 && first[0].tuning == town.play.KeyTuning { tuning: .Just, root: 2 }
+        desk.piece.session.score.meta = .Some(std.json.Value.parse(r#"{"tuning":{"name":"just","root":2},"tunings":{"brush-x":{"name":"just","root":7}}}"#)?)
+        on(mut s, desk, bench, .Changed, mut out, mut cmds)
+        let second = drain_jobs(bench)
+        assert second.len() == 1 && second[0].tuning == town.play.KeyTuning { tuning: .Just, root: 7 }
+        for tuning in [first[0].tuning, second[0].tuning] {
+            let _ = bench.results.send(Rendered { source: "x", url: "factory:pad", piece: 1, shift: 0, bpm: .Some(120.0), tuning,
+                has_bpm: false, moves_with_key: true, outcome: .Ok(dummy_ready()) })
+            on(mut s, desk, bench, .Check, mut out, mut cmds)
+            if tuning.root == 2 { assert out.all.is_empty() }
+            else { assert out.all.len() == 2 && out.all[0].ask is .Give { .. } }
+        }
+        assert drain_jobs(bench).is_empty()
     }
 }
 
@@ -1081,7 +1199,6 @@ test "on drops late results for an earlier piece number" {
             piece: 1
             shift: 0
             bpm: .Some(120.0)
-            tuning: "equal"
             has_bpm: false
             moves_with_key: true
             outcome: .Ok(dummy_ready())
@@ -1117,12 +1234,12 @@ test "on does not ask for the same source twice and keeps failure reasons withou
 
         // Deliver one success and one failure.
         let _ = bench.results.send(town.library.Rendered {
-            source: "s1", url: "factory:low-drone-d", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal"
+            source: "s1", url: "factory:low-drone-d", piece: 1, shift: 0, bpm: .Some(120.0)
             has_bpm: false, moves_with_key: true
             outcome: .Ok(dummy_ready())
         })
         let _ = bench.results.send(town.library.Rendered {
-            source: "s2", url: "factory:no-such-sound", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal"
+            source: "s2", url: "factory:no-such-sound", piece: 1, shift: 0, bpm: .Some(120.0)
             has_bpm: false, moves_with_key: false
             outcome: .Err(.NoSuchSound { url: "factory:no-such-sound" })
         })
@@ -1165,15 +1282,15 @@ test "on re-renders only bpm sounds on tempo change and only pitched sounds on k
         assert drain_jobs(bench).len() == 3
 
         let _ = bench.results.send(town.library.Rendered {
-            source: "drone", url: "factory:low-drone-d", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal"
+            source: "drone", url: "factory:low-drone-d", piece: 1, shift: 0, bpm: .Some(120.0)
             has_bpm: false, moves_with_key: true, outcome: .Ok(dummy_ready())
         })
         let _ = bench.results.send(town.library.Rendered {
-            source: "beat", url: "factory:club-kick", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal"
+            source: "beat", url: "factory:club-kick", piece: 1, shift: 0, bpm: .Some(120.0)
             has_bpm: true, moves_with_key: true, outcome: .Ok(dummy_ready())
         })
         let _ = bench.results.send(town.library.Rendered {
-            source: "fixed", url: "factory:fixed-fx", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal"
+            source: "fixed", url: "factory:fixed-fx", piece: 1, shift: 0, bpm: .Some(120.0)
             has_bpm: false, moves_with_key: false, outcome: .Ok(dummy_ready())
         })
         let cmds_done = ui.Cmds.new<town.library.Msg>()
@@ -1192,7 +1309,7 @@ test "on re-renders only bpm sounds on tempo change and only pitched sounds on k
         // A stale 120 BPM result for "beat" is dropped.
         let out_stale = town.desk.Asks.new(.Library, 10)
         let _ = bench.results.send(town.library.Rendered {
-            source: "beat", url: "factory:club-kick", piece: 1, shift: 0, bpm: .Some(120.0), tuning: "equal"
+            source: "beat", url: "factory:club-kick", piece: 1, shift: 0, bpm: .Some(120.0)
             has_bpm: true, moves_with_key: true, outcome: .Ok(dummy_ready())
         })
         let cmds_stale = ui.Cmds.new<town.library.Msg>()
@@ -1201,7 +1318,7 @@ test "on re-renders only bpm sounds on tempo change and only pitched sounds on k
 
         // Deliver the current 90 BPM result for "beat".
         let _ = bench.results.send(town.library.Rendered {
-            source: "beat", url: "factory:club-kick", piece: 1, shift: 0, bpm: .Some(90.0), tuning: "equal"
+            source: "beat", url: "factory:club-kick", piece: 1, shift: 0, bpm: .Some(90.0)
             has_bpm: true, moves_with_key: true, outcome: .Ok(dummy_ready())
         })
         let out_cur = town.desk.Asks.new(.Library, 20)
@@ -1241,14 +1358,14 @@ test "worker renders all four sounds of town.ambient with shapes when TOWN_SOUND
 
                     let ran = try {
                         // Failing job first, then all four sounds, timing each one.
-                        let _ = bench.jobs.send(town.library.Job { source: "bad", url: "factory:does-not-exist", piece: 0, shift: 0, bpm: .Some(120.0), tuning: "equal" })
+                        let _ = bench.jobs.send(town.library.Job { source: "bad", url: "factory:does-not-exist", piece: 0, shift: 0, bpm: .Some(120.0) })
                         let bad = bench.results.recv()?
                         assert bad.outcome is .Err(.NoSuchSound { .. })
 
                         for i in 0..ids.len() {
                             let id = ids[i]
                             let t = std.time.Timer.start()
-                            let _ = bench.jobs.send(town.library.Job { source: id.clone(), url: "factory:$id", piece: 0, shift: 0, bpm: .Some(120.0), tuning: "equal" })
+                            let _ = bench.jobs.send(town.library.Job { source: id.clone(), url: "factory:$id", piece: 0, shift: 0, bpm: .Some(120.0) })
                             let res = bench.results.recv()?
                             let ms = t.elapsed_ms()
                             match move res.outcome {

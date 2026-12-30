@@ -10,6 +10,7 @@ Package {
         Dep { name: "town.pro" }
         Dep { name: "town.score" }
         Dep { name: "town.piece" }
+        Dep { name: "town.play", allow_ffi: true, caps: [.Env, .Fs] }
         Dep { name: "town.sound", allow_ffi: true }
     ]
     ffi: Ffi { symbols: ["@indirect"] }

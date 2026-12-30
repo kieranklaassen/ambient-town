@@ -20,8 +20,9 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Search the samples, and narrow them to one kind | list_sounds | part | Factory only. |
 | Show only the samples in the piece, the ones picked lately, or the starred | list_sounds, get_picks | part | Factory only. Recent and starred last until close. |
 | Star a sample, and take the star off | set_starred | part | Factory only, until close. |
-| Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | set_brush, audition_sound, stop_audition | part | Factory only. Space in the list. The field owns brush size. No vary yet. |
-| Play and stop a sound | audition_sound, stop_audition | part | Factory sounds the Mac can render, in the list and through the errands. |
+| Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | set_brush, audition_sound, stop_audition | part | Factory only. Space in the list. Return asks Field to lay the picked sound across the piece. Field owns brush size. No vary in set_brush yet. |
+| Play and stop a sound | audition_sound, stop_audition | part | Factory sounds the Mac can render. The internal play_sample accepts variations and ways. Piece and brush tunings apply. |
+| Play a sound of the hand once as a cue | play_cue | part | Library prepares an unpainted factory sound on request and sends Give then Cue. Main and Engine own playback. |
 | Put the play anywhere in a sound that is heard, or start it from there: skip and scrub through a long sample | audition_sound, stop_audition, get_state | part | Seek on release during playback or start at fromSec through audition_sound. No waveform, keyboard seeking or get_state here. |
 | Upload a sound to the library | save_sound_to_library | no |  |
 | Delete a library sound | delete_library_sound | no |  |
@@ -50,7 +51,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Show the sounds of the loaded instrument, put the chains that suit a channel first, or show the ones loaded lately or starred | list_patches, get_state, get_picks | part | In the window. Recent and starred last until close. No get_picks. |
 | Star a preset or a chain, and take the star off | set_starred | part | In the window until close, not through set_starred. |
 | Walk the list with the keys: pick the row above or below, play or stop it, load it | audition_patch, stop_audition, load_preset, load_chain | part | Arrows pick, Space previews in the list and Enter loads. Factory only. |
-| Hear a preset or chain before loading it | audition_patch, stop_audition, measure_patch | part | Factory patches the Mac can render. No note makers, individual note bends, non-equal tuning or measure_patch. Chains use dry electric piano or a Factory brush on Sound. |
+| Hear a preset or chain before loading it | audition_patch, stop_audition, measure_patch | part | Factory patches the Mac can render. No note makers, individual note bends or measure_patch. Chains use dry electric piano or a Factory brush on Sound. |
 | Load a preset onto the instrument | load_preset | part | Factory presets change Keys and its effects in one edit. No made presets. Missing devices stay in the piece but cannot play. |
 | Load a chain onto a channel | load_chain | part | Factory chains replace the channel's effects. No made chains. |
 | Save an instrument preset or an effect chain | save_preset, save_chain | no | The + beside the Presets search is left out. |
@@ -60,7 +61,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Choose the instrument | set_instrument | part | The errand changes the instrument without replacing its effects. No instrument picker here. |
+| Choose the instrument | set_instrument | part | The errand changes the instrument without replacing its effects. list_devices, get_device and set_instrument include available native plug-ins from the current scan. No instrument picker here. |
 | Pick one of the instrument's own presets; step to the next one and the one before | set_instrument_params | no |  |
 | Load another instrument on one of its presets in one go | set_instrument, set_instrument_params | no |  |
 | Hear an instrument's preset before loading it | audition_instrument_preset, stop_audition | no |  |
