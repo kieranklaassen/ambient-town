@@ -6,6 +6,8 @@ struct Channel {
     strip: town.score.Strip
     kind: SoundKind = .Oneshot, colour: u64 = 0
     selected: bool = false
+    sample: str = ""
+    members: u64 = 0
     scroll: Option<(f32, f32)> = .None
     seat: Option<(str, bool)> = .None
 }
@@ -15,33 +17,21 @@ fn channels(desk: town.desk.Town) -> Vec<Channel> {
     let picked = active_sound(desk)
     let rows: Vec<Channel> = []
     for t in score.tracks {
-        let .Audio { id, name, clips, destination, strip, .. } = t else { continue }
+        let .Audio { id, name, clips, strip, .. } = t else { continue }
         let (colour, kind) = audio_track_look(score, id, name, clips, rows.len())
         let selected = picked is .Some((track, _, _, _)) && track == id
-        let owner = id.clone()
+        let sample = std.text.strip_prefix(id, "brush-") ?? ""
+        let owner = if sample == "" { id.clone() } else { town.piece.sound_strip_owner(score, sample) }
         let sound = strip.clone()
-        if destination is .Group { id: bus, .. } && bus.starts_with("channel-") {
-            let sid = bus.replace("channel-", "")
-            // A bus whose own sound has moved elsewhere is no longer a shared strip.
-            let leader = false
-            let chosen_member = false
-            for other in score.tracks {
-                if other is .Audio { id: member, destination: .Group { id: target, .. }, .. } && target == bus {
-                    if member == "brush-$sid" { leader = true }
-                    if picked is .Some((chosen, _, _, _)) && member == chosen { chosen_member = true }
-                }
-            }
-            for group in score.groups {
-                if leader && group.id == bus {
-                    owner = bus.clone()
-                    sound = group.strip.clone()
-                    selected = chosen_member
-                    break
-                }
-            }
-            if owner == bus && id != "brush-$sid" { continue }
+        let members = 0u64
+        if owner != id {
+            if owner != "channel-$sample" { continue }
+            for group in score.groups { if group.id == owner { sound = group.strip.clone(); break } }
+            let others = town.piece.merged_into(score, sample)
+            members = others.len()
+            if picked is .Some((track, _, _, _)) && others.find_index({ sid => track == "brush-$sid" }).is_some() { selected = true }
         }
-        rows.push(Channel { owner, track: id.clone(), name: name.clone(), channel: .Sound, strip: sound, colour, kind, selected })
+        rows.push(Channel { owner, track: id.clone(), name: name.clone(), channel: .Sound, strip: sound, colour, kind, selected, sample, members })
     }
     for t in score.tracks {
         if t is .Instrument { id, strip, .. } { rows.push(Channel { owner: id.clone(), track: id.clone(), name: "Keys", channel: .Keys, strip: strip.clone() }) }
@@ -141,7 +131,8 @@ fn draw_strip(mut v: ui.View<Msg>, c: Channel, number: u64, soloed: bool, s: Sta
         v.rect("colour", ui.Box { h: .Fixed(3.0), style: v.style(ui.Style { bg: .Some(if dim { l.panel.mix_srgb(hue, 0.4) } else { hue }) }) })
         attach_info(mut v, s.hovered_info, title)
         let ink = if dim { l.muted } else { l.text }
-        let bg = if c.selected { hue } else { l.panel }
+        let target = s.name_drag is .Some(drag) && drag.moved && drag.over == c.sample && c.sample != ""
+        let bg = if target { l.accent_soft } else if c.selected { hue } else { l.panel }
         v.row("head", ui.Box { h: .Fixed(if master { 22.0 } else { 38.0 }), gap: 5.0, pad: ui.Insets { left: 8.0, top: 3.0, right: 8.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(bg), clip_children: true }) }) { mut v =>
             let sign = if c.selected { l.on_clip } else { hue }
             v.col("sign", ui.Box { w: .Fixed(14.0), align: .Center }) { mut v =>
@@ -159,7 +150,14 @@ fn draw_strip(mut v: ui.View<Msg>, c: Channel, number: u64, soloed: bool, s: Sta
                 let (first, last) = if v.measure_text(c.name, font) > 84.0 { name_lines(c.name) } else { (c.name.clone(), "") }
                 v.text_box("name", first, .Fill, .Fixed(15.0), style)
                 if !(c.channel is .Sound) { attach_info(mut v, s.hovered_info, title) }
-                if last != "" { v.text_box("rest", last, .Fill, .Fixed(15.0), style) }
+                if c.members > 0 && c.scroll.is_some() {
+                    v.text_box("members", "${c.members+1} sounds  ▾", .Fill, .Fixed(18.0), v.style(l.words(if c.selected { l.on_clip } else { l.muted }, l.label_size)))
+                    let info = c.info("Merged sounds", "This channel carries ${c.members+1} sounds merged into one. A click lists them, each with the way to split it off onto a strip of its own again.")
+                    v.on_input { move e => match e.kind {
+                        .Down { button: .Left, .. } => .Send(.Channels(.List { sample: c.sample.clone(), x: e.rect.x, y: e.rect.y }))
+                        _ => hover_reply(s.hovered_info, info, e.kind)
+                    } }
+                } else if last != "" { v.text_box("rest", last, .Fill, .Fixed(15.0), style) }
                 if c.channel is .Keys || c.channel is .Mic {
                     let note = if c.channel is .Keys { instrument_name(desk).clone() } else { mic.clone() }
                     v.text("note", note, v.style(l.words(l.muted, l.hint_size)))
@@ -169,10 +167,13 @@ fn draw_strip(mut v: ui.View<Msg>, c: Channel, number: u64, soloed: bool, s: Sta
         }
         if c.channel is .Sound {
             let info = c.info("Sound", if c.selected { "The sound in hand: the brush, or the sound of the selected stroke, which is why its strip is marked. A click makes it the brush and switches to the paint tool. A double-click opens its chain." } else { "Makes this sound the brush and switches to the paint tool, so the next stroke you paint is this sound. Its strip is then the marked one. A double-click opens its chain." })
-            v.on_input { move e => match e.kind {
-                .Down { button: .Left, clicks } => if clicks == 2 { .Send(.OpenChain { tab: .Sound, owner: c.track.clone() }) } else { .Send(.SelectStrip(c.track.clone())) }
-                k => hover_reply(s.hovered_info, info, k)
-            } }
+            if c.scroll.is_some() && c.sample != "" { sound_name(mut v, s, c, number, move info) }
+            else {
+                v.on_input { move e => match e.kind {
+                    .Down { button: .Left, clicks } => if clicks == 2 { .Send(.OpenChain { tab: .Sound, owner: c.track.clone() }) } else { .Send(.SelectStrip(c.track.clone())) }
+                    k => hover_reply(s.hovered_info, info, k)
+                } }
+            }
         }
         if master { readings(mut v, c, s, desk, l) }
         else { balance(mut v, c, number, s, hue, l) }

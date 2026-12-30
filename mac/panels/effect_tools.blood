@@ -1,0 +1,163 @@
+namespace town.panels
+
+priv enum ChainError { Invalid(str) }
+
+pub struct Adding {
+    to: u64, number: u64, owner: str, instance: str, args: std.json.Value
+}
+
+priv fn chain_owner(score: town.score.Score, args: std.json.Value) -> str fails { ChainError } {
+    let channel = args.get("channel") ?? .Null
+    match channel.as_str() ?? "" {
+        "master" => return "master"
+        "input" => for t in score.tracks { if t is .Live { id, .. } { return id.clone() } }
+        "instrument" => for t in score.tracks { if t is .Instrument { id, .. } { return id.clone() } }
+        "sound" => {
+            let n = args.get("soundId") ?? .Null
+            let .Some(id) = n.as_i64() else { fail .Invalid("The \"sound\" channel needs a soundId: which sound's strokes?") }
+            for t in score.tracks {
+                if t is .Audio { id: track, .. } && track == "brush-$id" { return town.piece.sound_strip_owner(score, "$id") }
+            }
+            fail .Invalid("Sound $id has no track yet. Add a stroke of it first.")
+        }
+        _ => fail .Invalid("Choose input, instrument, master or sound.")
+    }
+    fail .Invalid("This piece has no such channel.")
+}
+
+priv fn describe_device(desk: town.desk.Town, d: town.score.Device, index: Option<u64>) -> std.json.Value {
+    let row = std.json.object()
+    let params = d.params.clone()
+    let name = d.device_id.clone()
+    let note = "This device is not in the catalog on this Mac."
+    if desk.catalog.find(d.device_id) is .Some(a) {
+        name = a.name.clone()
+        note = silent(desk, a)
+        if note == "" {
+            for k in a.knobs { params.insert(k.key.clone(), (reading(d,k)*10000.0).round()/10000.0) }
+            if d.preset is .Some(p) && a.presets.find_index({ x => x.name == p || x.id == p }).is_none() {
+                row.push("presetNotInThisBuild", .Str { value: p.clone() })
+            }
+        }
+    }
+    row.push("deviceId", .Str { value: d.device_id.clone() })
+    if index is .Some(i) {
+        row.push("index", std.json.Value.from_u64(i))
+        row.push("name", .Str { value: name })
+        row.push("bypass", .Bool { value: d.bypass })
+        if d.id.starts_with("desk:") { row.push("deskOfTheMix", .Bool { value: true }) }
+        if note == "" && d.device_id.starts_with("native:") { row.push("hasOwnWindow", .Bool { value: true }) }
+        let lfos = town.piece.knob_lfos(desk.piece.session.score, .Some(d.id.clone()))
+        if !lfos.is_empty() {
+            let knobs = std.json.object()
+            for lfo in lfos {
+                let settings = std.json.object()
+                settings.push("shape", .Str { value: lfo.shape.clone() })
+                settings.push("rateHz", std.json.Value.from_f64((lfo.rate_hz*10000.0).round()/10000.0))
+                settings.push("depth", std.json.Value.from_f64((lfo.depth*10000.0).round()/10000.0))
+                knobs.push(lfo.param, settings.finish())
+            }
+            row.push("lfos", knobs.finish())
+        }
+    }
+    if note != "" {
+        row.push("unavailable", .Bool { value: true })
+        row.push("note", .Str { value: note })
+        if d.preset is .Some(p) { row.push("preset", .Str { value: p.clone() }) }
+    }
+    let values = std.json.object()
+    for k in params.keys_view() { values.push(k.clone(), std.json.Value.from_f64(params.get(k) ?? 0.0)) }
+    row.push("params", values.finish())
+    row.finish()
+}
+
+priv fn describe_chain(desk: town.desk.Town, owner: str, args: std.json.Value) -> std.json.Value {
+    let score = desk.piece.session.score
+    let result = std.json.object()
+    let channel = args.get("channel") ?? .Null
+    let painted = channel.as_str() == .Some("sound")
+    result.push("channel", channel)
+    for t in score.tracks {
+        if t is .Instrument { id, device, .. } && id == owner { result.push("instrument", describe_device(desk, device, .None)) }
+        if painted && t is .Audio { id, name, .. } && args.get_view("soundId") is .Some(n) && n.as_i64() is .Some(sid) && id == "brush-$sid" {
+            let sound = std.json.object()
+            sound.push("soundId", std.json.Value.from_i64(sid))
+            sound.push("name", .Str { value: name.clone() })
+            result.push("sound", sound.finish())
+        }
+    }
+    let effects = std.buf.new<std.json.Value>()
+    for device in owner_inserts(score, owner) {
+        if device.id == "$owner-trim" { continue }
+        effects.push(describe_device(desk, device, .Some(effects.len())))
+    }
+    result.push("effects", .List { items: move effects })
+    result.push("undoable", .Bool { value: true })
+    result.finish()
+}
+
+priv fn effect_to_add(desk: town.desk.Town, args: std.json.Value, owner: str) -> (town.score.Device, u64) fails { ChainError } {
+    let score = desk.piece.session.score
+    let value = args.get("deviceId") ?? .Null
+    let id = value.as_str() ?? ""
+    let .Some(a) = desk.catalog.find(id) else { fail .Invalid("There is no effect with deviceId '$id'.") }
+    let native = id.starts_with("native:")
+    if (native && a.kind != "effect") || (!native && a.notes) { fail .Invalid("${a.name} is not an effect.") }
+    let why = silent(desk, a)
+    if why != "" { fail .Invalid(why) }
+    let device = town.score.Device { id: fresh_device_id(score,id), device_id: id.clone(), params: Map.new() }
+    if args.get_view("bypass") is .Some(b) {
+        let .Some(on) = b.as_bool() else { fail .Invalid("Give bypass as true or false.") }
+        device.bypass = on
+    }
+    if args.get_view("preset") is .Some(p) {
+        let .Some(i) = a.presets.find_index({ x => p.as_str() == .Some(x.name.clone()) }) else { fail .Invalid("${a.name} has no preset by that name.") }
+        device.params = a.presets[i].params.clone()
+        device.preset = .Some(a.presets[i].name.clone())
+    }
+    if args.get_view("params") is .Some(p) {
+        let .Object { keys, values } = p else { fail .Invalid("Give params as an object.") }
+        for i in 0u64..keys.len() {
+            let key = keys[i]
+            let .Some(j) = a.knobs.find_index({ k => k.key == key }) else { fail .Invalid("${a.name} has no knob named $key.") }
+            let k = a.knobs[j]
+            let .Some(n) = values[i].as_f64() else { fail .Invalid("Give $key as a number.") }
+            if n < k.least || n > k.most || (!k.choices.is_empty() && n != n.floor()) { fail .Invalid("$key goes from ${k.least} to ${k.most}.") }
+            device.params.insert(key.clone(), n)
+        }
+    }
+    let inserts = owner_inserts(score, owner)
+    let last = append_index(score, owner) ?? inserts.len()
+    let index = last
+    if args.get_view("index") is .Some(at) {
+        let .Some(i) = at.as_u64() else { fail .Invalid("Give index as a whole number from zero.") }
+        let pinned = if !inserts.is_empty() && inserts[0].id == "$owner-trim" { 1u64 } else { 0u64 }
+        index = pinned + std.num.min(i, last-pinned)
+    }
+    (move device, index)
+}
+
+fn channel_tool(mut s: State, desk: town.desk.Town, errand: town.desk.Errand, mut out: town.desk.Asks) {
+    let to = errand.id
+    let owner = chain_owner(desk.piece.session.score, errand.with) catch {
+        ChainError.Invalid(why) => { let _ = out.ask(.Reply { to, outcome: .Refused { why } }); return }
+    }
+    if errand.tool == "get_channel" {
+        let _ = out.ask(.Reply { to, outcome: .Told(describe_chain(desk, owner, errand.with)) })
+        return
+    }
+    let (device, index) = effect_to_add(desk, errand.with, owner) catch {
+        ChainError.Invalid(why) => { let _ = out.ask(.Reply { to, outcome: .Refused { why } }); return }
+    }
+    let job = Adding { to, number: desk.piece.number, owner: owner.clone(), instance: device.id.clone(), args: errand.with.clone() }
+    let id = out.ask(.Edit(town.score.Edit { label: "Add ${device.device_id}", operations: [.AddDevice { owner, device, index: .Some(index) }] }))
+    s.adding.insert(id, move job)
+}
+
+fn answer_effect(desk: town.desk.Town, job: Adding, answer: town.desk.Answer, mut out: town.desk.Asks) {
+    let outcome: town.desk.Outcome = if !(answer.outcome is .Done) { answer.outcome.clone() }
+        else if desk.piece.number != job.number || device_owner(desk.piece.session.score, job.instance) != job.owner {
+            .Refused { why: "The effect was undone or taken out while it was being made." }
+        } else { .Told(describe_chain(desk, job.owner, job.args)) }
+    let _ = out.ask(.Reply { to: job.to, outcome: move outcome })
+}

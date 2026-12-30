@@ -899,3 +899,180 @@ test "Settings uses the piece's edits for time, length, alignment and clearing t
         assert send(mut s, desk, .Sheets(.Tap)).all.is_empty()
     }
 }
+
+priv fn tool_call(tool: str, raw: str) -> Msg {
+    .Do(town.desk.Errand { id: 37, tool: tool.clone(), with: std.json.Value.parse(raw) ?? .Null })
+}
+
+test "add_effect waits for the edit and get_channel reads Chorus back on input" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        let h = town.piece.History.new()
+        desk.catalog.sounds.push(town.sound.About {
+            id: "chorus", name: "Chorus", kind: "wasm", category: "modulation", notes: false, floats: 0, library: "chorus.dylib", samples: [], presets: []
+            knobs: [town.sound.Knob { key: "mix", name: "Mix", index: 7, least: 0.0, most: 1.0, start: 0.5, choices: [] }]
+        })
+        let add = send(mut s, desk, tool_call("add_effect", r#"{"channel":"input","deviceId":"chorus","params":{"mix":0.35}}"#))
+        assert add.all.len() == 1
+        let .Edit(e) = add.all[0].ask else { assert false; return }
+        assert e.label == "Add chorus" && e.operations[0] is .AddDevice { owner, .. } && owner == "input"
+        h.does(mut desk.piece.session.score, e.clone())?
+        let done = send(mut s, desk, .Answer(town.desk.Answer { id: add.all[0].id, outcome: .Done }))
+        let .Reply { to: 37, outcome: .Told(report) } = done.all[0].ask else { assert false; return }
+        let read = send(mut s, desk, tool_call("get_channel", r#"{"channel":"input"}"#))
+        let .Reply { outcome: .Told(now), .. } = read.all[0].ask else { assert false; return }
+        assert std.json.encode(report) == std.json.encode(now)
+        let .Some(.List { items }) = now.get_view("effects") else { assert false; return }
+        assert items.len() == 1 && items[0].get("index")?.as_u64() == .Some(0)
+        assert items[0].get("deviceId")?.as_str() == .Some("chorus") && items[0].get("params")?.get("mix")?.as_f64() == .Some(0.35)
+        h.undo(mut desk.piece.session.score)?
+        assert owner_inserts(desk.piece.session.score, "input").is_empty()
+    }
+}
+
+test "effect indices skip trim, protect the limiter and keep the instrument apart" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        let s = State {}
+        let sound = send(mut s, desk, tool_call("add_effect", r#"{"channel":"sound","soundId":1000000101,"index":0,"deviceId":"filter","preset":"Low-pass gentle","params":{"type":1},"bypass":true}"#))
+        let .Edit(e) = sound.all[0].ask else { assert false; return }
+        let .AddDevice { owner, device, index: .Some(1) } = e.operations[0] else { assert false; return }
+        assert owner == "brush-1000000101" && device.bypass && device.params.get("frequency")? == 4000.0 && device.params.get("type")? == 1.0
+        let refused = send(mut s, desk, .Answer(town.desk.Answer { id: sound.all[0].id, outcome: .Refused { why: "Not now." } }))
+        assert refused.all[0].ask is .Reply { to: 37, outcome: .Refused { why } } && why == "Not now."
+        let master = send(mut s, desk, tool_call("add_effect", r#"{"channel":"master","deviceId":"filter","index":99}"#))
+        assert master.all[0].ask is .Edit(edit) && edit.operations[0] is .AddDevice { index: .Some(2), .. }
+        let keys = send(mut s, desk, tool_call("get_channel", r#"{"channel":"instrument"}"#))
+        let .Reply { outcome: .Told(chain), .. } = keys.all[0].ask else { assert false; return }
+        assert chain.get_view("instrument").is_some() && chain.get("effects")? is .List { items } && items.len() == 0
+    }
+}
+
+priv fn draw_channels(p: MenuPress, mut v: ui.View<Msg>) {
+    v.stack("window", ui.Box { h: .Fill }) { mut v =>
+        bottom(p.panels, p.desk, mut v)
+        menus(p.panels, p.desk, mut v)
+    }
+}
+
+test "a sound name selects on click, merges on drag, and its member splits off again" {
+    provide { std.sys.Host } {
+        let p = MenuPress { desk: test_town()?, panels: State {}, asks: town.desk.Asks.new(.Panels, 1) }
+        p.desk.browser = false
+        let w = ui.Scene.open<Msg>(1024, 1000.0, 300.0)
+        w.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(p, mut sh, ui.OutlineText {}, draw_channels)
+        w.input_with(mut p, .Down { x: 50.0, y: 20.0 }, draw_channels, press_menu)
+        w.input_with(mut p, .Up { x: 50.0, y: 20.0 }, draw_channels, press_menu)
+        assert p.asks.all.find_index({ r => r.ask is .Take(.Strip { owner: "brush-1000000101" }) }).is_some()
+        w.input_with(mut p, .Down { x: 165.0, y: 20.0 }, draw_channels, press_menu)
+        assert hears(p.panels,p.desk,input(.Blur)) is .Pass
+        let _ = send(mut p.panels,p.desk,.WatchPeaks)
+        w.input_with(mut p, .Move { x: 130.0, y: 20.0 }, draw_channels, press_menu)
+        let _ = send(mut p.panels,p.desk,.WatchPeaks)
+        w.input_with(mut p, .Move { x: 55.0, y: 20.0 }, draw_channels, press_menu)
+        assert p.panels.name_drag is .Some(d) && d.over == "1000000101"
+        w.input_with(mut p, .Up { x: 55.0, y: 20.0 }, draw_channels, press_menu)
+        let h = town.piece.History.new()
+        let .Some(i) = p.asks.all.find_index({ r => r.ask is .Edit(_) }) else { assert false; return }
+        let .Edit(merge) = p.asks.all[i].ask else { assert false; return }
+        h.does(mut p.desk.piece.session.score, merge.clone())?
+        assert channels(p.desk)[0].members == 1
+        let read = send(mut p.panels, p.desk, tool_call("get_channel", r#"{"channel":"sound","soundId":1000000108}"#))
+        assert read.all[0].ask is .Reply { outcome: .Told(report), .. } && report.get("sound")?.get("name")?.as_str() == .Some("Warm pad Dm9")
+        let _ = send(mut p.panels, p.desk, .Channels(.List { sample: "1000000101", x: 45.0, y: 30.0 }))
+        let result = send(mut p.panels, p.desk, .Channels(.Choose("1000000108")))
+        let .Edit(split) = result.all[0].ask else { assert false; return }
+        h.does(mut p.desk.piece.session.score, split.clone())?
+        assert channels(p.desk)[0].members == 0
+        h.undo(mut p.desk.piece.session.score)?
+        assert channels(p.desk)[0].members == 1
+    }
+}
+
+priv fn merge_first(mut s: State, desk: town.desk.Town) -> town.desk.Asks {
+    let _ = send(mut s, desk, .Channels(.Press(NameDrag { sample: "1000000101", x: 320.0, y: 420.0 })))
+    send(mut s, desk, .Channels(.Point { index: 1, x: 445.0, y: 420.0, over: true, up: true }))
+}
+
+test "both effects ask which to keep, and a merged member edits its shared bus" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        let h = town.piece.History.new()
+        let s = State {}
+        for id in ["1000000101", "1000000108"] {
+            let device = town.score.Device { id: "e$id", device_id: "filter", params: Map.new(), bypass: id == "1000000101" }
+            h.does(mut desk.piece.session.score, town.score.Edit { label: "Add filter", operations: [.AddDevice { owner: "brush-$id", device, index: .None }] })?
+        }
+        assert merge_first(mut s, desk).all.is_empty() && s.menu is .Channels && s.popup.mark == .Some("into")
+        let choice = send(mut s, desk, .Channels(.Choose("from")))
+        let .Edit(e) = choice.all[0].ask else { assert false; return }
+        h.does(mut desk.piece.session.score, e.clone())?
+        assert town.piece.channel_effects(desk.piece.session.score,"1000000108")[0].bypass
+        let add = send(mut s, desk, tool_call("add_effect", r#"{"channel":"sound","soundId":1000000101,"deviceId":"filter","index":0}"#))
+        assert add.all[0].ask is .Edit(edit) && edit.operations[0] is .AddDevice { owner: "channel-1000000108", index: .Some(0), .. }
+    }
+}
+
+test "merging a plug-in waits for capture and rechecks the target before moving" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let h = town.piece.History.new()
+        let s = State {}
+        let device = town.score.Device { id: "plug", device_id: "native:test", params: Map.new() }
+        h.does(mut desk.piece.session.score, town.score.Edit { label: "Add", operations: [.AddDevice { owner: "brush-1000000101", device, index: .None }] })?
+        let first = merge_first(mut s, desk)
+        assert first.all.len() == 1 && first.all[0].ask is .Have { part: .Plugins, tool: "capture_states", .. }
+        let no = send(mut s, desk, .Answer(town.desk.Answer { id: first.all[0].id, outcome: .Refused { why: "Editor busy." } }))
+        assert no.all.len() == 1 && no.all[0].ask is .Say { text: "Editor busy.", .. }
+        let second = merge_first(mut s, desk)
+        h.undo(mut desk.piece.session.score)?
+        let stale = send(mut s, desk, .Answer(town.desk.Answer { id: second.all[0].id, outcome: .Done }))
+        assert stale.all.len() == 1 && stale.all[0].ask is .Say { .. }
+        h.redo(mut desk.piece.session.score)?
+        let third = merge_first(mut s, desk)
+        let yes = send(mut s, desk, .Answer(town.desk.Answer { id: third.all[0].id, outcome: .Done }))
+        assert yes.all.len() == 1 && yes.all[0].ask is .Edit(_)
+    }
+}
+
+test "an effect knob adds a slow sine, changes shape and rate, and removes it without moving the knob" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        let s = State {}
+        let h = town.piece.History.new()
+        let _ = send(mut s, desk, .Lfo(.Open { id: "one", param: "frequency", x: 220.0, y: 440.0 }))
+        let add = send(mut s, desk, .Lfo(.Pick("add")))
+        let .Edit(first) = add.all[0].ask else { assert false; return }
+        assert first.label == "Add LFO"
+        h.does(mut desk.piece.session.score, first.clone())?
+        let .Some(wave) = town.piece.knob_lfo_of(desk.piece.session.score,"one","frequency") else { assert false; return }
+        assert wave.shape == "sine" && wave.rate_hz == 0.25 && wave.depth == 0.15
+        let change = send(mut s, desk, .Lfo(.Shape("rampDown")))
+        let .Edit(shape) = change.all[0].ask else { assert false; return }
+        h.does(mut desk.piece.session.score, shape.clone())?
+        let _ = send(mut s, desk, .Lfo(.Type(.Rate,ui.Id.none(),"8 s")))
+        let typed = send(mut s, desk, .Lfo(.Apply))
+        let .Edit(rate) = typed.all[0].ask else { assert false; return }
+        h.does(mut desk.piece.session.score, rate.clone())?
+        for n in [0.4f64,0.65] {
+            let slide = send(mut s, desk, .Lfo(.Slide(.Depth,n)))
+            let .Moving(edit) = slide.all[0].ask else { assert false; return }
+            h.moves(mut desk.piece.session.score, edit.clone())?
+        }
+        let end = send(mut s, desk, .Lfo(.End(false)))
+        let .Edit(done) = end.all[0].ask else { assert false; return }
+        h.does(mut desk.piece.session.score, done.clone())?
+        assert send(mut s, desk, .Lfo(.End(false))).all.is_empty()
+        assert town.piece.knob_lfo_of(desk.piece.session.score,"one","frequency") is .Some(w) && w.depth == 0.65 && w.shape == "rampDown" && w.rate_hz == 0.125
+        h.undo(mut desk.piece.session.score)?
+        assert town.piece.knob_lfo_of(desk.piece.session.score,"one","frequency") is .Some(w) && w.depth == 0.15
+        let remove = send(mut s, desk, .Lfo(.Pick("remove")))
+        let .Edit(last) = remove.all[0].ask else { assert false; return }
+        h.does(mut desk.piece.session.score, last.clone())?
+        assert town.piece.knob_lfo_of(desk.piece.session.score,"one","frequency").is_none()
+        assert desk.piece.session.score.master.inserts[0].params.get("frequency")? == 4000.0
+    }
+}

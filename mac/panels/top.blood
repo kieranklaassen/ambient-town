@@ -283,10 +283,13 @@ priv fn confirm_new(mut v: ui.View<Msg>, desk: town.desk.Town, l: town.pro.Look)
 /// Draws the menu that is open, over all of the window. The app calls it last.
 pub fn menus(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
     if desk.focus && desk.sheet is .None { sheet_keys(mut v) }
+    if s.name_drag is .Some(d) && d.moved { carried_name(mut v, desk, d) }
     if !menu_open(s, desk) { return }
     let l = town.pro.Look.of(desk.scheme)
     if s.menu is .ConfirmNew { confirm_new(mut v, desk, l); return }
     if s.menu is .Desk { desk_menu(mut v, s, desk, l); return }
+    if s.menu is .Channels { channel_menu(mut v, s, desk, l); return }
+    if s.menu is .Lfo { lfo_menu(mut v, s, desk, l); return }
     if s.menu is .Rack { rack_menu(s, desk, mut v, l); return }
     // A pressed menu row has focus too. Hiding it while typing is true loses its mouse-up.
     let p = places(desk, mut v, l)

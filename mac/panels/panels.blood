@@ -5,7 +5,7 @@ namespace town.panels
 pub enum DragKind { Level, Pan }
 
 @derive(Copy, Eq)
-pub enum TopMenu { None, File, KeepSource, KeyRoot, KeyScale, Tuning, More, Rack, ConfirmNew, Desk }
+pub enum TopMenu { None, File, KeepSource, KeyRoot, KeyScale, Tuning, More, Rack, ConfirmNew, Desk, Channels, Lfo }
 
 pub enum KeyChoice { Root(u8), Scale(str), Tuning(str) }
 
@@ -57,6 +57,8 @@ pub enum Msg {
     MenuInfo(town.pro.Info)
     Rack(RackMsg)
     Desk(DeskMsg)
+    Channels(ChannelMsg)
+    Lfo(LfoMsg)
     CarriedEffect { effect: town.desk.CarriedEffect, width: f32, height: f32, keys_x: f32 }
     Browser
     Agent
@@ -115,6 +117,9 @@ pub struct State {
     pub before_mix: Option<(town.desk.Tab, bool)> = .None
     pub held: Vec<u32> = []
     pub scroll: f32 = 0.0
+    pub name_drag: Option<NameDrag> = .None
+    pub joining: Option<Joining> = .None
+    pub lfo: LfoPanel = LfoPanel {}
     pub drag: Option<Drag> = .None
     pub hovered_info: str = ""
     pub peaks: Vec<PeakEntry> = []
@@ -129,6 +134,7 @@ pub struct State {
     pub edit_text: str = ""
     pub pending: Vec<PendingAsk> = []
     pub rounds: Map<u64, u64> = Map.new()
+    pub adding: Map<u64, Adding> = Map.new()
 }
 
 /// Human label for `desk.takes.keep_from`.
@@ -405,7 +411,7 @@ fn ask_named(mut s: State, mut out: town.desk.Asks, title: str, move what: town.
     s.pending.push(PendingAsk { id, title: title.clone() })
 }
 
-priv fn pick_sound(mut s: State, desk: town.desk.Town, owner: str, mut out: town.desk.Asks) {
+fn pick_sound(mut s: State, desk: town.desk.Town, owner: str, mut out: town.desk.Asks) {
     let score = desk.piece.session.score
     for t in score.tracks {
         if t is .Audio { id, clips, .. } && id == owner {
@@ -803,6 +809,7 @@ priv fn handle_show_channel(mut s: State, desk: town.desk.Town, errand: town.des
 
 priv fn handle_errand(mut s: State, desk: town.desk.Town, errand: town.desk.Errand, mut out: town.desk.Asks) {
     if errand.tool == "set_pass" { set_pass(mut s, errand, mut out); return }
+    if errand.tool == "get_channel" || errand.tool == "add_effect" { channel_tool(mut s, desk, errand, mut out); return }
     if errand.tool == "set_layout" {
         handle_set_layout(mut s, desk, errand, mut out)
         return
@@ -831,6 +838,7 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
         // The app sends `WatchPeaks` each time it has read the levels.
         .Begin | .WatchPeaks => {
             if s.sliding.is_some() && !menu_open(s, desk) { desk_on(mut s, desk, .Cancel, mut out) }
+            if s.lfo.moving.is_some() && !menu_open(s, desk) { finish_lfo(mut s, true, mut out) }
             sync_peaks(mut s, desk)
         }
         .CarriedEffect { effect, width, height, keys_x } => carry_effect(mut s, desk, move effect, width, height, keys_x, mut out)
@@ -849,6 +857,11 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
         }
         .Answer(ans) => {
             if s.rounds.remove(ans.id) is .Some(to) { answer_pass(desk, to, ans, mut out); return }
+            if s.adding.remove(ans.id) is .Some(job) { answer_effect(desk, job, ans, mut out); return }
+            if s.joining is .Some(j) && j.waiting == .Some(ans.id) {
+                let job = std.mem.take(mut s.joining)
+                if ans.outcome is .Done && job is .Some(ready) { apply_channels(mut s, desk, ready, mut out) }
+            }
             if take_matches(mut s.sheets, desk, ans) {
                 s.pending.retain { p => p.id != ans.id }
                 return
@@ -915,7 +928,12 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
             s.popup.take(e, desk.turns)
             let next: Msg = match move e {
                 .Walk { info, .. } => .MenuInfo(move info)
-                .Pick { id, .. } => if s.menu is .Rack { .Rack(.Pick(move id)) } else { picked(s.menu, desk, id) }
+                .Pick { id, .. } => match s.menu {
+                    .Rack => .Rack(.Pick(move id))
+                    .Channels => .Channels(.Choose(move id))
+                    .Lfo => .Lfo(.Pick(move id))
+                    _ => picked(s.menu, desk, id)
+                }
                 .Close => .CloseMenu
                 .Undo => .Undo
                 .Redo => .Redo
@@ -925,7 +943,11 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
         }
         .Rack(event) => rack_on(mut s, desk, move event, mut out, mut cmds)
         .Desk(event) => desk_on(mut s, desk, move event, mut out)
+        .Channels(event) => channel_on(mut s, desk, move event, mut out)
+        .Lfo(event) => lfo_on(mut s, desk, move event, mut out, mut cmds)
         .CloseMenu => {
+            if s.menu is .Lfo { finish_lfo(mut s, true, mut out); s.lfo = LfoPanel {} }
+            if s.menu is .Channels { s.joining = .None }
             if s.sliding.is_some() { desk_on(mut s, desk, .Cancel, mut out) }
             s.menu = .None
         }
