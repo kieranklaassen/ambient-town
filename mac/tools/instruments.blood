@@ -20,6 +20,7 @@ pub fn instruments() -> Vec<SoundEntry> {
         mapped_sound("fm-glass", "bells/glass", [])
         mapped_sound("ice", "bells/ice", [])
         mapped_sound("mallets", "bells/mallets", [rename_knob("instrument", "bars")])
+        mapped_sound("modal-bells", "bells/modal_bells", [])
         mapped_sound("slow-accord", "bells/slow_accord", [rename_knob("bend", "reach")])
         mapped_sound("tierce-bells", "bells/tierce_bells", [])
         mapped_sound("twin-bars", "bells/twin_bars", [rename_knob("bar", "material")])
