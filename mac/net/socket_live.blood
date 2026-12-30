@@ -1,0 +1,253 @@
+namespace town.net
+
+// Darwin's 64-bit Block_literal_1, as in ports/core_audio.blood. Unlike a global
+// block, each completion belongs to just one socket. Foundation copies it before
+// returning. Copy and dispose own the captures even if it never calls the block.
+// No pointer into Blood storage survives the call. The slot does not own the task.
+@repr(C) @derive(Copy)
+pub struct SocketBlock {
+    isa: u64, flags: u32 = 0x42000000, reserved: u32 = 0, invoke: u64, descriptor: u64
+    storage: u64, lock: u64, slot: u64
+}
+
+@repr(C) @derive(Copy)
+pub struct SocketDescriptor {
+    reserved: u64 = 0, size: u64, copy: u64, dispose: u64, signature: u64
+}
+
+@target(os: "macos") @c_fn("town_net_block_copy")
+pub fn socket_block_copy(_to: u64, from: u64) {
+    provide { std.Unsafe } { provide { Mac } {
+        let b = std.ffi.Ptr.from_raw<SocketBlock>(from).read()
+        let _ = retain_raw_obj(b.storage)
+        let _ = retain_raw_obj(b.lock)
+        let _ = retain_raw_obj(b.slot)
+    } }
+}
+
+@target(os: "macos") @c_fn("town_net_block_dispose")
+pub fn socket_block_dispose(raw: u64) {
+    provide { std.Unsafe } { provide { Mac } {
+        let b = std.ffi.Ptr.from_raw<SocketBlock>(raw).read()
+        release_raw_obj(b.slot)
+        release_raw_obj(b.lock)
+        release_raw_obj(b.storage)
+    } }
+}
+
+// A single unread frame and one outstanding send. Only the caller re-arms reads.
+priv const SOCKET_TEXT: u64 = 13
+priv const SOCKET_SENDING: u64 = 14
+
+@target(os: "macos") @c_fn("town_net_socket_sent")
+pub fn socket_sent(raw: u64, error: Option<ObjcId>) {
+    provide { std.Unsafe } { provide { Mac } {
+        socket_done(std.ffi.Ptr.from_raw<SocketBlock>(raw).read(), false, .None, error)
+    } }
+}
+
+@target(os: "macos") @c_fn("town_net_socket_received")
+pub fn socket_received(raw: u64, msg: Option<ObjcId>, error: Option<ObjcId>) {
+    provide { std.Unsafe } { provide { Mac } {
+        socket_done(std.ffi.Ptr.from_raw<SocketBlock>(raw).read(), true, msg, error)
+    } }
+}
+
+priv fn socket_done(b: SocketBlock, reading: bool, msg: Option<ObjcId>, error: Option<ObjcId>) needs { Mac } {
+    if !(std.os.target() is .MacOs) { return }
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let text: Option<ObjcId> = .None
+    if msg is .Some(m) && Mac.message_text(m) is .Some(t) && Mac.string_bytes(t, NS_UTF8_ENCODING) <= SOCKET_MAX_BYTES {
+        text = .Some(t)
+    }
+    let lock = ObjcId { raw: b.lock }
+    let slot = ObjcId { raw: b.slot }
+    Mac.nslock_lock(lock)
+    defer Mac.nslock_unlock(lock)
+    if dict_get_u64(slot, SLOT_KEY_STATE) != STATE_PENDING { return }
+    if error is .Some(_) || (reading && text is .None) {
+        dict_set_u64(slot, SLOT_KEY_STATE, STATE_FAILED)
+        dict_set_u64(slot, SLOT_KEY_REASON, reason_to_code(if error is .Some(_) { .NotReachable } else { .Other }))
+    } else if text is .Some(t) { dict_set_obj(slot, SOCKET_TEXT, t) }
+    else { dict_remove_u64(slot, SOCKET_SENDING) }
+}
+
+priv fn submit(task: ObjcId, lock: ObjcId, slot: ObjcId, message: Option<ObjcId>) -> bool needs { Mac } {
+    if !(std.os.target() is .MacOs) { return false }
+    let read = message is .None
+    let desc = SocketDescriptor {
+        size: std.mem.size_of<SocketBlock>(), copy: Mac.block_copy().raw(), dispose: Mac.block_dispose().raw()
+        signature: if read { c"v24@?0@8@16".as_ptr() } else { c"v16@?0@8".as_ptr() }
+    }
+    let .Some(raw) = Mac.alloc(Mac.nsdata_cls()) else { return false }
+    let .Some(data) = Mac.descriptor(raw, desc, std.mem.size_of<SocketDescriptor>()) else { return false }
+    defer Mac.release(data)
+    let block = SocketBlock {
+        isa: Mac.stack_block().raw(), descriptor: Mac.data_bytes(data), storage: data.raw
+        invoke: if read { Mac.socket_received().raw() } else { Mac.socket_sent().raw() }
+        lock: lock.raw, slot: slot.raw
+    }
+    if message is .Some(m) { Mac.socket_send(task, m, block) }
+    else { Mac.socket_receive(task, block) }
+    true
+}
+
+// The layer owns these four objects until live_close. Only its caller opens or
+// closes a task. The delegate and completions share the lock, never the layer.
+@derive(Copy)
+priv struct SocketHub { session: ObjcId, lock: ObjcId, active: ObjcId, tasks: ObjcId }
+
+priv fn socket_hub(handle: std.sync.Shared<std.sync.Mutex<LiveState>>) -> Option<SocketHub> {
+    std.sync.Shared.with_mutex<LiveState, Option<SocketHub>>(handle, |mut st: LiveState| -> Option<SocketHub> {
+        if st.session == 0 { return .None }
+        .Some(SocketHub {
+            session: ObjcId { raw: st.session }, lock: ObjcId { raw: st.lock }
+            active: ObjcId { raw: st.by_id }, tasks: ObjcId { raw: st.by_task }
+        })
+    })
+}
+
+priv fn set_header(req: ObjcId, header: Header) -> bool needs { Mac } {
+    if !(std.os.target() is .MacOs) { return false }
+    let .Some(name) = make_nsstring(header.name) else { return false }
+    defer Mac.release(name)
+    let .Some(value) = make_nsstring(header.value) else { return false }
+    defer Mac.release(value)
+    Mac.mreq_set_header(req, value, name)
+    true
+}
+
+priv fn socket_open(h: SocketHub, request: Request) -> Option<u64> needs { Mac } {
+    if !(std.os.target() is .MacOs) { return .None }
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    Mac.nslock_lock(h.lock)
+    let busy = dict_get_obj(h.active, 0) is .Some(_)
+    Mac.nslock_unlock(h.lock)
+    if busy { return .None }
+    let .Some(address) = make_nsstring(request.url) else { return .None }
+    defer Mac.release(address)
+    let .Some(url) = Mac.nsurl_with_string(Mac.nsurl_cls(), address) else { return .None }
+    let .Some(req) = Mac.mreq_with_url(Mac.mreq_cls(), url, NS_CACHE_RELOAD_IGNORING_LOCAL, 30.0) else { return .None }
+    Mac.mreq_set_cookies(req, 0)
+    for header in request.headers { if !set_header(req, header) { return .None } }
+    let .Some(slot) = new_mdict() else { return .None }
+    defer Mac.release(slot)
+    let .Some(task) = Mac.socket_task(h.session, req) else { return .None }
+    Mac.socket_limit(task, SOCKET_MAX_BYTES.to_i64())
+    let id = Mac.task_id(task)
+    if id == 0 { Mac.task_cancel(task); return .None }
+    Mac.nslock_lock(h.lock)
+    dict_set_obj(h.active, 0, task)
+    dict_set_obj(h.active, id, slot)
+    dict_set_obj(h.tasks, id, slot)
+    Mac.nslock_unlock(h.lock)
+    Mac.task_resume(task)
+    if !submit(task, h.lock, slot, .None) { socket_close(h, id); return .None }
+    .Some(id)
+}
+
+priv fn socket_close(h: SocketHub, id: u64) needs { Mac } {
+    if !(std.os.target() is .MacOs) || id == 0 { return }
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    Mac.nslock_lock(h.lock)
+    let task = 0u64
+    if dict_get_obj(h.active, id) is .Some(slot) {
+        dict_set_u64(slot, SLOT_KEY_STATE, STATE_FAILED)
+        if dict_get_obj(h.active, 0) is .Some(t) { task = retain_raw_obj(t.raw) }
+        dict_remove_u64(h.tasks, id)
+        Mac.mdict_clear(h.active)
+    }
+    Mac.nslock_unlock(h.lock)
+    if task != 0 {
+        Mac.socket_close(ObjcId { raw: task }, 1000, .None)
+        release_raw_obj(task)
+    }
+}
+
+// Take references while locked, then convert strings and call Foundation unlocked.
+priv fn socket_pair(h: SocketHub, id: u64) -> Option<(ObjcId, ObjcId)> needs { Mac } {
+    if !(std.os.target() is .MacOs) || id == 0 { return .None }
+    Mac.nslock_lock(h.lock)
+    defer Mac.nslock_unlock(h.lock)
+    let .Some(t) = dict_get_obj(h.active, 0) else { return .None }
+    let .Some(s) = dict_get_obj(h.active, id) else { return .None }
+    let .Some(task) = Mac.retain(t) else { return .None }
+    let .Some(slot) = Mac.retain(s) else { Mac.release(task); return .None }
+    .Some((task, slot))
+}
+
+priv fn socket_send(h: SocketHub, id: u64, text: str) -> SocketSend needs { Mac } {
+    if !(std.os.target() is .MacOs) { return .Closed }
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let .Some((task, slot)) = socket_pair(h, id) else { return .Closed }
+    defer Mac.release(task)
+    defer Mac.release(slot)
+    Mac.nslock_lock(h.lock)
+    let closed = dict_get_u64(slot, SLOT_KEY_STATE) != STATE_PENDING
+    let busy = dict_get_u64(slot, SOCKET_SENDING) != 0
+    Mac.nslock_unlock(h.lock)
+    if closed { return .Closed }
+    if text.len() > SOCKET_MAX_BYTES { return .TooLarge }
+    if busy { return .Busy }
+    let .Some(ns) = make_nsstring(text) else { return .Closed }
+    defer Mac.release(ns)
+    let .Some(raw) = Mac.alloc(Mac.message_cls()) else { return .Closed }
+    let .Some(message) = Mac.message_init(raw, ns) else { return .Closed }
+    defer Mac.release(message)
+    Mac.nslock_lock(h.lock)
+    dict_set_u64(slot, SOCKET_SENDING, 1)
+    Mac.nslock_unlock(h.lock)
+    if !submit(task, h.lock, slot, .Some(message)) { socket_close(h, id); return .Closed }
+    .Accepted
+}
+
+priv fn socket_receive(h: SocketHub, id: u64) -> SocketRead needs { Mac } {
+    if !(std.os.target() is .MacOs) { return .Closed(.Other) }
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let .Some((task, slot)) = socket_pair(h, id) else { return .Closed(.Cancelled) }
+    defer Mac.release(task)
+    defer Mac.release(slot)
+    Mac.nslock_lock(h.lock)
+    let state = dict_get_u64(slot, SLOT_KEY_STATE)
+    let reason = reason_from_code(dict_get_u64(slot, SLOT_KEY_REASON))
+    let text = 0u64
+    if dict_get_obj(slot, SOCKET_TEXT) is .Some(t) {
+        text = retain_raw_obj(t.raw)
+        dict_remove_u64(slot, SOCKET_TEXT)
+    }
+    Mac.nslock_unlock(h.lock)
+    // Cable's final disconnect (including reconnect:false) precedes EOF.
+    if text != 0 {
+        defer release_raw_obj(text)
+        if state == STATE_PENDING && !submit(task, h.lock, slot, .None) { socket_close(h, id) }
+        return .Text(read_nsstring(ObjcId { raw: text }))
+    }
+    if state == STATE_FAILED { return .Closed(reason) }
+    if state == STATE_ANSWERED { return .Closed(.Other) }
+    .Pending
+}
+
+/// A separate ephemeral session with Net's no-redirect delegate. Nothing survives its scope.
+pub layer SocketLive: Socket needs { Mac } {
+    let handle: std.sync.Shared<std.sync.Mutex<LiveState>> = live_open(true)
+    defer live_close(move handle)
+    fn open(server: str, bearer: str) -> Option<u64> {
+        let .Some(h) = socket_hub(handle) else { return .None }
+        let .Some(req) = handshake(server, bearer) else { return .None }
+        socket_open(h, req)
+    }
+    fn send(id: u64, text: str) -> SocketSend {
+        let .Some(h) = socket_hub(handle) else { return .Closed }
+        socket_send(h, id, text)
+    }
+    fn receive(id: u64) -> SocketRead {
+        let .Some(h) = socket_hub(handle) else { return .Closed(.Other) }
+        socket_receive(h, id)
+    }
+    fn close(id: u64) { if socket_hub(handle) is .Some(h) { socket_close(h, id) } }
+}
