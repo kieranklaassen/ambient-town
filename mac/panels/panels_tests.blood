@@ -683,11 +683,116 @@ test "a Keys drop measures from the scrolled origin, after the instrument and hi
     }
 }
 
+priv fn draw_mic(p: MenuPress, mut v: ui.View<Msg>) {
+    v.row("mic", ui.Box { h: .Fixed(300.0) }) { mut v =>
+        mic_strip(p.panels, p.desk, mut v)
+        v.spacer("takes", .Fixed(433.0), .Fill)
+        mic_chain(p.panels, p.desk, mut v)
+    }
+}
+
+test "Mic draws Add directly after Takes and edits the input chain" {
+    provide { std.sys.Host } {
+        let p = MenuPress { desk: filter_desk()?, panels: State {}, asks: town.desk.Asks.new(.Panels, 1) }
+        p.desk.tab = .Mic
+        p.desk.piece.session.score.tracks = [.Live { id: "input", name: "Mic", destination: .Master, strip: town.score.Strip { sends: [], inserts: [] } }]
+        let w = ui.Scene.open<Msg>(256, 900.0, 300.0)
+        w.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(p, mut sh, ui.OutlineText {}, draw_mic)
+        w.input_with(mut p, .Down { x: 612.0, y: 150.0 }, draw_mic, press_menu)
+        w.input_with(mut p, .Up { x: 612.0, y: 150.0 }, draw_mic, press_menu)
+        assert menu_open(p.panels, p.desk) && p.panels.rack.list is .Add
+        let choose = send(mut p.panels, p.desk, .Rack(.Pick("filter")))
+        assert choose.all[0].ask is .Edit(e) && e.operations[0] is .AddDevice { owner, .. } && owner == "input"
+    }
+}
+
+test "Mic drops skip the fixed strip, Takes and trim, not the first effect" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        desk.tab = .Mic
+        desk.browser = true
+        let s = State { bottom: false }
+        let strip = town.score.Strip { sends: [], inserts: [town.score.Device { id: "input-trim", device_id: "utility", params: Map.new() }] }
+        desk.piece.session.score.tracks = [.Live { id: "input", name: "Mic", destination: .Master, strip: strip.clone() }]
+        assert send(mut s, desk, carried(100.0, 100.0, false)).all.is_empty() && s.bottom
+        assert mic_chain_width(desk) == 118.0
+        assert send(mut s, desk, carried(832.0, 500.0, true, 833.0)).all.is_empty()
+        assert send(mut s, desk, carried(951.0, 500.0, true, 833.0)).all.is_empty()
+        let added = send(mut s, desk, carried(880.0, 500.0, true, 833.0))
+        assert added.all[0].ask is .Edit(e) && e.operations[0] is .AddDevice { owner, index: .Some(1), device } && owner == "input" && device.preset == .Some("gentle")
+        strip.inserts.push(town.score.Device { id: "filter-1", device_id: "filter", params: Map.new() })
+        desk.piece.session.score.tracks = [.Live { id: "input", name: "Mic", destination: .Master, strip }]
+        assert mic_chain_width(desk) == 332.0
+        assert send(mut s, desk, carried(385.0, 500.0, true, 350.0)).all.is_empty()
+        let before = send(mut s, desk, carried(430.0, 500.0, true, 350.0))
+        assert before.all[0].ask is .Edit(e) && e.operations[0] is .AddDevice { index: .Some(1), device, .. } && device.id == "filter-2"
+        let after = send(mut s, desk, carried(560.0, 500.0, true, 350.0))
+        assert after.all[0].ask is .Edit(e) && e.operations[0] is .AddDevice { index: .Some(2), .. }
+    }
+}
+
+test "the master reads linear RMS and holds only measured limiter reduction for two seconds" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        let s = State {}
+        assert master_rms(desk) is .None && reduction_words(s, desk) == "— dB"
+        desk.levels.insert("master", town.desk.Level { left: 0.7, right: 0.8, rms: 0.5, reduction_db: .Some(-3.5) })
+        let _ = send(mut s, desk, .WatchPeaks)
+        assert master_rms(desk) is .Some(n) && format_peak(n) == "−6.0"
+        desk.levels.insert("master", town.desk.Level { left: 0.0, right: 0.0, reduction_db: .Some(0.0) })
+        desk.now_ns = 1999999999
+        let _ = send(mut s, desk, .WatchPeaks)
+        assert reduction_words(s, desk) == "−3.5 dB"
+        desk.now_ns += 1
+        assert reduction_words(s, desk) == "0.0 dB"
+        desk.piece.session.score.master.inserts[2].bypass = true
+        assert reduction_words(s, desk) == "off"
+    }
+}
+
+test "a desk slider makes one undo step, Escape cancels it, and a strip can leave and return" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        let h = town.piece.History.new()
+        let _ = send(mut s, desk, .ToggleMenu(.Desk))
+        let pick = send(mut s, desk, .Desk(.Pick(.Some("iron-desk"))))
+        let .Edit(first) = pick.all[0].ask else { assert false; return }
+        h.does(mut desk.piece.session.score, first.clone())?
+        assert town.piece.mix_desk(desk.piece.session.score).desk == .Some("iron-desk")
+        assert send(mut s, desk, .Desk(.Slide(.Amount, 1.0))).all.is_empty()
+        assert send(mut s, desk, .Desk(.Release)).all.is_empty()
+        for value in [0.35f64, 1.53] {
+            let moved = send(mut s, desk, .Desk(.Slide(.Amount, value)))
+            let .Moving(edit) = moved.all[0].ask else { assert false; return }
+            h.moves(mut desk.piece.session.score, edit.clone())?
+        }
+        let end = send(mut s, desk, .Desk(.Release))
+        let .Edit(done) = end.all[0].ask else { assert false; return }
+        h.does(mut desk.piece.session.score, done.clone())?
+        assert town.piece.mix_desk(desk.piece.session.score).amount == 1.53
+        h.undo(mut desk.piece.session.score)?
+        assert town.piece.mix_desk(desk.piece.session.score).amount == 1.0
+        assert send(mut s, desk, .Desk(.Slide(.Hiss, 0.5))).all[0].ask is .Moving(_)
+        let .Send(cancel) = hears(s, desk, input(.Key { key: .Escape, repeat: false })) else { assert false; return }
+        assert send(mut s, desk, move cancel).all[0].ask is .Cancel
+        let off = send(mut s, desk, .Desk(.Off("synth")))
+        let .Edit(remove) = off.all[0].ask else { assert false; return }
+        h.does(mut desk.piece.session.score, remove.clone())?
+        let back = send(mut s, desk, .Desk(.Back(.Some(["synth"]))))
+        assert back.all[0].ask is .Edit(e) && e.operations.len() == 1 && e.operations[0] is .AddDevice { owner, .. } && owner == "synth"
+        assert send(mut s, desk, .Desk(.Compare)).all[0].ask is .Edit(e) && e.joins == "desk-compare"
+        assert send(mut s, desk, .Desk(.Pick(.None))).all[0].ask is .Edit(e) && e.label == "Take the mix off its desk"
+    }
+}
+
 test "native inserts start empty and open and close the editor by instance" {
     provide { std.sys.Host } {
         let desk = filter_desk()?
         let s = State {}
-        let fx = town.sound.About { id: "native:Verb", name: "Verb", kind: "effect", category: "effect", notes: false, floats: 0, knobs: [], presets: [], samples: [] }
+        let fx = town.sound.About { id: "native:Verb", name: "Verb", kind: "effect", category: "effect", notes: false, floats: 0, knobs: [town.sound.Knob { key: "p1", index: 0, name: "Decay", least: 0.0, most: 1.0, start: 0.0, choices: [] }], presets: [], samples: [] }
         assert silent(desk, fx).is_empty()
         desk.catalog.sounds.push(fx.clone())
         let insert = pick_row(mut s, desk, .Add, "master", fx.id)
@@ -695,6 +800,9 @@ test "native inserts start empty and open and close the editor by instance" {
         let .AddDevice { device, index: .Some(2), .. } = e.operations[0] else { assert false; return }
         assert device.device_id == fx.id && device.id != fx.id && device.params.is_empty() && device.state is .None
         desk.piece.session.score.master.inserts[0] = device.clone()
+        let typed = send(mut s, desk, .Rack(.Typed { id: device.id.clone(), param: "p1", text: "0.25" }))
+        assert typed.all[0].ask is .Edit(change) && change.operations[0] is .SetParam { value, .. } && value == 0.25
+        assert send(mut s, desk, .Rack(.Typed { id: device.id.clone(), param: "p1", text: "250" })).all[0].ask is .Say { .. }
         let again = pick_row(mut s, desk, .Add, "master", fx.id)
         assert again.all[0].ask is .Edit(next) && next.operations[0] is .AddDevice { device: other, .. } && other.id != device.id
         for open in [true, false] {

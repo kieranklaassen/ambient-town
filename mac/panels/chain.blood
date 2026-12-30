@@ -47,8 +47,7 @@ priv fn parameter(mut v: ui.View<Msg>, s: State, d: town.score.Device, k: town.s
     let n = reading(d, k)
     let key = "${d.id}:${k.key}"
     let native = d.device_id.starts_with("native:")
-    let units = if native { "" } else { k.unit.clone() }
-    let suffix = if units == "" { "" } else { " $units" }
+    let suffix = if k.unit == "" { "" } else { " ${k.unit}" }
     let text = if !k.choices.is_empty() { "Choose ${k.name}: ${std.text.join(k.choices, ", ")}." }
         else if native { "Normalized value, 0–1. Type a number from 0 to 1. Open Edit for the plug-in’s own units." }
         else { "${k.least} to ${k.most}$suffix." }
@@ -62,7 +61,7 @@ priv fn parameter(mut v: ui.View<Msg>, s: State, d: town.score.Device, k: town.s
             trigger(mut v, s, .Choice, d.id, k.key, info)
         } else {
             let range = range_of(k)
-            town.pro.knob(mut v, key, town.pro.Knob { label: k.name.clone(), value: n.to_f32(), range, unit: units.clone(), size: 28.0, hide_label: true, hide_value: true }, s.rack.grip,
+            town.pro.knob(mut v, key, town.pro.Knob { label: k.name.clone(), value: n.to_f32(), range, unit: k.unit.clone(), size: 28.0, hide_label: true, hide_value: true }, s.rack.grip,
                 words_for(k.name, "${info.text} Shift makes a fine change. Double-click to reset. Click the value to type it."), l,
                 { move i => Msg.HoverInfo { key: key.clone(), title: i.title, text: i.text } },
                 { turn => Msg.Rack(.Turn { id: d.id.clone(), param: k.key.clone(), turn }) })
@@ -72,7 +71,7 @@ priv fn parameter(mut v: ui.View<Msg>, s: State, d: town.score.Device, k: town.s
                 v.on_key(.Escape, ui.Mods {}, .CancelEdit)
                 v.on_input { move e => if e.kind is .Blur { .Send(.CommitEdit) } else { hover_reply(s.hovered_info, info, e.kind) } }
             } else {
-                let (num, unit) = town.pro.format_number(n.to_f32(), range, units)
+                let (num, unit) = town.pro.format_number(n.to_f32(), range, k.unit)
                 let field = v.scope_id().child("number")
                 let label = if unit == "" || unit == ":1" { "$num$unit" } else { "$num $unit" }
                 v.button_box("value", label, .Fixed(52.0), .Fixed(16.0), v.style(ui.Style { font: l.font(0.74, .Regular, .Center), color: .Some(l.text), bg: .Some(ui.Color.clear()), hover_bg: .Some(l.press_over), pad: ui.Insets.zero() }), .StartEdit { target: .Parameter { id: d.id.clone(), param: k.key.clone() }, field })
@@ -259,14 +258,26 @@ priv fn row_of_devices(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, owne
     }
 }
 
-/// The window scrolls the Keys blocks and their chain together.
+/// The window scrolls the blocks and their chain together.
 pub fn keys_chain_width(desk: town.desk.Town) -> f32 {
     rack_width(desk, devices(desk.piece.session.score, "synth"))
 }
 
+pub fn mic_chain_width(desk: town.desk.Town) -> f32 {
+    rack_width(desk, devices(desk.piece.session.score, "input"))
+}
+
 pub fn keys_chain(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
-    let all = devices(desk.piece.session.score, "synth")
-    row_of_devices(mut v, s, desk, "synth", all, rack_width(desk, all), town.pro.Look.of(desk.scheme))
+    beside_blocks(s, desk, "synth", mut v)
+}
+
+pub fn mic_chain(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    beside_blocks(s, desk, "input", mut v)
+}
+
+priv fn beside_blocks(s: State, desk: town.desk.Town, owner: str, mut v: ui.View<Msg>) {
+    let all = devices(desk.piece.session.score, owner)
+    row_of_devices(mut v, s, desk, owner, all, rack_width(desk, all), town.pro.Look.of(desk.scheme))
 }
 
 // The Master starts with In and gain. Only the plates and Add are drop targets.
