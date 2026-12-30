@@ -10,6 +10,10 @@ fn bucket(audio: town.sound.Frames) -> (f32, f32) {
 
 fn outline(w: Window, s: Section, first: u64, end: u64, at: f64, newest: bool) -> Ghost {
     let g = Ghost { from: channel(w.from), first: s.first, start_sec: at, duration_sec: (end - first).to_f64() / w.rate, newest, open: s.ringing && end == s.end }
+    for n in w.played {
+        let begin = std.num.max(first, n.first); let stop = std.num.min(end, n.end ?? end)
+        if stop > begin { g.notes.push(town.desk.Struck { at: at + (begin-first).to_f64()/w.rate, sec: (stop-begin).to_f64()/w.rate, key: n.key }) }
+    }
     for i in 0..w.blocks.len() {
         let .Some(b) = w.blocks.get(i) else { continue }
         if b.heard.first >= end { break }
@@ -100,7 +104,7 @@ priv fn placed(s: State, score: town.score.Score) -> Vec<town.desk.Ghost> {
         if base + i >= occupied.len() { break }
         drawn.push(town.desk.Ghost {
             from: kept_from(g.from), at: g.start_sec, sec: g.duration_sec, row: occupied[base + i].row.to_f64()
-            low: g.low.clone(), high: g.high.clone(), notes: [], open: g.open
+            low: g.low.clone(), high: g.high.clone(), notes: g.notes.clone(), open: g.open
         })
     }
     drawn
