@@ -7,7 +7,7 @@ original in live-mix.
 It needs `kkf`, Clang and Blood 0.0.22 on the path, and three checkouts: the
 private `kkfonie-plugins` and `kkfonie-lang` side by side, and `kkfonie-studio`
 at the commit that `package.json` pins for live-mix (`3e6fae9577`). Use
-`ambient-town-sine` (`3eeb62822e`) in `kkfonie-plugins` and
+`ambient-town-sine` (`23e6910773`) in `kkfonie-plugins` and
 `ambient-town-voices` (`c66a4129cb`) in `kkfonie-lang`.
 Ember needs ordered key history for Mono and Legato. Felt uses a voice limit
 and sostenuto protection. Glitch Kit lets each hit end while a key stays
@@ -43,9 +43,9 @@ build or one naming `zone-sampler` writes `zone_sampler.dylib` alongside the
 catalog. The player supplies the stereo recording for slot 0 and sets times in
 seconds. Full builds and builds naming `town-tick` also write `town_tick.dylib`.
 The metronome uses `catalog.tick`, outside the menu, with pitch and velocity
-from each note. When the private checkout includes `room-drive` and
-`room-drift`, a full build adds `catalog.room_drive` and `catalog.room_drift`
-outside the menu too. A partial build can request either id explicitly.
+from each note. The private pin includes `room-drive` and `room-drift`.
+A full build adds `catalog.room_drive` and `catalog.room_drift` outside
+the menu too. A partial build can request either id explicitly.
 Drive delays the room send by 128 samples. Leave the direct path alone.
 
 A sound with no compatible KKF version has a
