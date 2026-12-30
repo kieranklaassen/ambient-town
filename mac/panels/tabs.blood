@@ -18,13 +18,9 @@ priv fn audio_track_count(score: town.score.Score) -> u64 {
 }
 
 /// Finds the active sound for the Sound tab: the selected audio track or the brush's track, if any.
-priv fn active_sound(desk: town.desk.Town) -> Option<(str, str, u64, SoundKind)> {
+fn active_sound(desk: town.desk.Town) -> Option<(str, str, u64, SoundKind)> {
     let score = desk.piece.session.score
-    let want_track: str = match desk.hand {
-        .Strip { owner } => owner
-        .Clips { track, .. } => track
-        _ => ""
-    }
+    let want_track = in_hand(desk)
     let want_source: str = match desk.brush {
         .Some(src) => src.id
         .None => ""
@@ -45,7 +41,7 @@ priv fn active_sound(desk: town.desk.Town) -> Option<(str, str, u64, SoundKind)>
 }
 
 /// Human name for the Keys instrument (from the catalog if present, else title-cased id).
-priv fn instrument_name(desk: town.desk.Town) -> str {
+fn instrument_name(desk: town.desk.Town) -> str {
     for t in desk.piece.session.score.tracks {
         if t is .Instrument { device, .. } {
             if desk.catalog.find(device.device_id) is .Some(about) {
@@ -99,7 +95,7 @@ priv fn mic_track_id(score: town.score.Score) -> str {
 }
 
 /// Word beside Mic from `desk.inputs`.
-priv fn mic_note(desk: town.desk.Town) -> (str, bool) {
+fn mic_note(desk: town.desk.Town) -> (str, bool) {
     let any_on = false
     let any_opening = false
     for inp in desk.inputs {
@@ -157,18 +153,18 @@ priv fn tab_item(
     let name_style = v.style(if active {
         ui.Style {
             color: .Some(l.text)
-            font: ui.Font { scale: l.text_size, face: ui.FACE_MEDIUM, explicit_face: true }
+            font: l.font(l.text_size, .Medium)
         }
     } else {
         ui.Style {
             color: .Some(l.text)
-            font: ui.Font { scale: l.text_size }
+            font: l.font(l.text_size)
         }
     })
     let note_style = v.style(if note_lit {
         ui.Style {
             color: .Some(l.accent)
-            font: ui.Font { scale: l.text_size, face: ui.FACE_MEDIUM, explicit_face: true }
+            font: l.font(l.text_size, .Medium)
         }
     } else {
         l.words(l.muted, l.text_size)
@@ -233,7 +229,7 @@ priv fn tab_item(
 
 /// Draws the row of tabs at the head of the bottom bar.
 pub fn tabs(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.panels.Msg>) {
-    let l = town.pro.Look.own()
+    let l = town.pro.Look.of(desk.scheme)
     let score = desk.piece.session.score
     let n_sounds = audio_track_count(score)
     let picked = active_sound(desk)
@@ -252,7 +248,7 @@ pub fn tabs(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
         v.row("tabs_row", ui.Box {
             h: .Fill
             align: .Start
-            pad: ui.Insets { left: 4.0, top: 0.0, right: 6.0, bottom: 0.0, specified: true }
+            pad: ui.Insets { left: if s.info_open && desk.tab is .Mix && s.bottom && v.width() >= 1100.0 { 284.0 } else { 4.0 }, top: 0.0, right: 6.0, bottom: 0.0, specified: true }
         }) { mut v =>
             // Left: places of the bottom bar
             v.row("places", ui.Box { w: .Hug, h: .Fill, align: .Start }) { mut v =>
@@ -381,21 +377,10 @@ pub fn tabs(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
                     v.row("soloed", ui.Box { w: .Hug, h: .Fixed { pt: l.row }, gap: 6.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
                         v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: v.style(ui.Style { bg: .Some(l.solo), radius: 2.0 }) })
                         v.text("count", "$soloed soloed", v.style(l.words(l.text, l.label_size)))
-                        let clear_style = v.style(ui.Style {
-                            bg: .Some(surface_tint(l))
-                            hover_bg: .Some(surface_hover(l))
-                            color: .Some(l.muted)
-                            hover_color: .Some(l.text)
-                            radius: l.radius
-                            pad: ui.Insets.xy(8.0, 0.0)
-                            font: ui.Font { scale: l.label_size }
-                        })
-                        v.button_box("clear", "Clear", .Hug, .Fixed { pt: l.row }, clear_style, .ClearSolo)
-                        attach_info(mut v, s.hovered_info, Info {
-                            key: "tab:clear_solo"
+                        town.pro.button(mut v, "clear", "Clear", town.pro.Press {}, town.pro.Info {
                             title: "Clear solo"
                             text: "Takes solo off every strip at once, so all of them are heard again. For the sounds and the keys that is one step of undo."
-                        })
+                        }, l, { move i => Msg.HoverInfo { key: "tab:clear_solo", title: i.title, text: i.text } }, .ClearSolo)
                     }
                     attach_info(mut v, s.hovered_info, Info {
                         key: "tab:soloed"
@@ -405,21 +390,10 @@ pub fn tabs(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
                 }
 
                 if desk.tab is .Mix && !folded {
-                    let action_style = v.style(ui.Style {
-                        bg: .Some(surface_tint(l))
-                        hover_bg: .Some(surface_hover(l))
-                        color: .Some(l.muted)
-                        hover_color: .Some(l.text)
-                        radius: l.radius
-                        pad: ui.Insets.xy(8.0, 0.0)
-                        font: ui.Font { scale: l.label_size }
-                    })
-                    v.button_box("reset_peaks", "Reset peaks", .Hug, .Fixed { pt: l.row }, action_style, .ResetPeaks)
-                    attach_info(mut v, s.hovered_info, Info {
-                        key: "tab:reset_peaks"
+                    town.pro.button(mut v, "reset_peaks", "Reset peaks", town.pro.Press {}, town.pro.Info {
                         title: "Reset peaks"
                         text: "Resets the peak number of every strip at once, the Master among them, and puts out the lamps over their meters. The number under the meter of a strip, and at the head of the Master, is the highest peak its channel has reached since it was last reset; a press on one resets that one."
-                    })
+                    }, l, { move i => Msg.HoverInfo { key: "tab:reset_peaks", title: i.title, text: i.text } }, .ResetPeaks)
 
                     // Desk button (chip + "Desk")
                     let desk_style = v.style(ui.Style {
@@ -468,9 +442,9 @@ pub fn tabs(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
                             key: "tab:fold"
                             title: if folded { "Open the bottom bar" } else { "Fold the bottom bar" }
                             text: if folded {
-                                "Opens the bottom bar again: the Mix, or the chain it was showing, at the height it had.\nKey: ⌘+⌥+L."
+                                "Opens the bottom bar again: the Mix, or the chain it was showing, at the height it had."
                             } else {
-                                "Folds the bottom bar down to one row and gives its rows to the field. What plays through it goes on playing.\nKey: ⌘+⌥+L."
+                                "Folds the bottom bar down to one row and gives its rows to the field. What plays through it goes on playing."
                             }
                         }, k)
                     }

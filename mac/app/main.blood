@@ -92,10 +92,15 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                 }
                 if (key == .Backspace || key == .Delete) && event.mods == (ui.Mods {}) { return .Send(Msg.Field(.Act(.Delete))) }
             }
-            match town.play.hears(s.play, s.town, move event) {
+            match town.play.hears(s.play, s.town, event.clone()) {
                 .Send(m) => .Send(Msg.Play(move m))
                 .Take => .Take
-                .Pass => .Pass
+                // What Play leaves is offered to the panels: M, Shift+P, ?, S and F1 to F8.
+                .Pass => match town.panels.hears(s.panels, s.town, move event) {
+                    .Send(m) => .Send(Msg.Panels(move m))
+                    .Take => .Take
+                    .Pass => .Pass
+                }
             }
         })
         match s.town.sheet {
