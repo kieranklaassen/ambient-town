@@ -9,6 +9,24 @@ pub struct Knob {
     pub name: str, pub least: f64, pub most: f64, pub start: f64, pub unit: str = "", pub taper: str = "linear", pub choices: Vec<str>
     /// What turns the number a piece or a preset holds into the one `kk_set` takes, by multiplying.
     pub scale: f64 = 1.0
+    /// When true, the number a piece or preset holds is in decibels and `kk_set` takes the linear gain `10^(v/20)`.
+    pub decibels: bool = false
+    /// When non-empty, the number a piece or preset holds is a choice index and `kk_set` takes `values[index]`.
+    pub values: Vec<f64> = []
+}
+
+/// Turns a number in live-mix's units (from a piece, preset, or control) into the value `kk_set` takes.
+pub fn Knob.real(k: Knob, value: f64) -> f64 {
+    if !k.values.is_empty() {
+        let n = k.values.len()
+        let i = value.round()
+        let idx: u64 = if i <= 0.0 { 0 } else if i >= (n - 1).to_f64() { n - 1 } else { i.to_u64() }
+        return k.values[idx]
+    }
+    if k.decibels {
+        return std.f64.pow(10.0, value / 20.0)
+    }
+    value * k.scale
 }
 
 @std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
