@@ -104,7 +104,8 @@ fn Client.advance(mut c: Client, mut d: Door, now: u64) needs { std.sys.Fs, std.
         d.next += 1
         c.deadline = now + 900_000_000_000
         if c.ping == 0 { c.ping = now + 15_000_000_000 }
-        d.window.output.push_str("{\"call\":${c.waiting},\"params\":${params.encode()},\"until\":${c.deadline}}\n")
+        let caller = d.sessions.get_cloned(c.request.session) ?? "null"
+        d.window.output.push_str("{\"call\":${c.waiting},\"params\":${params.encode()},\"until\":${c.deadline},\"caller\":$caller}\n")
         return
     }
 }

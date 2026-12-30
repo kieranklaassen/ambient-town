@@ -1,0 +1,108 @@
+namespace town.field
+
+struct Rub { origin: f32, last: f32, row: u64, free: bool }
+
+fn Rub.range(d: Rub, p: Pane, g: Grid, score: town.score.Score) -> (f64, f64) {
+    let step = if d.free { 0.0 } else { g.seconds(score) }
+    let a = snapped(score, p.sec(d.origin).to_f64(), step)
+    let b = snapped(score, p.sec(d.last).to_f64(), step)
+    (std.f64.min(a, b), std.f64.max(a, b))
+}
+
+fn erase_preview(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, d: Rub, g: Grid, score: town.score.Score) {
+    let (a, b) = d.range(p, g, score)
+    let left = p.x(a.to_f32())
+    let right = p.x(b.to_f32())
+    let y = p.y(d.row.to_f32())
+    rect(mut v, left, y, right - left, p.row, l.danger.with_alpha(0.2), 0.0)
+    rect(mut v, left, y, 1.0, p.row, l.danger, 0.0)
+    rect(mut v, right, y, 1.0, p.row, l.danger, 0.0)
+}
+
+fn erase_edit(desk: town.desk.Town, a: f64, b: f64, ids: Vec<str>, mut after: After) -> town.score.Edit fails { town.piece.Refused } {
+    let score = desk.piece.session.score
+    let all = town.piece.strokes(score)
+    let next: Vec<town.piece.Stroke> = []
+    let kept: Vec<str> = []
+    for c in all {
+        if !ids.contains(c.id) { next.push(c.clone()); continue }
+        let parts = c.erase_span(a, b, fresh_id(all, after.id, next.len()))
+        if !parts.is_empty() && (parts[0].start_sec != c.start_sec || parts[0].duration_sec != c.duration_sec) { after.ids.push(c.id.clone()) }
+        next.append_move(parts)
+    }
+    if desk.hand is .Clips { ids: selected_ids } {
+        for id in selected_ids { if next.find_index({ c => c.id == id }).is_some() { kept.push(id.clone()) } }
+        if kept.len() != selected_ids.len() { after.hand = .Some(if kept.is_empty() { .Nothing } else { .Clips { ids: move kept } }) }
+    }
+    if after.job.is_some() { after.before = stroke_ids(all) }
+    town.piece.arrange(score, next, [], "Erase")?
+}
+
+fn finish_erase(mut s: State, desk: town.desk.Town, d: Rub, p: Pane, mut out: town.desk.Asks) fails { town.piece.Refused } {
+    let score = desk.piece.session.score
+    let (a, b) = d.range(p, s.grid, score)
+    let click = (d.origin - d.last).abs() <= 3.0
+    let ids: Vec<str> = []
+    for c in town.piece.strokes(score) {
+        if d.row < c.row || d.row >= c.row + c.rows { continue }
+        if click {
+            let at = p.sec(d.origin).to_f64()
+            if at >= c.start_sec && at < c.start_sec + c.duration_sec { ids = [c.id.clone()]; a = c.start_sec; b = a + c.duration_sec }
+        } else if c.start_sec < b && c.start_sec + c.duration_sec > a { ids.push(c.id.clone()) }
+    }
+    if ids.is_empty() || a >= b { return }
+    let after = After { id: out.next }
+    let edit = erase_edit(desk, a, b, ids, mut after)?
+    if edit.operations.is_empty() { return }
+    after.id = out.ask(.Edit(edit))
+    s.after = .Some(move after)
+}
+
+fn erase_tool(desk: town.desk.Town, args: std.json.Value, mut after: After) -> town.score.Edit fails { town.piece.Refused } {
+    only(args, ["fromSec", "toSec", "strokeIds", "soundId"])?
+    let score = desk.piece.session.score
+    let a = argument(args, "fromSec").as_f64() ?? -1.0
+    let b = argument(args, "toSec").as_f64() ?? -1.0
+    if a < 0.0 || b <= a || b > (score.transport.brace.length_sec ?? 32.0) { fail .DoesNotFit { why: "Give fromSec and a later toSec inside the piece." } }
+    let sound = argument(args, "soundId").as_i64()
+    let all = town.piece.strokes(score)
+    let ids = stroke_ids(all)
+    if argument(args, "strokeIds") is .List { items } {
+        if items.len() > 256 { fail .DoesNotFit { why: "Give at most 256 strokes." } }
+        ids = []
+        for i in 0..items.len() {
+            let id = items[i].as_str() ?? ""
+            if all.find_index({ c => c.id == id }).is_none() { fail .DoesNotFit { why: "There is no stroke $id." } }
+            ids.push(id.clone())
+        }
+    }
+    let selected_ids: Vec<str> = []
+    for c in all { if ids.contains(c.id) && (sound.is_none() || c.source == "${sound ?? 0}") { selected_ids.push(c.id.clone()) } }
+    erase_edit(desk, a, b, selected_ids, mut after)?
+}
+
+fn erase_reply(score: town.score.Score, args: std.json.Value, after: After) -> town.desk.Outcome {
+    let all = town.piece.strokes(score)
+    let answer = std.json.object()
+    let changed = std.buf.new<std.json.Value>()
+    let split = std.buf.new<std.json.Value>()
+    let created = 0u64
+    for c in all {
+        let new = !after.before.contains(c.id)
+        if !new && !after.ids.contains(c.id) { continue }
+        let item = std.json.object()
+        item.push("strokeId", .Str { value: c.id.clone() }); item.push("name", .Str { value: c.name.clone() })
+        item.push("soundId", std.json.Value.from_i64(std.num.parse_i64(c.source) catch { _ => 0 }))
+        item.push("row", std.json.Value.from_u64(c.row)); item.push("rows", std.json.Value.from_u64(c.rows))
+        item.push("startSec", number(c.start_sec)); item.push("durationSec", number(c.duration_sec)); item.push("endSec", number(c.start_sec + c.duration_sec))
+        if c.offset_sec != 0.0 { item.push("offsetSec", number(c.offset_sec)) }
+        if new { split.push(item.finish()); created += 1 } else { changed.push(item.finish()) }
+    }
+    let a = argument(args, "fromSec").encode()
+    let b = argument(args, "toSec").encode()
+    answer.push("erased", .Str { value: "$a to $b s" })
+    answer.push("removed", std.json.Value.from_u64(after.before.len() + created - all.len()))
+    answer.push("changed", .List { items: move changed }); answer.push("split", .List { items: move split })
+    answer.push("total", std.json.Value.from_u64(all.len()))
+    .Told(answer.finish())
+}

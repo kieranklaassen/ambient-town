@@ -1,20 +1,11 @@
-/// Small temporary controls for `town.play`, drawn in `town.pro.Look` so they can be swapped in one place
-/// when shared Pro UI controls land. Every control attaches an info entry on hover (`Ask.Say`).
 namespace town.play
 
-/// Attaches hover info to the node just closed in `v`.
-/// Returns `.Send` when hovering a different control than `current`, `.Take` when already showing the same
-/// info (so an enclosing frame does not overwrite a child control's info), and `.Pass` for all other events.
-pub fn hover_info(
-    mut v: ui.View<town.play.Msg>,
-    current: Option<(str, str)>,
-    title: str,
-    text: str,
-) {
-    let same = match current {
-        .Some((t, b)) => t == title && b == text
-        .None => false
-    }
+fn say(move info: town.pro.Info) -> Msg { .Say { title: move info.title, text: move info.text } }
+
+fn info_of(title: str, text: str) -> town.pro.Info { town.pro.Info { title: title.clone(), text: text.clone() } }
+
+fn hover_info(mut v: ui.View<Msg>, current: Option<(str, str)>, title: str, text: str) {
+    let same = match current { .Some((t, b)) => t == title && b == text, .None => false }
     v.on_input { move e =>
         match e.kind {
             .Move => if same { .Take } else { .Send(.Say { title: title.clone(), text: text.clone() }) }
@@ -23,103 +14,40 @@ pub fn hover_info(
     }
 }
 
-/// A compact toggle button (Latch, Scale lock, Computer keys).
-pub fn tick_button(
-    mut v: ui.View<town.play.Msg>,
-    key: str,
-    label: str,
-    on: bool,
-    l: town.pro.Look,
-    info: Option<(str, str)>,
-    info_title: str,
-    info_text: str,
-    move msg: town.play.Msg,
-) {
-    let st = v.style(ui.Style {
-        pad: ui.Insets.xy(8.0, 4.0)
-        radius: l.radius
-        border_w: 1.0
-        border: .Some(if on { l.accent } else { l.line })
-        bg: .Some(if on { l.accent } else { l.raised })
-        hover_bg: .Some(if on { l.accent } else { l.line })
-        color: .Some(if on { l.on_accent } else { l.text })
-        font: ui.Font { scale: l.label_size }
-    })
-    v.button_styled(key, label, st, move msg)
-    hover_info(mut v, info, info_title, info_text)
+fn tick_button(mut v: ui.View<Msg>, key: str, label: str, on: bool, l: town.pro.Look, title: str, text: str, move msg: Msg, hint: str = "") {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: l.row }, align: .Center, gap: 6.0 }) { mut v =>
+        v.col("box", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: v.style(ui.Style {
+            border_w: 1.0, border: .Some(if on { l.accent } else { l.muted }), radius: l.radius,
+            bg: .Some(if on { l.accent } else { ui.Color.clear() })
+        }) }) { mut v =>
+            if on {
+                v.canvas("tick", ui.Size { w: 14.0, h: 14.0 }) { mut c, _ =>
+                    let pen = ui.canvas.StrokeStyle { ink: l.on_accent, width: 1.8 }
+                    c.line(ui.canvas.Pt.new(3.0, 7.0), ui.canvas.Pt.new(6.0, 10.0), pen)
+                    c.line(ui.canvas.Pt.new(6.0, 10.0), ui.canvas.Pt.new(11.0, 4.0), pen)
+                }
+            }
+        }
+        let clear = ui.Color.clear()
+        v.button_box("action", label, .Hug, .Fill, v.style(ui.Style {
+            bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear)
+            ..l.words(l.text, l.text_size)
+        }), msg.clone())
+        v.describe_switch(on)
+        if hint != "" { v.text("hint", hint, v.style(l.words(l.muted, l.label_size))) }
+    }
+    v.on_click(move msg)
+    hover_info(mut v, .None, title, text)
 }
 
-/// A compact action button (octave `-`/`+`, Close).
-pub fn small_button(
-    mut v: ui.View<town.play.Msg>,
-    key: str,
-    label: str,
-    l: town.pro.Look,
-    info: Option<(str, str)>,
-    info_title: str,
-    info_text: str,
-    move msg: town.play.Msg,
-) {
-    let st = v.style(ui.Style {
-        pad: ui.Insets.xy(6.0, 2.0)
-        radius: l.radius
-        border_w: 1.0
-        border: .Some(l.line)
-        bg: .Some(l.raised)
-        hover_bg: .Some(l.line)
-        color: .Some(l.text)
-        font: ui.Font { scale: l.label_size }
-    })
-    v.button_styled(key, label, st, move msg)
-    hover_info(mut v, info, info_title, info_text)
+fn small_button(mut v: ui.View<Msg>, key: str, label: str, l: town.pro.Look, title: str, text: str, move msg: Msg) {
+    town.pro.button(mut v, key, label, town.pro.Press {}, info_of(title, text), l, say, move msg)
 }
 
-/// A compact dropdown trigger cell (Key, Scale, Tuning, Root).
-pub fn dropdown_cell(
-    mut v: ui.View<town.play.Msg>,
-    key: str,
-    label: str,
-    open: bool,
-    l: town.pro.Look,
-    info: Option<(str, str)>,
-    info_title: str,
-    info_text: str,
-    move msg: town.play.Msg,
-) {
-    let st = v.style(ui.Style {
-        pad: ui.Insets.xy(8.0, 3.0)
-        radius: l.radius
-        border_w: 1.0
-        border: .Some(if open { l.accent } else { l.line })
-        bg: .Some(l.field)
-        hover_bg: .Some(l.raised)
-        color: .Some(l.text)
-        font: ui.Font { scale: l.label_size }
-    })
-    v.button_styled(key, "${label} ▾", st, move msg)
-    hover_info(mut v, info, info_title, info_text)
+fn dropdown_cell(mut v: ui.View<Msg>, key: str, label: str, open: bool, l: town.pro.Look, title: str, text: str, move msg: Msg) {
+    town.pro.button(mut v, key, "$label ▾", town.pro.Press { open }, info_of(title, text), l, say, move msg)
 }
 
-/// One selectable row inside an open dropdown list.
-pub fn menu_row(
-    mut v: ui.View<town.play.Msg>,
-    key: str,
-    label: str,
-    selected: bool,
-    l: town.pro.Look,
-    info: Option<(str, str)>,
-    info_title: str,
-    info_text: str,
-    move msg: town.play.Msg,
-) {
-    let st = v.style(ui.Style {
-        pad: ui.Insets.xy(8.0, 3.0)
-        radius: l.radius
-        bg: .Some(if selected { l.accent } else { l.panel })
-        hover_bg: .Some(if selected { l.accent } else { l.raised })
-        color: .Some(if selected { l.on_accent } else { l.text })
-        font: ui.Font { scale: l.label_size }
-    })
-    v.button_box(key, label, .Fill, .Hug, st, move msg)
-    hover_info(mut v, info, info_title, info_text)
+fn menu_row(mut v: ui.View<Msg>, key: str, label: str, on: bool, l: town.pro.Look, title: str, text: str, move msg: Msg) {
+    town.pro.chosen(mut v, key, label, town.pro.Press { on, fill: true }, info_of(title, text), l, say, move msg)
 }
