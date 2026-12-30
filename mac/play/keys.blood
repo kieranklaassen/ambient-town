@@ -268,6 +268,7 @@ priv const SCALE_INFO: str = "Which notes belong to the key: the ones the scale 
 priv const ROOT_INFO: str = "The note the tuning is built on: the picture starts there, and chords near it are the purest. The key, on top, goes along with the key of the piece."
 
 pub fn menus(s: town.play.State, desk: town.desk.Town, mut v: ui.View<town.play.Msg>) {
+    if s.strokes.sheet != "" && desk.sheet == .None && s.strokes.number == desk.piece.number { stroke_sheet(s.strokes,desk,mut v); return }
     let m = s.keys.menu
     if !m.walk.open || s.keys.menu_turn != desk.turns || desk.sheet != .None { return }
     if desk.tab != .Keys && desk.tab != .Perform { return }

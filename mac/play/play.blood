@@ -32,6 +32,7 @@ pub enum Msg {
     Menu(town.pro.MenuEvent)
     Notes(town.play.MakerAction)
     Perform(town.play.DeckAction)
+    Stroke { action: str, value: str = "", amount: i64 = 0 }
     SetKeyRoot { root: i32 }
     SetScale { scale: town.play.ScaleId }
     SetTuning { tuning: town.play.TuningId }
@@ -49,6 +50,7 @@ pub struct State {
     pub chords: town.play.ChordLoop = town.play.ChordLoop {}
     pub mapping: town.desk.Mapping = .Off
     deck: Deck = Deck {}
+    strokes: StrokeDesk = StrokeDesk {}
     makers: Map<str, MakerSpec> = maker_catalog()
     maker: KeysMaker = KeysMaker {}
     setting: MakerEntry = MakerEntry { maker_id: "" }
@@ -231,7 +233,8 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
             s.ready = true
             let _ = out.ask(.Keys(keys_status(s)))
         }
-        .Answer(_) => {}
+        .Answer(a) => stroke_answer(mut s.strokes,desk,a,mut out)
+        .Stroke { action, value, amount } => stroke_action(mut s.strokes,desk,action,value,amount,mut out)
         .ToggleKeyboard => s.keyboard = !s.keyboard
         .Chord(action) => chord_action(mut s, desk, action, mut out, mut cmds)
         .Notes(action) => maker_action(mut s, desk, action, mut out)
@@ -246,6 +249,10 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
             }
         }
         .Do(errand) => {
+            if stroke_tool(errand.tool) {
+                ask_stroke(mut s.strokes,desk,errand.tool,errand.with,.Some(errand.id),mut out)
+                return
+            }
             let outcome = match errand.tool {
                 "get_perform" | "go_to_scene" | "set_sound_in" | "set_dial" | "play_cue" | "reset_performance"
                 | "capture_scene" | "edit_scene" | "remove_scene" | "add_cue" | "remove_cue" | "set_perform_options" => perform_errand(mut s.deck, desk, errand.tool, errand.with, mut out)
