@@ -593,6 +593,22 @@ test "changing the space on a painted piece and going plain keep the current key
     }
 }
 
+test "vibe edits keep omitted settings and report a missing medium" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        let tape = ask_field(mut w, mut a, "set_vibe", std.json.Value.parse(r#"{"id":"tape"}"#)?)
+        assert tape.get("amount")?.as_f64() == .Some(0.7) && tape.get("medium")?.as_str() == .Some("Reel")
+        assert tape.get("heard")?.as_bool() == .Some(false)
+        let turn = ask_field(mut w, mut a, "set_vibe", std.json.Value.parse(r#"{"amount":0.376}"#)?)
+        assert turn.get("id")?.as_str() == .Some("tape") && turn.get("amount")?.as_f64() == .Some(0.38)
+        let fog = ask_field(mut w, mut a, "set_vibe", std.json.Value.parse(r#"{"id":"fog"}"#)?)
+        assert fog.get("amount")?.as_f64() == .Some(0.38) && fog.get("heard")?.as_bool() == .Some(true)
+        let off = ask_field(mut w, mut a, "set_vibe", std.json.Value.parse(r#"{"amount":0}"#)?)
+        assert off.get("heard")?.as_bool() == .Some(false)
+    }
+}
+
 test "signature changes keep the last stroke, while changing the triplet grid costs no undo" {
     provide { std.sys.Host } {
         let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)

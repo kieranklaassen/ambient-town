@@ -1,0 +1,28 @@
+namespace town.field
+
+fn vibe_details(id: str) -> (str, str, str) {
+    match id {
+        "tape" => ("Tape", "Reel", "Soft reel saturation, slow wow and a little hiss. The warm room drifts in pitch.")
+        "cassette" => ("Cassette", "Cassette", "A worn four-track with flutter and dropouts. The room is short and dark.")
+        "dust" => ("Dust", "Vinyl", "An old record with crackle, pops and a slow turn to the room.")
+        "radio" => ("Radio", "Radio", "A distant station fading through static and hum in a small, boxy room.")
+        "crunch" => ("Crunch", "Sampler", "An early sampler with crumbling tails and a bright, grainy room.")
+        "grit" => ("Grit", "Valve", "A hot preamp. Loud passages bloom and sag, and the back of the room distorts.")
+        "fog" => ("Fog", "", "A long, dark room that swells in slowly. The front stays clear.")
+        "glass" => ("Glass", "", "A long, bright room with the low end kept out of it.")
+        _ => ("Clean", "", "The piece as it is, in the stock room.")
+    }
+}
+
+fn vibe_reply(desk: town.desk.Town) -> town.desk.Outcome {
+    let setting = town.score.vibe(desk.piece.session.score)
+    let (name, medium, _) = vibe_details(setting.id)
+    let ready = medium.is_empty() || (desk.catalog.find("patina") is .Some(effect) && !effect.library.is_empty())
+    let answer = std.json.object()
+    answer.push("id", .Str { value: setting.id.clone() })
+    answer.push("name", .Str { value: name })
+    answer.push("amount", number(setting.amount))
+    answer.push("heard", .Bool { value: setting.id != "clean" && setting.amount > 0.0 && ready })
+    answer.push("medium", if medium.is_empty() { .Null } else { .Str { value: medium } })
+    .Told(answer.finish())
+}
