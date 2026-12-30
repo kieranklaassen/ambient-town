@@ -1,0 +1,176 @@
+/// Scales, the scale lock, and snapping notes to a key and scale.
+namespace town.play
+
+pub const MIDI_MAX: i32 = 127
+
+/// Pitch class names from 0 (C) to 11 (B), as shown in the key selector.
+pub fn note_name(pitch_class: i32) -> str {
+    match mod12(pitch_class.to_i64()) {
+        0 => "C"
+        1 => "C♯"
+        2 => "D"
+        3 => "E♭"
+        4 => "E"
+        5 => "F"
+        6 => "F♯"
+        7 => "G"
+        8 => "A♭"
+        9 => "A"
+        10 => "B♭"
+        _ => "B"
+    }
+}
+
+/// Remainder in 0..11 for any integer, including negatives.
+pub fn mod12(value: i64) -> i32 {
+    let r = value % 12
+    (if r < 0 { r + 12 } else { r }).to_i32()
+}
+
+/// Scales as semitones above the root, matching `SCALES` in `play-tools.ts`.
+@derive(Copy, Eq, Hash)
+pub enum ScaleId {
+    Major
+    Minor
+    Dorian
+    Lydian
+    Mixolydian
+    MajorPentatonic
+    MinorPentatonic
+    Hirajoshi
+    InSen
+    WholeTone
+}
+
+pub const ALL_SCALES: [town.play.ScaleId; 10] = [
+    .Major, .Minor, .Dorian, .Lydian, .Mixolydian,
+    .MajorPentatonic, .MinorPentatonic, .Hirajoshi, .InSen, .WholeTone
+]
+
+pub fn ScaleId.id(s: town.play.ScaleId) -> str {
+    match s {
+        .Major => "major"
+        .Minor => "minor"
+        .Dorian => "dorian"
+        .Lydian => "lydian"
+        .Mixolydian => "mixolydian"
+        .MajorPentatonic => "major-pentatonic"
+        .MinorPentatonic => "minor-pentatonic"
+        .Hirajoshi => "hirajoshi"
+        .InSen => "in-sen"
+        .WholeTone => "whole-tone"
+    }
+}
+
+pub fn ScaleId.from_id(id: str) -> Option<town.play.ScaleId> {
+    if id == "major" { .Some(.Major) }
+    else if id == "minor" { .Some(.Minor) }
+    else if id == "dorian" { .Some(.Dorian) }
+    else if id == "lydian" { .Some(.Lydian) }
+    else if id == "mixolydian" { .Some(.Mixolydian) }
+    else if id == "major-pentatonic" { .Some(.MajorPentatonic) }
+    else if id == "minor-pentatonic" { .Some(.MinorPentatonic) }
+    else if id == "hirajoshi" { .Some(.Hirajoshi) }
+    else if id == "in-sen" { .Some(.InSen) }
+    else if id == "whole-tone" { .Some(.WholeTone) }
+    else { .None }
+}
+
+pub fn ScaleId.label(s: town.play.ScaleId) -> str {
+    match s {
+        .Major => "Major"
+        .Minor => "Minor"
+        .Dorian => "Dorian"
+        .Lydian => "Lydian"
+        .Mixolydian => "Mixolydian"
+        .MajorPentatonic => "Major pentatonic"
+        .MinorPentatonic => "Minor pentatonic"
+        .Hirajoshi => "Hirajoshi"
+        .InSen => "In sen"
+        .WholeTone => "Whole tone"
+    }
+}
+
+pub fn ScaleId.steps(s: town.play.ScaleId) -> Vec<i32> {
+    match s {
+        .Major => [0, 2, 4, 5, 7, 9, 11]
+        .Minor => [0, 2, 3, 5, 7, 8, 10]
+        .Dorian => [0, 2, 3, 5, 7, 9, 10]
+        .Lydian => [0, 2, 4, 6, 7, 9, 11]
+        .Mixolydian => [0, 2, 4, 5, 7, 9, 10]
+        .MajorPentatonic => [0, 2, 4, 7, 9]
+        .MinorPentatonic => [0, 3, 5, 7, 10]
+        .Hirajoshi => [0, 2, 3, 7, 8]
+        .InSen => [0, 1, 5, 7, 10]
+        .WholeTone => [0, 2, 4, 6, 8, 10]
+    }
+}
+
+pub fn ScaleId.has_degree(s: town.play.ScaleId, degree: i32) -> bool {
+    match s {
+        .Major => degree == 0 || degree == 2 || degree == 4 || degree == 5 || degree == 7 || degree == 9 || degree == 11
+        .Minor => degree == 0 || degree == 2 || degree == 3 || degree == 5 || degree == 7 || degree == 8 || degree == 10
+        .Dorian => degree == 0 || degree == 2 || degree == 3 || degree == 5 || degree == 7 || degree == 9 || degree == 10
+        .Lydian => degree == 0 || degree == 2 || degree == 4 || degree == 6 || degree == 7 || degree == 9 || degree == 11
+        .Mixolydian => degree == 0 || degree == 2 || degree == 4 || degree == 5 || degree == 7 || degree == 9 || degree == 10
+        .MajorPentatonic => degree == 0 || degree == 2 || degree == 4 || degree == 7 || degree == 9
+        .MinorPentatonic => degree == 0 || degree == 3 || degree == 5 || degree == 7 || degree == 10
+        .Hirajoshi => degree == 0 || degree == 2 || degree == 3 || degree == 7 || degree == 8
+        .InSen => degree == 0 || degree == 1 || degree == 5 || degree == 7 || degree == 10
+        .WholeTone => degree == 0 || degree == 2 || degree == 4 || degree == 6 || degree == 8 || degree == 10
+    }
+}
+
+/// A key and scale: `root` is a pitch class, 0 (C) to 11 (B).
+@derive(Copy, Eq)
+pub struct ScaleLock {
+    pub root: i32 = 0
+    pub scale: town.play.ScaleId = .Major
+}
+
+pub const DEFAULT_SCALE_LOCK: town.play.ScaleLock = town.play.ScaleLock { root: 0, scale: .Major }
+
+/// Reads a pitch class (integer 0..=11) from a JSON value.
+pub fn pitch_class_from(value: Option<view std.json.Value>) -> Option<i32> {
+    let .Some(v) = value else { return .None }
+    let .Some(n) = v.as_f64() else { return .None }
+    if !std.f64.is_finite(n) || std.f64.floor(n) != n || n < 0.0 || n > 11.0 { return .None }
+    .Some(n.to_i32())
+}
+
+/// Reads a saved key `{ root, scale }` from `meta.key`; anything else is `DEFAULT_SCALE_LOCK`.
+pub fn scale_lock_from(value: Option<view std.json.Value>) -> town.play.ScaleLock {
+    let .Some(v) = value else { return DEFAULT_SCALE_LOCK }
+    if !v.is_object() { return DEFAULT_SCALE_LOCK }
+    let .Some(root) = pitch_class_from(v.get_view("root")) else { return DEFAULT_SCALE_LOCK }
+    let .Some(scale_val) = v.get_view("scale") else { return DEFAULT_SCALE_LOCK }
+    let .Some(scale_str) = scale_val.as_str() else { return DEFAULT_SCALE_LOCK }
+    let .Some(scale) = town.play.ScaleId.from_id(scale_str) else { return DEFAULT_SCALE_LOCK }
+    town.play.ScaleLock { root, scale }
+}
+
+/// The JSON value kept under `meta.key`: `{ "root": root, "scale": id }`.
+pub fn key_entry(lock: town.play.ScaleLock) -> std.json.Value {
+    let o = std.json.object()
+    o.push("root", std.json.Value.from_i64(lock.root.to_i64()))
+    o.push("scale", std.json.Value.Str { value: lock.scale.id() })
+    o.finish()
+}
+
+pub fn in_scale(note: i32, lock: town.play.ScaleLock) -> bool {
+    let degree = mod12((note - lock.root).to_i64())
+    lock.scale.has_degree(degree)
+}
+
+/// The scale note nearest to `note`, staying inside 0..=127. Ties go down so a rising run never crosses itself.
+pub fn snap_to_scale(note: i32, lock: Option<town.play.ScaleLock>) -> i32 {
+    let .Some(l) = lock else { return note }
+    if in_scale(note, l) { return note }
+    for distance in 1i32..12i32 {
+        let below = note - distance
+        if below >= 0 && in_scale(below, l) { return below }
+        let above = note + distance
+        if above <= MIDI_MAX && in_scale(above, l) { return above }
+    }
+    note
+}

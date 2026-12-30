@@ -1,0 +1,398 @@
+namespace town.play
+
+priv fn make_town(instrument_id: str, meta_json: Option<str>) -> town.desk.Town fails { std.json.Bad } {
+    let meta: Option<std.json.Value> = match meta_json {
+        .Some(raw) => .Some(std.json.Value.parse(raw)?)
+        .None => .None
+    }
+    let track = town.score.Track.Instrument {
+        id: SYNTH_TRACK
+        name: "Keys"
+        destination: .Master
+        strip: town.score.Strip { inserts: [], sends: [] }
+        device: town.score.Device { id: "inst-1", device_id: instrument_id.clone(), params: Map.new() }
+    }
+    let score = town.score.Score {
+        id: "test-score"
+        name: "Test"
+        transport: town.score.Transport {
+            brace: town.score.Loop { enabled: true, length_sec: .Some(32.0) }
+            quantize: "none"
+        }
+        tempo: []
+        master: town.score.Master { level: 0.8, inserts: [] }
+        sources: []
+        tracks: [track]
+        element_tracks: []
+        groups: []
+        returns: []
+        lanes: []
+        modulators: []
+        routes: []
+        scenes: []
+        slots: []
+        meta: meta
+    }
+    let doc = town.score.Document {
+        session: town.score.Session {
+            format: "ambient-live"
+            version: 1
+            name: "Test"
+            saved_at: .Null
+            score: score
+            made: .Null
+            takes: .Null
+        }
+        assets: Map.new()
+    }
+    town.desk.Town {
+        piece: doc
+        catalog: town.sound.Catalog { sounds: [] }
+        levels: Map.new()
+        shapes: Map.new()
+        perform: town.desk.Perform { levels: Map.new() }
+        tab: .Keys
+    }
+}
+
+priv fn key_event(move kind: ui.InputKind, mods: ui.Mods) -> ui.InputEvent {
+    ui.InputEvent {
+        kind: move kind
+        x: 0.0
+        y: 0.0
+        rect: ui.Rect { x: 0.0, y: 0.0, w: 1280.0, h: 720.0 }
+        mods: mods
+        time_ns: 0u64
+    }
+}
+
+priv fn text_down(t: str, mods: ui.Mods) -> ui.InputEvent {
+    key_event(move ui.InputKind.Text { text: t.clone() }, mods)
+}
+
+priv fn char_up(ch: u32, mods: ui.Mods) -> ui.InputEvent {
+    key_event(move ui.InputKind.KeyUp { key: .Char { ch } }, mods)
+}
+
+priv fn feed_event(
+    mut s: town.play.State,
+    desk: town.desk.Town,
+    move ev: ui.InputEvent,
+    mut asks: town.desk.Asks,
+) -> ui.Reply<town.play.Msg> needs { std.sys.Fs, std.sys.Env } {
+    let reply = hears(s, desk, move ev)
+    match reply.clone() {
+        .Send(m) => {
+            let cmds = ui.Cmds.new<town.play.Msg>()
+            on(mut s, desk, move m, mut asks, mut cmds)
+        }
+        .Take | .Pass => {}
+    }
+    reply
+}
+
+priv fn send_msg(
+    mut s: town.play.State,
+    desk: town.desk.Town,
+    move msg: town.play.Msg,
+    mut asks: town.desk.Asks,
+) needs { std.sys.Fs, std.sys.Env } {
+    let cmds = ui.Cmds.new<town.play.Msg>()
+    on(mut s, desk, move msg, mut asks, mut cmds)
+}
+
+priv fn note_events(asks: town.desk.Asks) -> Vec<str> {
+    let out: Vec<str> = []
+    for req in asks.all {
+        match req.ask {
+            .NoteOn { track, note } => out.push("on ${track} ${note.id}")
+            .NoteOff { track, id } => out.push("off ${track} ${id}")
+            .Bend { track, id, .. } => out.push("bend ${track} ${id}")
+            _ => {}
+        }
+    }
+    out
+}
+
+test "keymap helpers: COMPUTER_KEYS, shift/apply octave and keyboard_note_label" {
+    assert COMPUTER_KEYS.len() == 16
+    assert COMPUTER_KEYS[0].note == 48 && COMPUTER_KEYS[0].key == "a" && !COMPUTER_KEYS[0].black
+    assert COMPUTER_KEYS[15].note == 63 && COMPUTER_KEYS[15].key == "p" && COMPUTER_KEYS[15].black
+
+    assert shift_keyboard_octave(0, -1) == -1
+    assert shift_keyboard_octave(0, 1) == 1
+    assert shift_keyboard_octave(-4, -1) == KEYBOARD_OCTAVE_MIN
+    assert shift_keyboard_octave(5, 1) == KEYBOARD_OCTAVE_MAX
+
+    assert apply_keyboard_octave(48, 0) == 48
+    assert apply_keyboard_octave(48, -4) == 0
+    assert apply_keyboard_octave(48, -5) == 0
+    assert apply_keyboard_octave(63, 5) == 123
+    assert apply_keyboard_octave(63, 6) == 127
+
+    assert keyboard_note_label(60.0) == "C4"
+    assert keyboard_note_label(48.0) == "C3"
+    assert keyboard_note_label(63.0) == "D#4"
+    assert keyboard_note_label(0.0) == "C-1"
+    assert keyboard_note_label(127.0) == "G9"
+    assert keyboard_note_label(-5.0) == "C-1"
+    assert keyboard_note_label(200.0) == "G9"
+}
+
+test "hears and on: chord of three keys, repeats and key gain" {
+    provide { std.sys.Host } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
+        let s = town.play.State {}
+        let asks = town.desk.Asks.new(.Play, 1)
+        let bare = ui.Mods {}
+
+        // Press C3 ('a'), E3 ('d'), G3 ('g').
+        assert feed_event(mut s, desk, text_down("a", bare), mut asks) is .Send(_)
+        assert feed_event(mut s, desk, text_down("d", bare), mut asks) is .Send(_)
+        assert feed_event(mut s, desk, text_down("g", bare), mut asks) is .Send(_)
+        assert note_events(asks) == ["on synth 48", "on synth 52", "on synth 55"]
+
+        // Verify exact frequencies and sine key gain (0.4).
+        if asks.all[0].ask is .NoteOn { track, note } {
+            assert track == SYNTH_TRACK
+            assert note.id == 48
+            assert std.f32.abs(note.hz - hz(48.0).to_f32()) < 1e-4
+            assert std.f32.abs(note.force - 0.4) < 1e-6
+        } else { assert false }
+
+        // Repeat as Text and as Key { repeat: true } both return .Take and emit nothing.
+        let before = asks.all.len()
+        assert feed_event(mut s, desk, text_down("a", bare), mut asks) is .Take
+        assert feed_event(mut s, desk, key_event(move ui.InputKind.Key { key: .Char { ch: 97u32 }, repeat: true }, bare), mut asks) is .Take
+        assert asks.all.len() == before
+
+        // Release all three keys.
+        assert feed_event(mut s, desk, char_up(97u32, bare), mut asks) is .Send(_)
+        assert feed_event(mut s, desk, char_up(100u32, bare), mut asks) is .Send(_)
+        assert feed_event(mut s, desk, char_up(103u32, bare), mut asks) is .Send(_)
+        assert note_events(asks) == ["on synth 48", "on synth 52", "on synth 55", "off synth 48", "off synth 52", "off synth 55"]
+
+        // Non-sine instrument plays at INSTRUMENT_KEY_GAIN (0.8).
+        let organ = make_town("organ", .None)?
+        let s2 = town.play.State {}
+        let asks2 = town.desk.Asks.new(.Play, 1)
+        assert feed_event(mut s2, organ, text_down("a", bare), mut asks2) is .Send(_)
+        if asks2.all[0].ask is .NoteOn { note, .. } {
+            assert std.f32.abs(note.force - 0.8) < 1e-6
+        } else { assert false }
+    }
+}
+
+test "hears and on: key-up after Shift changed the letter, modifier down, or computer keys switched off" {
+    provide { std.sys.Host } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
+        let s = town.play.State {}
+        let asks = town.desk.Asks.new(.Play, 1)
+        let bare = ui.Mods {}
+        let shift = ui.Mods { shift: true }
+
+        // Press 'a', then Shift goes down -> repeat 'A' is taken, KeyUp 'A' still releases note 48.
+        assert feed_event(mut s, desk, text_down("a", bare), mut asks) is .Send(_)
+        assert feed_event(mut s, desk, text_down("A", shift), mut asks) is .Take
+        assert feed_event(mut s, desk, char_up(65u32, shift), mut asks) is .Send(_)
+        assert note_events(asks) == ["on synth 48", "off synth 48"]
+
+        // Same for 'f' (even though Shift+F is a shortcut when not held!).
+        let asks2 = town.desk.Asks.new(.Play, 1)
+        assert feed_event(mut s, desk, text_down("f", bare), mut asks2) is .Send(_)
+        assert feed_event(mut s, desk, text_down("F", shift), mut asks2) is .Take
+        assert feed_event(mut s, desk, char_up(70u32, shift), mut asks2) is .Send(_)
+        assert note_events(asks2) == ["on synth 53", "off synth 53"]
+
+        // Press 'd', then Cmd goes down, then KeyUp 'd' with Cmd -> still releases note 52.
+        let asks3 = town.desk.Asks.new(.Play, 1)
+        assert feed_event(mut s, desk, text_down("d", bare), mut asks3) is .Send(_)
+        assert feed_event(mut s, desk, char_up(100u32, ui.Mods { cmd: true }), mut asks3) is .Send(_)
+        assert note_events(asks3) == ["on synth 52", "off synth 52"]
+
+        // Press 'g', computer keys turned off without clearing held_keys -> KeyUp 'g' STILL ends note 55.
+        let asks4 = town.desk.Asks.new(.Play, 1)
+        assert feed_event(mut s, desk, text_down("g", bare), mut asks4) is .Send(_)
+        s.keys.computer_keys = false
+        assert feed_event(mut s, desk, text_down("h", bare), mut asks4) is .Pass
+        assert feed_event(mut s, desk, char_up(103u32, bare), mut asks4) is .Send(_)
+        assert note_events(asks4) == ["on synth 55", "off synth 55"]
+    }
+}
+
+test "hears and on: Z and X move octave while keys are held, and held notes end at the pitch they began" {
+    provide { std.sys.Host } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
+        let s = town.play.State {}
+        let asks = town.desk.Asks.new(.Play, 1)
+        let bare = ui.Mods {}
+
+        // Hold 'a' at octave 0 -> MIDI 48.
+        assert feed_event(mut s, desk, text_down("a", bare), mut asks) is .Send(_)
+        // Press 'x' -> octave +1.
+        assert feed_event(mut s, desk, text_down("x", bare), mut asks) is .Send(_)
+        assert s.keys.octave_offset == 1
+        // Hold 's' at octave +1 -> MIDI 50 + 12 = 62.
+        assert feed_event(mut s, desk, text_down("s", bare), mut asks) is .Send(_)
+        // Press 'z' twice -> octave -1.
+        assert feed_event(mut s, desk, text_down("z", bare), mut asks) is .Send(_)
+        assert feed_event(mut s, desk, text_down("z", bare), mut asks) is .Send(_)
+        assert s.keys.octave_offset == -1
+        // Release 'a' and 's': each must end at the pitch it began (48 and 62), not at octave -1!
+        assert feed_event(mut s, desk, char_up(97u32, bare), mut asks) is .Send(_)
+        assert feed_event(mut s, desk, char_up(115u32, bare), mut asks) is .Send(_)
+        assert note_events(asks) == ["on synth 48", "on synth 62", "off synth 48", "off synth 62"]
+    }
+}
+
+test "hears and on: Blur releases computer keys only, leaving latched and pointer notes alone" {
+    provide { std.sys.Host } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
+        let s = town.play.State {}
+        let asks = town.desk.Asks.new(.Play, 1)
+        let bare = ui.Mods {}
+
+        // Hold computer key 'a' (48) and pointer key 'd' (index 4 -> 52).
+        assert feed_event(mut s, desk, text_down("a", bare), mut asks) is .Send(_)
+        send_msg(mut s, desk, .PointerKeyDown { index: 4 }, mut asks)
+        // Latch note 60 ('k') and release the key so only the latch holds 60.
+        send_msg(mut s, desk, .ToggleLatch, mut asks)
+        assert feed_event(mut s, desk, text_down("k", bare), mut asks) is .Send(_)
+        assert feed_event(mut s, desk, char_up(107u32, bare), mut asks) is .Send(_)
+        assert note_events(asks) == ["on synth 48", "on synth 52", "on synth 60"]
+
+        // Blur ends only the held computer key (48); pointer 52 and latched 60 stay sounding.
+        let asks_blur = town.desk.Asks.new(.Play, 1)
+        assert feed_event(mut s, desk, key_event(move ui.InputKind.Blur, bare), mut asks_blur) is .Send(_)
+        assert note_events(asks_blur) == ["off synth 48"]
+        assert s.router.latched() == [60u32]
+
+        // Second Blur with nothing held passes.
+        assert hears(s, desk, key_event(move ui.InputKind.Blur, bare)) is .Pass
+
+        // Releasing pointer key ends 52; turning Latch off ends 60.
+        let asks_end = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .PointerKeyUp { index: 4 }, mut asks_end)
+        send_msg(mut s, desk, .ToggleLatch, mut asks_end)
+        assert note_events(asks_end) == ["off synth 52", "off synth 60"]
+    }
+}
+
+test "hears passes Space, shortcuts, Shift+F/P, Cmd/Ctrl/Opt chords, and all keys when off" {
+    provide { std.sys.Host } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
+        let s = town.play.State {}
+        let bare = ui.Mods {}
+
+        // Space bar always passes.
+        assert hears(s, desk, key_event(move ui.InputKind.Key { key: .Space, repeat: false }, bare)) is .Pass
+        // Non-note letters (shortcuts: n, m, b, r, v, q) pass.
+        for t in ["n", "m", "b", "r", "v", "q"] {
+            assert hears(s, desk, text_down(t, bare)) is .Pass
+        }
+        // Shift+F, Shift+P, Shift+M, Shift+Z, Shift+X pass.
+        let shift = ui.Mods { shift: true }
+        assert hears(s, desk, text_down("F", shift)) is .Pass
+        assert hears(s, desk, text_down("P", shift)) is .Pass
+        assert hears(s, desk, text_down("M", shift)) is .Pass
+        assert hears(s, desk, text_down("Z", shift)) is .Pass
+        assert hears(s, desk, text_down("X", shift)) is .Pass
+        // Cmd/Ctrl/Opt with note keys pass.
+        assert hears(s, desk, key_event(move ui.InputKind.Key { key: .Char { ch: 97u32 }, repeat: false }, ui.Mods { cmd: true })) is .Pass
+        assert hears(s, desk, key_event(move ui.InputKind.Key { key: .Char { ch: 97u32 }, repeat: false }, ui.Mods { ctrl: true })) is .Pass
+        assert hears(s, desk, key_event(move ui.InputKind.Key { key: .Char { ch: 97u32 }, repeat: false }, ui.Mods { opt: true })) is .Pass
+        // Computer keyboard off -> everything passes.
+        s.keys.computer_keys = false
+        assert hears(s, desk, text_down("a", bare)) is .Pass
+        assert hears(s, desk, text_down("z", bare)) is .Pass
+        assert hears(s, desk, text_down("x", bare)) is .Pass
+    }
+}
+
+test "Keys tab plays in piece tuning, obeys scale lock, plays low on bass, and asks Edits for key/tuning changes" {
+    provide { std.sys.Host } {
+        // Piece in Just on C (key C major).
+        let desk = make_town(BUILT_IN_INSTRUMENT, .Some(r#"{"key":{"root":0,"scale":"major"},"tuning":{"name":"just"}}"#))?
+        let s = town.play.State {}
+        let asks = town.desk.Asks.new(.Play, 1)
+        let bare = ui.Mods {}
+
+        // 'd' = E3 (52) in Just on C -> pure major third over C3.
+        assert feed_event(mut s, desk, text_down("d", bare), mut asks) is .Send(_)
+        if asks.all[0].ask is .NoteOn { note, .. } {
+            let want = hz(tune_key(52.0, town.play.KeyTuning { tuning: .Just, root: 0, chord_root: .None })).to_f32()
+            assert std.f32.abs(note.hz - want) < 1e-4
+        } else { assert false }
+
+        // Enable scale lock: pressing 'w' (C#3 = 49) snaps to C3 (48).
+        let asks_lock = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .ToggleScaleLock, mut asks_lock)
+        assert feed_event(mut s, desk, text_down("w", bare), mut asks_lock) is .Send(_)
+        assert note_events(asks_lock) == ["on synth 48"]
+
+        // Bass instrument lies an octave lower: 'a' plays C2 (36).
+        let bass = make_town("double-bass", .None)?
+        let s_bass = town.play.State {}
+        let asks_bass = town.desk.Asks.new(.Play, 1)
+        assert feed_event(mut s_bass, bass, text_down("a", bare), mut asks_bass) is .Send(_)
+        assert note_events(asks_bass) == ["on synth 36"]
+
+        // Key / Scale / Tuning changes emit Ask.Edit without mutating Town.
+        let asks_edit = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .SetKeyRoot { root: 2 }, mut asks_edit)
+        send_msg(mut s, desk, .SetScale { scale: .Minor }, mut asks_edit)
+        send_msg(mut s, desk, .SetTuning { tuning: .Slendro }, mut asks_edit)
+        send_msg(mut s, desk, .SetTuningRoot { root: .Some(7) }, mut asks_edit)
+        assert asks_edit.all.len() == 4
+        for req in asks_edit.all {
+            assert req.ask is .Edit(_)
+        }
+    }
+}
+
+test "ToggleComputerKeys releases held keys, emit_sounds sends Bend, Say asks Say, Do refuses" {
+    provide { std.sys.Host } {
+        let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
+        let s = town.play.State {}
+        let asks = town.desk.Asks.new(.Play, 1)
+        let bare = ui.Mods {}
+
+        // ToggleComputerKeys off while 'a' is held releases note 48 immediately.
+        assert feed_event(mut s, desk, text_down("a", bare), mut asks) is .Send(_)
+        send_msg(mut s, desk, .ToggleComputerKeys, mut asks)
+        assert !s.keys.computer_keys
+        assert note_events(asks) == ["on synth 48", "off synth 48"]
+
+        // emit_sounds translates router Finger Bend & Press into Ask.Bend with tuned hz and press.
+        let s2 = town.play.State {}
+        let sounds: Vec<town.play.Sound> = []
+        let f1 = FINGER_NOTE_BASE + 1
+        let _ = s2.router.press("glass", 60, .None, .Some(f1), 1.0, mut sounds)
+        s2.router.finger(f1, .Bend, 2.0, mut sounds)
+        s2.router.finger(f1, .Press, 0.75, mut sounds)
+        let asks_bend = town.desk.Asks.new(.Play, 1)
+        emit_sounds(mut s2, desk, move sounds, mut asks_bend)
+        assert asks_bend.all.len() == 3
+        if asks_bend.all[1].ask is .Bend { track, id, hz: bh, press } {
+            assert track == SYNTH_TRACK && id == f1
+            assert std.f32.abs(bh - hz(62.0).to_f32()) < 1e-4
+            assert press == 0.0
+        } else { assert false }
+        if asks_bend.all[2].ask is .Bend { id, hz: bh, press, .. } {
+            assert id == f1
+            assert std.f32.abs(bh - hz(62.0).to_f32()) < 1e-4
+            assert std.f32.abs(press - 0.75) < 1e-6
+        } else { assert false }
+
+        // Say emits Ask.Say; Do emits Reply Refused.
+        let asks_other = town.desk.Asks.new(.Play, 1)
+        send_msg(mut s, desk, .Say { title: "Latch", text: "Holds notes." }, mut asks_other)
+        send_msg(mut s, desk, .Do(town.desk.Errand { id: 9, tool: "set_play_tools", with: .Null }), mut asks_other)
+        assert asks_other.all.len() == 2
+        assert asks_other.all[0].ask is .Say { .. }
+        if asks_other.all[1].ask is .Reply { to, outcome } {
+            assert to == 9
+            assert outcome is .Refused { .. }
+        } else { assert false }
+    }
+}
