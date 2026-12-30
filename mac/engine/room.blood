@@ -1,8 +1,5 @@
-/// The stock clip room, separate from the plate on the master. Each track keeps its own tail.
+/// Clip rooms share the impulse, never a track's tail.
 namespace town.engine
-
-priv const TAIL: u64 = 240000
-priv const LEAD: u64 = 960
 
 @overflow(wrap)
 priv fn noise(mut seed: u32) -> f64 {
@@ -31,33 +28,40 @@ priv fn energy(data: u64, n: u64) -> f64 needs { std.Unsafe } {
     sum
 }
 
-priv fn impulse(data: u64, side: u64) needs { std.Unsafe } {
+@overflow(wrap)
+fn impulse(data: u64, side: u64, s: Space) needs { std.Unsafe } {
     write(data, 0, 1.0)
     let unit = energy(data, 4800)
     write(data, 0, 0.0)
     let seed: u32 = 0x5EED + side.to_u32() * 0x9E3779B9
-    let cut = std.f64.exp(-std.f64.TAU * 160.0 / RATE)
+    let pick: u32 = (0x5EED ^ 0x6A09E667) + side.to_u32() * 0x9E3779B9
+    let keep = std.f64.pow(120.0 / RATE, s.grain)
+    let cut = std.f64.exp(-std.f64.TAU * s.cut / RATE)
+    let tail = frame(s.decay); let lead = frame(s.lead)
+    let rise = s.attack * RATE / 3.0
     let low = 0.0
     let lower = 0.0
     let last = 0.0
     let high = 0.0
-    for i in 0..TAIL {
-        let t = i.to_f64() / TAIL.to_f64()
-        let hz = 7000.0 * std.f64.pow(900.0 / 7000.0, t)
+    for i in 0..tail {
+        let t = i.to_f64() / tail.to_f64()
+        let hz = s.bright * std.f64.pow(s.dark / s.bright, t)
         let b = std.f64.exp(-std.f64.TAU * hz / RATE)
         let a = 1.0 - b
-        low += a * (noise(mut seed) - low)
+        let white = noise(mut seed)
+        let fed = if keep >= 1.0 { white } else if (noise(mut pick) + 1.0) * 0.5 < keep { white / std.f64.sqrt(keep) } else { 0.0 }
+        low += a * (fed - low)
         lower += a * (low - lower)
         let d = 1.0 - b * b
         let x = lower / std.f64.sqrt(a * a * a * a * (1.0 + b * b) / (d * d * d))
         high = cut * (high + x - last)
         last = x
-        let swell = 1.0 - std.f64.exp(-i.to_f64() / 640.0)
+        let swell = 1.0 - std.f64.exp(-i.to_f64() / rise)
         let decay = std.f64.pow(10.0, -3.0 * t) * std.f64.min(1.0, 10.0 * (1.0 - t))
-        write(data, LEAD + i, (high * swell * decay).to_f32())
+        write(data, lead + i, (high * swell * decay).to_f32())
     }
-    let gain = std.f64.sqrt(unit / energy(data, TAIL + LEAD))
-    for i in LEAD..(TAIL + LEAD) { write(data, i, (read(data, i).to_f64() * gain).to_f32()) }
+    let gain = std.f64.sqrt(unit / energy(data, tail + lead)) * std.f64.pow(10.0, s.level / 20.0)
+    for i in lead..(tail + lead) { write(data, i, (read(data, i).to_f64() * gain).to_f32()) }
 }
 
 @derive(Copy)
@@ -118,23 +122,38 @@ struct Bank {
 
 /// The first hop fits inside the predelay. The longer tail starts one large hop later.
 fn room(mut h: Heap, mut old: Heap, id: str, track: u64) -> u64 needs { town.sound.Library, std.Unsafe } {
-    let key = "room:$id"
+    let active = h.keep(mut old, "room:$id", 8)
+    let key = "banks:${h.generation}:$id"
+    let shared = "impulse:${h.generation}"
+    let s = h.space_room
+    let length = frame(s.decay) + frame(s.lead)
     let exists = old.states.contains(key)
-    let addr = h.keep(mut old, key, 4 * std.mem.size_of<Bank>())
+    let fresh = !old.states.contains("${shared}:0") && !h.states.contains("${shared}:0")
+    let addr = h.keep(mut old, key, room_size(s))
+    h.rooms.push(Reflection { id: id.clone(), generation: h.generation, addr })
+    if !exists { prepare_room(addr, s, active) }
     for side in 0..2u64 {
-        let data = if exists { 0 } else { town.sound.Library.zeroed(TAIL + LEAD, 4) }
-        if !exists { impulse(data, side) }
+        let data = if fresh { town.sound.Library.zeroed(length, 4) } else { 0 }
+        if fresh { impulse(data, side, s) }
         for part in 0..2u64 {
             let hop: u64 = if part == 0 { 512 } else { 4096 }
             let n = hop * 2
-            let stop = if part == 0 { 4096 } else { TAIL + LEAD }
+            let stop = if part == 0 { 4096 } else { length }
             let count = (stop - 1) / hop
             let index = side * 2 + part
-            let table = h.keep(mut old, "${key}:$index", (1 + 2 * count + 2) * n * 8)
+            let name = "${shared}:$index"
+            let table = match h.states.get_cloned(name) {
+                .Some(t) => t,
+                .None => h.keep(mut old, name, (1 + count) * n * 8)
+            }
+            let past = h.keep(mut old, "past:${index}:$key", (count + 2) * n * 8)
             if exists { continue }
             let ir = table + n * 8
-            let past = ir + count * n * 8
             let sum = past + count * n * 8
+            // Stagger the transforms so the same callback never pays for every track's tail.
+            let cursor = ((track * 2 + side) * (hop / 8)) % hop
+            std.ffi.MutPtr.from_raw<Bank>(addr).write_at(index, Bank { hop, count, table, ir, past, sum, cursor, output: sum + n * 8 })
+            if !fresh { continue }
             // Put each stage's rotations side by side for two butterflies at once.
             let half: u64 = 2
             while half < n {
@@ -153,11 +172,8 @@ fn room(mut h: Heap, mut old: Heap, id: str, track: u64) -> u64 needs { town.sou
                 }
                 transform(p, table, n, -1.0)
             }
-            // Stagger the transforms so the same callback never pays for every track's tail.
-            let cursor = ((track * 2 + side) * (hop / 8)) % hop
-            std.ffi.MutPtr.from_raw<Bank>(addr).write_at(index, Bank { hop, count, table, ir, past, sum, cursor, output: sum + n * 8 })
         }
-        if !exists { town.sound.Library.free(data) }
+        if fresh { town.sound.Library.free(data) }
     }
     addr
 }
@@ -209,6 +225,7 @@ priv fn drift(mut b: Bank, n: u64) {
 }
 
 fn rest_room(addr: u64, n: u64) needs { std.Unsafe } {
+    rest_drift(addr, n)
     let banks = std.ffi.MutPtr.from_raw<Bank>(addr)
     for j in 0..4u64 {
         let b = banks.read_at(j)

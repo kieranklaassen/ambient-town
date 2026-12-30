@@ -1,0 +1,183 @@
+namespace town.engine
+
+struct Reflection { id: str, generation: u64, addr: u64 }
+
+@derive(Copy)
+struct Air {
+    active: u64, wait: u64 = 7200, time: u64 = 0, drain: u64 = 0
+    line: u64 = 0, phase: f64 = 0.0, first: f64 = 0.0, second: f64 = 0.0
+    curve: u64 = 0, push: f32 = 0.0, trim: f32 = 0.0, flush: u64 = 0
+}
+
+/// A word between the banks and the colour tells the next builder a tail is done.
+fn ended(addr: u64) -> u64 { addr + 4 * std.mem.size_of<Bank>() }
+
+fn room_size(s: Space) -> u64 {
+    let bytes = ended(0) + 8 + std.mem.size_of<Air>()
+    if s.cents > 0.0 { bytes += 1024 * 8 }
+    if s.drive > 0.0 { bytes += (8193 + 128 + 2 * 3 * 128) * 4 }
+    bytes
+}
+
+priv fn shape(x: f64) -> f64 {
+    let rest = std.f64.tanh(0.25)
+    (std.f64.tanh(x + 0.25) - rest) / (1.0 - rest * rest)
+}
+
+fn prepare_room(addr: u64, s: Space, active: u64) needs { std.Unsafe } {
+    let a = Air { active }
+    let p = ended(addr) + 8 + std.mem.size_of<Air>()
+    if s.cents > 0.0 {
+        let ratio = std.f64.pow(2.0, s.cents / 1200.0) - 1.0
+        a.phase = std.f64.TAU * s.hz / RATE
+        a.first = ratio * 0.7 / a.phase
+        a.second = ratio * 0.3 / (a.phase * 2.718)
+        a.line = p; p += 1024 * 8
+    }
+    if s.drive > 0.0 {
+        let push = std.f64.pow(10.0, s.drive / 20.0)
+        let rms = std.f64.pow(10.0, -18.0 / 20.0)
+        let sum = 0.0; let squares = 0.0
+        for i in 0..256u64 {
+            let y = shape(push * rms * std.f64.sqrt(2.0) * std.f64.sin(std.f64.TAU * (i.to_f64() + 0.5) / 256.0))
+            sum += y; squares += y * y
+        }
+        a.push = (push / 8.0).to_f32()
+        a.trim = (rms / std.f64.sqrt(squares / 256.0 - (sum / 256.0) * (sum / 256.0))).to_f32()
+        a.curve = p
+        for i in 0..8193u64 { write(p, i, shape(i.to_f64() / 512.0 - 8.0).to_f32()) }
+        // Web Audio's 2x shaper: the odd samples on either side use the
+        // same half-sample Blackman sinc. Each filter costs 64 frames.
+        for i in 0..128u64 {
+            let x = i.to_f64() + 0.5
+            let t = std.f64.TAU * x / 128.0
+            let z = std.f64.PI * (x - 64.0)
+            let w = 0.42 - 0.5 * std.f64.cos(t) + 0.08 * std.f64.cos(2.0 * t)
+            write(p, 8193 + i, (w * std.f64.sin(z) / z).to_f32())
+        }
+    }
+    std.ffi.MutPtr.from_raw<Air>(ended(addr) + 8).write(a)
+}
+
+priv fn shaped(p: u64, sample: f32) -> f32 needs { std.Unsafe } {
+    let x = (std.num.clamp(sample, -1.0, 1.0) + 1.0) * 4096.0
+    let i = std.num.min(x.to_u64(), 8191)
+    let y = read(p, i)
+    y + (read(p, i + 1) - y) * (x - i.to_f32())
+}
+
+@overflow(wrap)
+priv fn saturate(a: Air, input: u64, n: u64) needs { std.Unsafe } {
+    let kernel = a.curve + 8193 * 4
+    for side in 0..2u64 {
+        let source = kernel + (1 + side * 3) * 128 * 4
+        let even = source + 128 * 4; let odd = even + 128 * 4
+        for i in 0..n {
+            let j = (a.time + i) & 127
+            let k = side * BLOCK + i
+            write(source, j, read(input, k) * a.push)
+            let up: f32 = 0.0; let down: f32 = 0.0
+            for z in 0..64u64 {
+                let w = read(kernel, z)
+                let left = (j - z) & 127; let right = (j + z + 1) & 127
+                up += w * (read(source, left) + read(source, right))
+                down += w * (read(odd, (left - 1) & 127) + read(odd, (right - 1) & 127))
+            }
+            write(odd, j, shaped(a.curve, up))
+            write(even, j, shaped(a.curve, read(source, (j + 64) & 127)))
+            write(input, k, (down + read(even, (j + 64) & 127)) * 0.5 * a.trim)
+        }
+    }
+}
+
+fn rest_drift(addr: u64, n: u64) needs { std.Unsafe } {
+    let ptr = std.ffi.MutPtr.from_raw<Air>(ended(addr) + 8)
+    let a = ptr.read(); a.time += n; ptr.write(a)
+}
+
+@overflow(wrap)
+priv fn wander(a: Air, wet: u64, out: u64, n: u64) needs { std.Unsafe } {
+    for i in 0..n {
+        let t = a.time + i
+        let phase = t.to_f64() * a.phase
+        let delay = 48.0 + a.first * (1.0 + std.f64.sin(phase)) + a.second * (1.0 + std.f64.sin(phase * 2.718))
+        let lag = delay.to_u64(); let part = (delay - lag.to_f64()).to_f32()
+        for side in 0..2u64 {
+            let j = i + side * BLOCK; let p = a.line + side * 4096
+            write(p, t & 1023, read(wet, j))
+            let x = read(p, (t - lag) & 1023); let y = read(p, (t - lag - 1) & 1023)
+            write(out, j, read(out, j) + (x + (y - x) * part))
+        }
+    }
+}
+
+/// Keep the room that actually sounded and any earlier tails across the
+/// graph handover. The callback alone decides when they have rung out.
+fn tails(mut h: Heap, mut old: Heap, id: str) -> u64 needs { std.Unsafe, town.sound.Library } {
+    let head: u64 = 0
+    for r in old.rooms {
+        if r.id != id || r.generation == h.generation || heard(ended(r.addr), 0) != 0 { continue }
+        let key = "banks:${r.generation}:$id"
+        if old.states.remove(key) is .Some(p) { h.states.insert(key.clone(), p) }
+        for j in 0..4u64 {
+            for name in ["past:${j}:$key", "impulse:${r.generation}:$j"] {
+                if old.states.remove(name) is .Some(p) { h.states.insert(name.clone(), p) }
+            }
+        }
+        h.rooms.push(Reflection { id: id.clone(), generation: r.generation, addr: r.addr })
+        let p = h.space(2, 8)
+        put(p, 0, r.addr); put(p, 1, head); head = p
+    }
+    head
+}
+
+priv fn hear_room(addr: u64, input: u64, out: u64, n: u64) -> bool needs { std.Unsafe } {
+    let ptr = std.ffi.MutPtr.from_raw<Air>(ended(addr) + 8)
+    let a = ptr.read()
+    if a.curve != 0 {
+        for i in 0..n {
+            if read(input, i) != 0.0 || read(input, BLOCK + i) != 0.0 { a.flush = 256 + n; break }
+        }
+        if a.flush > 0 { saturate(a, input, n); a.flush -= std.num.min(n, a.flush) }
+    }
+    let wet = if a.line == 0 { out } else { input + BLOCK * 8 }
+    if a.line != 0 { for i in 0..n { write(wet, i, 0.0); write(wet, BLOCK + i, 0.0) } }
+    let ringing = reflect(addr, input, wet, n)
+    if a.line != 0 {
+        if ringing { a.drain = 1024 + n }
+        if a.drain > 0 { wander(a, wet, out, n); a.drain -= std.num.min(a.drain, n) }
+    }
+    a.time += n; ptr.write(a)
+    ringing || a.drain > 0 || a.flush > 0
+}
+
+/// A drag starts a new room only after 150 ms at the same setting. Up to
+/// that sample the old room gets the sends, then it gets silence.
+fn rooms(row: Strip, input: u64, n: u64) -> bool needs { std.Unsafe } {
+    let ptr = std.ffi.MutPtr.from_raw<Air>(ended(row.room) + 8)
+    let a = ptr.read()
+    let prior = word(a.active, 0)
+    let split: u64 = 0
+    if prior != 0 && prior != row.room {
+        split = std.num.min(n, a.wait); a.wait -= split; ptr.write(a)
+    }
+    if split < n && prior != row.room { put(a.active, 0, row.room) }
+    let busy = false
+    let p = row.tails
+    while p != 0 {
+        let addr = word(p, 0); p = word(p, 1)
+        if word(ended(addr), 0) != 0 { continue }
+        let feed = input + BLOCK * 16
+        for side in 0..2u64 {
+            for i in 0..n {
+                let j = side * BLOCK + i
+                write(feed, j, if addr == prior && i < split { read(input, j) } else { 0.0 })
+            }
+        }
+        if hear_room(addr, feed, row.audio, n) { busy = true }
+        else if addr != prior || split < n { tell(ended(addr), 0, 1) }
+    }
+    if split == n { return true }
+    // The new room's oscillators start at the switch, not at the block boundary.
+    hear_room(row.room, input + split * 4, row.audio + split * 4, n - split) || busy
+}

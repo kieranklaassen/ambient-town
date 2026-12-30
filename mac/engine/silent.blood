@@ -25,6 +25,8 @@ pub fn Engine.silent(e: Engine, score: town.score.Score) -> Vec<str> needs { tow
         check_device(e, mut ids, r.device)
         for d in r.strip.inserts { check_device(e, mut ids, d) }
     }
+    let (_, medium) = profile(town.score.vibe(score))
+    if medium is .Some { ids.push("patina") }
     for d in score.master.inserts { check_device(e, mut ids, d) }
     for hand in e.graph.hands { check_device(e, mut ids, hand.device) }
     let seen: Map<str, bool> = Map.new()
