@@ -105,7 +105,7 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
         .Seek { sec } => { s.engine.seek(sec); s.town.at = sec }
         .Tape { speed } => s.engine.tape(speed)
         .NoteOn { track, note } => s.engine.note_on(track, note)
-        .Bend { track, id, hz, press } => s.engine.bend(track, id, hz, press)
+        .Bend { track, id, hz, press, slide } => s.engine.bend(track, id, hz, press, slide)
         .NoteOff { track, id } => s.engine.note_off(track, id)
         .Lay(perform) => { s.engine.lay(perform); s.town.perform = move perform }
         .Hush => s.engine.hush()
@@ -277,7 +277,7 @@ priv fn pass<Part>(mut cmds: ui.Cmds<Msg>, move from: ui.Cmds<Part>, own: |move 
     }
 }
 
-priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.ports.Bench) needs { ui.desktop.Host, std.sys.Fs, std.sys.Env, std.sys.Clock, town.net.Net, town.sound.Library, town.sound.Dsp, town.ports.CoreMidi, std.os.Libc, std.Unsafe } {
+priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.ports.Bench, mixer: town.Mixer) needs { ui.desktop.Host, std.sys.Fs, std.sys.Env, std.sys.Clock, town.net.Net, town.sound.Library, town.sound.Dsp, town.ports.CoreMidi, std.os.Libc, std.Unsafe } {
     let asks = town.desk.Asks.new(.App, s.asked)
     match move msg {
         .Field(m) => { asks.by = .Field; let c = ui.Cmds.new<town.field.Msg>(); town.field.on(mut s.field, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Field(move m) } }
@@ -308,7 +308,12 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
         .Look => {
             for slot in 0..2u64 { s.town.inputs[slot] = s.engine.input_state(slot.to_u32()) }
             let quiet = s.town.inputs[0] is .Off && s.town.inputs[1] is .Off
-            if s.town.playing is .Stopped && !s.listening && quiet { s.looking = false; return }
+            s.town.bounce = mixer.progress()
+            if mixer.ended() is .Some((id, by, whole)) {
+                s.town.bounce = .None
+                tell(mut cmds, by, town.desk.Answer { id, outcome: if whole { .Done } else { .Refused { why: "The file could not be made." } } })
+            }
+            if s.town.playing is .Stopped && !s.listening && quiet && s.town.bounce is .None { s.looking = false; return }
             let blocks = s.engine.heard()
             for heard in move blocks { cmds.send(Msg.Takes(.Heard(move heard))) }
             s.town.at = s.engine.at()
@@ -345,6 +350,14 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
             .Undo => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Undo) })
             .Redo => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Redo) })
             .Store { take, file, wav, source, frames, prepare } => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Store { take: move take, file: move file, wav: move wav, source: move source, frames: move frames, prepare: move prepare }) })
+            .Bounce { path, from, to, pass } => {
+                if mixer.busy() { tell(mut cmds, by, town.desk.Answer { id, outcome: .Refused { why: "Another file is still being made." } }) } else {
+                    mixer.start(s.engine.job(s.town.piece.session.score, [], from, to, pass, Map.new()), path, id, by)
+                    s.town.bounce = .Some(0.0)
+                    look(mut s, mut cmds)
+                }
+            }
+            .CallOff => { mixer.cancel(); tell(mut cmds, by, town.desk.Answer { id, outcome: .Done }) }
             ask => {
                 let outcome = does(mut s, move ask, mut cmds)
                 tell(mut cmds, by, town.desk.Answer { id, outcome })
@@ -406,13 +419,15 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             windows.font(town.pro.JOST_LIGHT, "$fonts/Jost-Light.ttf")
             windows.font(town.pro.JOST_MEDIUM, "$fonts/Jost-Medium.ttf")
             let bench = town.ports.Bench.new()
+            let mixer = town.Mixer.new()
             scope {
                 let worker = fork { town.ports.work(bench) }
+                let mixing = fork { mix(mixer) }
                 while windows.next(mut s, { s, mut sh =>
                     sh.window(ui.app.MAIN, "Ambient Town", 1280.0, 720.0)
                     if s.ports.wake is .Some(fd) { sh.fd(fd, Msg.Ports(.Read)) }
                     if !s.began { sh.at("begin", 0, .Begin) }
-                }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench) }) {
+                }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, mixer) }) {
                     let lost = false
                     let placed: Option<ui.Rect> = .None
                     if windows.find_slot(ui.app.MAIN) is .Some(at) {
@@ -428,15 +443,19 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                     if placed is .Some(rect) {
                         if s.placed != placed {
                             s.placed = placed
-                            let _ = windows.send(mut s, ui.app.MAIN, Msg.Field(.Placed(rect)), { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench) })
+                            let _ = windows.send(mut s, ui.app.MAIN, Msg.Field(.Placed(rect)), { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, mixer) })
                         }
                     }
-                    if lost { let _ = windows.send(mut s, ui.app.MAIN, .Keys, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench) }) }
+                    if lost { let _ = windows.send(mut s, ui.app.MAIN, .Keys, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds, bench, mixer) }) }
                 }
                 bench.jobs.close()
                 std.tasks.Task.join_ok(move worker)
+                mixer.cancel()
+                mixer.jobs.close()
+                std.tasks.Task.join_ok(move mixing)
             }
             town.ports.Bench.release(move bench)
+            town.Mixer.release(move mixer)
             0
         } catch {
             std.sys.IoError { .. } => { std.sys.Stdio.eprintln("There is no piece at $piece"); 2 }
