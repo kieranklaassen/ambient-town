@@ -17,6 +17,8 @@ TOWN_PIECE=../standalone/public/town.ambient TOWN_SOUNDS=/path/to/sounds build/t
 ```
 
 Start it in `mac`, or name the folder of `pro/fonts` in `TOWN_FONTS`.
+The recipes of the factory sounds are in `library/bank.zip`, or in the file
+`TOWN_BANK` names.
 `TOWN_SOUNDS` is a folder with `catalog.json` and one library for each sound. They are compiled
 from KKF files and are not in this repository, which is public while the KKF
 instruments and effects are not.
