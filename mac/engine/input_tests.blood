@@ -239,11 +239,11 @@ test "an empty ring and an overflowing ring both count loss and fade a loud sign
         for full in [true, false] {
             let e = Engine.offline("", town.sound.Catalog { sounds: [] })
             let mic = port(e.clock, 0); ready(mic, RATE); feed(mic, 0.5, 512)
-            for _ in 0..3 { let _ = microphones(e.clock, BLOCK, 0, 0) }
+            for _ in 0..3 { let _ = microphones(e.clock, BLOCK, 0, 0, .None) }
             if full { feed(mic, 0.5, RING) }
             let prior: f32 = 0.5
             for _ in 0..4 {
-                let mix = microphones(e.clock, BLOCK, 0, 0)
+                let mix = microphones(e.clock, BLOCK, 0, 0, .None)
                 for i in 0..BLOCK { let x = read(mix, i); assert std.f32.abs(x - prior) < 0.0021; prior = x }
             }
             assert prior == 0.0 && e.input_state(0) is .On { dropped, .. } && dropped > 0

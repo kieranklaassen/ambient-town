@@ -55,7 +55,9 @@ const WITHIN: u64 = 31
 const OUT_SAFETY: u64 = 32
 const TAPE: u64 = 39
 const WALL: u64 = 46
-const CLOCK_WORDS: u64 = 48 + 2 * PORT_WORDS + 2 * BLOCK + FADE_AWAY
+const SIDE: u64 = 48 + 2 * PORT_WORDS + 2 * BLOCK + FADE_AWAY
+const SIDE_SEEN: u64 = SIDE + 1
+const CLOCK_WORDS: u64 = SIDE + 2
 
 @inline @overflow(wrap)
 fn word(e: u64, i: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(e + i * 8).read() }
@@ -74,6 +76,7 @@ fn tell(e: u64, i: u64, v: u64) needs { std.Unsafe } {
 @derive(Copy)
 struct Place {
     at: u64, fraction: f64 = 0.0, speed: f64 = 1.0, pass: u64 = 0
+    side: u64 = 0
     jump: bool = false, seek: bool = false, listen: u64 = 0, inputs: u64 = 0, failed: bool = false
 }
 
@@ -123,6 +126,7 @@ fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
     inherit_clock(here.listen, word(e, ACK))
     here.inputs = e
     let graph = heard(e, NEXT)
+    here.side = heard(e, SIDE)
     if graph != 0 {
         let prior = word(e, SEEN)
         if prior != graph {
@@ -144,6 +148,7 @@ fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
         for i in 0..n { write(l, i, 0.0); write(r, i, 0.0) }
         end_block(begin_block(here.listen, here, n, 0, Tempo {}, false))
     }
+    tell(e, SIDE_SEEN, here.side)
     tell(e, ACK, here.listen)
     put(e, WALL, word(e, WALL) + n)
     put(e, PLAYING, flags)
