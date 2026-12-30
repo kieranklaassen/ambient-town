@@ -97,10 +97,12 @@ priv fn draw_keys(s: State, mut v: ui.View<Msg>) {
 priv fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
         v.col("town", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(town.pro.Look.own().ground) }) }) { mut v =>
-            v.scope("top", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.top(s.panels, s.town, mut v) }
-            if s.town.sheet is .None { v.scope("cloud_notes", { move m: town.cloud.Msg => Msg.Cloud(move m) }) { mut v => town.cloud.draw_notes(s.cloud, mut v) } }
+            if !s.town.focus {
+                v.scope("top", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.top(s.panels, s.town, mut v) }
+                if s.town.sheet is .None { v.scope("cloud_notes", { move m: town.cloud.Msg => Msg.Cloud(move m) }) { mut v => town.cloud.draw_notes(s.cloud, mut v) } }
+            }
             v.row("middle", ui.Box { h: .Fill }) { mut v =>
-                if s.town.browser { v.col("left", ui.Box { w: .Hug, h: .Fill }) { mut v =>
+                if s.town.browser && !s.town.focus { v.col("left", ui.Box { w: .Hug, h: .Fill }) { mut v =>
                     v.scope("library", { move m: town.library.Msg => Msg.Library(move m) }) { mut v => town.library.draw(s.library, s.town, mut v) }
                     if s.town.side is .Visuals { v.scope("side", { move m: town.visuals.Msg => Msg.Visuals(move m) }) { mut v => town.visuals.side(s.visuals, s.town, mut v) } }
                     v.scope("info", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.info(s.panels, s.town, mut v) }
@@ -111,8 +113,9 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                             v.scope("visuals", { move m: town.visuals.Msg => Msg.Visuals(move m) }) { mut v => town.visuals.draw(s.visuals, s.town, mut v) }
                             v.scope("field", { move m: town.field.Msg => Msg.Field(move m) }) { mut v => town.field.draw(s.field, s.town, mut v) }
                         }
-                        v.scope("agent", { move m: town.agent.Msg => Msg.Agent(move m) }) { mut v => town.agent.draw(s.agent, s.town, mut v) }
+                        if !s.town.focus { v.scope("agent", { move m: town.agent.Msg => Msg.Agent(move m) }) { mut v => town.agent.draw(s.agent, s.town, mut v) } }
                     }
+                    if s.town.focus { return }
                     v.scope("section", { move m: town.visuals.Msg => Msg.Visuals(move m) }) { mut v => town.visuals.section(s.visuals, s.town, town.field.axis(s.field, s.town, v.width()), mut v) }
                     v.scope("tabs", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.tabs(s.panels, s.town, mut v) }
                     match s.town.tab {
@@ -123,7 +126,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                     }
                 }
             }
-            v.scope("status", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.status(s.panels, s.town, mut v) }
+            if !s.town.focus { v.scope("status", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.status(s.panels, s.town, mut v) } }
         }
         // The keys of the window come here while nothing else has the focus.
         // A `v.key` would take Space and Backspace from a text field too.
@@ -494,6 +497,7 @@ priv fn pass<Part>(mut cmds: ui.Cmds<Msg>, move from: ui.Cmds<Part>, own: |move 
 }
 
 priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.ports.Bench, taking: town.takes.Bench, mixer: town.Mixer, reading: town.library.Bench, clouds: town.cloud.Bench, plugs: town.plugins.Bench) needs { ui.desktop.Host, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, town.agent.System, town.net.Net, town.sound.Library, town.sound.Dsp, town.ports.CoreMidi, town.ports.CoreAudio, std.os.Libc, std.Unsafe } {
+    s.town.now_ns = std.sys.Clock.now()
     let asks = town.desk.Asks.new(.App, s.asked)
     match move msg {
         .Field(m) => { asks.by = .Field; let c = ui.Cmds.new<town.field.Msg>(); town.field.on(mut s.field, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Field(move m) } }
