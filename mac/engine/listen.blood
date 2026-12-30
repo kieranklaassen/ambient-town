@@ -1,0 +1,190 @@
+namespace town.engine
+
+const LISTEN: u64 = 25
+const ACK: u64 = 26
+const ROOM: u64 = 480000
+const PRESSES: u64 = 65536
+const MIC: u64 = 1
+const DRY: u64 = 2
+const KEYS: u64 = 3
+const PAINTED: u64 = 4
+const STRIP: u64 = 5
+const MASTER: u64 = 6
+
+// One writer publishes all the tracks of a slice together. The read and
+// write positions count stored frames; first includes discarded frames.
+priv const WRITE: u64 = 0
+priv const READ: u64 = 1
+priv const FIRST: u64 = 2
+priv const TURN: u64 = 3
+priv const PASS: u64 = 4
+priv const LENGTH: u64 = 5
+priv const BPM: u64 = 6
+priv const COUNT: u64 = 7
+priv const NOTES: u64 = 8
+priv const SENT: u64 = 9
+priv const TAKEN_NOTES: u64 = 10
+priv const FULL: u64 = 11
+priv const LIFT: u64 = 12
+priv const HEADER: u64 = 104
+
+@derive(Copy)
+struct Packet { first: u64, at: u64, turn: u64, end: u64, count: u32, playing: bool, seek: bool }
+
+priv fn packets(p: u64) -> std.ffi.MutPtr<Packet> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Packet>(p + HEADER) }
+priv fn stream(p: u64, index: u64) -> u64 {
+    p + HEADER + ROOM * std.mem.size_of<Packet>() + index * (16 + ROOM * 16)
+}
+
+fn name_size(name: str) -> u64 {
+    let bytes: [u8] = name
+    ((bytes.len + 15) / 8) * 8
+}
+
+/// Store names as counted bytes. The callback never constructs a string.
+fn name_bytes(p: u64, name: str) needs { std.Unsafe } {
+    let bytes: [u8] = name
+    put(p, 0, bytes.len)
+    for i in 0..bytes.len { std.ffi.MutPtr.from_raw<u8>(p + 8 + i).write(bytes[i]) }
+}
+
+priv fn same(a: u64, b: u64) -> bool needs { std.Unsafe } {
+    if b == 0 || word(a, 0) != word(b, 0) { return false }
+    for i in 0..word(a, 0) {
+        if std.ffi.MutPtr.from_raw<u8>(a + 8 + i).read() != std.ffi.MutPtr.from_raw<u8>(b + 8 + i).read() { return false }
+    }
+    true
+}
+
+priv fn collect(mut e: Engine) needs { std.Unsafe, town.sound.Library } {
+    if e.waiting.is_empty() || heard(e.clock, ACK) != e.listen_at { return }
+    for p in e.waiting { town.sound.Library.free(p) }
+    e.waiting.clear()
+}
+
+/// Replacing a subscription starts a new frame count. Keep even the empty
+/// subscription distinct until the callback has acknowledged the handover.
+pub fn Engine.listen(mut e: Engine, from: [town.desk.From]) needs { std.Unsafe, town.sound.Library } {
+    collect(mut e)
+    e.listening.clear()
+    let extra: u64 = 0
+    for f in from {
+        if e.listening.contains(f) { continue }
+        if f is .Strip { owner } { extra += name_size(owner) }
+        if f is .Keys { extra += PRESSES * std.mem.size_of<town.desk.Pressed>() }
+        e.listening.push(f.clone())
+    }
+    let n = e.listening.len()
+    let size = if n == 0 { HEADER } else { stream(0, n) + extra }
+    let p = town.sound.Library.zeroed(1, size)
+    put(p, COUNT, n)
+    let cursor = stream(p, n)
+    if e.listening.contains(.Keys) { put(p, NOTES, cursor); cursor += PRESSES * std.mem.size_of<town.desk.Pressed>() }
+    for i in 0..n {
+        let t = stream(p, i)
+        let kind = match e.listening[i] {
+            .Keys => KEYS, .Input => MIC, .DryInput => DRY, .Painted => PAINTED, .Master => MASTER
+            .Strip { owner } => {
+                put(t, 1, cursor); name_bytes(cursor, owner); cursor += name_size(owner)
+                STRIP
+            }
+        }
+        put(t, 0, kind)
+    }
+    if e.listen_at != 0 { e.waiting.push(e.listen_at) }
+    e.listen_at = p
+    tell(e.clock, LISTEN, p)
+}
+
+fn begin_block(p: u64, here: Place, n: u64, length: u64, tempo: Tempo, playing: bool) -> u64 needs { std.Unsafe } {
+    if p == 0 || word(p, COUNT) == 0 { return 0 }
+    let first = word(p, FIRST)
+    let bpm = std.f64.to_bits(tempo.bpm)
+    if here.jump || word(p, PASS) != here.pass || word(p, LENGTH) != length || word(p, BPM) != bpm {
+        put(p, TURN, word(p, TURN) + 1)
+    }
+    put(p, PASS, here.pass); put(p, LENGTH, length); put(p, BPM, bpm); put(p, FIRST, first + n)
+    let pos = word(p, WRITE)
+    if pos + n > heard(p, READ) + ROOM { return 0 }
+    put(p, FULL, 0); put(p, LIFT, 0)
+    packets(p).write_at(pos % ROOM, Packet { first, at: here.at, turn: word(p, TURN), end: word(p, SENT), count: n.to_u32(), playing, seek: here.seek })
+    for j in 0..word(p, COUNT) {
+        let t = stream(p, j) + 16
+        put(t, pos % ROOM, 0)
+        for i in 0..n { put(t + ROOM * 8, (pos + i) % ROOM, 0) }
+    }
+    p
+}
+
+fn capture(p: u64, kind: u64, owner: u64, audio: u64, n: u64, delay: u64) needs { std.Unsafe } {
+    if p == 0 { return }
+    if kind == MASTER {
+        if word(p, LIFT) != 0 { return }
+        put(p, LIFT, 1)
+    }
+    let pos = word(p, WRITE)
+    for j in 0..word(p, COUNT) {
+        let t = stream(p, j)
+        let want = word(t, 0)
+        if want == STRIP { if !same(word(t, 1), owner) { continue } }
+        else if want != kind { continue }
+        put(t + 16, pos % ROOM, delay)
+        let samples = t + 16 + ROOM * 8
+        for i in 0..n {
+            let k = ((pos + i) % ROOM) * 2
+            write(samples, k, read(samples, k) + read(audio, i))
+            write(samples, k + 1, read(samples, k + 1) + read(audio, BLOCK + i))
+        }
+    }
+}
+
+fn pressed(p: u64, event: Event) needs { std.Unsafe } {
+    if p == 0 || word(p, NOTES) == 0 || event.touch is .Bend { return }
+    let index = word(p, SENT)
+    if index >= heard(p, TAKEN_NOTES) + PRESSES { put(p, FULL, 1); return }
+    let first = packets(p).read_at(word(p, WRITE) % ROOM).first
+    std.ffi.MutPtr.from_raw<town.desk.Pressed>(word(p, NOTES)).write_at(index % PRESSES, town.desk.Pressed { at: first, id: event.id, hz: event.value, force: event.force, down: event.touch is .Down })
+    put(p, SENT, index + 1)
+}
+
+fn end_block(p: u64) needs { std.Unsafe } {
+    if p == 0 { return }
+    let pos = word(p, WRITE)
+    let packet = packets(p).read_at(pos % ROOM)
+    if word(p, FULL) != 0 { put(p, SENT, packet.end); return }
+    packet.end = word(p, SENT)
+    packets(p).write_at(pos % ROOM, packet)
+    tell(p, WRITE, pos + packet.count.to_u64())
+}
+
+/// Copy only complete blocks. Returning space to the producer comes last.
+pub fn Engine.heard(mut e: Engine) -> Vec<town.desk.Heard> needs { std.Unsafe, town.sound.Library } {
+    collect(mut e)
+    let p = e.listen_at
+    let blocks: Vec<town.desk.Heard> = []
+    if p == 0 { return move blocks }
+    let end = heard(p, WRITE)
+    let pos = word(p, READ)
+    let start = word(p, TAKEN_NOTES)
+    while pos < end {
+        let packet = packets(p).read_at(pos % ROOM)
+        for j in 0..e.listening.len() {
+            let t = stream(p, j) + 16
+            let samples = t + ROOM * 8
+            let frames = nothing()
+            for i in 0..packet.count.to_u64() {
+                let k = ((pos + i) % ROOM) * 2
+                frames.left.push(read(samples, k)); frames.right.push(read(samples, k + 1))
+            }
+            let at: Option<f64> = if packet.playing { .Some((packet.at.to_f64() - word(t, pos % ROOM).to_f64()) / RATE) } else { .None }
+            let b = town.desk.Heard { from: e.listening[j].clone(), first: packet.first, at, turn: packet.turn, frames: move frames, seek: packet.seek }
+            if b.from is .Keys {
+                for i in start..packet.end { b.notes.push(std.ffi.MutPtr.from_raw<town.desk.Pressed>(word(p, NOTES)).read_at(i % PRESSES)) }
+            }
+            blocks.push(move b)
+        }
+        start = packet.end; pos += packet.count.to_u64()
+    }
+    tell(p, TAKEN_NOTES, start); tell(p, READ, pos)
+    move blocks
+}

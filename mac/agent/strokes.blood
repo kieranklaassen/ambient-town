@@ -1,9 +1,9 @@
 /// A call names strokes. Piece keeps the sound, its level line and the beats together.
 namespace town.agent
 
-priv fn cannot_edit(why: str) -> town.piece.Refused { .DoesNotFit { why: why.clone() } }
+fn cannot_edit(why: str) -> town.piece.Refused { .DoesNotFit { why: why.clone() } }
 priv fn rounded(n: f64) -> f64 { (n * 1000.0).round() / 1000.0 }
-priv fn hundredths(n: f64) -> f64 { (n * 100.0).round() / 100.0 }
+fn hundredths(n: f64) -> f64 { (n * 100.0).round() / 100.0 }
 
 priv fn within(score: town.score.Score, args: std.json.Value, key: str) fails { town.piece.Refused } {
     let sec = number(args, key, 0.0)
@@ -74,8 +74,22 @@ priv fn index_of(all: Vec<town.piece.Stroke>, id: str) -> u64 fails { town.piece
     fail cannot_edit("There is no stroke \"$id\". Call list_strokes for the ids there are.")
 }
 
-fn arrangement(mut c: Call, score: town.score.Score, serial: u64) -> town.score.Edit fails { town.piece.Refused } {
+fn arrangement(mut c: Call, score: town.score.Score, serial: u64, mut offers: Offers) -> town.score.Edit fails { town.piece.Refused } {
     let same = town.score.Edit { operations: [], label: "" }
+    if c.name == "list_proposals" { c.body = offers.listing(score, ""); return same }
+    if c.name == "resolve_proposals" { return offers.resolve(mut c, score, serial)? }
+    if c.name == "set_depth" { return town.piece.depth(score, number(c.args, "amount", 1.0))? }
+    if c.name == "set_age" { return town.piece.age_rows(score, field(c.args, "rows").as_u64() ?? 0)? }
+    if c.name == "set_seed" {
+        c.before = score.transport.seed ?? 0.0
+        if flag(c.args, "another") {
+            if c.args.get_view("seed") is .Some { fail cannot_edit("Give seed or another, not both.") }
+            let pick = 1 + offers.draw.below(9998)
+            return town.piece.seed(score, (if pick.to_f64() >= c.before { pick + 1 } else { pick }).to_u32())?
+        }
+        let .Some(n) = field(c.args, "seed").as_u64() else { return same }
+        return town.piece.seed(score, n.to_u32())?
+    }
     if c.name == "set_tempo" { return town.piece.tempo(score, number(c.args, "bpm", tempo(score)))? }
     if c.name == "set_length" {
         if field(c.args, "bars").as_u64() is .Some(n) {
@@ -85,7 +99,7 @@ fn arrangement(mut c: Call, score: town.score.Score, serial: u64) -> town.score.
         if !flag(c.args, "duplicate") { return same }
     }
     // Include clips no longer on the field, even after reopening a piece and starting the ask count again.
-    let prefix = "region-agent-$serial-"
+    let prefix = if c.name == "propose_strokes" { "region-offer-${offers.serial}-" } else { "region-agent-$serial-" }
     for track in score.tracks {
         if track is .Audio { clips, .. } { for clip in clips { if clip.id.starts_with(prefix) { prefix.push("x") } } }
     }
@@ -100,15 +114,31 @@ fn arrangement(mut c: Call, score: town.score.Score, serial: u64) -> town.score.
     let label = ""
     if field(c.args, "strokes") is .List { items } {
         if flag(c.args, "select") { fail cannot_edit("The new Mac app cannot select a stroke as it paints it yet.") }
+        if c.name == "propose_strokes" && items.len() + offers.waiting.len() > 64 { fail cannot_edit("Only 64 proposals can wait at once and ${offers.waiting.len()} do. Wait for the person's answer (list_proposals with waitSec) or take some back (resolve_proposals, drop).") }
+        let occupied = all.clone()
+        for p in offers.waiting { occupied.push(p.stroke.clone()) }
         label = "Paint stroke"
         for i in 0..items.len() {
             let source = field(items[i], "soundId").encode()
             let .Some(j) = score.sources.find_index({ s => s.id == source }) else { fail cannot_edit("The new Mac app can only paint sounds already in the piece. Sound $source is not there.") }
             let base = town.piece.Stroke.new("$prefix$i", score.sources[j], 0.0, .None, 0, 2)
             let x = with_fields(move base, items[i], score, snap)?
-            if items[i].get_view("row") is .None { x.row = town.piece.free_row(next.view_of(), x.start_sec, x.start_sec + x.duration_sec, x.rows, 24 - x.rows) }
+            if items[i].get_view("row") is .None { x.row = town.piece.free_row(occupied.view_of(), x.start_sec, x.start_sec + x.duration_sec, x.rows, 24 - x.rows) }
+            occupied.push(x.clone())
             c.ids.push(x.id.clone())
             next.push(move x)
+        }
+        if c.name == "propose_strokes" {
+            offers.serial += 1
+            let rows: Vec<str> = []
+            for i in 0..items.len() {
+                let note = field(items[i], "note").as_str() ?? text(c.args, "note")
+                let p = Proposal { stroke: next[all.len()+i].clone(), note: std.text.trim(note), by: c.by.clone() }
+                rows.push(p.describe_offer(score))
+                offers.waiting.push(move p)
+            }
+            c.body = "{\"proposed\":${array(rows)},\"waiting\":${offers.waiting.len()},\"note\":\"Nothing sounds or is saved yet. The Mac field does not show proposals yet. Use list_proposals and resolve_proposals to keep or drop them on the person's word.\"}"
+            return same
         }
     } else if field(c.args, "updates") is .List { items } {
         label = "Edit stroke"
@@ -214,9 +244,11 @@ priv fn split_at(mut c: Call, all: Vec<town.piece.Stroke>, indices: Vec<u64>, pr
     next
 }
 
-priv fn describe(x: town.piece.Stroke) -> str {
+priv fn describe(x: town.piece.Stroke) -> str { describe_as(x, "strokeId", "") }
+
+fn describe_as(x: town.piece.Stroke, key_name: str, more: str) -> str {
     let sound = std.text.parse_i64(x.source) catch { _ => 0 }
-    let body = "{\"strokeId\":${quote(x.id)},\"soundId\":$sound,\"name\":${quote(x.name)},\"row\":${x.row},\"rows\":${x.rows},\"startSec\":${rounded(x.start_sec)},\"durationSec\":${rounded(x.duration_sec)},\"endSec\":${rounded(x.start_sec + x.duration_sec)}"
+    let body = "{\"$key_name\":${quote(x.id)}$more,\"soundId\":$sound,\"name\":${quote(x.name)},\"row\":${x.row},\"rows\":${x.rows},\"startSec\":${rounded(x.start_sec)},\"durationSec\":${rounded(x.duration_sec)},\"endSec\":${rounded(x.start_sec + x.duration_sec)}"
     for (key, n) in [("gainDb", x.gain_db), ("offsetSec", x.offset_sec), ("phaseSec", x.phase_sec ?? 0.0), ("fadeInSec", x.fade_in_sec), ("fadeOutSec", x.fade_out_sec)] {
         if n != 0.0 { body.push(",\"$key\":${rounded(n)}") }
     }
@@ -240,6 +272,23 @@ fn stroke_result(c: Call, desk: town.desk.Town) -> str {
     let total = all.len()
     if c.name == "clear_strokes" || c.name == "remove_strokes" { return "{\"removed\":${c.ids.len()},\"total\":$total}" }
     let rows: Vec<str> = []
+    if c.name == "set_seed" {
+        let seed = score.transport.seed ?? 0.0
+        let was = if seed == c.before { "" } else { ",\"was\":${c.before}" }
+        let chancy: u64 = 0
+        for x in all { if x.chance < 1.0 { chancy += 1 } }
+        let forecast = if chancy == 0 { "\"sittingOutThisPass\":[]" } else { "\"note\":\"The Mac engine does not report which strokes sit out this pass yet.\"" }
+        return "{\"seed\":$seed,\"pass\":${desk.pass+1},\"strokesLeftToChance\":$chancy,$forecast$was}"
+    }
+    if c.name == "set_depth" || c.name == "set_age" {
+        for x in all { rows.push(describe(x)) }
+        if c.name == "set_age" {
+            let rate = number(field(score.meta ?? .Null, "age"), "rows", 0.0)
+            let note = if rate == 0.0 { "" } else { ",\"note\":\"The piece keeps this rate. The Mac app does not age strokes during playback yet.\"" }
+            return "{\"ageRows\":$rate,\"strokes\":${array(rows)}$note}"
+        }
+        return "{\"depth\":${number(field(score.meta ?? .Null, "depth"), "amount", 1.0)},\"strokes\":${array(rows)}}"
+    }
     if c.name == "list_strokes" {
         let sound = field(c.args, "soundId")
         for x in all {
@@ -272,6 +321,7 @@ fn stroke_result(c: Call, desk: town.desk.Town) -> str {
         } else if by_id.get_cloned(id) is .Some(row) { rows.push(move row) }
     }
     if c.name == "update_strokes" { return "{\"strokes\":${array(rows)}}" }
+    if c.name == "resolve_proposals" { return "{\"kept\":${array(rows)},\"waiting\":${c.waiting},\"total\":$total${c.split_notes}}" }
     let key = if c.name == "add_strokes" { "painted" } else if c.name == "duplicate_strokes" { "copies" } else { "split" }
     "{\"$key\":${array(rows)},\"total\":$total${c.split_notes}}"
 }

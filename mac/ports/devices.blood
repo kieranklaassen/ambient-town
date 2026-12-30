@@ -18,6 +18,7 @@ pub struct AudioChoices {
     pub second_on: bool = false, pub second: str = "any", pub second_channels: str = "stereo"
     pub level: f64 = 1.0, pub voice_over: bool = false
     pub output: str = "system", pub buffer: str = "min"
+    pub first_name: Option<str> = .None, pub second_name: Option<str> = .None, pub output_name: Option<str> = .None
 }
 
 pub struct Audio {
@@ -25,6 +26,7 @@ pub struct Audio {
     pub choices: AudioChoices = AudioChoices {}
     pub permission: Permission = .Unknown, pub requested: bool = false
     pub asking: bool = false, pub watch_error: bool = false
+    sent_inputs: bool = false
     pending: Option<u64> = .None
     first: Option<str> = .None, second: Option<str> = .None
     held: str = ""
@@ -36,6 +38,18 @@ pub struct Audio {
 fn listed(devices: [AudioDevice], uid: str) -> Option<AudioDevice> {
     for d in devices { if d.device_id == uid { return .Some(d.clone()) } }
     .None
+}
+
+// A missing name from CoreAudio is not a rename. Keep the last one for this UID.
+priv fn remembered(devices: [AudioDevice], uid: str, previous: Option<str>) -> Option<str> {
+    if listed(devices, uid) is .Some(d) && d.name != "" && d.name != uid { return .Some(d.name.clone()) }
+    previous.clone()
+}
+
+fn AudioChoices.names(mut c: AudioChoices, inputs: [AudioDevice], outputs: [AudioDevice]) {
+    c.first_name = remembered(inputs, c.first, c.first_name)
+    c.second_name = remembered(inputs, c.second, c.second_name)
+    c.output_name = remembered(outputs, c.output, c.output_name)
 }
 
 fn system_device(devices: [AudioDevice]) -> Option<AudioDevice> {
@@ -124,12 +138,23 @@ fn permission_error(p: Permission) -> Option<str> {
 
 /// A wake carries no choice. Use the current one even if the person changed it in the prompt.
 pub fn Audio.refresh(mut a: Audio, move inputs: Vec<AudioDevice>, move outputs: Vec<AudioDevice>, permission: Permission, desk: town.desk.Town, mut out: town.desk.Asks) {
+    let changed = !a.sent_inputs || inputs.len() != a.inputs.len()
+    for i in 0..inputs.len() {
+        if changed || inputs[i].name != a.inputs[i].name { changed = true; break }
+    }
     a.inputs = move inputs
     a.outputs = move outputs
+    a.choices.names(a.inputs, a.outputs)
     a.permission = permission
     if permission != .Unknown { a.asking = false }
     if permission_error(permission) is .Some(_) { a.requested = false }
     a.route(mut out)
+    if changed {
+        let names: Vec<str> = []
+        for d in a.inputs { names.push(d.name.clone()) }
+        let _ = out.ask(.InputDevices(move names))
+        a.sent_inputs = true
+    }
     if !a.asking && a.pending.take() is .Some(to) {
         let _ = out.ask(.Reply { to, outcome: if permission_error(permission) is .Some(why) { .Refused { why: why.clone() } } else { .Told(a.describe_input(desk)) } })
     }

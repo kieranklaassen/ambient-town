@@ -26,11 +26,11 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Suggest strokes without painting them | propose_strokes | no |  |
-| See what is proposed, who proposed it and why | list_proposals | no |  |
-| Hear a proposed stroke's sound | audition_sound | no |  |
-| Keep a proposed stroke, or all of them | resolve_proposals | no |  |
-| Drop a proposed stroke, or all of them | resolve_proposals | no |  |
+| Suggest strokes without painting them | propose_strokes | part | Through the tools only. No ghosts on the field or new variants. |
+| See what is proposed, who proposed it and why | list_proposals | part | The tools show the note and agent, not the field. |
+| Hear a proposed stroke's sound | audition_sound | no | There is no proposal to click on the field yet. |
+| Keep a proposed stroke, or all of them | resolve_proposals | part | One edit through the tool. No painting over a ghost or Keep all button. |
+| Drop a proposed stroke, or all of them | resolve_proposals | part | Through the tool only. No erasing a ghost or Drop all button. |
 | Say what a sketch should sound like and have that sound made and put there | fill_sketch, create_sound, generate_sound | no |  |
 
 ## Mixing
@@ -38,7 +38,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
 | Listen to the piece, to one sound in it, to the keys or to the live input, and hear what a change did | listen | no |  |
-| Hear a stretch of the piece, of one sound's channel or of a sound's own recording, or the seam where the loop comes round, as audio | render_audio_preview | no |  |
+| Hear a stretch of the piece, of one sound's channel or of a sound's own recording, or the seam where the loop comes round, as audio | render_audio_preview | no | The app does not answer Render with frames. |
 
 ## Talking to the model
 
@@ -92,9 +92,14 @@ read the answer from the changed piece and compare the score after undo
 with the score before. They do not play the piece or run the Mac app.
 The door tests send errands and switch the listener off and on through `Do`.
 
+The new Linux tests use the call and answer queue, not the Mac file dialogs.
+They keep two proposals in one step, undo it, check a refused keep and drop
+a proposal after a shorter piece leaves it past the end. They also check
+unchanged depth, age and seed, and where a request for several undos stops.
+
 | Tools | Works | What ran and what is missing |
 |---|---|---|
-| get_state | part | The transport, the piece's name, its sounds and stroke count. No history, account, engine status, settings or other panels. |
+| get_state | part | The transport, piece name, sounds, stroke and proposal counts, unsaved changes and whether undo and redo are available. No account, engine status, settings or other panels. |
 | list_sounds, get_sound | part | Numeric sources in the piece only. No catalog, tags, packs, recipes, source and family filters or fresh analysis. |
 | list_strokes | part | Piece's strokes in stacking order, filtered by time and sound, with selection, field settings and pass. No selected span, place, variants, chords, ways, passes left or chance forecasts. These omissions also apply to edit results. |
 | add_strokes | part | Paints sounds already in the score, choosing free rows where needed. No library lookup, new variants, selection, loop offer or audio status. |
@@ -103,17 +108,27 @@ The door tests send errands and switch the listener off and on through `Do`.
 | split_strokes | part | Cuts at a second by id, sound or across the field. Reports unchanged named strokes and changes to fades and chance. Tested on a repeating stroke, not by listening. |
 | remove_strokes, clear_strokes | part | Removes named strokes or clears the field, not the mixer strips. Does not change the selection. |
 | set_tempo, set_length | yes | Piece changes tempo and length in bars or doubles the loop with its strokes. A length query reads the transport and stroke count. |
+| set_depth | part | Piece rewrites the strokes in one edit. No place in the returned stroke descriptions or listening check. |
+| set_age | part | Piece saves the rate and Field reads it. The app does not yet call Piece's `aged` on each pass. No passes left in the descriptions. |
+| set_seed | part | Reads, sets or draws a different seed. Reports the pass and count left to chance. With chance strokes there is no forecast of which sit out. |
+| propose_strokes | part | Up to 64 in memory for the open piece. Notes and free rows, using sounds already in the piece as for add_strokes. No factory variation or ghosts on the field. |
+| list_proposals | part | Waiting proposals, the last 64 answers and a timed wait for those already proposed. Only agents can answer. |
+| resolve_proposals | part | Drop makes no edit. Keep paints the named proposals or all that fit, under the same ids, in one edit. No audio status or field gestures. |
 | get_mix, set_sound_mix, set_channel_mix, set_control | part | The strips already in the piece and master level. No merged routing, tool states, meters, effects, monitor, reverb or device settings. Town does not report whether audio is available. |
-| undo, redo | part | One ask for one step. No history counts or several steps at once. |
+| undo, redo | part | Several steps, one ask at a time. Reports the count taken and canUndo and canRedo from the next labels, not the sizes of the stacks. No wait for fresh audio renders after a tempo change. |
 | set_transport, seek | part | Play here, stop and seek. No pause, placed start, brace or pass count. The test answers a seek, not the engine. |
 | set_loop | yes | Changes loop on or off without changing length. |
 | set_outside_agent | yes | Reports the agents and both connection commands. Only the app can reopen a closed door. |
 | get_guide, get_notes, find_tools | yes | The local guide, two pages of notes, lookup by name, area or words. No remote station is connected. |
 | set_theme | part | Dress reaches the desk. The Mac window has not been checked for the new colours. |
-| new_session, save_session_file | no | New and Save are still refused by the app. Save is only requested for a piece already on a file, without Save As or an account choice. |
+| new_session | no | The app still refuses New. |
+| open_session_file, save_session_file | part | Open by picker, Save and Save As, including cancellation. No recent files list, so every supplied path is refused. No account save, file size or report of unreadable assets. |
 | set_agent_key | part | Reports the source and hint, changes automatic lookup or looks again. No login shell or account. |
 | set_agent_model | part | Reports the choices and saves a choice for the next request. Tested with a stand-in, not a live model. |
-| ask_app_permission, get_performance, list_proposals, open_session_file, propose_strokes, render_audio_preview, resolve_proposals, save_now, set_age, set_app_update, set_depth, set_seed, set_start, set_tape_speed, set_vibe | no | Not built. Save to a file is not the browser's save_now. Open does not check recent files yet. |
+| ask_app_permission, set_app_update, get_performance | no | The app has no permissions or updater interface and does not supply processor and memory readings. |
+| render_audio_preview, save_now | no | The app does not handle Render. Saving a file is not saving a recovery copy. |
+| set_tape_speed | no | The app accepts Tape but Engine.tape does nothing. |
+| set_start, set_vibe | no | Piece does not draw a start or set a vibe. The engine has no vibe processing. |
 
 **Routed to other parts.** These 208 tools go to the parts in `routes.blood`.
 Field handles select_stroke, set_paint_tool and set_timeline_view in part;
