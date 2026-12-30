@@ -37,6 +37,9 @@ const FRAME: u64 = 4
 const BATCH: u64 = 5
 const AGE: u64 = 6
 const SAFE: u64 = 7
+const ROUND: u64 = 8
+const PLAYING: u64 = 9
+const CLOCK_WORDS: u64 = 20
 
 @inline @overflow(wrap)
 fn word(e: u64, i: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(e + i * 8).read() }
@@ -52,17 +55,46 @@ fn tell(e: u64, i: u64, v: u64) needs { std.Unsafe } {
     put(e, i, v)
 }
 
-/// The low bit says play, the next 47 hold the seek position. Even a repeat seek has a new serial.
-fn order(e: u64, at: u64, play: bool) needs { std.Unsafe } {
-    let serial = ((word(e, ORDER) >> 48) + 1) & 65535
-    tell(e, ORDER, (serial << 48) | (at << 1) | (if play { 1 } else { 0 }))
+@derive(Copy)
+struct Place { at: u64, pass: u64 = 0, jump: bool = false }
+
+fn request(e: u64, serial: u64) -> u64 { e + (10 + (serial % 2) * 5) * 8 }
+
+/// Keep the serial of the last change to each coordinate. If a go arrives
+/// while the callback takes a seek, it neither loses nor repeats the seek.
+fn order(e: u64, at: Option<u64>, pass: Option<u64>, play: bool) needs { std.Unsafe } {
+    let serial = word(e, ORDER)
+    let old = request(e, serial)
+    let next = request(e, serial + 1)
+    std.sync.fence(std.sync.Ordering.Release)
+    put(next, 0, if play { 1 } else { 0 })
+    put(next, 1, at ?? word(old, 1))
+    put(next, 2, pass ?? word(old, 2))
+    put(next, 3, if at is .Some { serial + 1 } else { word(old, 3) })
+    put(next, 4, if pass is .Some { serial + 1 } else { word(old, 4) })
+    tell(e, ORDER, serial + 1)
 }
 
 fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
-    let request = heard(e, ORDER)
-    let at = word(e, FRAME)
-    let jump = request != word(e, TAKEN)
-    if jump { at = (request >> 1) & 0x7FFFFFFFFFFF }
+    let serial = heard(e, ORDER)
+    let slot = request(e, serial)
+    let flags = word(slot, 0)
+    let target = word(slot, 1)
+    let round = word(slot, 2)
+    let seek = word(slot, 3)
+    let go = word(slot, 4)
+    let taken = word(e, TAKEN)
+    let here = Place { at: word(e, FRAME), pass: word(e, ROUND) }
+    // A writer that lapped us gets the next block. Never retry or wait.
+    std.sync.fence(std.sync.Ordering.Acquire)
+    if word(e, ORDER) != serial {
+        serial = taken
+        flags = word(e, PLAYING)
+    } else if serial != taken {
+        here.jump = true
+        if seek > taken { here.at = target }
+        if go > taken { here.pass = round }
+    }
     let graph = heard(e, NEXT)
     if graph != 0 {
         let prior = word(e, SEEN)
@@ -73,7 +105,7 @@ fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
             ptr.write(g)
         }
         if word(e, AGE) == 0 { put(e, BATCH, graph) }
-        at = mix(graph, at, l, r, n, if (request & 1) != 0 { Motion.Play } else { Motion.Hold }, jump)
+        here = mix(graph, here, l, r, n, if (flags & 1) != 0 { Motion.Play } else { Motion.Hold })
         let elapsed = word(e, AGE) + n
         if elapsed >= JOIN {
             tell(e, SAFE, word(e, BATCH))
@@ -83,8 +115,10 @@ fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
     } else {
         for i in 0..n { write(l, i, 0.0); write(r, i, 0.0) }
     }
-    tell(e, FRAME, at)
-    tell(e, TAKEN, request)
+    put(e, PLAYING, flags)
+    tell(e, FRAME, here.at)
+    tell(e, ROUND, here.pass)
+    tell(e, TAKEN, serial)
     tell(e, SEEN, graph)
 }
 

@@ -10,7 +10,7 @@ pub struct Engine {
 
 /// A desk without speakers, for an export or a test.
 pub fn Engine.offline(sounds: str, catalog: town.sound.Catalog) -> Engine needs { town.sound.Library } {
-    Engine { clock: town.sound.Library.zeroed(8, 8), folder: sounds.clone(), catalog: catalog.clone(), sources: Map.new(), graph: Heap.new(), retired: [] }
+    Engine { clock: town.sound.Library.zeroed(CLOCK_WORDS, 8), folder: sounds.clone(), catalog: catalog.clone(), sources: Map.new(), graph: Heap.new(), retired: [] }
 }
 
 /// Opens the way to the speakers. `sounds` is the folder with the compiled sounds.
@@ -34,7 +34,12 @@ pub fn Engine.show(mut e: town.engine.Engine, score: town.score.Score, catalog: 
     }
     for source in score.sources { let _ = e.slot(source.id) }
     for track in score.tracks {
-        if track is .Audio { clips, .. } { for c in clips { let _ = e.slot(c.source_id) } }
+        if track is .Audio { clips, .. } {
+            for c in clips {
+                let _ = e.slot(c.source_id)
+                for id in turns(c) { let _ = e.slot(id) }
+            }
+        }
     }
     e.catalog = catalog.clone()
     let next = build(score, [], e.folder, e.catalog, e.sources, mut e.graph)
@@ -79,18 +84,31 @@ pub fn Engine.forget(mut e: town.engine.Engine, source: str) needs { std.Unsafe 
 }
 
 pub fn Engine.play(mut e: town.engine.Engine, from: f64) needs { std.Unsafe } {
-    order(e.clock, frame(from), true)
+    order(e.clock, .Some(frame(from)), .None, true)
 }
 pub fn Engine.stop(mut e: town.engine.Engine) needs { std.Unsafe } {
-    order(e.clock, frame(e.at()), false)
+    order(e.clock, .None, .Some(0), false)
 }
 pub fn Engine.seek(mut e: town.engine.Engine, sec: f64) needs { std.Unsafe } {
-    order(e.clock, frame(sec), (word(e.clock, ORDER) & 1) != 0)
+    order(e.clock, .Some(frame(sec)), .None, (word(request(e.clock, word(e.clock, ORDER)), 0) & 1) != 0)
+}
+
+/// Change the counted pass without rewinding the audio thread by a block.
+pub fn Engine.go(mut e: Engine, pass: u64) needs { std.Unsafe } {
+    order(e.clock, .None, .Some(pass), (word(request(e.clock, word(e.clock, ORDER)), 0) & 1) != 0)
+}
+
+/// The first pass after Stop is zero.
+pub fn Engine.pass(e: Engine) -> u64 needs { std.Unsafe } {
+    let serial = word(e.clock, ORDER)
+    let slot = request(e.clock, serial)
+    if word(slot, 4) > heard(e.clock, TAKEN) { word(slot, 2) } else { heard(e.clock, ROUND) }
 }
 /// Where the piece is, in seconds, by what has gone out to the speakers.
 pub fn Engine.at(e: town.engine.Engine) -> f64 needs { std.Unsafe } {
-    let request = word(e.clock, ORDER)
-    let at = if heard(e.clock, TAKEN) == request { heard(e.clock, FRAME) } else { (request >> 1) & 0x7FFFFFFFFFFF }
+    let serial = word(e.clock, ORDER)
+    let slot = request(e.clock, serial)
+    let at = if word(slot, 3) > heard(e.clock, TAKEN) { word(slot, 1) } else { heard(e.clock, FRAME) }
     at.to_f64() / RATE
 }
 pub fn Engine.tape(mut _e: town.engine.Engine, _speed: f64) needs { std.Unsafe } {}

@@ -9,8 +9,19 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Play, pause, stop | set_transport | part | Audio clips play, and Stop lets the tails ring (checked live on macOS 27). Live keys also sound while stopped (one compiled instrument, checked live on macOS 27). The app still has to supply the sources. |
 | Put the playhead somewhere, and it stays there | seek | part | Audio clips only. |
 | Jump back to the start of the piece | seek | part | Audio clips only. |
+| Read or change the pass | set_pass | part | `Engine.pass` and `Engine.go` work in the callback tests on Linux. The app still has to connect them to the desk. Stop resets the count; seek keeps it. There is no separate pause order. |
+| Give a sound its own loop length | set_realign | part | Audio tracks count their own passes. Level automation is not wired yet. |
+| Set the piece's seed | set_seed | part | Stroke chance uses the seed and the counted pass. The Linux tests check draws against live-mix, including non-ASCII stroke ids. |
 | Push and pull the tape: play a little faster or slower, by hand | set_tape_speed | no |  |
 | Hear a click on every count of the bar while the piece plays | set_time | no |  |
+
+On Linux the bounce and callback tests cover turn sources, including a
+stroke that runs over the loop edge. A job pins all its turns. The tests
+also cover a reversed slice, loops within a stroke in both directions, and
+edits to chance, turn and direction on a sounding wave. A cut with unchanged
+placement keeps one filter and gives the bits of the uncut stroke. Two
+different levels cross over five milliseconds. These checks have not run
+on a Mac yet.
 
 ## Mixer
 

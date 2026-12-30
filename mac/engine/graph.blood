@@ -44,7 +44,7 @@ struct Graph {
 struct Strip {
     audio: u64, destination: u64, state: u64, level: f32, input: f32, pan: Pan
     gate: f32, solo: bool, safe: bool
-    voices: u64 = 0, count: u64 = 0, first: u64 = 0, room: u64 = 0
+    voices: u64 = 0, count: u64 = 0, first: u64 = 0, room: u64 = 0, cycle: u64 = 0
     delay: u64 = 0, ways: u64 = 0, device: u64 = 0
     clips: u64 = 0, effects: u64 = 0, units: u64 = 0, paths: u64 = 0
 }
@@ -177,23 +177,25 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
             }
             rows.push(row)
         }
-        if track is .Audio { id, strip, destination, clips, .. } {
+        if track is .Audio { id, strip, destination, clips, loop_length_sec, .. } {
             let row = strip_for(mut h, mut old, id, strip, destination, buses, folder, catalog)
+            row.cycle = frame(loop_length_sec ?? 0.0)
             row.voices = h.space(clips.len(), std.mem.size_of<Voice>())
             if old.states.contains("room:$id") { row.room = room(mut h, mut old, id, rows.len()) }
-            for c in clips {
-                let wanted = chosen.is_empty()
-                for name in chosen { if name == c.id { wanted = true } }
-                if !wanted { continue }
+            for c in continuous(clips, chosen) {
                 if sources.get_cloned(c.source_id) is .Some(slot) {
                     let v = voice(c, slot, 0)
+                    choices(mut h, mut v, c, score.transport.seed ?? 0.0, sources)
                     let shape = "${row.state}:${c.id}:$slot:${v.start}:${v.length}:${v.offset}:${v.rise}:${v.fall}:${v.power}:${v.begin}:${v.end}:${v.hz > 0.0}:${c.muted ?? false}:${c.reversed ?? false}:${c.chance ?? 1.0}"
+                    shape.push(":${v.looped}:${v.key}:${v.every}:${row.cycle}")
+                    for i in 0..v.count { shape.push(":${word(v.slots, i)}") }
                     v.state = h.keep(mut old, "clip:$shape", std.mem.size_of<History>() + JOIN * 8)
                     std.ffi.MutPtr.from_raw<Voice>(row.voices).write_at(row.count, v)
                     row.count += 1
                     if v.send > 0.0 && row.room == 0 { row.room = room(mut h, mut old, id, rows.len()) }
                 }
             }
+            neighbours(row)
             rows.push(row)
         }
     }
@@ -329,13 +331,18 @@ priv fn run(mut node: Insert, s: town.sound.Sound, dry: u64, l: u64, r: u64, n: 
 @derive(Copy)
 enum Motion { Play, Hold, Tail, Retire }
 
-fn mix(root: u64, start: u64, l: u64, r: u64, n: u64, motion: Motion, jump: bool) -> u64 needs { town.sound.Dsp, std.Unsafe } {
-    let at = start
+@overflow(wrap)
+fn mix(root: u64, start: Place, l: u64, r: u64, n: u64, motion: Motion) -> Place needs { town.sound.Dsp, std.Unsafe } {
+    let here = start
     let g = std.ffi.MutPtr.from_raw<Graph>(root).read()
     let time = std.ffi.MutPtr.from_raw<Tempo>(g.tempos)
+    if g.length > 0 && motion is .Play {
+        if !here.jump { here.pass += here.at / g.length }
+        here.at %= g.length
+    }
     let done: u64 = 0
     while done < n {
-        if g.length > 0 && motion is .Play { at %= g.length }
+        let at = here.at
         let count = n - done
         let tempo = time.read()
         for i in 0..g.changes {
@@ -347,15 +354,26 @@ fn mix(root: u64, start: u64, l: u64, r: u64, n: u64, motion: Motion, jump: bool
             tempo = next
         }
         if g.length > 0 && motion is .Play { count = std.num.min(count, g.length - at) }
-        slice(mut g, at, l + done * 4, r + done * 4, count, motion, jump && done == 0, tempo)
-        if !(motion is .Hold) { at += count }
+        if motion is .Play {
+            let rows = std.ffi.MutPtr.from_raw<Strip>(g.strips)
+            for i in 0..g.count {
+                let cycle = rows.read_at(i).cycle
+                if cycle > 0 { count = std.num.min(count, cycle - lane(here, g.length, cycle).at) }
+            }
+        }
+        slice(mut g, here, l + done * 4, r + done * 4, count, motion, tempo)
+        here.jump = false
+        if !(motion is .Hold) { here.at += count }
+        if motion is .Play && g.length > 0 && here.at == g.length { here.pass += 1; here.at = 0 }
         done += count
     }
     std.ffi.MutPtr.from_raw<Graph>(root).write(g)
-    if g.length > 0 && motion is .Play { at % g.length } else { at }
+    here
 }
 
-priv fn slice(mut g: Graph, at: u64, l: u64, r: u64, n: u64, motion: Motion, jump: bool, tempo: Tempo) needs { town.sound.Dsp, std.Unsafe } {
+priv fn slice(mut g: Graph, here: Place, l: u64, r: u64, n: u64, motion: Motion, tempo: Tempo) needs { town.sound.Dsp, std.Unsafe } {
+    let at = here.at
+    let jump = here.jump
     // A new graph or transport order always runs. Even while stopped, leave
     // the graph awake for devices, delays, moving controls and releases.
     if jump || !(motion is .Hold) { g.held = 0; g.resting = false }
@@ -385,10 +403,12 @@ priv fn slice(mut g: Graph, at: u64, l: u64, r: u64, n: u64, motion: Motion, jum
         let p = row.audio
         if row.room != 0 { for k in 0..n { write(g.scratch, k, 0.0); write(g.scratch, BLOCK + k, 0.0) } }
         let q = row.clips
+        let local = lane(here, g.length, row.cycle)
+        let cycle = if row.cycle == 0 { g.length } else { row.cycle }
         while q != 0 {
             let c = cell(q)
             let leaving = channel.leaving || c.leaving
-            stroke(std.ffi.MutPtr.from_raw<Voice>(c.item).read(), at, g.length, p, g.scratch, n, if leaving { Motion.Retire } else { motion }, jump && !leaving, c)
+            stroke(std.ffi.MutPtr.from_raw<Voice>(c.item).read(), local, cycle, p, g.scratch, n, if leaving { Motion.Retire } else { motion }, c)
             q = c.next
         }
         if row.room != 0 && reflect(row.room, g.scratch, p, n) { g.resting = false }
