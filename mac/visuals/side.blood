@@ -294,7 +294,10 @@ pub fn side(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
     let set = visuals(desk)
     let list = town.paint.member(set,"list")
     v.col("visuals",ui.Box { w: .Fixed { pt: 280.0 }, h: .Fill, gap: l.gap, pad: ui.Insets.all(l.space), style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
-        dial(mut v,b,"strength","Strength","Sets how strongly the picture shows behind the strokes without changing the piece.",s.strength)
+        v.row("picture",ui.Box { gap: l.gap, align: .Center }) { mut v =>
+            dial(mut v,b,"strength","Strength","Sets how strongly the picture shows behind the strokes without changing the piece.",s.strength)
+            button(mut v,"section","Section",b.shelf.picks.section,"Show or hide the rows under the field where you move and trim visuals. Linked visuals stay with their strokes.",.Section)
+        }
         v.row("tabs",ui.Box { gap: 3.0 }) { mut v =>
             button(mut v,"In piece","In piece",b.tab == "In piece","Choose a visual to edit its knobs or timing, or change the whole picture’s palette and grain.",.Tab("In piece"))
             button(mut v,"Styles","Styles",b.tab == "Styles","Browse styles, bends, presets and saved looks to add to this piece.",.Tab("Styles"))
