@@ -287,6 +287,9 @@ pub enum Ask {
     Bend { track: str, id: u32, hz: f32, press: f32, slide: f32 = 0.0 }
     NoteOff { track: str, id: u32 }
     Lay(town.desk.Perform)
+    /// Local Takes only. Feed the live Sustainer from Keys or the open first input.
+    /// Empty sources let it ring. No device fades it out and closes it.
+    Freeze { id: str, device: Option<town.score.Device>, from: Vec<town.desk.From>, level: f64 }
     Cue { source: str }
     /// `play` says what the keys do now.
     Keys(town.desk.Keys)

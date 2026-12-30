@@ -1,0 +1,123 @@
+namespace town.engine
+
+const FREEZE: str = "takes:freeze"
+
+priv fn taken(devices: [town.score.Device]) -> bool {
+    for d in devices { if d.id == FREEZE { return true } }
+    false
+}
+
+fn side_collision(score: town.score.Score) -> bool {
+    for track in score.tracks {
+        let clash = match track {
+            .Instrument { device, strip, .. } => device.id == FREEZE || taken(strip.inserts)
+            .Audio { strip, .. } => taken(strip.inserts)
+            .Live { strip, .. } => taken(strip.inserts)
+        }
+        if clash { return true }
+    }
+    for g in score.groups { if taken(g.strip.inserts) { return true } }
+    for r in score.returns { if r.device.id == FREEZE || taken(r.strip.inserts) { return true } }
+    taken(score.master.inserts)
+}
+
+@derive(Copy)
+struct Side {
+    node: Insert, keys: bool, mic: u64, input: u64, output: u64, level: f32, gain: u64, root: u64
+}
+
+/// A new set of knobs owns the same running sound. Only the callback touches
+/// its state. Even a reset gets a unique address to acknowledge between edits.
+priv fn Engine.publish_side(mut e: Engine, move h: Heap) needs { std.Unsafe } {
+    let old = std.mem.replace(mut e.freeze, move h)
+    if old.root != 0 { e.past_sides.push(move old) }
+    tell(e.clock, SIDE, e.freeze.root)
+}
+
+pub fn Engine.clear_side(mut e: Engine) needs { town.sound.Library, std.Unsafe } {
+    if e.freeze.sounds.is_empty() { return }
+    let h = Heap.new()
+    h.root = h.space(2, 8)
+    put(h.root, 1, JOIN)
+    e.publish_side(move h)
+}
+
+fn Engine.collect_side(mut e: Engine) needs { town.sound.Library, std.Unsafe } {
+    if e.freeze.root == 0 { return }
+    if heard(e.clock, SIDE_SEEN) == e.freeze.root {
+        for old in e.past_sides { old.release() }
+        e.past_sides.clear()
+    }
+    if heard(e.freeze.root, 1) == JOIN { e.clear_side() }
+}
+
+/// Takes may feed its own Sustainer, never a piece device or another tap.
+pub fn Engine.side(mut e: Engine, id: str, device: Option<town.score.Device>, from: Vec<town.desk.From>, level: f64) -> bool needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    e.collect_side()
+    if id != FREEZE || (e.shown is .Some(score) && side_collision(score)) { return false }
+    for source in from { if !(source is .Keys || source is .DryInput) { return false } }
+    let .Some(d) = device else {
+        if !e.freeze.sounds.is_empty() { tell(e.freeze.root, 0, 1) }
+        return true
+    }
+    if d.id != id || d.device_id != "sustainer" || d.bypass || level < 0.0 || !level.to_f32().is_finite() { return false }
+    let mic: u64 = 0
+    if from.contains(.DryInput) {
+        if !(e.input_state(0) is .On) { return false }
+        mic = word(port(e.clock, 0), WANTED)
+    }
+    let .Some(a) = e.catalog.find(d.device_id) else { return false }
+    if a.notes || a.keyed || a.library == "" { return false }
+    for value in d.params.values_view() { if !value.to_f32().is_finite() { return false } }
+    let h = Heap.new()
+    let key = "${a.library}:${a.floats}:${a.knobs.len()}"
+    let sound = if e.freeze.root != 0 && word(e.freeze.root, 0) == 0 && e.freeze.sounds.remove(key) is .Some(s) { s } else {
+        try {
+            let s = town.sound.load("${e.folder}/${a.library}", a.floats, RATE.to_f32())?
+            if s.on != 0 { s.release(); return false }
+            if !a.tempo { s.tempo = 0 }
+            if !a.song { s.song = 0 }
+            s
+        } catch { _ => { return false } }
+    }
+    h.sounds.insert(key, sound)
+    let blend = h.keep(mut e.freeze, "knobs:${sound.state}", 8 + a.knobs.len() * 8)
+    let gain = h.keep(mut e.freeze, "gain:${sound.state}", 8)
+    let node = Insert { sound: .Some(sound), next: 0, keyed: false, delay: a.latency.to_u64(), bypass: false, blend, slot: 0, shown: a.shown.len(), name: h.space(1, name_size(id)) }
+    name_bytes(node.name, id)
+    settings(mut h, mut node, a, d)
+    h.root = h.space(1, 16 + std.mem.size_of<Side>())
+    let input = h.space(BLOCK, 16)
+    std.ffi.MutPtr.from_raw<Side>(h.root + 16).write(Side { node, keys: from.contains(.Keys), mic, input, output: input + BLOCK * 8, level: level.to_f32(), gain, root: h.root })
+    e.publish_side(move h)
+    true
+}
+
+fn feed_side(root: u64, n: u64) -> Option<Side> needs { std.Unsafe } {
+    if root == 0 || word(root, 1) == JOIN { return .None }
+    let f = std.ffi.MutPtr.from_raw<Side>(root + 16).read()
+    for i in 0..n { write(f.input, i, 0.0); write(f.input, BLOCK + i, 0.0) }
+    .Some(f)
+}
+
+fn sustain(f: Side, master: u64, n: u64, tempo: Tempo, at: u64, tap: u64) needs { std.Unsafe, town.sound.Dsp } {
+    let node = f.node
+    let .Some(s) = node.sound else { return }
+    let gain = if word(node.blend, 0) == 0 { f.level } else { read(f.gain, 0) }
+    run(mut node, s, f.input, f.output, f.output + BLOCK * 4, n, tempo, at, tap)
+    put(node.blend, 0, 1)
+    let closing = heard(f.root, 0) != 0
+    let age = word(f.root, 1)
+    for i in 0..n {
+        let level = gain * (JOIN - age).to_f32() / JOIN.to_f32()
+        write(f.output, i, read(f.output, i) * level)
+        write(f.output, BLOCK + i, read(f.output, BLOCK + i) * level)
+        gain += (f.level - gain) * 0.004157998
+        if closing && age < JOIN { age += 1 }
+    }
+    write(f.gain, 0, gain)
+    add_input(master, f.output, n)
+    capture(tap, AFTER, node.name, f.output, n, node.delay, 0)
+    readings(tap, node, n)
+    if closing { tell(f.root, 1, age) }
+}

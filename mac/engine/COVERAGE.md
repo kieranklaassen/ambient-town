@@ -77,6 +77,16 @@ macOS 27 covered a skipped handover, two delayed inserts, both inputs,
 and a compiled limiter beside a bypassed limiter. This has not been
 checked while recording through the window.
 
+`Freeze` accepts only local Takes requests. The KKF Sustainer hears Keys
+after effects and level, before mute, or the first open input, or both.
+It never opens an input. Closing or replacing the first input stops that
+feed until Takes asks again. Empty sources leave the sound ringing. Removing
+the device fades it out in 5 ms. Changing document or station clears it.
+`After` on `takes:freeze` hears the result before the master. The bounce
+does not. Linux and macOS 27 callback tests used compiled Sustainer and
+simulated input, including a second input, feedback and device id collisions.
+No physical microphone or window interaction was tested for Freeze here.
+
 ## Automation
 
 Strip level, pan, input gain and Utility gain follow the timeline sample by

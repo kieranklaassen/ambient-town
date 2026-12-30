@@ -228,6 +228,7 @@ fn end_block(p: u64) needs { std.Unsafe } {
 }
 
 pub fn Engine.heard(mut e: Engine) -> Vec<town.desk.Heard> needs { std.Unsafe, town.sound.Library } {
+    e.collect_side()
     let blocks: Vec<town.desk.Heard> = []
     if e.listen_at == 0 || heard(e.clock, ACK) != e.listen_at { return move blocks }
     for old in e.waiting {

@@ -449,6 +449,7 @@ priv fn switch_station(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs,
     if s.keep_pending && keep_local(mut s) is .Refused { why } { s.town.info = .Some(("Recovery", move why)) }
     s.round += 1
     s.engine.stop()
+    s.engine.clear_side()
     s.engine.hush()
     s.preview = []
     s.preview_bytes = 0
@@ -604,6 +605,7 @@ priv fn put(mut s: State, move piece: town.score.Document, move file: Option<str
     }
     piece.number = s.town.piece.number + 1
     s.engine.stop()
+    s.engine.clear_side()
     for source in s.town.piece.session.score.sources { s.engine.forget(source.id) }
     s.engine.seek(0.0)
     s.engine.show(piece.session.score, s.town.catalog)
@@ -909,6 +911,18 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
                 .NoteOn { .. } | .Cue { .. } | .Hear { .. } | .Play | .PlayPlaced | .PlayStart => town.cloud.local_activity(mut s.cloud)
                 _ => {}
             }
+        }
+        if request.ask is .Freeze { id: instance, device, from, level } {
+            let outcome = if s.town.remote || by != .Takes {
+                town.desk.Outcome.Refused { why: "Freeze runs only in Takes on this Mac." }
+            } else if s.engine.side(instance, device, from, level) {
+                wake(mut s, mut cmds)
+                town.desk.Outcome.Done
+            } else {
+                town.desk.Outcome.Refused { why: "Freeze needs Sustainer and a valid source. For live input, open the first input and allow microphone access." }
+            }
+            tell(mut cmds, by, town.desk.Answer { id, outcome })
+            continue
         }
         if s.town.remote && remote_request(mut s, request.ask, by is .Agent) is .Some(outcome) {
             tell(mut cmds, by, town.desk.Answer { id, outcome: move outcome })
