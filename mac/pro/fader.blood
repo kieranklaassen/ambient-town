@@ -92,8 +92,8 @@ priv fn paint_fader_lines(
 }
 
 priv fn paint_fader_cap_lines(off: bool, l: town.pro.Look, mut c: ui.canvas.Ctx) {
-    let groove = if off { l.off } else { ui.Color.over_srgb(l.raised, l.text, 0.40) }
     let bar = if off { l.off } else { l.text }
+    let groove = ui.Color.over_srgb(l.raised, bar, 0.40)
     // Inside the 24x16 cap (after 1 pt border -> 22x14 inner box; lines inset 2 pt from border = 3 pt from cap edge).
     c.line(ui.canvas.Pt.new(2.0, 2.5), ui.canvas.Pt.new(20.0, 2.5), ui.canvas.StrokeStyle { width: 1.0, ink: groove })
     c.line(ui.canvas.Pt.new(2.0, 7.0), ui.canvas.Pt.new(20.0, 7.0), ui.canvas.StrokeStyle { width: 2.0, ink: bar })

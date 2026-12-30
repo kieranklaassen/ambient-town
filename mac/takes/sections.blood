@@ -91,7 +91,7 @@ priv fn split(w: Window, notes: [Played], run: Section, mut out: Vec<Section>) {
     let part = run
     let cross = frames(w, 0.2)
     let after = run.first
-    let held: Option<u64> = .None
+    let held = w.held_until
     if w.from == .Keys {
         for n in notes {
             if n.first >= run.last { break }

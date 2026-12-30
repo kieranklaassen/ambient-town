@@ -268,7 +268,7 @@ pub fn side(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
     let l = town.pro.Look.own()
     let set = visuals(desk)
     let list = town.paint.member(set,"list")
-    v.col("visuals",ui.Box { w: .Fixed { pt: 284.0 }, h: .Fill, gap: l.gap, pad: ui.Insets.all(l.space), style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
+    v.col("visuals",ui.Box { w: .Fixed { pt: 280.0 }, h: .Fill, gap: l.gap, pad: ui.Insets.all(l.space), style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
         dial(mut v,b,"strength","Strength",s.strength)
         v.row("tabs",ui.Box { gap: 3.0 }) { mut v =>
             for tab in ["In piece","Styles","Pedals"] { button(mut v,tab,tab,b.tab == tab,.Tab(tab.clone())) }
