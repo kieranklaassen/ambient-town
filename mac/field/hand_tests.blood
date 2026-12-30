@@ -309,6 +309,79 @@ fn FieldTest.after_pending(a: FieldTest) -> Option<u64> {
     .None
 }
 
+test "the part keeps a near end and rejects less than 50 ms" {
+    let c = town.piece.Stroke { id: "a", source: "1", start_sec: 2.0, duration_sec: 6.0 }
+    assert part_on(c, 2.01, 7.99) == .Some((2.0, 8.0))
+    assert part_on(c, 0.0, 2.025).is_none()
+    assert part_on(c, 3.0, 5.0) == .Some((3.0, 5.0))
+}
+
+test "a box across Hill wind selects 6 to 8 and a drag carries only those two seconds" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        w.input_with(mut a, .Down { x: 220.0, y: 110.0 }, show_field, tell_field)
+        w.input_with(mut a, .Move { x: 280.0, y: 135.0 }, show_field, tell_field)
+        w.input_with(mut a, .Up { x: 280.0, y: 135.0 }, show_field, tell_field)
+        assert a.state.part is .Some(r) && r.a == 6.0 && r.b == 8.0 && r.ids.len() == 1
+        assert a.desk.at == 6.0 && a.history.back.is_empty()
+        w.input_with(mut a, .Down { x: 250.0, y: 135.0 }, show_field, tell_field)
+        w.input_with(mut a, .Move { x: 310.0, y: 155.0 }, show_field, tell_field)
+        w.input_with(mut a, .Up { x: 310.0, y: 155.0 }, show_field, tell_field)
+        let strokes = town.piece.strokes(a.desk.piece.session.score)
+        assert strokes.len() == 12 && a.history.back.len() == 1
+        assert strokes.find_index({ c => c.start_sec == 8.0 && c.duration_sec == 2.0 && c.row == 6 && c.offset_sec == 2.0 }).is_some()
+        a.history.undo(mut a.desk.piece.session.score)?
+        assert first_wind(a).duration_sec == 10.0
+    }
+}
+
+test "part edits cut at both ends, and only a landing on the same sound and rows replaces it" {
+    provide { std.sys.Host } {
+        let doc = town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
+        for (name, total) in [("mute", 12u64), ("crop", 10), ("split", 12), ("delete", 11), ("reverse", 12), ("duplicate", 12), ("copy", 11), ("move", 12)] {
+            let a = opened(doc)
+            let w = scene(a)
+            let shift = if name == "move" || name == "copy" { ",\"shiftSec\":2,\"shiftRows\":2" } else { "" }
+            let result = ask_field(mut w, mut a, "edit_span", std.json.Value.parse("{\"action\":\"$name\",\"soundId\":1000000115,\"fromSec\":6,\"toSec\":8$shift}")?)
+            assert result.get("total")?.as_u64() == .Some(total) && a.history.back.len() == 1
+            if name == "delete" { assert result.get("removed")?.as_u64() == .Some(1); continue }
+            let piece = result.get("strokes")?.at(0)?
+            assert piece.get("durationSec")?.as_f64() == .Some(2.0)
+            assert piece.get("offsetSec")?.as_f64() == .Some(if name == "reverse" { 12.0 } else { 2.0 })
+            if name == "duplicate" {
+                assert result.get("tookThePlaceOf")?.at(0)?.get("fromSec")?.as_f64() == .Some(8.0)
+                assert result.get("laidToSec")?.as_f64() == .Some(10.0)
+            }
+            if shift != "" { assert piece.get("row")?.as_u64() == .Some(6) && piece.get("startSec")?.as_f64() == .Some(8.0) }
+        }
+    }
+}
+
+test "Library's brush call names the requested sound even before the brush arrives" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        a.desk.brush = .None
+        let w = scene(a)
+        let result = ask_field(mut w, mut a, "set_brush", std.json.Value.parse(r#"{"soundId":1000000115}"#)?)
+        assert result.get("brush")?.get("name")?.as_str() == .Some("Hill wind")
+        assert result.get("brushRows")?.as_u64() == .Some(2) && a.state.painting
+        assert a.asks.all.len() == 1
+    }
+}
+
+test "rows alone leaves the current tool and brush alone" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        a.state.automating = true
+        let w = scene(a)
+        let result = ask_field(mut w, mut a, "set_brush", std.json.Value.parse(r#"{"rows":3}"#)?)
+        assert result.get("tool")?.as_str() == .Some("automate") && a.state.rows == 3
+        assert result.get("brush")?.get("name")? == argument(a.desk.piece.session.score.sources[0].meta ?? .Null, "name")
+        assert a.asks.all.len() == 1
+    }
+}
+
 test "Control-click splits at the menu's time instead of the playhead" {
     provide { std.sys.Host, ui.WindowHost } {
         let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
@@ -316,12 +389,9 @@ test "Control-click splits at the menu's time instead of the playhead" {
         let sh = ui.Window.headless(.Dark)
         host_pointer(mut sh, mut w, mut a, ui.engine.EV_DOWN, 8, 280)
         host_pointer(mut sh, mut w, mut a, ui.engine.EV_UP, 0, 280)
-        let .Some(m) = a.state.menu else { assert false; return }
-        let .Some(i) = m.rows.find_index({ name => name == "Split here" }) else { assert false; return }
-        let y = m.y + 6.0 + (i.to_f32() + 0.5) * m.step
-        w.input_with(mut a, .Down { x: 300.0, y }, show_field, tell_field)
-        w.input_with(mut a, .Up { x: 300.0, y }, show_field, tell_field)
-        assert a.history.back.len() == 1 && a.state.menu.is_none()
+        assert a.state.menu.walk.open && a.state.menu.x == 280.0
+        ui.dispatch_with(mut w, mut a, .Menu(.Pick { id: "split", choice: false }), show_field, tell_field)
+        assert a.history.back.len() == 1 && !a.state.menu.walk.open
         assert first_wind(a).duration_sec == 4.0
     }
 }
@@ -401,6 +471,7 @@ test "changing the space on a painted piece and going plain keep the current key
         let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
         let w = scene(a)
         let before = ask_field(mut w, mut a, "set_start", std.json.Value.parse("{}")?)
+        assert before.get("seed")?.encode() == "8879"
         let hall = ask_field(mut w, mut a, "set_start", std.json.Value.parse(r#"{"space":"hall","size":0.5}"#)?)
         assert hall.get("was")? == before.get("start")?
         assert hall.get("start")?.get("text")?.as_str() == .Some("A minor, a medium Hall, seed 8879")

@@ -31,7 +31,7 @@ fn Handles.hit(h: Handles, r: ui.Rect, x: f32, y: f32) -> Grip {
     grip_at(r, x)
 }
 
-fn handles_draw(mut v: ui.View<Msg>, r: ui.Rect, h: Handles, l: town.pro.Look) {
+fn handles_draw(mut v: ui.View<Msg>, r: ui.Rect, h: Handles, l: town.pro.Look, automate: bool) {
     let mid = std.num.min(r.w, r.h) / 2.0
     let ink = l.text.with_alpha(0.75)
     for (edge, x) in [(r.x + mid, h.left), (r.right() - mid, h.right)] {
@@ -39,6 +39,13 @@ fn handles_draw(mut v: ui.View<Msg>, r: ui.Rect, h: Handles, l: town.pro.Look) {
         for y in [r.y + 1.0, r.bottom() - 2.0] {
             band(mut v, edge, r.y + mid, edge, r.y + mid + 1.0, x, y, x, y + 1.0, ink, ink)
         }
+    }
+    if automate {
+        for x in [h.left, h.right] {
+            rect(mut v, x - 3.0, r.y + 1.0, 6.0, 6.0, l.text, 3.0)
+            rect(mut v, x - 2.0, r.y + 2.0, 4.0, 4.0, l.sunken, 2.0)
+        }
+        return
     }
     rect(mut v, r.x + mid, h.y, r.w - 2.0 * mid, 1.0, ink, 0.0)
     for x in [h.left, h.right] { rect(mut v, x - 4.5, r.y, 9.0, 9.0, l.text, 4.5) }

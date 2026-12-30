@@ -130,7 +130,7 @@ fn tools(mut v: ui.View<Msg>, l: town.pro.Look, w: f32, s: State, desk: town.des
                 if i < 5 {
                     let ink = if i == active { l.on_accent } else if i < 4 { l.text } else { l.off }
                     v.stack("icon", placed(l.space, 14.0)) { mut v => icon(mut v, c.title, ink) }
-                    if w >= 900.0 { words(mut v, "label", 26.0, 12.0, c.title, l.words(ink, l.text_size)) }
+                    if w >= 900.0 { words(mut v, "label", 24.0, 12.0, c.title, l.words(ink, l.label_size)) }
                     if w >= 1500.0 { words(mut v, "key", c.w - 13.0, 14.0, "${i + 1}", l.words(ink, l.hint_size)) }
                 } else { setting(mut v, l, c, s, desk, held) }
             }
@@ -142,6 +142,11 @@ fn setting(mut v: ui.View<Msg>, l: town.pro.Look, c: Cell, s: State, desk: town.
     let score = desk.piece.session.score
     let label = l.words(l.off, l.label_size)
     let text = l.words(l.off, l.text_size)
+    if c.title == "Level" || c.title == "Fade in" || c.title == "Fade out" || c.title == "Bars" || c.title == "Length" || c.title == "Seed" {
+        if c.title == "Seed" { rect(mut v, 34.0, 8.0, 73.0, l.row, l.raised, l.radius) }
+        let box = entry_box(c.title)
+        rect(mut v, box.x, box.y, box.w, box.h, l.sunken, l.radius)
+    }
     match c.title {
         "Sound" => {
             let sound = held[held.len() - 1]
@@ -171,8 +176,7 @@ fn setting(mut v: ui.View<Msg>, l: town.pro.Look, c: Cell, s: State, desk: town.
             let item = held[held.len() - 1]
             let n = match c.title { "Level" => item.gain_db, "Fade in" => item.fade_in_sec, _ => item.fade_out_sec }
             let unit = if c.title == "Level" { "dB" } else { "s" }
-            let value = if n == n.floor() { "${n.to_i64()}" } else { "${hundredths(n)}" }
-            rect(mut v, 39.0, 8.0, c.w - 39.0, 24.0, l.sunken, l.radius)
+            let value = figure(n)
             words(mut v, "title", 0.0, 13.0, if c.title == "Fade out" { "Out" } else { c.title.clone() }, l.words(l.muted, l.label_size))
             words(mut v, "value", 45.0, 12.0, "$value $unit", l.words(l.text, l.text_size))
         }
@@ -194,12 +198,10 @@ fn setting(mut v: ui.View<Msg>, l: town.pro.Look, c: Cell, s: State, desk: town.
         }
         "Bars" => {
             let bars = std.f64.round((score.transport.brace.length_sec ?? 32.0) / beat(score) / meter(score).bar).to_u64()
-            rect(mut v, 30.0, 8.0, 49.0, l.row, l.sunken, l.radius)
             words(mut v, "title", 0.0, 13.0, "Bars", l.words(l.muted, l.label_size))
             words(mut v, "value", 52.0, 12.0, "$bars", l.words(l.text, l.text_size))
         }
         "Length" => {
-            rect(mut v, 42.0, 8.0, 58.0, l.row, l.sunken, l.radius)
             words(mut v, "title", 0.0, 13.0, "Length", l.words(l.muted, l.label_size))
             words(mut v, "value", 61.0, 12.0, "${(score.transport.brace.length_sec ?? 32.0).to_u64()} s", l.words(l.text, l.text_size))
         }
@@ -228,8 +230,6 @@ fn setting(mut v: ui.View<Msg>, l: town.pro.Look, c: Cell, s: State, desk: town.
             }
         }
         "Seed" => {
-            rect(mut v, 34.0, 8.0, 73.0, l.row, l.raised, l.radius)
-            rect(mut v, 35.0, 9.0, 47.0, 22.0, l.sunken, l.radius)
             words(mut v, "title", 0.0, 13.0, "Seed", l.words(l.muted, l.label_size))
             words(mut v, "value", 42.0, 12.0, "${(score.transport.seed ?? 1.0).to_u64()}", l.words(l.text, l.text_size))
             words(mut v, "roll", 88.0, 12.0, "⚄", l.words(l.text, l.text_size))

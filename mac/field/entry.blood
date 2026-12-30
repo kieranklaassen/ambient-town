@@ -2,6 +2,19 @@ namespace town.field
 
 struct Entry { text: ui.TextField, x: f32, y: f32, label: str }
 
+fn entry_box(label: str) -> ui.Rect {
+    let h = town.pro.Look.own().row
+    match label {
+        "Marker name" => ui.Rect.new(0.0, 0.0, 156.0, 22.0)
+        "Seed" => ui.Rect.new(35.0, 9.0, 47.0, 22.0)
+        "Length" => ui.Rect.new(42.0, 8.0, 58.0, h)
+        "Bars" => ui.Rect.new(30.0, 8.0, 49.0, h)
+        _ => ui.Rect.new(39.0, 8.0, if label == "Level" { 60.0 } else { 61.0 }, h)
+    }
+}
+
+fn figure(n: f64) -> str { number(hundredths(n)).encode() }
+
 fn begin_entry(mut s: State, id: ui.Id, value: str, x: f32, y: f32, label: str, mut cmds: ui.Cmds<Msg>) {
     let text = ui.TextField {}
     text.set(value)
@@ -29,7 +42,7 @@ fn step_entry(mut s: State, desk: town.desk.Town, by: i64) {
         let n = std.num.parse_f64(entry.text.value) catch { _ => 0.0 }
         let least = match entry.label { "Level" => -36.0, "Fade in" | "Fade out" => 0.0, _ => unit }
         let value = std.f64.max(least, n + unit * by.to_f64())
-        entry.text.set("$value")
+        entry.text.set(figure(value))
         entry.text.select_all()
     }
     s.entry = .Some(move entry)

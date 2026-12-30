@@ -1,11 +1,13 @@
 namespace town.field
 
 @derive(Copy, Eq)
-pub enum Action { Copy, Cut, Paste, Duplicate, Nudge(i64, i64), Mute, Reverse, Quantize, Split, Size(u64), Delete, ClearAuto }
+pub enum Action { Copy, Cut, Paste, Duplicate, Nudge(i64, i64), Mute, Reverse, Quantize, Split, Crop, Size(u64), Delete, ClearAuto }
 
 struct After {
     id: u64, hand: Option<town.desk.Hand> = .None, seek: Option<f64> = .None
     was: Option<std.json.Value> = .None
+    part: Option<Span> = .None
+    delta: f64 = 0.0, down: i64 = 0, until: f64 = 0.0, replaced: Vec<town.piece.Stroke> = []
     job: Option<town.desk.Errand> = .None, ids: Vec<str> = [], before: Vec<str> = []
 }
 
@@ -50,19 +52,27 @@ fn split_at(all: Vec<town.piece.Stroke>, ids: Vec<str>, at: f64, serial: u64) ->
     (move next, move right)
 }
 
-fn act(mut s: State, desk: town.desk.Town, action: Action, mut out: town.desk.Asks) fails { town.piece.Refused } {
+fn act(mut s: State, desk: town.desk.Town, action: Action, mut out: town.desk.Asks, split_sec: Option<f64> = .None) fails { town.piece.Refused } {
     if s.drag.is_some() || s.after.is_some() { return }
     let score = desk.piece.session.score
     let length = score.transport.brace.length_sec ?? 32.0
     let m = meter(score)
     let grid = snap_grid(m, if action == .Paste { s.grid.seconds(score) } else { s.grid.beats(m) * beat(score) }, beat(score))
     let group = if action == .Paste { s.copied.clone() } else { chosen(desk) }
+    if action == .Paste {
+        if s.copied_part is .Some(range) { part_action(mut s, desk, range.clone(), action, mut out)?; return }
+    } else if s.part is .Some(range) && range.ids == stroke_ids(group) {
+        part_action(mut s, desk, range.clone(), action, mut out)?
+        return
+    }
+    if action == .Crop { fail .DoesNotFit { why: "Select a part first by dragging across a stroke from the open field." } }
     if action is .Size(n) {
         s.rows = n
         if s.painting { return }
     }
     if group.is_empty() && action != .Split { return }
     if action == .Copy || action == .Cut {
+        s.copied_part = .None
         s.copied = group.clone()
         if action == .Copy { return }
     }
@@ -91,7 +101,7 @@ fn act(mut s: State, desk: town.desk.Town, action: Action, mut out: town.desk.As
         .Split => {
             let all = town.piece.strokes(score)
             let ids = if group.is_empty() { stroke_ids(all) } else { stroke_ids(group) }
-            let at = if s.menu is .Some(m) { m.sec } else { desk.at }
+            let at = split_sec ?? desk.at
             let (next, right) = split_at(all, ids, at, out.next)
             if right.is_empty() { return }
             if !group.is_empty() { after.hand = .Some(in_hand(right)) }
