@@ -13,7 +13,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Merge the selected strokes into one stroke of one new sound | merge_strokes | no | Blood tests answer Render with samples, check Store and one replacement edit, and check cleanup on refusal. The app does not render yet. No listening test. |
+| Merge the selected strokes into one stroke of one new sound | merge_strokes | no | Blood tests answer Render with samples, check Store and one replacement edit, and check cleanup on refusal. The app now renders the full mix of the selection, including shared effects and without a tail. No listening test. |
 
 ## Instrument and effects
 
@@ -22,8 +22,8 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | See the instruments of your own making, and which one the piece plays | list_instruments | no | The errand lists local recipes and reads the score's choice. Blood tests open a piece, keep its recording and list the instrument after changing pieces, using an in-memory file system. No list on screen. |
 | Hear a made instrument before loading it | audition_instrument, stop_audition | no | A Blood test checks lookup and refusal. There is no preview to play or stop. |
 | Play a made instrument under the keys | load_instrument | no | The errand checks the instrument and refuses in tests. A comparison with the Zone Sampler picked the same zones for 33,600 random notes. No sound is loaded under the keys. |
-| Rename a made instrument | rename_instrument | no | In a Blood test the new name survives reopening a piece with the old name. No control yet. |
-| Open an instrument file as an instrument of your own: an .sfz or a .dspreset with its samples |  | no | Both readers matched the page on 2,000 generated files, and 120,000 damaged ones crashed neither them nor the WAV reader. A Blood test opens an SFZ with WAVs in memory, checks which files were read and the points at 48 kHz, and finds the result in the library. WAV only. No picker, keys or loop playback yet. |
+| Rename a made instrument | rename_instrument | no | Blood tests reopen a piece with the old name and check that refreshing its recipe keeps its own take number. No control yet. |
+| Open an instrument file as an instrument of your own: an .sfz or a .dspreset with its samples |  | no | Both readers matched the page on 2,000 generated files, and 120,000 damaged ones crashed neither them nor the WAV reader. Blood tests answer Pick with cancellation, an empty folder and an SFZ with WAVs, then check the library. No button or Mac picker test yet. WAV only; no keys or loop playback. |
 | Load less of an instrument file that did not fit the sample memory, or put its note away | import_instrument | no | The plans matched the page on the generated files, including all four thinning steps. Blood tests check the stopping point, dismissal and retry after the library could not be saved. No control yet. |
 | Export a made instrument as an SFZ or a .dspreset file with its samples | export_instrument | no | The page read the maps in 1,000 generated exports. Blood tests unpack both kinds of zip and check SaveFile. No control yet; the Mac save panel was not tried. |
 | Delete a made instrument | delete_instrument | no | Blood tests check refusal while the piece plays it and deletion afterwards. No control yet. |
@@ -35,21 +35,21 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Hear one sound of a made instrument as it is edited | edit_instrument_sounds, stop_audition | no | A Blood test checks refusal of hear. No playback yet. |
 | Put a sound of a made instrument, or every sound, back as it was made | edit_instrument_sounds | no | A Blood test checks that Reset asks for an empty edits list. Not tried in the app, and no control yet. |
 | See where an edit of a made instrument's sounds goes: to this piece, or to the instrument in the library | edit_instrument_sounds, list_instruments | no | Blood tests answer Edit in place of the app and check that the two sets of edits stay separate. No editor yet. |
-| Save this piece's edits of a made instrument's sounds to the instrument in the library | edit_instrument_sounds | no | The errand saves to the local library in a Blood test. No control yet, and saving a session cannot refresh its recipe yet. |
-| Save a made instrument as this piece plays it as a new instrument of the library | edit_instrument_sounds | no | A Blood test checks refusal. There is no way to add the new recipe to the session with the edit. |
+| Save this piece's edits of a made instrument's sounds to the instrument in the library | edit_instrument_sounds | no | Blood tests check the local library and the Made request that refreshes the piece's recipe. No control yet. |
+| Save a made instrument as this piece plays it as a new instrument of the library | edit_instrument_sounds | no | Blood tests check one Made request with the piece's own take, rollback on refusal and both library recipes after simulated undo. No control or Mac history test yet. |
 | Let go of this piece's own edits of a made instrument's sounds | edit_instrument_sounds | no | A Blood test checks that Revert removes the edits field and follows the library again. Not tried in the app, and no control yet. |
 
 ## Input, MIDI and export
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Record takes with or without the input's effects; let earlier layers fade each pass | set_input_source | part | The Mic tab offers channels, effects, layer fade and a device when names are known. Tests press the controls and switch taps mid-pass. The engine provides neither input nor names yet. |
-| Record the live input onto the field, in time with the loop; on and off while the loop plays | set_recording | part | Record asks to open the input. Tests lay each pass with made-up sound; no real input yet. |
+| Record takes with or without the input's effects; let earlier layers fade each pass | set_input_source | part | On 30 December the Mac remembered channels and earlier layers. Blood tests press the controls in the new column layout and switch taps mid-pass. No real input tested. |
+| Record the live input onto the field, in time with the loop; on and off while the loop plays | set_recording | part | Record refused without an input on the Mac on 30 December. Tests lay each pass with made-up sound; no real input tested. |
 | Read why Record did not start, and go to the Mic tab from there | set_recording, get_live_input, show_channel | part | Mic shows the input refusal and reports a failed press. No shortcut from the refusal to Mic. |
 | Keep everything that was just played as strokes, with nothing armed | keep_played | part | Mic has Keep. Blood tests keep samples and notes, including a key still down and a lost release after a gap. No sound or notes arrive from the engine yet. |
 | See what is being played on the field, notes and sound, and press a section to keep it | set_keep_source, keep_played | no | Tests check the notes in the ghosts sent to the field. No real sound or field press tried. |
 | Keep what was just played into the live input, with nothing recording | keep_played, set_keep_source | part | Mic offers the input and Keep. Tests keep dry instead of wet samples. No real input yet. |
-| Choose what Keep listens to: everything played, the keys, the mic, all painted sound, or the mix | set_keep_source | part | All five choices are drawn and remembered. The 18 Mic controls were hovered and pressed in FakeShell on Linux, not seen on a Mac. The engine sends no sound yet. |
+| Choose what Keep listens to: everything played, the keys, the mic, all painted sound, or the mix | set_keep_source | part | All five choices are drawn and remembered. The Mic controls were tried on a Mac on 30 December. The new columns were tested in FakeShell on Linux only. Keep still belongs in the top bar. |
 | Go into a way of recording in the Record panel, see which ways are at work, and go back to the list of them | set_record_mode | no |  |
 | Sing, hum or whistle a line in and have it play the instrument as notes | set_sing | no |  |
 | Play the Keys with the voice, from where the Keys are played | set_sing, set_record_mode | no |  |

@@ -174,11 +174,11 @@ priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.s
             d.files.waiting = .Some(open_files(paths)?)
             finish_files(mut d.files, j.dir, false, j.next, mut result.imported)?
         } catch { Problem { why } => d.files.note = [why] }
-        result.warning = .Some(std.text.join(d.files.note, "\n"))
+        if !(j.instrument is .Some(q) && q.e.tool == "open_instrument") { result.warning = .Some(std.text.join(d.files.note, "\n")) }
     }
     if j.instrument is .Some(q) {
         result.response = try {
-            let reply = if q.e.tool == "import_instrument" || q.e.tool == "export_instrument" {
+            let reply = if q.e.tool == "open_instrument" || q.e.tool == "import_instrument" || q.e.tool == "export_instrument" {
                 file_job(mut d.files, j.dir, q, j.next, mut result.imported)?
             } else { instrument_job(j.dir, q)? }
             Option<Response>.Some(move reply)

@@ -38,7 +38,14 @@ test "Every Mic press asks the corresponding errand and gives hover info" {
         ("keep", "mix", "set_keep_source", "from", value("mix")),
         ("keep", "press", "keep_played", "", std.json.Value.Null)
     ] {
-        let id = ui.key("mic").child(row).child(key)
+        let mic = ui.key("mic")
+        let parent = match row {
+            "source" => mic.child(if key == "record" { "takes" } else { "source" })
+            "channels" => if key == "dry" || key == "wet" { mic.child("takes").child("effects") } else { mic.child("source").child("channels") }
+            "layers" => mic.child("takes").child("layers")
+            _ => if key == "press" { mic.child("keep") } else { mic.child("keep").child("sources") }
+        }
+        let id = parent.child(key)
         let .Some(ix) = w.slab.shown.find(id) else { assert false; return }
         let rect = w.slab.shown.presented[ix]
         let x = rect.x + rect.w*0.5; let y = rect.y + rect.h*0.5
