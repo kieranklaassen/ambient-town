@@ -16,8 +16,13 @@ priv enum Msg {
     ClearHot
     ClearLive
     Menu(town.pro.MenuEvent)
+    Speed(u64, Option<ui.Id>)
+    Tool(str)
+    Tab(str)
+    Fits(bool)
     Tick
     Begin
+    FocusCell
 }
 
 priv fn fader_range() -> town.pro.Range {
@@ -35,7 +40,14 @@ priv fn pan_range() -> town.pro.Range {
 priv struct State {
     scheme: town.desk.Scheme = .Graphite
     focus_cell: str = ""
-    open_menu: bool = false
+    open_menu: str = ""
+    pitch: str = "C"
+    usual_pitch: str = "C"
+    speed: u64 = 1
+    tool: str = "Paint"
+    tab: str = "Mix"
+    fits: bool = false
+    fits_on: bool = true
     began: bool = false
     switch_on: bool = false
     view_on: bool = false
@@ -92,6 +104,14 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
             rows.note("How effects are drawn", info_of("Look", "Choose how the effects appear."))
             rows.choice("studio", "Studio", s.studio, info_of("Studio", "Show effects as instruments seen from above."))
             rows.choice("flat", "Flat", !s.studio, info_of("Flat", "Show effects as flat controls."))
+        }
+        for key in ["dropdown", "dropdown-usual"] {
+            town.pro.menu(mut v, key, s.menu, "Key", l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
+                let pitch = if key == "dropdown" { s.pitch } else { s.usual_pitch }
+                for name in ["C", "D", "E", "F", "G", "A", "B"] {
+                    rows.option(name, name, name == pitch, info_of(name, "Set the key to $name."))
+                }
+            }
         }
     }
 }
@@ -244,7 +264,7 @@ priv fn controls(s: State, mut v: ui.View<Msg>, l: town.pro.Look) {
             cell(mut v, "output", l) { mut v =>
                 town.pro.meter(mut v, "c", s.live, town.pro.MeterSpec { kind: .Output }, info_of("Output", "The peak leaving the chain."), l, { move i => Msg.Say(move i) }, .ClearLive)
             }
-            cell(mut v, "tab", l) { mut v =>
+            cell(mut v, "tab-meter", l) { mut v =>
                 town.pro.meter(mut v, "c", s.live, town.pro.MeterSpec { kind: .Tab }, info_of("Tab", "The peak on the tab."), l, { move i => Msg.Say(move i) }, .ClearLive)
             }
             cell(mut v, "menu", l) { mut v =>
@@ -253,7 +273,8 @@ priv fn controls(s: State, mut v: ui.View<Msg>, l: town.pro.Look) {
             }
             cell(mut v, "context", l) { mut v => context_target(mut v, l) }
         }
-        // Row 4: type scale check (Jost Light / Regular / Medium)
+        sets(s, mut v, l)
+        // Type scale check (Jost Light / Regular / Medium)
         v.row("row4", ui.Box { h: .Hug, gap: 20.0, align: .Center }) { mut v =>
             v.text("t_title", "Export (18 Regular)", v.style(ui.Style { color: .Some(l.text), font: l.font(l.title_size, .Regular) }))
             v.text("t_time", "01:24.50 (22 Light)", v.style(ui.Style { color: .Some(l.text), font: l.font(l.time_size, .Light) }))
@@ -273,6 +294,60 @@ priv fn controls(s: State, mut v: ui.View<Msg>, l: town.pro.Look) {
                 .None => {
                     v.text("info_none", "Move over a control for info", v.style(l.words(l.muted, l.label_size)))
                 }
+            }
+        }
+    }
+}
+
+priv fn sets(s: State, mut v: ui.View<Msg>, l: town.pro.Look) {
+    let parts: [town.pro.Segment; 3] = [
+        town.pro.Segment { label: "Off", neutral: true, info: info_of("Off", "Stop the movement.") },
+        town.pro.Segment { label: "Slow", info: info_of("Slow", "Move slowly.") },
+        town.pro.Segment { label: "Fast", info: info_of("Fast", "Move quickly.") }
+    ]
+    v.row("sets", ui.Box { h: .Hug, gap: 20.0 }) { mut v =>
+        cell(mut v, "joined", l) { mut v =>
+            town.pro.joined(mut v, "history", l) { mut v =>
+                town.pro.joined_button(mut v, "undo", "Undo", town.pro.Press {}, info_of("Undo", "Undo the last change."), l, { move i => Msg.Say(move i) }, .Hit { tag: "Undo" })
+                town.pro.joined_button(mut v, "redo", "Redo", town.pro.Press {}, info_of("Redo", "Put back the last change."), l, { move i => Msg.Say(move i) }, .Hit { tag: "Redo" })
+            }
+        }
+        for name in ["Sound", "Mix", "Takes"] {
+            let id = if name == "Sound" { "tab" } else if name == "Mix" { "tab-on" } else { "tab-count" }
+            cell(mut v, id, l) { mut v =>
+                town.pro.tab(mut v, "c", name, town.pro.Tab { on: s.tab == name, bar: name == "Takes", note: if name == "Takes" { "3" } else { "" } },
+                    info_of(name, "Show $name."), l, { move i => Msg.Say(move i) }, .Tab(name.clone()))
+            }
+        }
+        for id in ["choice", "choice-off"] {
+            cell(mut v, id, l) { mut v =>
+                let off = id == "choice-off"
+                town.pro.choice(mut v, "speed", parts, town.pro.Choice { off, selected: if off { 1 } else { s.speed } }, l,
+                    { move i => Msg.Say(move i) }, { n, focus => Msg.Speed(n, focus) })
+            }
+        }
+        cell(mut v, "joined-tools", l) { mut v =>
+            town.pro.joined(mut v, "tools", l, true) { mut v =>
+                for name in ["Paint", "Select", "Erase"] {
+                    town.pro.joined_button(mut v, name, name, town.pro.Press { on: s.tool == name },
+                        info_of(name, "Choose the $name tool."), l, { move i => Msg.Say(move i) }, .Tool(name.clone()))
+                }
+            }
+        }
+    }
+    v.row("values", ui.Box { h: .Hug, gap: 20.0 }) { mut v =>
+        for id in ["dropdown", "dropdown-usual", "dropdown-off"] {
+            cell(mut v, id, l) { mut v =>
+                let pitch = if id == "dropdown" { s.pitch } else if id == "dropdown-usual" { s.usual_pitch } else { "C" }
+                town.pro.dropdown(mut v, id, pitch, town.pro.Dropdown { usual: id == "dropdown-usual" && pitch == "C", off: id == "dropdown-off" },
+                    s.menu, info_of("Key", "Choose the key."), l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) })
+            }
+        }
+        for id in ["tick", "tick-on", "tick-off"] {
+            cell(mut v, id, l) { mut v =>
+                let on = if id == "tick" { s.fits } else { id == "tick-off" || s.fits_on }
+                town.pro.tick(mut v, "c", "Fits", town.pro.Press { on, off: id == "tick-off" }, info_of("Fits", "Show what fits first."), l,
+                    { move i => Msg.Say(move i) }, .Fits(id == "tick"))
             }
         }
     }
@@ -335,12 +410,26 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Clear => { s.meter.clear(); s.last = "meter: cleared" }
         .ClearHot => { s.hot.clear(); s.last = "meter-hot: cleared" }
         .ClearLive => { s.live.clear(); s.last = "live: cleared" }
+        .Speed(n, focus) => {
+            s.speed = n
+            s.last = "Speed: $n"
+            if focus is .Some(id) { cmds.focus(id) }
+        }
+        .Tool(name) => { s.tool = name.clone(); s.last = move name }
+        .Tab(name) => { s.tab = name.clone(); s.last = move name }
+        .Fits(first) => {
+            if first { s.fits = !s.fits } else { s.fits_on = !s.fits_on }
+            s.last = "Fits"
+        }
         .Menu(event) => {
+            let key = s.menu.key.clone()
             s.menu.take(event)
             match move event {
                 .Walk { info, .. } => s.info = .Some(move info)
                 .Pick { id, choice } => {
                     if choice { s.studio = id == "studio" }
+                    if key == "dropdown" { s.pitch = id.clone() }
+                    if key == "dropdown-usual" { s.usual_pitch = id.clone() }
                     s.last = move id
                 }
                 .Undo => s.last = "Undo"
@@ -357,8 +446,12 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Begin => {
             s.began = true
             cmds.after(std.time.millis(16), .Tick)
-            // Let the headless host's initial Tab and Space finish before opening the menu.
-            if s.open_menu { cmds.after(std.time.millis(60), .Menu(.Open { key: "actions", x: 730.0, y: 185.0 })) }
+            // Let the headless host's initial Tab and Space finish before opening or focusing.
+            if s.open_menu == "menu" { cmds.after(std.time.millis(60), .Menu(.Open { key: "actions", x: 730.0, y: 185.0 })) }
+            if s.open_menu == "dropdown" { cmds.after(std.time.millis(60), .Menu(.Open { key: "dropdown", x: 16.0, y: 485.5 })) }
+            if s.focus_cell != "" { cmds.after(std.time.millis(60), .FocusCell) }
+        }
+        .FocusCell => {
             let root = ui.key("window").child("root")
             if s.focus_cell == "fader" {
                 cmds.focus(root.child("row3").child("fader").child("fader").child("main").child("body"))
@@ -366,7 +459,17 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 cmds.focus(root.child("row3").child(s.focus_cell).child(s.focus_cell).child("dial"))
             } else if s.focus_cell == "meter" {
                 cmds.focus(root.child("row3").child("meter").child("c").child("frame").child("action"))
-            } else if s.focus_cell != "" {
+            } else if s.focus_cell == "choice" {
+                cmds.focus(root.child("sets").child("choice").child("speed").child("part").index(s.speed).child("action"))
+            } else if s.focus_cell == "joined" {
+                cmds.focus(root.child("sets").child("joined").child("history").child("undo").child("action"))
+            } else if s.focus_cell == "tab" || s.focus_cell == "tab-on" {
+                cmds.focus(root.child("sets").child(s.focus_cell).child("c"))
+            } else if s.focus_cell == "dropdown" || s.focus_cell == "dropdown-usual" {
+                cmds.focus(root.child("values").child(s.focus_cell).child(s.focus_cell))
+            } else if s.focus_cell == "tick" || s.focus_cell == "tick-on" {
+                cmds.focus(root.child("values").child(s.focus_cell).child("c"))
+            } else {
                 cmds.focus(root.child("row1").child(s.focus_cell).child("c").child("action"))
             }
         }
@@ -377,7 +480,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
     let scheme_name = std.sys.Env.var("PRO_SCHEME") ?? "graphite"
     let fonts_dir = std.sys.Env.var("PRO_FONTS") ?? "fonts"
     let focus_cell = std.sys.Env.var("PRO_FOCUS") ?? ""
-    let open_menu = (std.sys.Env.var("PRO_OPEN") ?? "") == "menu"
+    let open_menu = std.sys.Env.var("PRO_OPEN") ?? ""
     let s = State { scheme: parse_scheme(scheme_name), focus_cell, open_menu }
     s.meter.read(-9.0, -14.0, 0u64)
     s.hot.read(0.0, -8.0, 0u64)
@@ -391,7 +494,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
         windows.font(town.pro.JOST_LIGHT, "$fonts_dir/Jost-Light.ttf")
         windows.font(town.pro.JOST_MEDIUM, "$fonts_dir/Jost-Medium.ttf")
         while windows.next(mut s, { s, mut sh =>
-            sh.window(ui.app.MAIN, "Pro UI", 1120.0, 520.0)
+            sh.window(ui.app.MAIN, "Pro UI", 1120.0, 700.0)
             sh.on_change { info => Msg.Menu(.Window(info)) }
             if !s.began { sh.at("begin", 100, .Begin) }
         }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {}

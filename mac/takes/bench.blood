@@ -25,7 +25,7 @@ enum Action {
     Rendered(town.sound.Frames)
     Sync
     Repatch
-    Audio(town.desk.Heard)
+    Audio(Vec<town.desk.Heard>)
     Press { id: u64, at: Option<f64>, from: str }
     Report(u64)
 }
@@ -217,21 +217,25 @@ priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.s
         }
         .Report(id) => result.report = .Some(id)
         .Press { id, at, from } => press_keep(mut d, id, at, from, j.playhead, mut result)
-        .Audio(b) => {
-            let end = b.first + b.frames.left.len()
-            let rate = b.frames.rate
+        .Audio(blocks) => {
             refresh = false
-            if b.from == j.tap && j.recording is .Some(id) {
-                show = d.grew.is_none() || end < (d.grew ?? 0) || end >= (d.grew ?? 0) + 2048
-                if show { d.grew = .Some(end) }
-                grow(mut d, b, j.brace, j.bpm)
-                if d.recorder.hear(move b, j.bpm, j.brace) is .Some(p) { bake(mut result, id, false, [move p]) }
-            } else {
-                let interval = (rate * 0.12).round().to_u64()
-                refresh = d.shown.is_none() || end < (d.shown ?? 0) || end >= (d.shown ?? 0) + interval
-                if refresh { d.shown = .Some(end) }
-                show = refresh && j.recording.is_none()
-                for w in mut d.windows { if w.from == b.from { w.hear(move b); break } }
+            show = false
+            for b in move blocks {
+                let end = b.first + b.frames.left.len()
+                let rate = b.frames.rate
+                if b.from == j.tap && j.recording is .Some(id) {
+                    if d.grew.is_none() || end < (d.grew ?? 0) || end >= (d.grew ?? 0) + 2048 { d.grew = .Some(end); show = true }
+                    grow(mut d, b, j.brace, j.bpm)
+                    if d.recorder.hear(move b, j.bpm, j.brace) is .Some(p) { bake(mut result, id, false, [move p]) }
+                } else {
+                    let interval = (rate * 0.12).round().to_u64()
+                    if d.shown.is_none() || end < (d.shown ?? 0) || end >= (d.shown ?? 0) + interval {
+                        d.shown = .Some(end)
+                        refresh = true
+                        if j.recording.is_none() { show = true }
+                    }
+                    for w in mut d.windows { if w.from == b.from { w.hear(move b); break } }
+                }
             }
         }
     }

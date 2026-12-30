@@ -28,6 +28,8 @@ pub extern service CoreCallback {
 pub extern service Symbols {
     @c_symbol("town_render") fn render() -> std.ffi.CFn<fn(u64, u64, u64, u32, u32, u64) -> i32>
     @c_symbol("town_devices") fn devices() -> std.ffi.CFn<fn(u64) -> u64>
+    @c_symbol("town_inputs") fn inputs() -> std.ffi.CFn<fn(u64) -> u64>
+    @c_symbol("town_record") fn record() -> std.ffi.CFn<fn(u64, u64, u64, u32, u32, u64) -> i32>
     fn launch(mut thread: u64, attrs: u64, proc: u64, context: u64) -> i32 = "pthread_create"
     fn detach(thread: u64) -> i32 = "pthread_detach"
 }
@@ -46,7 +48,7 @@ const SAFE: u64 = 7
 const ROUND: u64 = 8
 const PLAYING: u64 = 9
 const LOAD: u64 = 20
-const CLOCK_WORDS: u64 = 28
+const CLOCK_WORDS: u64 = 32 + 2 * PORT_WORDS + 2 * BLOCK
 
 @inline @overflow(wrap)
 fn word(e: u64, i: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(e + i * 8).read() }
@@ -63,7 +65,7 @@ fn tell(e: u64, i: u64, v: u64) needs { std.Unsafe } {
 }
 
 @derive(Copy)
-struct Place { at: u64, pass: u64 = 0, jump: bool = false, seek: bool = false, listen: u64 = 0 }
+struct Place { at: u64, pass: u64 = 0, jump: bool = false, seek: bool = false, listen: u64 = 0, inputs: u64 = 0 }
 
 fn request(e: u64, serial: u64) -> u64 { e + (10 + (serial % 2) * 5) * 8 }
 
@@ -105,6 +107,7 @@ fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
         if go > taken { here.pass = round }
     }
     here.listen = heard(e, LISTEN)
+    here.inputs = e
     let graph = heard(e, NEXT)
     if graph != 0 {
         let prior = word(e, SEEN)

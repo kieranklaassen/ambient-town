@@ -340,8 +340,8 @@ pub fn build_index(
 
 priv fn missing(device: PatchDevice, catalog: town.sound.Catalog, role: str) -> Option<str> {
     if device.bypass { return .None }
-    let .Some(about) = catalog.find(device.device_id) else { return .Some("The $role is not installed.") }
-    if about.library.is_empty() { return .Some("${about.name} is not available on the Mac yet.") }
+    let .Some(about) = catalog.find(device.device_id) else { return .Some("The Mac app does not have this $role yet.") }
+    if about.library.is_empty() { return .Some("The Mac app does not have the $role ${about.name} yet.") }
     if !about.samples.is_empty() { return .Some("The Mac cannot load the recordings for ${about.name} yet.") }
     if device.preset is .Some(name) {
         for p in about.presets { if p.name == name { return .None } }
