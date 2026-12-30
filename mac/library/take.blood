@@ -1,5 +1,42 @@
 namespace town.library
 
+/// Only session metadata belongs on the window thread. Keep the list independent
+/// of bank.zip so a recording can still be picked when the bank cannot open.
+fn refresh_takes(mut b: BrowserState, desk: town.desk.Town) {
+    let rows: Vec<SoundEntry> = []
+    if desk.piece.session.takes is .List { items } {
+        for i in 0..items.len() {
+            let item = items[i]
+            let .Some(value) = item.get_view("sampleId") else { continue }
+            let .Some(id) = value.as_u64() else { continue }
+            if id <= 3_000_000_000 || id >= 4_000_000_000 { continue }
+            let number = id - 3_000_000_000
+            let url = "take:$number"
+            let name = arg(item, "name")
+            if name.is_empty() { name = "Take $number" }
+            let duration = 0.0
+            if item.get_view("durationSec") is .Some(sec) && sec.as_f64() is .Some(n) && n > 0.0 && n < 1e12 { duration = n }
+            let why: Option<str> = .None
+            if desk.piece.assets.get_view_str(arg(item, "file")).is_none() { why = .Some("The recording is missing from this piece.") }
+            let name_lower = name.lower()
+            let name_words = join_words(query_words(name))
+            rows.push(SoundEntry { id: url.clone(), number, sample_id: "$id", url, name, kind: "take", family: .None, group: "Take",
+                description: "", pack: .None, pack_name: "", duration_sec: duration, bpm: .None, loops: false,
+                why_silent: move why, name_lower, name_words, more_lower: "" })
+        }
+    }
+    if b.index is .Some(old) && old.sounds == rows { rebuild_view(mut b, desk, false); return }
+    if b.index is .Some(old) && b.picked is .Some(ix) {
+        let id = old.sounds[ix].sample_id
+        b.picked = rows.find_index({ e => e.sample_id == id })
+    }
+    b.notice = ""
+    b.loading = .None
+    b.matched_pack = ""
+    b.index = .Some(Index { sounds: move rows, packs: [], bank_count: 0 })
+    rebuild_view(mut b, desk, false)
+}
+
 /// Called only after checking both completed and outstanding jobs. The job owns
 /// one copy of the asset; all WAV parsing and sample conversion happen in work.
 fn take_asset(piece: town.score.Document, url: str) -> Vec<u8> fails { RenderError } {
