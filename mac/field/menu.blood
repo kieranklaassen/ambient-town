@@ -1,22 +1,21 @@
 namespace town.field
 
-fn open_menu(mut s: State, e: ui.InputEvent, sec: Option<f64> = .None) {
+fn open_menu(mut s: State, desk: town.desk.Town, e: ui.InputEvent, sec: Option<f64> = .None) {
     s.more = false
     s.mark = ""
     s.menu_sec = sec
-    s.menu.take(.Open { key: "stroke", x: e.rect.x + e.x, y: e.rect.y + e.y })
+    s.menu.take(.Open { key: "stroke", x: e.rect.x + e.x, y: e.rect.y + e.y }, desk.turns)
 }
 
 /// Called last by the window, outside the field's clip.
 pub fn menus(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field.Msg>) {
     if standing(s, desk.piece.session.score) is .Some(o) { offer_window(mut v, o, meter(desk.piece.session.score).bpm); return }
-    if !s.menu.walk.open || s.menu.key != "stroke" { return }
+    let menu = s.menu.at(desk.turns)
+    if !menu.walk.open || menu.key != "stroke" { return }
     let held = chosen(desk)
     if held.is_empty() { return }
-    let c = held[held.len() - 1]
     let part = valid_part(s, desk)
     let count = if !part && held.len() > 1 { " ${held.len()} strokes" } else { "" }
-    let mute = if c.muted { "Unmute" } else { "Mute" }
     let score = desk.piece.session.score
     let m = meter(score)
     let a = score.transport.brace.length_sec ?? 32.0
@@ -29,10 +28,12 @@ pub fn menus(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.fiel
             if q.start_sec != clip.start_sec || q.duration_sec != clip.duration_sec { aligned = false }
         }
     }
+    let c = held[held.len() - 1]
+    let mute = if c.muted { "Unmute" } else { "Mute" }
     if part && s.part is .Some(r) { a = r.a; b = r.b }
     let (lo, hi) = brace_seconds(score) ?? (0.0, score.transport.brace.length_sec ?? 32.0)
     let looped = score.transport.brace.enabled && (lo - a).abs() < 1e-6 && (hi - b).abs() < 1e-6
-    town.pro.menu(mut v, "stroke", s.menu, "Stroke menu", town.pro.Look.own(), { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
+    town.pro.menu(mut v, "stroke", menu, "Stroke menu", town.pro.Look.own(), { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
         if part {
             rows.item("crop", "Crop to the part", town.pro.Info { title: "Crop", text: "Keeps the part and removes the rest of its strokes." }, "⇧⌘J")
             rows.item("duplicate", "Duplicate the part", town.pro.Info { title: "Duplicate", text: "Lays the part again right after itself." }, "⌘D")
@@ -54,13 +55,13 @@ pub fn menus(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.fiel
         rows.group(true)
         for name in ["Chords", "Way", "Randomize", "Passes"] { rows.item(name, name, town.pro.Info { title: name.clone(), text: "$name is not built in this menu yet." }, "", true) }
         rows.group(true)
-        rows.note(if held.len() == 1 { "Sound    ${c.name}" } else { "Sound" }, town.pro.Info { title: "Sound", text: "The sound this stroke was painted with." })
+        rows.head("Sound", c.name)
         for name in ["Clean audio", "Pull instrument"] { rows.item(name, name, town.pro.Info { title: name.clone(), text: "$name is not built in this menu yet." }, "", true) }
     }
 }
 
 fn menu_event(mut s: State, desk: town.desk.Town, move event: town.pro.MenuEvent, mut out: town.desk.Asks) {
-    s.menu.take(event)
+    s.menu.take(event, desk.turns)
     match move event {
         .Walk { info, .. } => { let _ = out.ask(.Say { title: info.title, text: info.text }) }
         .Undo => { let _ = out.ask(.Undo) }

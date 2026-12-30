@@ -36,7 +36,6 @@ pub struct State {
 
 pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field.Msg>) {
     let l = town.pro.Look.own()
-    let length = std.num.max(0.01f32, (desk.piece.session.score.transport.brace.length_sec ?? 32.0).to_f32())
     let area = s.area ?? ui.Rect.new(0.0, 0.0, v.width(), v.height())
     let w = area.w
     let h = area.h
@@ -44,8 +43,7 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
         rect(mut v, 0.0, 0.0, w, l.bar + 40.0, l.panel, 0.0)
         rect(mut v, 0.0, l.bar + 40.0, 40.0, h, l.panel, 0.0)
         if w > 40.0 && h > l.bar + 40.0 {
-            let p = pane(w - 40.0, h - l.bar - 40.0, length, s.zoom, scroll_at(s, desk, w - 40.0))
-            if s.pull is .Some(d) && d.hold is .End(_) { p.second = d.second }
+            let p = field_pane(s, desk, w, h - l.bar - 40.0)
             if p.h > p.y(24.0) { rect(mut v, 40.0, l.bar + 40.0 + p.y(24.0), p.w, p.h - p.y(24.0), l.panel, 0.0) }
             v.stack("time", placed(0.0, l.bar)) { mut v =>
                 v.stack("lanes", ui.Box { h: .Fill }) { mut v => rulers(mut v, p, l, desk, s.mark) }
@@ -88,7 +86,7 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
     }
     let plain = ui.Mods {}
     if standing(s, desk.piece.session.score).is_some() { return }
-    if s.menu.walk.open && desk.hand is .Clips { .. } { return }
+    if s.menu.at(desk.turns).walk.open && desk.hand is .Clips { .. } { return }
     if s.entry.is_some() {
         v.key(.Escape, plain, .Escape)
         v.key(.Enter, plain, .Submit)
@@ -284,7 +282,7 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
         .Toggle => tool(mut s, if s.painting { "select" } else { "paint" })
         .Zoom(by) => step_zoom(mut s, desk, by)
         .Escape => {
-            if s.menu.walk.open { s.menu.take(.Close) }
+            if s.menu.at(desk.turns).walk.open { s.menu.take(.Close, desk.turns) }
             else if s.entry.is_some() { s.entry = .None }
             else if s.drag.is_some() || s.pull.is_some() || s.rub.is_some() || s.box_drag.is_some() { cancel(mut s, mut out) }
             else if s.more { s.more = false }

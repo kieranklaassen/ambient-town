@@ -4,6 +4,20 @@ namespace town.field
 @derive(Copy)
 struct Pane { w: f32, h: f32, second: f32, row: f32, scroll: f32 }
 
+/// Shared with the Visuals lane: gutter, visible width, points per second and scroll in points.
+pub fn axis(s: town.field.State, desk: town.desk.Town, width: f32) -> (f32, f32, f32, f32) {
+    let p = field_pane(s, desk, width, 0.0)
+    (40.0, p.w, p.second, p.scroll)
+}
+
+fn field_pane(s: State, desk: town.desk.Town, width: f32, height: f32) -> Pane {
+    let w = std.f32.max(0.0, (if s.area is .Some(area) { area.w } else { width }) - 40.0)
+    let length = std.f32.max(0.01, (desk.piece.session.score.transport.brace.length_sec ?? 32.0).to_f32())
+    let p = pane(w, height, length, s.zoom, scroll_at(s, desk, w))
+    if s.pull is .Some(d) && d.hold is .End(_) { p.second = d.second }
+    p
+}
+
 fn pane(w: f32, h: f32, seconds: f32, zoom: f32, scroll: f32) -> Pane {
     let room = if h < 240.0 { h + 1.0 } else { h }
     let row = if h <= 0.0 { 20.0f32 } else { std.num.max(5.0f32, (room / 24.0).to_u64().to_f32()) }

@@ -296,7 +296,7 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
                 "Paint" => tool(mut s, "paint")
                 "Erase" => tool(mut s, "erase")
                 "Automate" => tool(mut s, "automate")
-                "Menu" => open_menu(mut s, e)
+                "Menu" => open_menu(mut s, desk, e)
                 "Clear auto" => act(mut s, desk, .ClearAuto, mut out) catch { err => say_refusal(mut out, err) }
                 "Piece" => { s.piece_row = !s.piece_row; s.more = false }
                 "Size" => {
@@ -327,7 +327,7 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
                     let sec = p.sec(x).to_f64()
                     if sec < c.start_sec || sec >= c.start_sec + c.duration_sec || p.row_at(y) < c.row || p.row_at(y) >= c.row + c.rows { continue }
                     if !selected(desk.hand, c.id) { s.part = .None; let _ = out.ask(.Take(.Clips { ids: [c.id.clone()] })) }
-                    open_menu(mut s, e, .Some(snapped(score, sec, if e.mods.opt { 0.0 } else { s.grid.seconds(score) })))
+                    open_menu(mut s, desk, e, .Some(snapped(score, sec, if e.mods.opt { 0.0 } else { s.grid.seconds(score) })))
                     return
                 }
             }
