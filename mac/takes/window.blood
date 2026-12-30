@@ -2,7 +2,7 @@ namespace town.takes
 
 // Keep the original clock through a wrap, even after the first block expires.
 @derive(Copy)
-struct Pin { first: u64, at: f64, brace: Brace }
+struct Pin { first: u64, at: f64, brace: Brace, wrapped: bool = false }
 
 struct Block { heard: town.desk.Heard, loud: bool, jump: bool, pin: Pin, low: f32, high: f32 }
 
@@ -119,14 +119,20 @@ priv fn listen(mut w: Window, move block: town.desk.Heard) {
     if w.blocks.back() is .Some(last) && block.at is .Some(at) {
         jump = block.seek || last.heard.at.is_none()
         let renew = last.heard.speed != block.speed
+        let wrap = false
         if !jump && last.heard.turn != block.turn && last.heard.at is .Some(previous) {
             let step = last.heard.speed / w.rate
             let to = previous + last.heard.frames.left.len().to_f64() * step
-            let wrap = w.brace.looping && std.f64.abs(to - w.brace.end) <= step && std.f64.abs(at - w.brace.start) <= step
+            // Tap delay shifts both edges equally. Only their distance is fixed.
+            let length = w.brace.end - w.brace.start
+            wrap = w.brace.looping && length > 0.0 && std.f64.abs(to - at - length) <= step
             jump = !wrap && std.f64.abs(to - at) > 0.5 / w.rate
             renew = renew || !wrap
         }
-        if !jump && !renew { pin = last.pin }
+        if !jump {
+            if !renew { pin = last.pin }
+            pin.wrapped = wrap || last.pin.wrapped
+        }
     }
     let count = block.frames.left.len()
     let (low, top) = bucket(block.frames)

@@ -231,7 +231,9 @@ test "Keep reports the chosen source once and waits for a ring, Store and Edit b
         r.send(b, order(2, "keep_played", "{}"))
         r.drain(b)
         assert r.out.all.len() == 1 && r.out.all[0].ask is .Reply { to: 2, outcome: .Refused { .. } }
-        r.send(b, .Heard(heard(.Keys, 200, .None, 1, 200, -0.4)))
+        let keys = heard(.Keys, 200, .None, 1, 200, -0.4)
+        keys.notes = [town.desk.Pressed { id: 1, at: 200, hz: 440.0, force: 0.5, down: true }]
+        r.send(b, .Heard(move keys))
         r.drain(b)
         assert r.out.all[1].ask is .Takes(t) && t.ghosts[0].low[1] == -0.4 && t.ghosts[0].open
         r.out.all.clear()
@@ -240,14 +242,14 @@ test "Keep reports the chosen source once and waits for a ring, Store and Edit b
         assert r.out.all.is_empty()
         r.send(b, .Heard(heard(.Keys, 400, .None, 1, 350, 0.0)))
         r.drain(b)
-        assert r.out.all.len() == 2 && r.out.all[0].ask is .Store { frames, .. } && frames.left.len() == 270
+        assert r.out.all.len() == 2 && r.out.all[0].ask is .Store { frames, take, .. } && frames.left.len() == 270 && member(take, "notes").len() == 1
         assert r.out.all[1].ask is .Takes(t) && t.ghosts.is_empty()
         let store = r.out.all[0].id
         r.send(b, done(store))
         assert r.out.all.len() == 3 && r.out.all[2].ask is .Edit(e) && e.label == "Keep what was played"
         let edit = r.out.all[2].id
         r.send(b, done(edit))
-        assert r.out.all.len() == 4 && r.out.all[3].ask is .Reply { to: 3, outcome: .Told(v) } && member(v, "kept").len() == 1
+        assert r.out.all.len() == 4 && r.out.all[3].ask is .Reply { to: 3, outcome: .Told(v) } && member(v, "kept").len() == 1 && number(member(v, "kept").at(0)?, "notes") == .Some(1.0)
     }
 }
 
