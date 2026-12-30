@@ -125,14 +125,20 @@ read the answer from the changed piece and compare the score after undo
 with the score before. They do not play the piece or run the Mac app.
 The door tests send errands and switch the listener off and on through `Do`.
 
-The new Linux tests use the call and answer queue, not the Mac file dialogs.
+On a Mac, the door opened a listed file with quotes in its name. It refused
+an unlisted file, an alias through `..` and an empty path. With a directory
+blocking the recovery file, `save_now` reported failure. After removing
+the directory and saving again, the edited seed came back on relaunch as
+an unsaved piece with no file target. The original file was unchanged.
+
+The Linux tests use the call and answer queue, not the Mac file dialogs.
 They keep two proposals in one step, undo it, check a refused keep and drop
 a proposal after a shorter piece leaves it past the end. They also check
 unchanged depth, age and seed, and where a request for several undos stops.
 
 | Tools | Works | What ran and what is missing |
 |---|---|---|
-| get_state | part | The transport, piece name, sounds, stroke and proposal counts, timeline revision, undo and redo, unsaved changes and Field's loop offer. The automatic model snapshot omits the offer. No account, engine status or settings. |
+| get_state | part | The transport, piece name, sounds, stroke and proposal counts, timeline revision, undo and redo, unsaved changes, current and recent file paths and Field's loop offer. The automatic model snapshot omits the offer. No account, engine status or settings. |
 | list_sounds, get_sound | part | Numeric sources in the piece only. No catalog, tags, packs, recipes, source and family filters or fresh analysis. |
 | list_strokes | part | Piece's strokes in stacking order, filtered by time and sound, with selection, field settings and pass. No selected span, place, variants, chords, ways, passes left or chance forecasts. These omissions also apply to edit results. |
 | add_strokes | part | Paints sounds already in the score, choosing free rows where needed. Asks Field about the last eligible whole sound after painting. No library lookup, new variants, selection or audio status. |
@@ -155,12 +161,12 @@ unchanged depth, age and seed, and where a request for several undos stops.
 | get_guide, get_notes, find_tools | yes | The local guide, two pages of notes, lookup by name, area or words. Find can ask for matches with their actions and places from the web guide, including controls missing on the Mac. No remote station is connected. |
 | set_theme | part | Dress reaches the desk. The Mac window has not been checked for the new colours. |
 | new_session | no | The app still refuses New. |
-| open_session_file, save_session_file | part | Open by picker, Save and Save As, including cancellation. No recent files list, so every supplied path is refused. No account save, file size or report of unreadable assets. |
+| open_session_file, save_session_file | part | Open by picker or an exact path from `session.recentFiles`, Save and Save As, including cancellation. With `account: true` Cloud receives the unchanged arguments. Tested with a supplied Cloud reply, not an account. No file size or report of unreadable assets on local saves. |
 | set_agent_key | part | Reports the source and hint, changes automatic lookup or looks again. No login shell or account. |
 | set_agent_model | part | Reports the choices and saves a choice for the next request. Tested with a stand-in, not a live model. |
 | ask_app_permission, set_app_update, get_performance | no | The app has no permissions or updater interface and does not supply processor and memory readings. |
 | render_audio_preview | part | Master ranges, wrap and seam on one pass, with revision checks. Up to 30 seconds, 15 each side of a seam. Render holds the whole lead-in in memory, so the cut must end within two minutes. No export-panel pass count, separate channel or original recording. Linux tests use supplied frames, not a running engine. |
-| save_now | no | Saving a file is not saving a recovery copy. |
+| save_now | yes | Waits for the app's recovery copy. Success and refusal checked through the door on a Mac. |
 | set_tape_speed | no | The app accepts Tape but Engine.tape does nothing. |
 | set_start | part | Read, another start, a named hall, plain and undo ran through the door on a Mac. Field refuses space `plugin`. |
 | set_vibe | no | The engine has no vibe processing. |

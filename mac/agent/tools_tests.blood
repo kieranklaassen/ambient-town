@@ -11,7 +11,7 @@ priv fn message(id: u64, name: str, args: str) -> std.json.Value {
 
 test "every tool has one home or a named refusal" {
     let tools = json(TOOLS)
-    let names = std.text.split("find_tools get_guide get_notes set_outside_agent get_mix get_sound get_state list_sounds list_strokes new_session open_session_file redo save_session_file seek set_channel_mix set_control render_audio_preview set_sound_mix set_theme set_transport undo $SETTINGS $ARRANGEMENT $UNBUILT", " ")
+    let names = std.text.split("find_tools get_guide get_notes set_outside_agent get_mix get_sound get_state list_sounds list_strokes new_session open_session_file redo save_now save_session_file seek set_channel_mix set_control render_audio_preview set_sound_mix set_theme set_transport undo $SETTINGS $ARRANGEMENT $UNBUILT", " ")
     for (part, group) in errands() {
         assert !(part is .App) && !(part is .Agent)
         for name in std.text.split(group, " ") { names.push(name.clone()) }
@@ -44,6 +44,9 @@ test "an errand keeps its arguments and the three kinds of answer" {
         let start = r#"{"space":"hall","size":0.5}"#
         s.receive(desk, message(4, "set_start", start), mut out, 0)
         assert out.all[3].ask is .Have { part: .Field, tool: "set_start", with } && with == json(start)
+        let dial = r#"{"dial":"energy","value":73}"#
+        s.receive(desk, message(5, "set_dial", dial), mut out, 0)
+        assert out.all[4].ask is .Have { part: .Play, tool: "set_dial", with } && with == json(dial)
     }
 }
 
@@ -217,7 +220,7 @@ test "an answer goes to the right caller, with the refusal or the new position" 
     }
 }
 
-test "the window answers from the open piece, or says it cannot do the work" {
+test "the window answers from the open piece" {
     provide { std.sys.Host } {
         let desk = sample()?
         let out = town.desk.Asks.new(.Agent, 1)
@@ -232,10 +235,22 @@ test "the window answers from the open piece, or says it cannot do the work" {
             if name == "list_strokes" { assert field(body, key).len() == count(desk.piece.session.score) }
             if name == "get_sound" { assert text(body, key) == "Low drone D" }
         }
+    }
+}
+
+test "save now waits for the recovery copy and reports a refused write" {
+    provide { std.sys.Host } {
+        let desk = sample()?
         let s = State {}
+        let out = town.desk.Asks.new(.Agent, 21)
+        s.receive(desk, message(1, "save_now", "{}"), mut out, 0)
+        assert out.all[0].ask is .Recover && s.wire.output.is_empty()
+        s.answered(desk, town.desk.Answer { id: 21, outcome: .Done }, mut out)
+        assert read_answer(mut s) == json(r#"{"save":"saved"}"#)
         s.receive(desk, message(2, "save_now", "{}"), mut out, 0)
-        assert out.all.is_empty() && flag(json(s.wire.output.to_str()?).get("result")?, "isError")
-        assert s.wire.output.to_str()?.contains("recovery copy")
+        s.answered(desk, town.desk.Answer { id: 22, outcome: .Refused { why: "Disk full." } }, mut out)
+        let reply = json(s.wire.output.to_str()?).get("result")?
+        assert flag(reply, "isError") && content_of(reply.encode()) == "Disk full."
     }
 }
 
@@ -640,12 +655,29 @@ test "depth, age and seed read back the edit and repeating it makes no step" {
     }
 }
 
-test "only the person picks a file and closing the picker cancels" {
+test "only a request to save to the account sends the file call to Cloud" {
     provide { std.sys.Host } {
         let desk = sample()?
         let s = State {}
         let out = town.desk.Asks.new(.Agent, 1)
-        s.receive(desk, message(1, "open_session_file", r#"{"path":"/not/recent.ambient"}"#), mut out, 0)
+        let args = r#"{"account":true,"saveAs":true}"#
+        s.receive(desk, message(1, "save_session_file", args), mut out, 0)
+        assert out.all[0].ask is .Have { part: .Cloud, tool: "save_session_file", with } && with == json(args)
+        let saved = json(r#"{"file":"/Rain.ambient","name":"Rain","account":"saved there too"}"#)
+        s.answered(desk, town.desk.Answer { id: 1, outcome: .Told(saved.clone()) }, mut out)
+        assert read_answer(mut s) == saved
+        s.receive(desk, message(2, "save_session_file", r#"{"account":false}"#), mut out, 0)
+        assert out.all[1].ask is .Save
+    }
+}
+
+test "only an exact recent path bypasses the picker and closing the picker cancels" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        let s = State {}
+        let out = town.desk.Asks.new(.Agent, 1)
+        desk.recent = ["/file.ambient", "/Rain study.ambient"]
+        s.receive(desk, message(1, "open_session_file", r#"{"path":"/dir/../file.ambient"}"#), mut out, 0)
         assert out.all.is_empty() && s.wire.output.to_str()?.contains("recent files")
         s.wire.output.clear()
         s.receive(desk, message(2, "open_session_file", "{}"), mut out, 0)
@@ -653,6 +685,16 @@ test "only the person picks a file and closing the picker cancels" {
         assert out.all[0].ask is .Open { path: .None } && out.all[1].ask is .SaveAs { path: .None }
         s.answered(desk, town.desk.Answer { id: 1, outcome: .Refused { why: "" } }, mut out)
         assert flag(read_answer(mut s), "cancelled")
+        s.receive(desk, message(4, "open_session_file", r#"{"path":"/Rain study.ambient"}"#), mut out, 0)
+        assert out.all[2].ask is .Open { path: .Some("/Rain study.ambient") }
+        desk.file = .Some("/Rain study.ambient")
+        s.answered(desk, town.desk.Answer { id: 3, outcome: .Done }, mut out)
+        assert text(read_answer(mut s), "file") == "/Rain study.ambient"
+        s.receive(desk, message(5, "get_state", "{}"), mut out, 0)
+        s.answered(desk, town.desk.Answer { id: 4, outcome: .Told(.Null) }, mut out)
+        let session = read_answer(mut s).get("session")?
+        assert text(session.get("saved")?, "file") == "/Rain study.ambient"
+        assert session.get("recentFiles")? == json(r#"["/file.ambient","/Rain study.ambient"]"#)
     }
 }
 
