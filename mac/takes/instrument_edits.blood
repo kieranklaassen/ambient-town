@@ -7,7 +7,7 @@ priv fn asked_frames(args: std.json.Value, key: str, rate: f64) -> Option<f64> f
     .Some(count(sec * rate))
 }
 
-fn edit_sounds(mut kept: Recipe, before: Option<Named>, args: std.json.Value, rate: f64) -> Response fails { Problem } {
+fn edit_sounds(mut kept: Recipe, before: Option<Named>, args: std.json.Value, rate: f64, book: Book) -> Response needs { std.sys.Random, std.sys.Clock } fails { Problem } {
     let change = Change {
         start: asked_frames(args, "startSec", rate)?, end: asked_frames(args, "endSec", rate)?
         fade_in: asked_frames(args, "fadeInSec", rate)?, fade_out: asked_frames(args, "fadeOutSec", rate)?, gain_db: number(args, "gainDb")
@@ -48,13 +48,30 @@ fn edit_sounds(mut kept: Recipe, before: Option<Named>, args: std.json.Value, ra
         fail Problem { why: "This piece does not play “${kept.name}”, so it keeps no edits of its own for it. Load it onto the keys first, or edit the instrument in the library." }
     }
     if scope == "" { scope = if active { "piece" } else { "library" } }
-    if save == "new" { fail Problem { why: "This app cannot add a new instrument to the piece's saved instruments yet." } }
     let ref = before.clone()
     let extra: Map<str, std.json.Value> = Map.new()
     let label = ""
     let next = kept.clone()
     if scope == "piece" && before is .Some(n) { next = played(kept, n) }
-    if save == "instrument" || revert {
+    if save == "new" {
+        let wanted = instrument_name(text(args, "name"))
+        let base = if wanted == "" { kept.name.clone() } else { wanted }
+        let name = base.clone(); let suffix: u64 = 2
+        let taken: Map<str, bool> = Map.new()
+        for old in book.instruments { taken.insert(std.text.lower(text(old, "name")), true) }
+        while taken.contains(std.text.lower(name)) { name = "$base $suffix"; suffix += 1 }
+        let uid = std.Uuid.v4() catch { _ => { fail Problem { why: "The Mac could not give the instrument a new name." } } }
+        let now = std.time.wall_ns().to_u64()/1000000
+        let raw = fields(next.write())
+        raw.insert("id", value(uid.text())); raw.insert("name", value(name)); raw.insert("createdAt", value(now))
+        let _ = raw.remove("editedAt")
+        for s in next.sounds { if edited(s) { raw.insert("editedAt", value(now)); break } }
+        let .Some(fresh) = recipe(value(raw)) else { fail bad_file() }
+        kept = move fresh
+        ref = .Some(Named { id: kept.id.clone(), name: name.clone() })
+        label = "Play $name"
+        extra.insert("savedAs", value(name))
+    } else if save == "instrument" || revert {
         if !(before is .Some(n) && n.edits.is_some()) { fail Problem { why: "This piece keeps no edits of its own for “${kept.name}”: it plays it as the library has it." } }
         if revert {
             ref = .Some(Named { id: kept.id.clone(), name: kept.name.clone() })

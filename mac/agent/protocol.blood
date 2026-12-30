@@ -9,6 +9,16 @@ fn quote(s: str) -> str { std.json.encode(s) }
 
 /// Gives the first field that would make it unsafe to run the call.
 fn wrong(schema: std.json.Value, v: std.json.Value, path: str) -> str {
+    if field(schema, "anyOf") is .List { items } {
+        let why = "$path does not match any choice."
+        for i in 0..items.len() {
+            let reason = wrong(items[i], v, path)
+            if reason.is_empty() { return "" }
+            if field(field(field(items[i], "properties"), "kind"), "const") == field(v, "kind") { why = reason.clone() }
+        }
+        return why
+    }
+    if schema.get_view("const") is .Some(expected) && expected != v { return "$path is not the expected value." }
     let kind = text(schema, "type")
     match kind {
         "object" => {
@@ -48,6 +58,7 @@ fn wrong(schema: std.json.Value, v: std.json.Value, path: str) -> str {
         "integer" | "number" => {
             let .Some(n) = v.as_f64() else { return "$path must be a number." }
             if kind == "integer" && n.floor() != n { return "$path must be an integer." }
+            if field(schema, "exclusiveMinimum").as_f64() is .Some(low) && n <= low { return "$path must be greater than $low." }
             if n < number(schema, "minimum", n) || n > number(schema, "maximum", n) { return "$path is out of range." }
         }
         "boolean" => { if !v.is_bool() { return "$path must be a boolean." } }
@@ -109,6 +120,9 @@ fn Batch.read(move body: std.json.Value) -> Batch {
 
 fn Batch.body(b: Batch) -> str {
     if b.replies.is_empty() { return "" }
+    let bytes: u64 = if b.many { b.replies.len() + 1 } else { 0 }
+    for reply in b.replies { bytes += reply.len() }
+    if bytes > 8_388_608 { return rpc_error("null", -32603, "The batch's answers are too large.") }
     if b.many { return "[${std.text.join(b.replies, ",")}]" }
     b.replies[0].clone()
 }

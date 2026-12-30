@@ -16,6 +16,7 @@ priv enum Msg {
     ClearHot
     ClearLive
     Menu(town.pro.MenuEvent)
+    Turned(ui.WindowInfo)
     Speed(u64, Option<ui.Id>)
     Tool(str)
     Tab(str)
@@ -41,6 +42,9 @@ priv struct State {
     scheme: town.desk.Scheme = .Graphite
     focus_cell: str = ""
     open_menu: str = ""
+    turns: u64 = 0
+    width: f32 = 0.0
+    height: f32 = 0.0
     pitch: str = "C"
     usual_pitch: str = "C"
     speed: u64 = 1
@@ -61,6 +65,7 @@ priv struct State {
     hot: town.pro.Meter = town.pro.Meter {}
     live: town.pro.Meter = town.pro.Meter {}
     menu: town.pro.Menu = town.pro.Menu {}
+    stroke: Stroke = Stroke {}
     studio: bool = true
     ms: u64 = 0u64
     last: str = "—"
@@ -92,9 +97,13 @@ priv fn cell(mut v: ui.View<Msg>, id: str, l: town.pro.Look, body: |mut ui.View<
 
 priv fn draw(s: State, mut v: ui.View<Msg>) {
     let l = town.pro.Look.of(s.scheme)
+    let shown = s.menu.at(s.turns)
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
-        controls(s, mut v, l)
-        town.pro.menu(mut v, "actions", s.menu, "Actions", l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
+        controls(s, mut v, l, shown)
+        town.pro.menu(mut v, "stroke", shown, "Stroke", l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
+            stroke_menu(mut rows, s.stroke)
+        }
+        town.pro.menu(mut v, "actions", shown, "Actions", l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
             rows.item("duplicate", "Duplicate", info_of("Duplicate", "Make a copy of the stroke."), "⌘D")
             rows.item("mute", "Mute", info_of("Mute", "Silence this stroke."), "M")
             rows.item("merge", "Merge", info_of("Merge", "Join the selected strokes."), "", true)
@@ -106,7 +115,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
             rows.choice("flat", "Flat", !s.studio, info_of("Flat", "Show effects as flat controls."))
         }
         for key in ["dropdown", "dropdown-usual"] {
-            town.pro.menu(mut v, key, s.menu, "Key", l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
+            town.pro.menu(mut v, key, shown, "Key", l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
                 let pitch = if key == "dropdown" { s.pitch } else { s.usual_pitch }
                 for name in ["C", "D", "E", "F", "G", "A", "B"] {
                     rows.option(name, name, name == pitch, info_of(name, "Set the key to $name."))
@@ -114,6 +123,136 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
     }
+}
+
+priv struct Stroke {
+    chords: Vec<str> = ["C♯", "E♭"]
+    turn: u64 = 1
+    every: u64 = 4
+    way: str = "Climb"
+    far: str = "50%"
+    holds: u64 = 1
+    vary: [u64; 4] = [40, 25, 50, 50]
+    sounds: str = "Always"
+    pass: u64 = 0
+    stay: bool = false
+}
+
+priv fn stroke_menu(mut rows: town.pro.MenuRows, s: Stroke) {
+    rows.item("reverse", "Reverse", info_of("Reverse", "Play the stroke backwards."), "R")
+    rows.item("mute", "Mute", info_of("Mute", "Silence the stroke."), "0")
+    rows.item("delete", "Delete", info_of("Delete", "Remove the stroke."), "Delete")
+    rows.group(true)
+    let many = s.chords.len() > 1
+    let names = std.text.join(s.chords, " ")
+    let aside = if many { "$names · every ${s.every}" } else { names.clone() }
+    rows.fold("chords", "Chords", aside, names == "B♭m", info_of("Chords", "Choose which chords play in turn.")) { mut rows =>
+        rows.cells("In turn", "") { mut r =>
+            for i in 0u64..s.chords.len() {
+                let name = "Turn ${i+1}"
+                r.cell(name, s.chords[i], info_of(name, "Choose this turn to change its chord."), town.pro.MenuCell { on: .Some(i == s.turn) })
+            }
+            r.cell("add", "+", info_of("Add a turn", "Add another chord."), town.pro.MenuCell { width: .Sign, off: s.chords.len() == 8 })
+            r.cell("less", "−", info_of("Remove a turn", "Take this turn out."), town.pro.MenuCell { width: .Sign, off: !many })
+        }
+        rows.cells("Chord", "") { mut r =>
+            for name in ["Fm", "A♭", "B♭m", "Cm", "C♯", "E♭"] {
+                r.cell(name, name, info_of(name, "Play this chord on the selected turn."), town.pro.MenuCell { on: .Some(name == s.chords[s.turn]) })
+            }
+        }
+        if many {
+            rows.cells("Every", if s.every == 1 { "pass" } else { "passes" }) { mut r =>
+                for n in [1u64, 2, 4, 8] {
+                    r.cell("every$n", "$n", info_of("Every $n", "Set how long each chord lasts."), town.pro.MenuCell { on: .Some(s.every == n) })
+                }
+            }
+        }
+        rows.cells("", "") { mut r =>
+            r.cell("random", "Random", info_of("Random", "Draw a new set of chords."))
+            r.cell("reset", "Reset", info_of("Reset", "Play the original chord."), town.pro.MenuCell { off: names == "B♭m" })
+        }
+    }
+    rows.fold("way", "Way", if s.way == "None" { "as written" } else { s.way }, s.way == "None", info_of("Way", "Choose how to play the notes.")) { mut rows =>
+        rows.cells("", "") { mut r =>
+            r.choice("None", "None", s.way == "None", info_of("None", "Play the notes as written."))
+            r.cell("another", "Another way", info_of("Another way", "Try the next way."), town.pro.MenuCell { width: .Beside })
+        }
+        rows.note("Order", info_of("Order", "Play the same notes in another order."), true)
+        for name in ["Climb", "Fall"] { rows.choice(name, name, s.way == name, info_of(name, "Play the notes in this order.")) }
+        if s.way != "None" {
+            rows.cells("How far", "") { mut r =>
+                for name in ["25%", "50%", "75%", "100%"] { r.cell(name, name, info_of(name, "Set how far the way goes."), town.pro.MenuCell { on: .Some(name == s.far) }) }
+            }
+            rows.cells("Holds", if s.holds == 1 { "pass" } else { "passes" }) { mut r =>
+                for n in [1u64, 2, 4, 8] { r.cell("hold$n", "$n", info_of("Hold $n", "Set how long the way lasts."), town.pro.MenuCell { on: .Some(n == s.holds) }) }
+            }
+        }
+        rows.item("ways", "Every way, drawn", info_of("Every way, drawn", "See all the ways."))
+    }
+    rows.fold("randomize", "Randomize", if s.sounds == "Always" { "sounds every pass" } else { s.sounds }, s.sounds == "Always", info_of("Randomize", "Choose how often the stroke sounds.")) { mut rows =>
+        rows.amount("chords", "Chords", s.vary[0], info_of("Vary: Chords", "How often a new stroke plays another chord and how far away."))
+        rows.amount("speed", "Speed", s.vary[1], info_of("Vary: Speed", "How far a new stroke's speed is from its sound's."))
+        rows.amount("pattern", "Pattern", s.vary[2], info_of("Vary: Pattern", "How much of its phrase a new stroke leaves out or moves."))
+        rows.amount("touch", "Touch", s.vary[3], info_of("Vary: Touch", "How much the timing, pitch and strength of each note vary."))
+        rows.cells("Sounds", "") { mut r =>
+            for name in ["Always", "3/4", "2/3", "1/2", "1/3", "1/4"] { r.cell(name, name, info_of(name, "Set the chance of sounding."), town.pro.MenuCell { on: .Some(name == s.sounds) }) }
+        }
+    }
+    rows.fold("passes", "Passes", "pass ${s.pass*s.every+1}", false, info_of("Passes", "Choose a pass to hear.")) { mut rows =>
+        rows.cells("", "") { mut r =>
+            for i in 0u64..s.chords.len() {
+                let name = "${i*s.every+1}–${(i+1)*s.every} ${s.chords[i]}"
+                r.cell("pass$i", name, info_of(name, "Play from here."), town.pro.MenuCell { width: .Fixed(80.0), on: .Some(s.pass == i) })
+            }
+        }
+        rows.cells("", "") { mut r =>
+            r.cell("stay", "Stay", info_of("Stay", "Keep playing this pass."), town.pro.MenuCell { width: .Beside, switch: true, on: .Some(s.stay) })
+        }
+    }
+    rows.group(true)
+    rows.head("Sound", "Warm pad B♭m9")
+}
+
+priv fn take_menu(mut s: State, event: town.pro.MenuEvent) {
+    if s.menu.take_amount(event, s.turns) is .Some(change) {
+        let kinds = ["chords", "speed", "pattern", "touch"]
+        for i in 0u64..4u64 {
+            if change.id == kinds[i] { s.stroke.vary[i] = change.amount }
+        }
+        s.last = "${change.id} ${change.amount}${if change.done { "" } else { "…" }}"
+    }
+}
+
+priv fn stroke_pick(mut s: Stroke, id: str, seed: u64) {
+    let names = ["Fm", "A♭", "B♭m", "Cm", "C♯", "E♭"]
+    for i in 0u64..s.chords.len() {
+        if id == "Turn ${i+1}" { s.turn = i }
+        if id == "pass$i" { s.pass = i }
+    }
+    for n in [1u64, 2, 4, 8] {
+        if id == "every$n" { s.every = n }
+        if id == "hold$n" { s.holds = n }
+    }
+    for name in names { if name == id { s.chords[s.turn] = id.clone() } }
+    match id {
+        "add" => { s.turn = s.chords.len(); s.chords.push("Fm") }
+        "less" => {
+            let _ = s.chords.remove(s.turn) catch { _ => return }
+            if s.turn == s.chords.len() { s.turn -= 1 }
+        }
+        "random" => {
+            let rng = std.rand.seeded(seed)
+            for i in 0u64..s.chords.len() { s.chords[i] = names[rng.below(6)].clone() }
+        }
+        "reset" => { s.chords = ["B♭m"]; s.turn = 0; s.every = 4 }
+        "None" | "Climb" | "Fall" => s.way = id.clone()
+        "another" => s.way = if s.way == "Climb" { "Fall" } else { "Climb" }
+        "25%" | "50%" | "75%" | "100%" => s.far = id.clone()
+        "Always" | "3/4" | "2/3" | "1/2" | "1/3" | "1/4" => s.sounds = id.clone()
+        "stay" => s.stay = !s.stay
+        _ => {}
+    }
+    if s.pass >= s.chords.len() { s.pass = 0 }
 }
 
 priv fn context_target(mut v: ui.View<Msg>, l: town.pro.Look) {
@@ -133,7 +272,7 @@ priv fn context_target(mut v: ui.View<Msg>, l: town.pro.Look) {
     }
 }
 
-priv fn controls(s: State, mut v: ui.View<Msg>, l: town.pro.Look) {
+priv fn controls(s: State, mut v: ui.View<Msg>, l: town.pro.Look, shown: town.pro.Menu) {
     let page_st = v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(16.0) })
     v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: page_st }) { mut v =>
         // Row 1: matches the top row of web-shots/<scheme>.png
@@ -268,12 +407,16 @@ priv fn controls(s: State, mut v: ui.View<Msg>, l: town.pro.Look) {
                 town.pro.meter(mut v, "c", s.live, town.pro.MeterSpec { kind: .Tab }, info_of("Tab", "The peak on the tab."), l, { move i => Msg.Say(move i) }, .ClearLive)
             }
             cell(mut v, "menu", l) { mut v =>
-                town.pro.menu_button(mut v, "actions", "Actions", s.menu, info_of("Actions", "Open the menu below this button."), l,
+                town.pro.menu_button(mut v, "actions", "Actions", shown, info_of("Actions", "Open the menu below this button."), l,
                     { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) })
             }
             cell(mut v, "context", l) { mut v => context_target(mut v, l) }
+            cell(mut v, "stroke", l) { mut v =>
+                town.pro.menu_button(mut v, "stroke", "Stroke", shown, info_of("Stroke", "Open the stroke menu."), l,
+                    { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) })
+            }
         }
-        sets(s, mut v, l)
+        sets(s, mut v, l, shown)
         // Type scale check (Jost Light / Regular / Medium)
         v.row("row4", ui.Box { h: .Hug, gap: 20.0, align: .Center }) { mut v =>
             v.text("t_title", "Export (18 Regular)", v.style(ui.Style { color: .Some(l.text), font: l.font(l.title_size, .Regular) }))
@@ -299,7 +442,7 @@ priv fn controls(s: State, mut v: ui.View<Msg>, l: town.pro.Look) {
     }
 }
 
-priv fn sets(s: State, mut v: ui.View<Msg>, l: town.pro.Look) {
+priv fn sets(s: State, mut v: ui.View<Msg>, l: town.pro.Look, shown: town.pro.Menu) {
     let parts: [town.pro.Segment; 3] = [
         town.pro.Segment { label: "Off", neutral: true, info: info_of("Off", "Stop the movement.") },
         town.pro.Segment { label: "Slow", info: info_of("Slow", "Move slowly.") },
@@ -340,7 +483,7 @@ priv fn sets(s: State, mut v: ui.View<Msg>, l: town.pro.Look) {
             cell(mut v, id, l) { mut v =>
                 let pitch = if id == "dropdown" { s.pitch } else if id == "dropdown-usual" { s.usual_pitch } else { "C" }
                 town.pro.dropdown(mut v, id, pitch, town.pro.Dropdown { usual: id == "dropdown-usual" && pitch == "C", off: id == "dropdown-off" },
-                    s.menu, info_of("Key", "Choose the key."), l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) })
+                    shown, info_of("Key", "Choose the key."), l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) })
             }
         }
         for id in ["tick", "tick-on", "tick-off"] {
@@ -421,13 +564,20 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if first { s.fits = !s.fits } else { s.fits_on = !s.fits_on }
             s.last = "Fits"
         }
+        .Turned(info) => if !info.focused || info.w != s.width || info.h != s.height {
+            s.width = info.w
+            s.height = info.h
+            s.turns += 1
+            take_menu(mut s, .Wait)
+        }
         .Menu(event) => {
             let key = s.menu.key.clone()
-            s.menu.take(event)
+            take_menu(mut s, event)
             match move event {
                 .Walk { info, .. } => s.info = .Some(move info)
                 .Pick { id, choice } => {
-                    if choice { s.studio = id == "studio" }
+                    if key == "stroke" { stroke_pick(mut s.stroke, id, s.ms) }
+                    if choice && key == "actions" { s.studio = id == "studio" }
                     if key == "dropdown" { s.pitch = id.clone() }
                     if key == "dropdown-usual" { s.usual_pitch = id.clone() }
                     s.last = move id
@@ -448,6 +598,10 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.after(std.time.millis(16), .Tick)
             // Let the headless host's initial Tab and Space finish before opening or focusing.
             if s.open_menu == "menu" { cmds.after(std.time.millis(60), .Menu(.Open { key: "actions", x: 730.0, y: 185.0 })) }
+            if s.open_menu == "stroke" {
+                for id in ["chords", "way", "randomize", "passes"] { let _ = s.menu.folds.insert(id.clone()) }
+                cmds.after(std.time.millis(60), .Menu(.Open { key: "stroke", x: 730.0, y: 8.0 }))
+            }
             if s.open_menu == "dropdown" { cmds.after(std.time.millis(60), .Menu(.Open { key: "dropdown", x: 16.0, y: 485.5 })) }
             if s.focus_cell != "" { cmds.after(std.time.millis(60), .FocusCell) }
         }
@@ -495,7 +649,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
         windows.font(town.pro.JOST_MEDIUM, "$fonts_dir/Jost-Medium.ttf")
         while windows.next(mut s, { s, mut sh =>
             sh.window(ui.app.MAIN, "Pro UI", 1120.0, 700.0)
-            sh.on_change { info => Msg.Menu(.Window(info)) }
+            sh.on_change { info => Msg.Turned(info) }
             if !s.began { sh.at("begin", 100, .Begin) }
         }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {}
         0

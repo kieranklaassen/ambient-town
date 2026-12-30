@@ -10,6 +10,16 @@ fn playing(piece: town.score.Document) -> Option<Named> {
     .None
 }
 
+// Library take numbers belong to the piece they came from, not this one.
+fn local_take(piece: town.score.Document, ref: Option<Named>) -> Option<u64> {
+    let active = ref?
+    for i in 0..piece.session.made.len() {
+        let item = piece.session.made.at_view(i)?
+        if text(item, "id") == active.id && text(item, "kind") == "instrument" { return .Some(recipe(item)?.take) }
+    }
+    .None
+}
+
 // The window borrows the document. Pass only a bounded slice of the WAV
 // to the worker each turn, never a clone of the document or whole take.
 struct Transfer { raw: std.json.Value, file: str, rate: f64, offset: u64 = 0, save: Option<str> = .None }
@@ -55,8 +65,8 @@ fn recording_rate(dir: str, book: Book, id: str) -> Option<f64> needs { std.sys.
     if stat.kind is .File && stat.len > 0 { .Some(a.rate) } else { .None }
 }
 
-struct Request { e: town.desk.Errand, ref: Option<Named> }
-struct Response { answer: std.json.Value, edit: Option<town.score.Edit> = .None, save: Option<InstrumentZip> = .None }
+struct Request { e: town.desk.Errand, ref: Option<Named>, rollback: Option<(str, str)> = .None }
+struct Response { answer: std.json.Value, made: Option<std.json.Value> = .None, edit: Option<town.score.Edit> = .None, save: Option<InstrumentZip> = .None }
 struct Problem { why: str }
 
 priv fn read_book(dir: str) -> Book needs { std.sys.Fs } fails { Problem } {
@@ -124,9 +134,20 @@ priv fn instrument_name(input: str) -> str {
     std.text.trim(out)
 }
 
-fn instrument_job(library: Option<str>, q: Request) -> Response needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+fn instrument_job(library: Option<str>, q: Request) -> Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Problem } {
     let .Some(dir) = library else { fail Problem { why: "The instrument library could not be found on this Mac." } }
     let book = read_book(dir)?
+    if q.rollback is .Some((id, why)) {
+        for i in 0..book.instruments.len() {
+            if text(book.instruments[i], "id") != id { continue }
+            let _ = book.instruments.try_remove(i)
+            let _ = book.audio.remove(id)
+            write_book(dir, book)?
+            break
+        }
+        fail Problem { why: why.clone() }
+    }
+    let made: Option<std.json.Value> = .None
     let extra: Map<str, std.json.Value> = Map.new()
     let tool = q.e.tool
     if tool != "list_instruments" {
@@ -151,13 +172,23 @@ fn instrument_job(library: Option<str>, q: Request) -> Response needs { std.sys.
             let raw = fields(r.raw)
             raw.insert("name", value(name))
             book.instruments[i] = value(raw)
+            if active { made = .Some(book.instruments[i].clone()) }
         } else {
             let .Some(rate) = recording_rate(dir, book, r.id) else {
                 fail Problem { why: "The recording that holds the sounds of “${r.name}” is not on this Mac, so its sounds cannot be read." }
             }
             if tool != "edit_instrument_sounds" { fail Problem { why: "This app cannot play made instruments yet." } }
             let kept = r.clone()
-            let result = edit_sounds(mut kept, q.ref, q.e.with, rate)?
+            let result = edit_sounds(mut kept, q.ref, q.e.with, rate, book)?
+            if kept.id != r.id {
+                // Save as new shares the recording, not the original's edits.
+                let recording = book.audio.get(r.id) catch { _ => { fail bad_file() } }
+                book.audio.insert(kept.id.clone(), recording)
+                book.instruments.push(kept.raw.clone())
+                write_book(dir, book)?
+                result.made = .Some(move kept.raw)
+                return result
+            }
             let changed = for j in 0..r.sounds.len() { if kept.sounds[j].edit != r.sounds[j].edit { break true } } else { false }
             if changed {
                 let raw = fields(kept.write())
@@ -165,9 +196,10 @@ fn instrument_job(library: Option<str>, q: Request) -> Response needs { std.sys.
                 book.instruments[i] = value(raw)
                 write_book(dir, book)?
             }
+            if active && (changed || text(q.e.with, "save") == "instrument") { result.made = .Some(book.instruments[i].clone()) }
             return result
         }
         write_book(dir, book)?
     }
-    Response { answer: describe_book(dir, book, q.ref, move extra) }
+    Response { answer: describe_book(dir, book, q.ref, move extra), made }
 }

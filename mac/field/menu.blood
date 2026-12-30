@@ -1,0 +1,57 @@
+namespace town.field
+
+fn open_menu(mut s: State, e: ui.InputEvent, sec: f64) {
+    s.more = false
+    s.mark = ""
+    s.menu_sec = sec
+    s.menu.take(.Open { key: "stroke", x: e.rect.x + e.x, y: e.rect.y + e.y })
+}
+
+/// Called last by the window, outside the field's clip.
+pub fn menus(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field.Msg>) {
+    if s.menu.key != "stroke" { return }
+    let held = chosen(desk)
+    if held.is_empty() { return }
+    let c = held[held.len() - 1]
+    town.pro.menu(mut v, "stroke", s.menu, "Stroke menu", town.pro.Look.own(), { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
+        rows.choice("reverse", "Reverse", c.reversed, town.pro.Info { title: "Reverse", text: "Plays the selected strokes backwards, or forwards again. Key: R." })
+        rows.choice("mute", "Mute", c.muted, town.pro.Info { title: "Mute", text: "Silences the selection, or brings it back. Key: 0." })
+        rows.item("vary", "Vary again", town.pro.Info { title: "Vary again", text: "Varying strokes is not built yet." }, "V", true)
+        if meter(desk.piece.session.score).bpm { rows.item("quantize", "Quantize", town.pro.Info { title: "Quantize", text: "Puts both ends on the grid." }, "⌘U") }
+        rows.group()
+        if s.part.is_some() {
+            rows.item("crop", "Crop to the part", town.pro.Info { title: "Crop", text: "Keeps the part and removes the rest of its strokes." }, "⇧⌘J")
+            rows.item("duplicate", "Duplicate", town.pro.Info { title: "Duplicate", text: "Lays the part again right after itself." }, "⌘D")
+            rows.item("copy", "Copy", town.pro.Info { title: "Copy", text: "Copies just the selected part." }, "⌘C")
+            rows.item("cut", "Cut", town.pro.Info { title: "Cut", text: "Copies the selected part and leaves a gap." }, "⌘X")
+            rows.item("split", "Split", town.pro.Info { title: "Split", text: "Cuts at both ends of the part." }, "⌘E")
+        } else { rows.item("split", "Split here", town.pro.Info { title: "Split here", text: "Splits the selection here, leaving the sound in time." }) }
+        rows.item("loop", if held.len() == 1 { "Loop this stroke" } else { "Loop selection" }, town.pro.Info { title: "Loop", text: "Puts the loop brace around the selection." }, "⌘L")
+        rows.item("merge", "Merge", town.pro.Info { title: "Merge", text: "Piece cannot merge strokes yet." }, "⌘J", true)
+        rows.group()
+        rows.item("delete", "Delete", town.pro.Info { title: "Delete", text: "Removes the selection." }, "Delete")
+        rows.group(true)
+        for name in ["Chords", "Way", "Randomize", "Passes"] { rows.item(name, name, town.pro.Info { title: name.clone(), text: "$name is not built in this menu yet." }, "", true) }
+        rows.group(true)
+        rows.note(if held.len() == 1 { "Sound    ${c.name}" } else { "Sound" }, town.pro.Info { title: "Sound", text: "The sound this stroke was painted with." })
+        for name in ["Clean audio", "Pull instrument"] { rows.item(name, name, town.pro.Info { title: name.clone(), text: "$name is not built in this menu yet." }, "", true) }
+    }
+}
+
+fn menu_event(mut s: State, desk: town.desk.Town, move event: town.pro.MenuEvent, mut out: town.desk.Asks) {
+    s.menu.take(event)
+    match move event {
+        .Walk { info, .. } => { let _ = out.ask(.Say { title: info.title, text: info.text }) }
+        .Undo => { let _ = out.ask(.Undo) }
+        .Redo => { let _ = out.ask(.Redo) }
+        .Pick { id, .. } => {
+            if id == "loop" { timeline(mut s, desk, .Loop, mut out); return }
+            let action: Action = match id {
+                "reverse" => .Reverse, "mute" => .Mute, "delete" => .Delete, "quantize" => .Quantize, "split" => .Split
+                "crop" => .Crop, "duplicate" => .Duplicate, "copy" => .Copy, "cut" => .Cut, _ => return
+            }
+            act(mut s, desk, action, mut out, .Some(s.menu_sec)) catch { err => say_refusal(mut out, err) }
+        }
+        _ => {}
+    }
+}
