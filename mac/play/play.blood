@@ -66,6 +66,8 @@ pub struct State {
     push: Push = Push {}
     sung: Option<u32> = .None
     agent: AgentKeys = AgentKeys {}
+    stations: Map<str,Map<u32,u32>> = Map.new(), station_serial: u32 = 0
+    remote: bool = false, forwarded: FingerVoices = FingerVoices.new()
     preview: TuningPreview = TuningPreview {}
     browser: TuningBrowser = TuningBrowser {}
     glass: Glass = Glass {}
@@ -103,6 +105,8 @@ fn sync_router(mut s: town.play.State, desk: town.desk.Town) {
         s.player.chord_root(),
     )
     s.router.instrument = .Some(inst)
+    // The main station applies its lock and tuning once, including bends.
+    if desk.remote { s.router.lock = .None; s.router.tuning = EQUAL_TUNING }
 }
 
 pub fn emit_sounds(
@@ -112,6 +116,10 @@ pub fn emit_sounds(
     mut out: town.desk.Asks,
 ) {
     let kg = key_gain_of(desk.piece.session.score)
+    if desk.remote {
+        for sound in sounds { s.forwarded.forward(s.router,sound,kg,mut out) }
+        return
+    }
     let now = s.chords.clock_ns.to_f64() / 1000000000.0
     s.maker.tuning = s.router.tuning
     for sound in move sounds {
@@ -224,6 +232,15 @@ pub fn on(
     }
     let computer_before = s.keys.computer_keys
     let glass_before = s.glass.prefs
+    if desk.remote != s.remote {
+        // Cloud ends the station's notes on departure. A late key-up must
+        // never reach the local instrument or a new main station.
+        s.remote = desk.remote
+        s.forwarded = FingerVoices.new()
+        s.keys.held_keys.clear(); s.keys.held_pointer.clear()
+        s.glass.touches.clear()
+        s.router = NoteRouter { latch: s.router.latch }
+    }
     if s.keys.menu_turn != desk.turns { s.keys.menu.take(.Close) }
     let reset = s.chords.document != .Some(desk.piece.number) || s.router.instrument != .Some(instrument_id_of(desk.piece.session.score))
     let glass_open = desk.tab == .Keys || (desk.focus && desk.focus_bar == .Play)
@@ -233,6 +250,8 @@ pub fn on(
     if reset {
         let sounds: Vec<Sound> = []
         let _ = s.agent.stop(mut s.router, mut sounds)
+        for station in s.stations.keys() { s.router.cut_source("station:${station.len()}:$station",mut sounds) }
+        s.stations.clear()
         if s.sung is .Some(n) { s.router.cut("voice",n,mut sounds); s.sung = .None }
         emit_sounds(mut s, desk, move sounds, mut out)
     }
@@ -334,6 +353,7 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
                 "sung_note" => sung_note(mut s, desk, errand.with, mut out)
                 "get_map" | "map_control" | "unmap_control" | "get_midi_map" | "map_midi_control" | "unmap_midi_control" | "move_control" => map_errand(mut s,desk,errand,mut out,mut cmds)
                 "note_on" | "note_off" | "bend_note" | "play_notes" => note_errand(mut s, desk, errand, mut out)
+                "station_note_on" | "station_note_off" | "station_bend_note" => station_note(mut s,desk,errand.tool,errand.with,mut out) catch { PlayingError.Bad(why) => .Refused { why: why.clone() } }
                 "get_perform" | "go_to_scene" | "set_sound_in" | "toggle_sound" | "set_dial" | "play_cue" | "reset_performance"
                 | "capture_scene" | "edit_scene" | "remove_scene" | "add_cue" | "remove_cue" | "set_perform_options" => perform_errand(mut s.deck, desk, errand.tool, errand.with, mut out)
                 "list_note_makers" | "set_note_maker" => maker_errand(s, desk, errand, mut out)

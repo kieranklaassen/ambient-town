@@ -133,6 +133,64 @@ fn AgentKeys.tick(mut h: AgentKeys, mut router: NoteRouter, now: f64, mut sounds
     }
 }
 
+priv fn note_list(args: std.json.Value, down: bool) -> Vec<u32> fails { PlayingError } {
+    let .List { items } = field_of(args,"notes") else { fail .Bad("Give a list of MIDI notes.") }
+    if down && (items.len() == 0 || items.len() > 16) { fail .Bad("Give 1 to 16 notes to hold.") }
+    if items.len() > 128 { fail .Bad("Give at most 128 notes to release.") }
+    let notes: Vec<u32> = []
+    for i in 0u64..items.len() { notes.push(midi_key(items[i])?) }
+    notes
+}
+
+priv fn bend_held(mut router: NoteRouter, sounding: Option<u32>, args: std.json.Value, mut sounds: Vec<Sound>) fails { PlayingError } {
+    let b = amount_in(args, "bend", -48.0, 48.0)?
+    let p = amount_in(args, "press", 0.0, 1.0)?
+    let y = amount_in(args, "slide", 0.0, 1.0)?
+    if b is .None && p is .None && y is .None { fail .Bad("Give bend, press or slide.") }
+    if sounding is .Some(id) {
+        if b is .Some(v) { router.finger(id, .Bend, v, mut sounds) }
+        if p is .Some(v) { router.finger(id, .Press, v, mut sounds) }
+        if y is .Some(v) { router.finger(id, .Slide, v, mut sounds) }
+    }
+}
+
+// Each remote has its own fingers, even when two play the same key. Closing
+// one station must not lift the agent's notes or another station's keys.
+fn station_note(mut s: State, desk: town.desk.Town, tool: str, args: std.json.Value, mut out: town.desk.Asks) -> town.desk.Outcome fails { PlayingError } {
+    let station = field_of(args,"station").as_str() ?? ""
+    if desk.remote || station.trim() == "" { fail .Bad("Give a station on the main desk.") }
+    let source = "station:${station.len()}:$station"
+    let sounds: Vec<Sound> = []
+    let held = s.stations.get_cloned(station.clone()) ?? Map.new()
+    if tool == "station_bend_note" {
+        arguments(args,["station","note","bend","press","slide"])?
+        let n = midi_key(field_of(args,"note"))?
+        let .Some(id) = held.get_cloned(n) else { fail .Bad("This station is not holding that key.") }
+        bend_held(mut s.router,.Some(id),args,mut sounds)?
+    } else {
+        let down = tool == "station_note_on"
+        if down { arguments(args,["station","notes","gain"])? } else { arguments(args,["station","notes"])? }
+        let gain = amount_in(args,"gain",0.0,1.0)?
+        let notes = if !down && !has(args,"notes") { held.keys() } else { note_list(args,down)? }
+        for n in notes {
+            if held.shift_remove(n).is_some() { s.router.cut(source,n,mut sounds) }
+            if down {
+                s.station_serial += 1
+                let voice = FINGER_NOTE_BASE + 400_000_000 + s.station_serial
+                let latch = s.router.latch
+                s.router.latch = false
+                let _ = s.router.press(source,n,gain,.Some(voice),1.0,mut sounds)
+                s.router.latch = latch
+                let _ = held.insert(n,voice)
+            }
+        }
+        if held.is_empty() { let _ = s.stations.shift_remove(station.clone()) }
+        else { let _ = s.stations.insert(station.clone(),move held) }
+    }
+    emit_sounds(mut s,desk,move sounds,mut out)
+    .Told(std.json.object().finish())
+}
+
 priv fn play_agent(mut s: State, desk: town.desk.Town, tool: str, args: std.json.Value, mut out: town.desk.Asks) -> std.json.Value fails { PlayingError } {
     let result = std.json.object()
     let sounds: Vec<Sound> = []
@@ -140,15 +198,7 @@ priv fn play_agent(mut s: State, desk: town.desk.Town, tool: str, args: std.json
         arguments(args, ["note", "bend", "press", "slide"])?
         let n = midi_key(field_of(args, "note"))?
         let .Some(sounding) = s.agent.held.get_cloned(n) else { fail .Bad("You do not hold note $n: hold it with note_on first.") }
-        let b = amount_in(args, "bend", -48.0, 48.0)?
-        let p = amount_in(args, "press", 0.0, 1.0)?
-        let y = amount_in(args, "slide", 0.0, 1.0)?
-        if b is .None && p is .None && y is .None { fail .Bad("Give bend, press or slide.") }
-        if sounding is .Some(id) {
-            if b is .Some(v) { s.router.finger(id, .Bend, v, mut sounds) }
-            if p is .Some(v) { s.router.finger(id, .Press, v, mut sounds) }
-            if y is .Some(v) { s.router.finger(id, .Slide, v, mut sounds) }
-        }
+        bend_held(mut s.router,sounding,args,mut sounds)?
         result.push("note", maker_json(n))
         result.push("heard", maker_json(s.maker.player.id == "" && takes_fingers(instrument_id_of(desk.piece.session.score))))
     } else if tool == "play_notes" {
@@ -180,11 +230,7 @@ priv fn play_agent(mut s: State, desk: town.desk.Town, tool: str, args: std.json
         let released = 0u64
         if !down && !has(args, "notes") { released = s.agent.stop(mut s.router, mut sounds) }
         else {
-            let .List { items } = field_of(args, "notes") else { fail .Bad("Give a list of MIDI notes.") }
-            if down && (items.len() == 0 || items.len() > 16) { fail .Bad("Give 1 to 16 notes to hold.") }
-            if items.len() > 128 { fail .Bad("Give at most 128 notes to release.") }
-            let notes: Vec<u32> = []
-            for i in 0u64..items.len() { notes.push(midi_key(items[i])?) }
+            let notes = note_list(args,down)?
             for n in notes {
                 if down {
                     s.agent.strike(mut s.router, n, gain, mut sounds)

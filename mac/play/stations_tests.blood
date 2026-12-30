@@ -1,0 +1,49 @@
+namespace town.play
+
+test "A station can bend and leave a key held by another station and the agent" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town("sine",.None)?
+        let s = State {}
+        let out = town.desk.Asks.new(.Play,1)
+        send_msg(mut s,desk,errand("note_on",r#"{"notes":[60]}"#)?,mut out)
+        send_msg(mut s,desk,errand("station_note_on",r#"{"station":"a","notes":[60],"gain":0.75}"#)?,mut out)
+        let .NoteOn { note: first, .. } = out.all[2].ask else { assert false; return }
+        assert first.id != 60 && first.force == 0.75f32 && told(out).encode() == "{}"
+        send_msg(mut s,desk,errand("station_note_on",r#"{"station":"a:b","notes":[60]}"#)?,mut out)
+        let .NoteOn { note: second, .. } = out.all[4].ask else { assert false; return }
+        assert second.id != first.id && first.hz == second.hz
+        let rest = town.desk.Asks.new(.Play,7)
+        send_msg(mut s,desk,errand("station_bend_note",r#"{"station":"a","note":60,"bend":12}"#)?,mut rest)
+        assert rest.all[0].ask is .Bend { hz: pitch, .. } && pitch == 2.0 * first.hz
+        send_msg(mut s,desk,errand("station_note_off",r#"{"station":"a"}"#)?,mut rest)
+        send_msg(mut s,desk,errand("station_note_off",r#"{"station":"a:b","notes":[60]}"#)?,mut rest)
+        send_msg(mut s,desk,errand("note_off","{}")?,mut rest)
+        assert note_events(rest) == ["bend synth ${first.id}","off synth ${first.id}","off synth ${second.id}","off synth 60"]
+    }
+}
+
+test "A silent remote forwards kit, finger and Perform presses to Cloud without local audio" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town("drum-kit",.None)?
+        desk.remote = true
+        let s = State {}
+        let out = town.desk.Asks.new(.Play,1)
+        let landing: Vec<Vec<u8>> = [[225,0,64],[177,74,64],[209,0],[145,37,127],[177,74,32],[209,64],[129,37,0]]
+        for bytes in landing { send_msg(mut s,desk,.Midi { port: "Kit", bytes: bytes.clone() },mut out) }
+        send_msg(mut s,desk,call_deck("go_to_scene",one_arg("scene",maker_json("square"))),mut out)
+        send_msg(mut s,desk,.Perform(.Cue("17")),mut out)
+        assert note_events(out).is_empty() && out.all.len() == 6
+        assert out.all[0].ask is .Have { part: .Cloud, tool: "note_on", with: on } && field_of(on,"notes").encode() == "[37]"
+        assert out.all[2].ask is .Have { part: .Cloud, tool: "bend_note", with: axes } && field_of(axes,"note").as_u64() == .Some(37) && has(axes,"slide") && has(axes,"press")
+        assert out.all[3].ask is .Have { part: .Cloud, tool: "note_off", with: off } && field_of(off,"notes").encode() == "[37]"
+        assert out.all[4].ask is .Have { part: .Cloud, tool: "go_to_scene", .. }
+        assert out.all[5].ask is .Have { part: .Cloud, tool: "play_cue", with: cue } && field_of(cue,"soundId").as_u64() == .Some(17)
+        send_msg(mut s,desk,.PointerKeyDown { index: 4 },mut out)
+        desk.remote = false
+        let local = town.desk.Asks.new(.Play,9)
+        send_msg(mut s,desk,.PointerKeyUp { index: 4 },mut local)
+        assert local.all.is_empty()
+        send_msg(mut s,desk,.PointerKeyDown { index: 4 },mut local)
+        assert local.all[0].ask is .NoteOn { .. }
+    }
+}

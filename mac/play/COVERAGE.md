@@ -29,7 +29,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Play notes | note_on, note_off, play_notes | yes | MIDI, Push, sung notes, agent notes and phrases share the router and maker with the keyboards and chords. Port removal releases its notes and pedal. |
+| Play notes | note_on, note_off, play_notes | yes | MIDI, Push, sung notes, agent notes and phrases share the router and maker with the keyboards and chords. Port removal releases its notes and pedal. On Linux, two stations and the agent held the same key independently. Play sent kit keys, finger moves, scenes and cues to Cloud without local notes. This checked Desk messages, not the network. |
 | Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | Held notes and independent phrase voices send tuned pitch, press and slide. Tested two MPE fingers on one key, pedal and unplug with MIDI messages on Linux, not hardware. A maker's notes have no finger. |
 | Show the glass in the Keys chain, or the small keyboard; choose how its keys lie, its octave and its rows; have fingers settle, and press by moving up a key | set_glass | part | All 384 reference layouts matched on Linux. Play handles independent fingers, but the window supplies only a mouse pointer, without pressure or contact size. Preferences stay on the machine. |
 | Make the glass taller or lower in focus mode | set_glass | part | `draw_glass` provides a height handle and a double-click reset. Main chooses the bar and gives it room. The Focus mixer draws the regular Keys tab. |

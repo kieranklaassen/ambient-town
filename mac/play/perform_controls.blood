@@ -25,6 +25,10 @@ fn change_scene(id: str, key: str, value: std.json.Value) -> std.json.Value {
 fn edit_msg(id: str, key: str, value: std.json.Value) -> Msg { call_deck("edit_scene", change_scene(id, key, value)) }
 
 fn Deck.run(mut d: Deck, desk: town.desk.Town, tool: str, args: std.json.Value, mut out: town.desk.Asks) {
+    if desk.remote && (tool == "go_to_scene" || tool == "play_cue") {
+        let _ = out.ask(.Have { part: .Cloud, tool: tool.clone(), with: args.clone() })
+        return
+    }
     if perform_errand(mut d, desk, tool, args, mut out) is .Refused { why } {
         let _ = out.ask(.Say { title: "Perform", text: why.clone() })
     }
@@ -62,10 +66,11 @@ fn deck_action(mut d: Deck, desk: town.desk.Town, action: DeckAction, mut out: t
             d.rig.move_to(key, value.to_f64(), 0.0, d.rig.now)
         }
         .Cue(id) => {
+            let _ = d.hits.insert(id.clone(), d.rig.now + 0.36)
+            if desk.remote { d.run(desk,"play_cue",one_arg("soundId",sound_number(id)),mut out); return }
             let at = d.rig.next_line(d.rig.set.cue_quantize)
             d.rig.cues.push(Strike { source: id.clone(), at })
             d.rig.flush()
-            let _ = d.hits.insert(id.clone(), d.rig.now + 0.36)
         }
         .Edit => {
             d.editing = !d.editing

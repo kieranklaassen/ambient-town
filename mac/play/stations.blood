@@ -1,0 +1,36 @@
+namespace town.play
+
+// The wire addresses keys, not voice IDs. Remember each finger's key until
+// its release, and send all its axes together so Cloud can coalesce moves.
+fn FingerVoices.forward(mut f: FingerVoices, router: NoteRouter, sound: Sound, gain: f64, mut out: town.desk.Asks) {
+    let args = std.json.object()
+    let tool = match sound {
+        .On { id, gain: level, share, .. } => {
+            let n = router.key_of(id) ?? id
+            if n > 127 { return }
+            f.begin(id,n)
+            args.push("notes",maker_json([n].to_vec()))
+            if level.is_some() || share != 1.0 { args.push("gain",maker_json(std.f64.clamp(level ?? (gain*share),0.0,1.0))) }
+            "note_on"
+        }
+        .Off { id } => {
+            let .Some(n) = f.key_of(id) else { return }
+            let _ = f.end(id)
+            if f.keys.values().contains(n) { return }
+            let _ = f.hands.shift_remove(n)
+            args.push("notes",maker_json([n].to_vec()))
+            "note_off"
+        }
+        .Finger { id, axis, value } => {
+            let .Some(n) = f.key_of(id) else { return }
+            f.moved(n,axis,value)
+            let hand = f.hand_of(n) ?? Hand {}
+            args.push("note",maker_json(n))
+            if hand.bend is .Some(b) { args.push("bend",maker_json(std.f64.clamp(b,-48.0,48.0))) }
+            if hand.slide is .Some(y) { args.push("slide",maker_json(y)) }
+            if hand.press is .Some(p) { args.push("press",maker_json(p)) }
+            "bend_note"
+        }
+    }
+    let _ = out.ask(.Have { part: .Cloud, tool, with: args.finish() })
+}
