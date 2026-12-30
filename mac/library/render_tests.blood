@@ -80,6 +80,22 @@ priv fn simple_recipe(id: str, number: u64, device_id: str, kit: Option<bool>) -
     }
 }
 
+test "Samples explains a missing instrument or effect by its catalog name, never its id" {
+    let recipe = simple_recipe("test", 1, "private-id", .None)
+    recipe.patch.effects.push(PatchDevice { device_id: "effect-id" })
+    let instrument = make_about("private-id", [], [])
+    instrument.name = "Soft Bell"
+    let effect = make_about("effect-id", [], [])
+    effect.name = "Small Hall"
+    effect.library = ""
+    let catalog = town.sound.Catalog { sounds: [instrument, effect] }
+    let index = build_index([recipe.clone()], [], catalog)
+    assert index.sounds[0].why_silent == .Some("The Mac app does not have the effect Small Hall yet.")
+    catalog.sounds[0].library = ""
+    let other = build_index([recipe], [], catalog)
+    assert other.sounds[0].why_silent == .Some("The Mac app does not have the instrument Soft Bell yet.")
+}
+
 test "loop fold matches hand-derived values at first, middle and last frame for both kinds" {
     // 2 skipped prefix frames, 6 kept frames (1.0), 5 crossfade tail frames (4.0).
     let raw: Vec<f32> = [99.0f32, 99.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32, 4.0f32, 4.0f32, 4.0f32, 4.0f32, 4.0f32]
