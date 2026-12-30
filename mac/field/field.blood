@@ -1,10 +1,10 @@
 /// The field. Time runs to the right, and a row is how far back in the room a stroke sits.
 namespace town.field
 
-@derive(Eq)
 pub enum Msg {
     Begin, Answer(town.desk.Answer), Do(town.desk.Errand), Placed(ui.Rect), Marker(bool)
-    Pointer(ui.InputEvent), Select, Paint, Toggle, Escape, Act(Action), Undo, Redo, Zoom(f32), Follow, Watch
+    Timeline(Command), Rename(ui.Id), Type(ui.FieldChange), Submit, Step(i64)
+    Pointer(ui.InputEvent, ui.Id), Select, Paint, Toggle, Escape, Act(Action), Undo, Redo, Zoom(f32), Follow, Watch
 }
 
 /// What is the field's own and in no piece, such as the tool in hand and how far it is zoomed.
@@ -22,6 +22,8 @@ pub struct State {
     copied: Vec<town.piece.Stroke> = []
     after: Option<After> = .None
     piece_row: bool = false
+    mark: str = "", pull: Option<Pull> = .None
+    entry: Option<Entry> = .None
 }
 
 pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field.Msg>) {
@@ -35,12 +37,13 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
         rect(mut v, 0.0, l.bar + 40.0, 40.0, h, l.panel, 0.0)
         if w > 40.0 && h > l.bar + 40.0 {
             let p = pane(w - 40.0, h - l.bar - 40.0, length, s.zoom, scroll_at(s, desk, w - 40.0))
+            if s.pull is .Some(d) && d.hold is .End(_) { p.second = d.second }
             if p.h > p.y(24.0) { rect(mut v, 40.0, l.bar + 40.0 + p.y(24.0), p.w, p.h - p.y(24.0), l.panel, 0.0) }
             v.stack("time", placed(0.0, l.bar)) { mut v =>
-                v.stack("lanes", ui.Box { h: .Fill }) { mut v => rulers(mut v, p, l, desk) }
+                v.stack("lanes", ui.Box { h: .Fill }) { mut v => rulers(mut v, p, l, desk, s.mark) }
                 v.stack("room", placed(40.0, 40.0)) { mut v =>
                     v.stack("pane", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                        grid(mut v, p, l, desk.piece.session.score)
+                        grid(mut v, p, l, desk.piece.session.score, s.mark)
                         strokes(mut v, p, l, desk)
                         ghosts(mut v, p, l, desk, s.ghost)
                         v.stack("air", ui.Box { h: .Fill }) { mut v =>
@@ -51,14 +54,31 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
             }
         }
         v.stack("tools", ui.Box { h: .Fill }) { mut v => tools(mut v, l, w, s, desk) }
+        if s.entry is .Some(entry) {
+            v.stack("typing", placed(entry.x, entry.y)) { mut v =>
+                let style = l.words(l.text, l.text_size)
+                style.bg = .Some(l.sunken)
+                v.text_field("input", if entry.naming { "Marker name" } else { "Length" }, entry.text,
+                    ui.FieldSpec { w: .Fixed { pt: if entry.naming { 156.0 } else { 56.0 } }, h: .Fixed { pt: 22.0 }, style: v.style(style) }, { move change => Msg.Type(move change) })
+            }
+        }
     }
+    let input = v.scope_id().child("field").child("typing").child("input")
     v.on_input { move e =>
         match e.kind {
-            .Down { button: .Left, .. } | .Move | .Up { button: .Left } | .Mods | .Cancel | .Leave | .Wheel { .. } => .Send(.Pointer(e)),
+            .Down { button: .Left, .. } | .Move | .Up { button: .Left } | .Mods | .Cancel | .Leave | .Wheel { .. } => .Send(.Pointer(e, input)),
             _ => .Pass
         }
     }
     let plain = ui.Mods {}
+    if s.entry.is_some() {
+        v.key(.Escape, plain, .Escape)
+        v.key(.Enter, plain, .Submit)
+        v.key(.Up, plain, .Step(1)); v.key(.Down, plain, .Step(-1))
+        return
+    }
+    v.key(.Char { ch: 'm' }, ui.Mods { shift: true }, .Timeline(.Flag))
+    v.key(.Char { ch: 'M' }, ui.Mods { shift: true }, .Timeline(.Flag))
     v.key(.Char { ch: ',' }, plain, .Marker(false))
     v.key(.Char { ch: '.' }, plain, .Marker(true))
     v.key(.Char { ch: '1' }, plain, .Select)
@@ -76,12 +96,13 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
     v.key(.Char { ch: 'r' }, plain, .Act(.Reverse))
     v.key(.Left, plain, .Act(.Nudge(-1, 0)))
     v.key(.Right, plain, .Act(.Nudge(1, 0)))
-    v.key(.Up, plain, .Act(.Nudge(0, -1)))
-    v.key(.Down, plain, .Act(.Nudge(0, 1)))
     v.key(.Char { ch: 'f' }, ui.Mods { shift: true, opt: true }, .Follow)
     // The Linux host reports Control as the primary modifier, `cmd`.
     for primary in [true, false] {
         let mod = ui.Mods { cmd: primary, ctrl: !primary }
+        v.key(.Char { ch: 'l' }, mod, .Timeline(.Loop))
+        v.key(.Char { ch: 'r' }, mod, .Rename(input))
+        v.key(.Char { ch: 'd' }, ui.Mods { cmd: primary, ctrl: !primary, shift: true }, .Timeline(.Double))
         v.key(.Char { ch: 'd' }, mod, .Act(.Duplicate))
         v.key(.Char { ch: 'c' }, mod, .Act(.Copy))
         v.key(.Char { ch: 'x' }, mod, .Act(.Cut))
@@ -130,17 +151,44 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
         .Watch => {}
         .Marker(next) => {
             let list = markers(desk.piece.session.score)
-            if adjacent(list, desk, next) is .Some(i) { s.held = false; let _ = out.ask(.Seek { sec: list[i].sec }) }
-            else if !next { s.held = false; let _ = out.ask(.Seek { sec: 0.0 }) }
+            if adjacent(list, desk, next) is .Some(i) { s.held = false; let _ = out.ask(.Seek { sec: seek_at(desk.piece.session.score, list[i].sec) }) }
+            else if !next { s.held = false; let _ = out.ask(.Seek { sec: seek_at(desk.piece.session.score, 0.0) }) }
         }
         .Follow => toggle_follow(mut s)
         .Placed(area) => s.area = .Some(area)
-        .Pointer(e) => pointer(mut s, desk, e, mut out)
+        .Timeline(command) => timeline(mut s, desk, command, mut out)
+        .Rename(id) => rename(mut s, desk, id, mut cmds)
+        .Type(change) => {
+            let .Some(entry) = s.entry.take() else { return }
+            let _ = entry.text.apply_change(change)
+            s.entry = .Some(move entry)
+        }
+        .Submit => submit(mut s, desk, mut out)
+        .Step(by) => step_entry(mut s, desk, by)
+        .Pointer(e, id) => {
+            if e.kind is .Down { .. } {
+                if s.entry.is_some() { submit(mut s, desk, mut out); return }
+                if e.y < town.pro.Look.own().bar || s.more {
+                    let (title, dx) = tool_at(e.rect.w, s, desk, e.x, e.y)
+                    if title == "Length" || title == "Bars" {
+                        let score = desk.piece.session.score
+                        let sec = score.transport.brace.length_sec ?? 32.0
+                        let value = if title == "Bars" { std.f64.round(sec / bar_sec(score)).to_u64() } else { std.f64.round(sec).to_u64() }
+                        let x = e.x - dx + (if title == "Bars" { 30.0f32 } else { 42.0f32 })
+                        begin_entry(mut s, id, "$value", x, if e.y < 40.0 { 9.0 } else { 49.0 }, false, mut cmds)
+                        return
+                    }
+                }
+            }
+            pointer(mut s, desk, e, mut out)
+        }
         .Do(job) => {
             match job.tool {
+                "set_marker" | "remove_marker" | "set_loop" | "set_loop_brace" | "set_length" |
                 "set_brush" | "add_strokes" | "update_strokes" | "remove_strokes" | "duplicate_strokes" | "split_strokes" | "clear_strokes" => {
                     try {
-                        if job.tool == "set_brush" {
+                        if timeline_tool(job.tool) { request_timeline(mut s, desk, job, mut out)? }
+                        else if job.tool == "set_brush" {
                             let result = set_brush(mut s, desk, job.with, mut out)?
                             let _ = out.ask(.Reply { to: job.id, outcome: result })
                         } else { stroke_tool(mut s, desk, job, mut out)? }
@@ -161,13 +209,19 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
         .Toggle => { s.painting = !s.painting; s.piece_row = false }
         .Zoom(by) => step_zoom(mut s, desk, by)
         .Escape => {
-            if s.more { s.more = false }
-            else if s.drag is .Some(_) { cancel(mut s, mut out) }
-            else { let _ = out.ask(.Take(.Nothing)) }
+            if s.entry.is_some() { s.entry = .None }
+            else if s.more { s.more = false }
+            else if s.drag.is_some() || s.pull.is_some() { cancel(mut s, mut out) }
+            else { s.mark = ""; let _ = out.ask(.Take(.Nothing)) }
         }
         .Undo => { cancel(mut s, mut out); let _ = out.ask(.Undo) }
         .Redo => { cancel(mut s, mut out); let _ = out.ask(.Redo) }
-        .Act(action) => act(mut s, desk, action, mut out) catch { e => say_refusal(mut out, e) }
+        .Act(action) => {
+            if action == .Duplicate && desk.hand is .Nothing { timeline(mut s, desk, .Double, mut out) }
+            else if s.mark != "" && action == .Delete { timeline(mut s, desk, .Remove, mut out) }
+            else if s.mark != "" && action is .Nudge(by, _) { timeline(mut s, desk, .Nudge(by), mut out) }
+            else { act(mut s, desk, action, mut out) catch { e => say_refusal(mut out, e) } }
+        }
         .Answer(answer) => {
             if s.pending == .Some(answer.id) {
                 s.pending = .None
@@ -182,7 +236,9 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
                     if waiting.seek is .Some(sec) { let _ = out.ask(.Seek { sec }) }
                 }
                 if waiting.job is .Some(job) {
-                    let result = if answer.outcome is .Done { stroke_reply(desk, job, waiting.ids) } else { answer.outcome.clone() }
+                    let result = if !(answer.outcome is .Done) { answer.outcome.clone() }
+                        else if timeline_tool(job.tool) { timeline_reply(desk, job.tool, waiting.ids) }
+                        else { stroke_reply(desk, job, waiting.ids) }
                     let _ = out.ask(.Reply { to: job.id, outcome: result })
                 }
                 if answer.outcome is .Refused { why } { let _ = out.ask(.Say { title: "Stroke", text: why.clone() }) }
