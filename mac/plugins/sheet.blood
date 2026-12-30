@@ -1,0 +1,80 @@
+namespace town.plugins
+
+priv fn button(mut v: ui.View<Msg>, l: town.pro.Look, label: str, text: str, move msg: Msg, off: bool = false) {
+    town.pro.button(mut v, label, label, town.pro.Press { off }, town.pro.Info { title: label.clone(), text: text.clone() }, l, { move i => Msg.Say(move i) }, move msg)
+}
+
+/// Draws the Plug-ins sheet above the field, with only the lists scrolling.
+pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.of(desk.scheme)
+    let plain = v.style(l.words(l.text, l.text_size))
+    let dim = v.style(l.words(l.muted, l.label_size))
+    let instruments = 0u64
+    for p in s.found { if p.instrument { instruments += 1 } }
+    let effects = s.found.len() - instruments
+    let fx = if effects == 1 { "1 effect" } else { "$effects effects" }
+    let inst = if instruments == 1 { "1 instrument" } else { "$instruments instruments" }
+    let formats = if s.restricted { "VST3" } else { "VST3 · AU" }
+    let status = if s.missing { "Not running" } else if !s.scanning { "Ready" } else if s.current.is_empty() { "Looking for plug-ins…" } else { "Scanning ${s.current}" }
+    let width = v.width()
+    let height = v.height()
+    let x = if width > 792.0 { (width - 760.0) * 0.5 } else { 16.0f32 }
+    let y = if height > 680.0 { (height - 600.0) * 0.5 } else { 40.0f32 }
+    let backdrop = v.open_col("backdrop", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(x, y), style: v.style(ui.Style { overlay: true, blocks_input: true }) })
+    let panel = v.style(ui.Style { bg: .Some(l.panel), border: .Some(l.line), border_w: 1.0, radius: l.panel_radius, clip_children: true })
+    v.col("host", ui.Box { w: .Fill, h: .Fill, gap: l.space, pad: ui.Insets.all(l.space * 2.0), style: panel }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Close)
+        v.row("header", ui.Box { gap: l.space, align: .Center }) { mut v =>
+            v.text("title", "Plug-in host", plain)
+            v.text_box("counts", "$formats · $fx · $inst", .Fill, .Hug, dim)
+            button(mut v, l, "Close", "Close the Plug-ins list. A scan keeps running.", .Close)
+        }
+        v.text("status", status, plain)
+        if !s.error.is_empty() { v.text("error", s.error, plain) }
+        v.row("controls", ui.Box { gap: l.gap, align: .Center }) { mut v =>
+            if s.scanning {
+                button(mut v, l, "Stop", "Ends the scan that is running. What it found stays in the lists, and the plug-in it was on is not counted as left out. No scan starts by itself after that, at the next launch either: Scan carries on from where this one stopped.", .Stop)
+            } else {
+                button(mut v, l, "Scan", "Looks through the standard VST3 and Audio Unit folders for plug-ins that are not known yet. It does not open again the ones that could not be loaded or were left out.", .Scan(false), s.missing)
+                button(mut v, l, "Rescan all", "Looks at every plug-in again, including the ones that could not be loaded or were left out. The old list stays until the scan finishes.", .Scan(true), s.missing)
+            }
+        }
+        v.row("buffers", ui.Box { gap: l.gap, align: .Center }) { mut v =>
+            v.text("buffer", "Buffer", plain)
+            for n in [0u64, 512, 1024, 2048] {
+                let label = if n == 0 { "Auto" } else { "$n" }
+                let info = town.pro.Info { title: "Buffer", text: "How much sound is held between the app and the plug-in host, in frames. Auto follows the audio device. The minimum is 512 frames or one device buffer, whichever is larger. A larger buffer is safer against crackles and adds delay. It applies to plug-ins added from now on." }
+                town.pro.chosen(mut v, label, label, town.pro.Press { on: s.kept.buffer == n }, info, l, { move i => Msg.Say(move i) }, .Buffer(n))
+            }
+        }
+        if s.kept.stopped { v.text("stopped", "The scan was stopped. Scan carries on from there.", plain) }
+        v.scroll("list", ui.Box { h: .Fill, gap: l.gap }) { mut v =>
+            for left in [false, true] {
+                let count = 0u64
+                for r in s.kept.rows { if r.left == left && r.found.is_empty() { count += 1 } }
+                if count == 0 { continue }
+                let title = if left { "left out" } else { "could not be loaded" }
+                v.text(title, "$count $title", plain)
+                for r in s.kept.rows {
+                    if r.left != left || !r.found.is_empty() { continue }
+                    v.row(r.source.file, ui.Box { gap: l.gap, align: .Center }) { mut v =>
+                        v.text_box("name", r.source.name, .Fixed { pt: 148.0 }, .Hug, plain)
+                        v.text_box("why", r.why, .Fill, .Hug, dim)
+                        button(mut v, l, "Try again", "Looks at this plug-in once more, even though it could not be loaded or was left out.", .Retry(r.source.file.clone()), s.scanning || s.missing)
+                    }
+                }
+            }
+            v.text("heading", "Plug-ins", plain)
+            if s.found.is_empty() { v.text("empty", if s.scanning { "Plug-ins show here as the scan finds them." } else { "No plug-ins found." }, dim) }
+            for p in s.found {
+                let kind = if p.instrument { "Instrument" } else { "Effect" }
+                let format = if p.format == "AudioUnit" { "AU" } else { p.format.clone() }
+                v.row(p.identifier, ui.Box { gap: l.space, align: .Center }) { mut v =>
+                    v.text_box("name", p.name, .Fill, .Hug, plain)
+                    v.text("maker", "${p.vendor} · $kind · $format", dim)
+                }
+            }
+        }
+    }
+    v.end(move backdrop)
+}

@@ -415,7 +415,8 @@ priv fn slice(mut g: Graph, here: Place, l: u64, r: u64, n: u64, motion: Motion,
         else if heard(other, BLEND) >> 32 != 2 { latency = heard(other, LAG) }
         capture(tap, DRY, 0, incoming, n, 0, latency)
     }
-    if jump || incoming != 0 || !(motion is .Hold) { g.held = 0; g.resting = false }
+    let preview = previewing(here.inputs)
+    if jump || incoming != 0 || preview || !(motion is .Hold) { g.held = 0; g.resting = false }
     if g.resting {
         let rows = std.ffi.MutPtr.from_raw<Strip>(g.strips)
         for i in 0..g.count {
@@ -457,6 +458,7 @@ priv fn slice(mut g: Graph, here: Place, l: u64, r: u64, n: u64, motion: Motion,
         if row.room != 0 && reflect(row.room, g.scratch, p, n) { g.resting = false }
         if row.silent_keys != 0 { play_keys(row.silent_keys, .None, tap) }
         if incoming != 0 && row.tap == MIC { add_input(p, incoming, n) }
+        if preview && row.destination == 0 { audition(here.inputs, p, n) }
         process(row, row.units, g.scratch, n, tempo, at, tap, 0)
         let input = if word(row.state, 1) == 0 { row.input } else { read(row.state, 6) }
         let position = std.ffi.MutPtr.from_raw<Pan>(row.state + 32)

@@ -1,0 +1,92 @@
+namespace town.tools
+
+fn ether_preset(name: str, mix: f64, decay: f64, damping: f64, delay: f64, size: f64, frozen: bool) -> town.sound.Preset {
+    let params: Map<str, f64> = Map.new()
+    params.insert("mix", mix)
+    params.insert("decay", decay)
+    params.insert("damping", damping)
+    params.insert("predelayMs", delay)
+    params.insert("size", size)
+    if frozen { params.insert("freeze", 1.0) }
+    town.sound.Preset { id: name.clone(), name: name.clone(), params }
+}
+
+fn ether_spec() -> DeviceSpec {
+    DeviceSpec {
+        id: "ether-reverb", name: "Ether Reverb", kind: "wasm", category: "reverb"
+        description: "The reverb from Ether: a pre-delay into a Freeverb tank of eight combs and four allpasses a side, from a small room to a long wash, with a freeze that holds the tail."
+        params: [
+            DeviceParam { key: "mix", name: "Mix", least: 0.0, most: 1.0, start: 0.3 }
+            DeviceParam { key: "decay", name: "Decay", least: 0.5, most: 30.0, start: 5.0, taper: "log" }
+            DeviceParam { key: "damping", name: "Damping", least: 0.0, most: 1.0, start: 0.4 }
+            DeviceParam { key: "predelayMs", name: "Pre-delay", least: 0.0, most: 200.0, start: 0.0, unit: "ms" }
+            DeviceParam { key: "size", name: "Size", least: 0.0, most: 1.0, start: 0.6 }
+            DeviceParam { key: "freeze", name: "Freeze", least: 0.0, most: 1.0, start: 0.0 }
+        ]
+        presets: [
+            ether_preset("Ether", 0.3, 5.0, 0.4, 0.0, 0.6, false)
+            ether_preset("Room", 0.25, 1.0, 0.6, 10.0, 0.3, false)
+            ether_preset("Cathedral", 0.4, 20.0, 0.2, 40.0, 0.9, false)
+            ether_preset("Frozen", 0.5, 30.0, 0.0, 0.0, 1.0, true)
+            ether_preset("Small booth", 0.2, 0.5, 0.8, 0.0, 0.0, false)
+            ether_preset("Faint air", 0.1, 3.0, 0.3, 0.0, 0.5, false)
+            ether_preset("Bright chamber", 0.3, 2.0, 0.0, 5.0, 0.4, false)
+            ether_preset("Dark hall", 0.3, 4.0, 1.0, 20.0, 0.75, false)
+            ether_preset("Slap room", 0.3, 1.0, 0.5, 130.0, 0.3, false)
+            ether_preset("Late hall", 0.25, 8.0, 0.4, 200.0, 0.8, false)
+            ether_preset("Shining tail", 0.2, 10.0, 0.0, 30.0, 0.88, false)
+            ether_preset("Dark infinite", 0.25, 30.0, 1.0, 60.0, 1.0, false)
+            ether_preset("Distant", 0.7, 3.0, 0.6, 0.0, 0.5, false)
+            ether_preset("Soft freeze", 0.4, 0.5, 1.0, 0.0, 0.3, true)
+        ]
+    }
+}
+
+fn reverbs() -> Vec<SoundEntry> {
+    let motion = KnobMap { key: "modulation", kkf: "movement" }
+    let delay = KnobMap { key: "preDelay", kkf: "predelay" }
+    [
+        SoundEntry { id: "bloom-reverb", kkf_path: "effects/reverbs/bloom.kkf", knob_maps: [KnobMap { key: "bloom", kkf: "amount" }] }
+        SoundEntry { id: "bowls", kkf_path: "effects/reverbs/bowls.kkf" }
+        SoundEntry {
+            id: "ether-reverb", kkf_path: "effects/reverbs/ether.kkf"
+            knob_maps: [KnobMap { key: "predelayMs", kkf: "predelay" }]
+            cpp_sources: ["cpp/devices/ether-reverb/ether_reverb_device.cpp", "cpp/devices/ether-reverb/device_api.cpp"]
+        }
+        SoundEntry {
+            id: "expanse", kkf_path: "effects/reverbs/expanse.kkf"
+            knob_maps: [KnobMap { key: "modDepth", kkf: "movement" }, KnobMap { key: "modRate", kkf: "speed" }]
+        }
+        SoundEntry { id: "fog", kkf_path: "effects/reverbs/fog.kkf", knob_maps: [KnobMap { key: "damp", kkf: "damping" }] }
+        SoundEntry { id: "haze", kkf_path: "effects/reverbs/haze.kkf" }
+        SoundEntry {
+            id: "shaped-reverb", kkf_path: "effects/reverbs/shaped.kkf", knob_maps: [delay.clone(), motion.clone()]
+            bands: true, diff_note: "random tap positions and signs use KKF by_chance"
+        }
+        SoundEntry {
+            id: "shimmer", kkf_path: "effects/reverbs/shimmer.kkf"
+            bands: true, diff_note: "C++ draws a random grain start at zero energy; KKF uses the correlation search"
+            knob_maps: [
+                KnobMap { key: "shimmer", kkf: "climbing" }
+                // kIntervalRatio uses exact 3:2 and 3:1, not equal-tempered fifths.
+                KnobMap { key: "interval", kkf: "interval", values: [12.0, 7.019550008653875, 19.019550008653875, -12.0, 24.0] }
+                motion.clone()
+            ]
+        }
+        SoundEntry { id: "silent-keys", kkf_path: "effects/reverbs/silent_keys.kkf", knob_maps: [KnobMap { key: "every", kkf: "stay" }] }
+        SoundEntry {
+            id: "spiral", kkf_path: "effects/reverbs/spiral.kkf"
+            bands: true, diff_note: "C++ draws a random offset at zero energy; KKF falls back to start + 100"
+        }
+        SoundEntry { id: "spring-reverb", kkf_path: "effects/reverbs/spring.kkf", knob_maps: [KnobMap { key: "mix", kkf: "amount" }] }
+        SoundEntry {
+            id: "swarm-reverb", kkf_path: "effects/reverbs/swarm.kkf", knob_maps: [motion.clone()]
+            bands: true, diff_note: "wander steps use by_chance rather than kit::Rng"
+        }
+        SoundEntry {
+            id: "sympathetic", kkf_path: "effects/reverbs/sympathetic.kkf"
+            knob_maps: [KnobMap { key: "strings", kkf: "strings", values: [4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0] }]
+        }
+        SoundEntry { id: "vowel-reverb", kkf_path: "effects/reverbs/vowel.kkf", knob_maps: [delay, motion] }
+    ]
+}

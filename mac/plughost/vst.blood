@@ -36,7 +36,7 @@ extern service Vst {
 
 fn method(obj: u64, index: u64) -> u64 needs { std.Unsafe } { word(word(obj) + 8 * index) }
 
-priv fn ask(obj: u64, id: u64, out: u64) -> u64 needs { Vst, std.Unsafe } {
+fn ask(obj: u64, id: u64, out: u64) -> u64 needs { Vst, std.Unsafe } {
     put(out, 0)
     if Vst.query(method(obj, 0), obj, id, out) != 0 { return 0 }
     word(out)
@@ -45,6 +45,10 @@ priv fn ask(obj: u64, id: u64, out: u64) -> u64 needs { Vst, std.Unsafe } {
 struct Setup { code: i32, step: str }
 
 fn vst(p: u64, path: std.ffi.CStr, cid: str, link: u64) needs { Mac, Tables, Vst, Changes, std.Unsafe } fails { Setup } {
+    setup(p, factory(path)?, cid, link)?
+}
+
+fn factory(path: std.ffi.CStr) -> u64 needs { Mac, Vst } fails { Setup } {
     let url = Mac.url(0, Mac.string(0, path, 0x08000100), 0, 1)
     if url == 0 { fail Setup { code: -1, step: "CFURLCreateWithFileSystemPath" } }
     let bundle = Mac.bundle(0, url)
@@ -55,7 +59,7 @@ fn vst(p: u64, path: std.ffi.CStr, cid: str, link: u64) needs { Mac, Tables, Vst
     if Vst.enter(entry, bundle) == 0 { fail Setup { code: -5, step: "bundleEntry" } }
     let get = Mac.symbol(bundle, Mac.string(0, c"GetPluginFactory", 0x08000100))
     if get == 0 { fail Setup { code: -6, step: "find GetPluginFactory" } }
-    setup(p, Vst.factory(get), cid, link)?
+    Vst.factory(get)
 }
 
 // PClassInfo has a 16-byte cid and a 4-byte cardinality before category[32].
