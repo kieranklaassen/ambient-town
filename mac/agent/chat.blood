@@ -138,7 +138,7 @@ fn Chat.run(mut c: Chat, mut out: town.desk.Asks, desk: town.desk.Town) {
             "find_tools" => { c.record(Search.build(tools).find(tools, call.args)); continue }
             _ => {}
         }
-        let ask = prepare(call, desk) catch { Refusal { why } => { c.record(outcome(why, true)); continue } }
+        let ask = prepare(mut call, desk, out.next) catch { Refusal { why } => { c.record(outcome(why, true)); continue } }
         if move ask is .Some(what) {
             c.status = call.name.clone()
             call.ask = out.ask(move what)

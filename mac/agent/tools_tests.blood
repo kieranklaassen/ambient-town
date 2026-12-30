@@ -11,7 +11,7 @@ priv fn message(id: u64, name: str, args: str) -> std.json.Value {
 
 test "every tool has one home or a named refusal" {
     let tools = json(TOOLS)
-    let names = std.text.split("find_tools get_guide get_notes set_outside_agent get_mix get_sound get_state list_sounds list_strokes new_session redo save_session_file seek set_channel_mix set_control set_loop set_sound_mix set_theme set_transport undo $SETTINGS $WAITING $UNBUILT", " ")
+    let names = std.text.split("find_tools get_guide get_notes set_outside_agent get_mix get_sound get_state list_sounds list_strokes new_session redo save_session_file seek set_channel_mix set_control set_loop set_sound_mix set_theme set_transport undo $SETTINGS $ARRANGEMENT $UNBUILT", " ")
     for (part, group) in errands() {
         assert !(part is .App) && !(part is .Agent)
         for name in std.text.split(group, " ") { names.push(name.clone()) }
@@ -88,37 +88,59 @@ priv fn edit(desk: town.desk.Town, name: str, args: str) -> Vec<town.score.Opera
     []
 }
 
-priv fn paint_args(name: str, args: str) -> Call { Call { id: 1, until: 100, name: name.clone(), args: json(args) } }
-
-test "the requested paint is read but never sent as an incomplete edit" {
+test "a call is one reversible step and answers with the strokes Piece kept" {
     provide { std.sys.Host } {
         let desk = sample()?
         let id = "region-02ca864c-071c-4826-959b-a10bcac83c14"
-        let ids = "[${quote(id)}]"
-        let score = desk.piece.session.score
-        let add = paint_args("add_strokes", r#"{"strokes":[{"soundId":1000000101,"startSec":4},{"soundId":1000000101,"startSec":0,"durationSec":4,"fadeInSec":1,"muted":true}]}"#)
-        let added = requested(mut add, score, 1)?
-        assert added.len() == 2
-        assert added[0].start_sec == 4.0 && added[0].duration_sec == 16.0 && added[0].source_id == "1000000101"
-        assert flag(paint(added[1]), "mute") && number(paint(added[1]), "fadeIn", 0.0) == 1.0
-        let change = paint_args("update_strokes", "{\"updates\":[{\"strokeId\":${quote(id)},\"gainDb\":-6,\"row\":9}]}")
-        let updated = requested(mut change, score, 2)?
-        assert updated.len() == 1 && number(paint(updated[0]), "gain", 0.0) == -6.0
-        let copy = paint_args("duplicate_strokes", "{\"strokeIds\":$ids,\"shiftSec\":4,\"shiftRows\":-2}")
-        let copied = requested(mut copy, score, 3)?
-        assert copied.len() == 1 && copied[0].start_sec == 4.0 && copied[0].id != id && number(paint(copied[0]), "row", 0.0) == 16.0
-        let cut = paint_args("split_strokes", "{\"strokeIds\":$ids,\"atSec\":4}")
-        let split = requested(mut cut, score, 4)?
-        assert split.len() == 2 && split[0].duration_sec == 4.0 && split[1].offset_sec == 4.0 && split[1].duration_sec == 12.0
-        let remove = paint_args("remove_strokes", "{\"strokeIds\":$ids}")
-        let clear = paint_args("clear_strokes", "{}")
-        assert requested(mut remove, score, 5)?.is_empty() && remove.ids == [id]
-        assert requested(mut clear, score, 6)?.is_empty() && clear.ids.len() == count(score)
-        let out = town.desk.Asks.new(.Agent, 1)
-        for name in std.text.split(WAITING, " ") {
+        let painted = ""
+        for name in ["add_strokes", "duplicate_strokes", "update_strokes", "split_strokes", "remove_strokes", "clear_strokes"] {
+            let args = match name {
+                "add_strokes" => r#"{"strokes":[{"soundId":1000000101,"startSec":4,"durationSec":24,"automation":[[0,0],[1,1]]}]}"#
+                "update_strokes" => "{\"updates\":[{\"strokeId\":\"$id\",\"gainDb\":-6},{\"strokeId\":\"$painted\",\"muted\":true}]}"
+                "split_strokes" => "{\"strokeIds\":[\"$painted\"],\"atSec\":10}"
+                "clear_strokes" => "{}"
+                _ => "{\"strokeIds\":[\"$painted\"]}"
+            }
+            assert validate(json(TOOLS), name, json(args)) == ""
+            let before = desk.piece.session.score.clone()
             let s = State {}
-            s.receive(desk, message(1, name, "{}"), mut out, 0)
-            assert out.all.is_empty() && s.wire.output.to_str()?.contains("waiting for the part that edits strokes")
+            let out = town.desk.Asks.new(.Agent, 1)
+            s.receive(desk, message(1, name, args), mut out, 0)
+            assert out.all.len() == 1 && s.wire.output.is_empty()
+            let h = town.piece.History.new()
+            if out.all[0].ask is .Edit(e) { h.does(mut desk.piece.session.score, e.clone())? }
+            assert h.back.len() == 1 && desk.piece.session.score != before
+            s.answered(desk, town.desk.Answer { id: 1, outcome: .Done })
+            let reply = std.json.Value.parse_bytes(s.wire.output)?.get("result")?
+            let body = json(text(reply.get("content")?.at(0)?, "text"))
+            match name {
+                "add_strokes" => {
+                    let x = body.get("painted")?.at(0)?
+                    painted = text(x, "strokeId")
+                    assert flag(x, "repeats") && field(x, "automation").len() == 2
+                }
+                "duplicate_strokes" => {
+                    let x = body.get("copies")?.at(0)?
+                    assert number(x, "startSec", -1.0) == 0.0 && text(x, "strokeId") != painted
+                }
+                "update_strokes" => {
+                    let rows = body.get("strokes")?
+                    assert number(rows.at(0)?, "gainDb", 0.0) == -6.0 && flag(rows.at(1)?, "muted")
+                    let again = State {}
+                    again.receive(desk, message(2, name, args), mut out, 0)
+                    assert out.all.len() == 1 && again.wire.output.to_str()?.contains("gainDb")
+                }
+                "split_strokes" => {
+                    let parts = body.get("split")?.at(0)?.get("pieces")?
+                    assert number(parts.at(0)?, "durationSec", 0.0) == 6.0
+                    assert number(parts.at(1)?, "phaseSec", 0.0) == 6.0 && flag(parts.at(1)?, "repeats")
+                }
+                "remove_strokes" => assert number(body, "removed", 0.0) == 1.0
+                _ => assert count(desk.piece.session.score) == 0 && number(body, "removed", 0.0).to_u64() == count(before)
+            }
+            h.undo(mut desk.piece.session.score)?
+            assert desk.piece.session.score == before
+            h.redo(mut desk.piece.session.score)?
         }
     }
 }
@@ -138,6 +160,15 @@ test "one mix call is one edit, on the strip named by the piece" {
         assert master.len() == 1 && master[0] == town.score.Operation.SetStrip { owner: "master", param: "level", value: 1.2 }
         let clips = edit(desk, "set_control", r#"{"controlId":"clips.level","value":0.25}"#)
         assert clips.len() == 1 && clips[0] == town.score.Operation.SetStrip { owner: "clips", param: "level", value: 0.25 }
+        let off = edit(desk, "set_loop", r#"{"enabled":false}"#)
+        for ops in [mix, keys, master, clips, off] {
+            let score = desk.piece.session.score.clone()
+            let h = town.piece.History.new()
+            h.does(mut score, town.score.Edit { label: "One call", operations: ops.clone() })?
+            assert h.back.len() == 1 && score != desk.piece.session.score
+            h.undo(mut score)?
+            assert score == desk.piece.session.score
+        }
     }
 }
 

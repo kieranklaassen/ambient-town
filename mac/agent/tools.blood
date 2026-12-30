@@ -14,15 +14,19 @@ fn tempo(score: town.score.Score) -> f64 {
 
 fn length(score: town.score.Score) -> f64 { score.transport.brace.length_sec ?? (3840.0 / tempo(score)) }
 
-fn count(score: town.score.Score) -> u64 {
-    let n: u64 = 0
-    for track in score.tracks {
-        if track is .Audio { id, clips, .. } && id.starts_with("brush-") {
-            for clip in clips { if !flag(paint(clip), "gone") { n += 1 } }
-        }
-    }
-    n
+fn count(score: town.score.Score) -> u64 { town.piece.strokes(score).len() }
+
+fn bar_beats(score: town.score.Score) -> f64 {
+    let time = field(score.meta ?? .Null, "time")
+    let beats = number(time, "beats", 4.0)
+    let unit = number(time, "unit", 4.0)
+    if beats.floor() != beats || beats < 1.0 || beats > 32.0 || !(unit == 2.0 || unit == 4.0 || unit == 8.0 || unit == 16.0) { return 4.0 }
+    let bar = beats * 4.0 / unit
+    if bar < 1.0 || bar > 16.0 { return 4.0 }
+    bar
 }
+
+fn bars(score: town.score.Score) -> f64 { (length(score) * tempo(score) / (60.0 * bar_beats(score))).round() }
 
 fn transport(desk: town.desk.Town, more: str) -> str {
     let score = desk.piece.session.score
@@ -30,11 +34,19 @@ fn transport(desk: town.desk.Town, more: str) -> str {
     let bpm = tempo(score)
     let sec = length(score)
     let at = (desk.at * 100.0).round() / 100.0
-    "{\"state\":\"$state\",\"positionSec\":$at,\"loop\":${score.transport.brace.enabled},\"bpm\":$bpm,\"bars\":${(sec * bpm / 240.0).round()},\"loopLengthSec\":$sec,\"beatSec\":${60.0 / bpm}$more}"
+    "{\"state\":\"$state\",\"positionSec\":$at,\"loop\":${score.transport.brace.enabled},\"bpm\":$bpm,\"bars\":${bars(score)},\"loopLengthSec\":$sec,\"beatSec\":${60.0 / bpm}$more}"
 }
 
-fn prepare(c: Call, desk: town.desk.Town) -> Option<town.desk.Ask> fails { Refusal } {
+fn prepare(mut c: Call, desk: town.desk.Town, serial: u64) -> Option<town.desk.Ask> fails { Refusal } {
     let score = desk.piece.session.score
+    if std.text.split(ARRANGEMENT, " ").contains(c.name) {
+        let edit = arrangement(mut c, score, serial) catch {
+            town.piece.Refused.DoesNotFit { why } => fail Refusal { why }
+            _ => fail Refusal { why: MISSING }
+        }
+        if edit.operations.is_empty() { return .None }
+        return .Some(.Edit(move edit))
+    }
     let ops: Vec<town.score.Operation> = []
     let label = match c.name {
         "get_state" | "get_mix" | "list_strokes" | "list_sounds" | "get_sound" => return .None
@@ -63,13 +75,13 @@ fn prepare(c: Call, desk: town.desk.Town) -> Option<town.desk.Ask> fails { Refus
             return .Some(.Play)
         }
         "set_loop" => {
+            if score.transport.brace.enabled == flag(c.args, "enabled") { return .None }
             let sec: std.FieldPatch<f64> = if score.transport.brace.length_sec is .Some(value) { .Set { value } } else { .Clear }
             ops.push(.SetLoop { enabled: .Some(flag(c.args, "enabled")), length_sec: sec })
             "Loop"
         }
         "set_sound_mix" | "set_channel_mix" | "set_control" => mix_edit(c, score, mut ops)?
         _ => {
-            if std.text.split(WAITING, " ").contains(c.name) { fail Refusal { why: "This tool is waiting for the part that edits strokes." } }
             for (part, names) in errands() {
                 if std.text.split(names, " ").contains(c.name) {
                     return .Some(.Have { part, tool: c.name.clone(), with: c.args.clone() })
@@ -109,7 +121,8 @@ fn result(c: Call, desk: town.desk.Town) -> str {
         "set_theme" => "{\"theme\":${field(c.args, "theme").encode()}}"
         "set_transport" | "seek" | "set_loop" => transport(desk, "")
         "get_mix" | "set_sound_mix" | "set_channel_mix" | "set_control" => mix_result(c, score)
-        "list_strokes" => stroke_result(c, score)
+        "set_tempo" | "set_length" => transport(desk, ",\"strokes\":${count(score)}")
+        "list_strokes" | "add_strokes" | "update_strokes" | "remove_strokes" | "clear_strokes" | "duplicate_strokes" | "split_strokes" => stroke_result(c, desk)
         _ => "Done."
     }
     outcome(body, false)
@@ -117,6 +130,7 @@ fn result(c: Call, desk: town.desk.Town) -> str {
 
 fn sounds(score: town.score.Score, args: std.json.Value, detail: bool) -> Vec<str> {
     let rows: Vec<str> = []
+    let all = town.piece.strokes(score)
     for source in score.sources {
         let id = std.text.parse_i64(source.id) catch { _ => continue }
         if (field(args, "soundId").as_i64() ?? id) != id { continue }
@@ -125,11 +139,7 @@ fn sounds(score: town.score.Score, args: std.json.Value, detail: bool) -> Vec<st
         if !std.text.lower(name).contains(std.text.lower(text(args, "query"))) { continue }
         if !field(args, "kind").is_null() && field(args, "kind") != kind { continue }
         let strokes: u64 = 0
-        for tr in score.tracks {
-            if tr is .Audio { id: owner, clips, .. } && owner == "brush-$id" {
-                for clip in clips { if !flag(paint(clip), "gone") { strokes += 1 } }
-            }
-        }
+        for stroke in all { if stroke.source == source.id { strokes += 1 } }
         if field(args, "onTimeline").as_bool() is .Some(on) && on != (strokes > 0) { continue }
         let more = if detail { ",\"kind\":${kind.encode()},\"durationSec\":${std.json.encode(source.duration_sec)}" } else { "" }
         rows.push("{\"soundId\":$id,\"name\":${quote(name)},\"strokes\":$strokes$more}")
