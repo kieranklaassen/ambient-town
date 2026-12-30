@@ -26,11 +26,11 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Suggest strokes without painting them | propose_strokes | part | Through the tools only. No ghosts on the field or new variants. |
+| Suggest strokes without painting them | propose_strokes | part | The desk gets the waiting list. No ghosts on the field or new variants. |
 | See what is proposed, who proposed it and why | list_proposals | part | The tools show the note and agent, not the field. |
 | Hear a proposed stroke's sound | audition_sound | no | There is no proposal to click on the field yet. |
-| Keep a proposed stroke, or all of them | resolve_proposals | part | One edit through the tool. No painting over a ghost or Keep all button. |
-| Drop a proposed stroke, or all of them | resolve_proposals | part | Through the tool only. No erasing a ghost or Drop all button. |
+| Keep a proposed stroke, or all of them | resolve_proposals | part | One edit through the tool or an errand from Field. No painting over a ghost or Keep all button. |
+| Drop a proposed stroke, or all of them | resolve_proposals | part | Through the tool or an errand from Field. No erasing a ghost or Drop all button. |
 | Say what a sketch should sound like and have that sound made and put there | fill_sketch, create_sound, generate_sound | no |  |
 
 ## Mixing
@@ -96,6 +96,13 @@ town piece: ranges, a seam, a lower master, a stale revision, and 30 seconds
 while other calls were answered. The WAV was measured, not listened to.
 set_loop and its undo ran too, but its lane lengths were only checked on Linux.
 
+In a Mac build that logged the lists reaching the desk, proposing, changing
+tempo, undoing, keeping and dropping each sent one updated list. A refused
+keep sent none. The `resolve_proposals` errand from Field has run only in
+Linux tests, as has clearing the list when another piece opens. The errand
+records the person's answer and wakes a waiting agent. Field does not draw
+the ghosts yet.
+
 Linux tests use the site's
 sample piece and the same `town.piece.History` as the app. They apply edits,
 read the answer from the changed piece and compare the score after undo
@@ -122,9 +129,9 @@ unchanged depth, age and seed, and where a request for several undos stops.
 | set_age | part | Piece saves the rate and Field reads it. The app does not yet call Piece's `aged` on each pass. No passes left in the descriptions. |
 | set_seed | part | Reads, sets or draws a different seed. Reports the pass and count left to chance. With chance strokes there is no forecast of which sit out. |
 | propose_strokes | part | Up to 64 in memory for the open piece. Notes and free rows, using sounds already in the piece as for add_strokes. No factory variation or ghosts on the field. |
-| list_proposals | part | Waiting proposals, the last 64 answers and a timed wait for those already proposed. Only agents can answer. |
+| list_proposals | part | Waiting proposals, the last 64 answers and a timed wait for those already proposed. Answers distinguish a person from an agent. No field display yet. |
 | resolve_proposals | part | Drop makes no edit. Keep paints the named proposals or all that fit, under the same ids, in one edit. No audio status or field gestures. |
-| get_mix, set_sound_mix, set_channel_mix, set_control | part | The strips already in the piece and master level. No merged routing, tool states, meters, effects, monitor, reverb or device settings. Town does not report whether audio is available. |
+| get_mix, set_sound_mix, set_channel_mix, set_control | part | The strips already in the piece and master level. No merged routing, tool states, meters, effects, monitor or reverb. Neither get_mix nor get_state lists devices, including those silent here. |
 | undo, redo | part | Several steps, one ask at a time. Reports the count taken and canUndo and canRedo from the next labels, not the sizes of the stacks. No wait for fresh audio renders after a tempo change. |
 | set_transport, seek | part | Play here, stop and seek. No pause, placed start, brace or pass count. The test answers a seek, not the engine. |
 | set_loop | yes | Changes the switch and settles the lane lengths in one step. The Linux test switches off independently looping lanes and undoes the edit. |
@@ -139,10 +146,11 @@ unchanged depth, age and seed, and where a request for several undos stops.
 | render_audio_preview | part | Master ranges, wrap and seam on one pass, with revision checks. Up to 30 seconds, 15 each side of a seam. Render holds the whole lead-in in memory, so the cut must end within two minutes. No export-panel pass count, separate channel or original recording. Linux tests use supplied frames, not a running engine. |
 | save_now | no | Saving a file is not saving a recovery copy. |
 | set_tape_speed | no | The app accepts Tape but Engine.tape does nothing. |
-| set_start, set_vibe | no | Starts are not connected to the agent yet. The engine has no vibe processing. |
+| set_start | part | Read, another start, a named hall, plain and undo ran through the door on a Mac. Field refuses space `plugin`. |
+| set_vibe | no | The engine has no vibe processing. |
 
-**Routed to other parts.** These 208 tools go to the parts in `routes.blood`.
-Field handles select_stroke, set_paint_tool and set_timeline_view in part;
+**Routed to other parts.** These 209 tools go to the parts in `routes.blood`.
+Field handles select_stroke, set_paint_tool, set_start and set_timeline_view in part;
 Visuals handles get_visuals, list_visual_styles and show_visuals; Ports handles
 export_audio; Takes handles set_recording, set_keep_source, keep_played,
 save_take and delete_take. See each part's coverage for its limits. These
@@ -156,7 +164,7 @@ below: **no, routed, the part does not answer yet.**
 - patches: list_patches, list_packs, get_patch, load_preset, load_chain, add_chain, audition_patch, measure_patch, save_preset, save_chain, delete_patch
 - performing: get_perform, go_to_scene, set_sound_in, set_dial, play_cue, add_cue, remove_cue, capture_scene, edit_scene, remove_scene, set_perform_options, reset_performance
 - playing: note_on, note_off, bend_note, play_notes, set_play_tools, get_chords, set_chords, swap_chord, generate_chords, list_tunings, set_tuning, audition_tuning, set_glass, list_note_makers, set_note_maker
-- session: start_audio, set_plate_look, set_layout, get_picks, set_starred, list_saved_sessions, save_session, open_session, delete_saved_session, sync_session, settle_newer_save, set_account_name, invite_person, share_session, copy_shared_session, get_stations, set_station
+- session: start_audio, set_start, set_plate_look, set_layout, get_picks, set_starred, list_saved_sessions, save_session, open_session, delete_saved_session, sync_session, settle_newer_save, set_account_name, invite_person, share_session, copy_shared_session, get_stations, set_station
 - sounds: audition_sound, stop_audition, save_sound_to_library, delete_library_sound, list_local_folders, remove_local_folder, clear_local_sounds, set_watched_folder
 - strokes: vary_strokes, set_stroke_chords, list_stroke_ways, set_stroke_way, list_stroke_passes, play_stroke_pass, set_stroke_stay, erase_span, select_span, edit_span, select_stroke, merge_strokes, set_paint_tool, set_brush, sketch_sound, list_sketches, fill_sketch, drop_sketches, get_hand, deal_hand, set_hand, scatter_hand, list_visual_styles, list_visual_presets, get_visuals, add_visual, update_visual, randomize_visual, list_visual_looks, save_visual_look, delete_visual_look, remove_visual, set_visual_look, show_visuals, get_visual_sync, lay_pedal, lift_pedal
 - transport: set_timeline_view, set_loop_brace, answer_loop_offer, set_time, set_realign, set_pass, set_link, set_marker, remove_marker, go_to_marker

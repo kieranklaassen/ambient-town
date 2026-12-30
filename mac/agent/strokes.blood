@@ -126,6 +126,7 @@ fn arrangement(mut c: Call, score: town.score.Score, serial: u64, mut offers: Of
         if flag(c.args, "select") { fail cannot_edit("The new Mac app cannot select a stroke as it paints it yet.") }
         if c.name == "propose_strokes" && items.len() + offers.waiting.len() > 64 { fail cannot_edit("Only 64 proposals can wait at once and ${offers.waiting.len()} do. Wait for the person's answer (list_proposals with waitSec) or take some back (resolve_proposals, drop).") }
         let occupied = all.clone()
+        let proposed: Vec<Proposal> = []
         for p in offers.waiting { occupied.push(p.stroke.clone()) }
         label = "Paint stroke"
         for i in 0..items.len() {
@@ -136,17 +137,16 @@ fn arrangement(mut c: Call, score: town.score.Score, serial: u64, mut offers: Of
             if items[i].get_view("row") is .None { x.row = town.piece.free_row(occupied.view_of(), x.start_sec, x.start_sec + x.duration_sec, x.rows, 24 - x.rows) }
             occupied.push(x.clone())
             c.ids.push(x.id.clone())
-            next.push(move x)
+            if c.name == "propose_strokes" {
+                let note = field(items[i], "note").as_str() ?? text(c.args, "note")
+                proposed.push(Proposal { stroke: move x, source: score.sources[j].clone(), note: std.text.trim(note), by: c.by.clone() })
+            } else { next.push(move x) }
         }
         if c.name == "propose_strokes" {
             offers.serial += 1
             let rows: Vec<str> = []
-            for i in 0..items.len() {
-                let note = field(items[i], "note").as_str() ?? text(c.args, "note")
-                let p = Proposal { stroke: next[all.len()+i].clone(), note: std.text.trim(note), by: c.by.clone() }
-                rows.push(p.describe_offer(score))
-                offers.waiting.push(move p)
-            }
+            for p in proposed { rows.push(p.describe_offer(score)) }
+            offers.waiting.append_move(move proposed)
             c.body = "{\"proposed\":${array(rows)},\"waiting\":${offers.waiting.len()},\"note\":\"Nothing sounds or is saved yet. The Mac field does not show proposals yet. Use list_proposals and resolve_proposals to keep or drop them on the person's word.\"}"
             return same
         }
