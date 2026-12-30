@@ -6,7 +6,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Draw another start for the piece (its reverb, key and seed), or go back to a plain one | set_start | no |  |
+| Draw another start for the piece (its reverb, key and seed), or go back to a plain one | set_start | part | `another_start` and `plain_start` give one step. The field and agent still need to call them and supply the draws and available plug-ins. |
 
 ## Transport and history
 
