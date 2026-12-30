@@ -26,7 +26,6 @@ pub struct SoundEntry {
     pub bpm: Option<f64>
     pub loops: bool
     pub why_silent: Option<str>
-    follows_tuning: bool = false
     pub name_lower: str
     pub name_words: str
     pub more_lower: str
@@ -351,7 +350,6 @@ pub fn build_index(
             bpm: s.bpm
             loops: s.loop_crossfade_sec.is_some()
             why_silent
-            follows_tuning: fixed_tuning(s).is_none()
             name_lower
             name_words
             more_lower
@@ -375,7 +373,7 @@ fn missing(device: PatchDevice, catalog: town.sound.Catalog, role: str, names: M
 }
 
 priv fn cannot_make(s: FactorySound, catalog: town.sound.Catalog, names: Map<str, str>) -> Option<str> {
-    let check = try validate_recipe_tuning(s, "equal")
+    let check = try validate_recipe(s)
     if check is .Err(err) { return .Some(err.message()) }
     if s.patch.instrument is .Some(inst) {
         if missing(inst, catalog, "instrument", names) is .Some(why) { return .Some(move why) }

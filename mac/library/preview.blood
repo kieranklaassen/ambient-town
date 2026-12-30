@@ -9,19 +9,23 @@ struct Preview {
     request: Option<town.desk.Errand> = .None, name: str = ""
 }
 
-fn stop(mut p: Preview, mut out: town.desk.Asks) {
-    if p.asking.is_some() || p.playing { let _ = out.ask(.Hush) }
+fn stop(mut p: Preview, mut out: town.desk.Asks, explicit: bool = false) {
+    // Takes shares the player. Only an explicit stop should silence another part.
+    if explicit || p.asking.is_some() || p.playing { let _ = out.ask(.Hush) }
     if p.request is .Some(req) { let _ = out.ask(.Reply { to: req.id, outcome: .Refused { why: "The preview was cancelled." } }) }
     p = Preview { play_on_click: p.play_on_click, db: p.db, generation: p.generation }
 }
 
-fn audition(mut p: Preview, b: BrowserState, desk: town.desk.Town, bench: Bench, ix: u64) -> bool {
+fn audition(mut p: Preview, b: BrowserState, desk: town.desk.Town, bench: Bench, ix: u64, move sample: Option<(str, str)> = .None) -> bool {
     let .Some(index) = b.index else { return false }
     let e = index.sounds[ix]
     if e.why_silent is .Some(why) { p.notice = why.clone(); return false }
     p.generation += 1
-    let job = Job { source: e.id.clone(), url: e.url.clone(), piece: desk.piece.number, shift: 0, bpm: .None, tuning: "equal", preview: .Some(p.generation) }
-    if b.mode is .Samples {
+    let job = Job { source: e.id.clone(), url: e.url.clone(), piece: desk.piece.number, shift: 0, bpm: .None, preview: .Some(p.generation) }
+    if sample is .Some((source, url)) {
+        job.source = source.clone()
+        job.url = url.clone()
+    } else if b.mode is .Samples {
         job.source = source_for_entry(e, desk.piece).id
     } else {
         let patch = Patch { id: e.id.clone(), name: e.name.clone(), category: e.kind.clone(), instrument: e.instrument.clone(),
@@ -42,7 +46,7 @@ fn audition(mut p: Preview, b: BrowserState, desk: town.desk.Town, bench: Bench,
     if job.recipe.is_none() {
         job.shift = piece_transpose(desk.piece)
         job.bpm = piece_bpm(desk.piece)
-        job.tuning = piece_source_tuning(desk.piece, job.source)
+        job.tuning = source_tuning(town.play.tunings_of(desk.piece.session.score), job.source)
     }
     if !bench.jobs.try_send(move job).is_ok() { p.notice = "The sound could not be prepared."; return false }
     p.row = .Some((b.mode, ix))
@@ -75,7 +79,7 @@ fn finish_preview(mut p: Preview, desk: town.desk.Town, move result: Rendered, m
     match move result.outcome {
         .Err(err) => {
             let why = match err {
-                .NotYet { why } => if why.starts_with("tuning") { "The Mac can only play this sound in equal tuning." } else { "The Mac cannot play this sound yet." }
+                .NotYet { .. } | .InvalidVariation { .. } => err.message()
                 .LoadFailed { .. } | .MissingDevice { .. } => "The instrument or one of its effects could not be opened."
                 .RecordingFailed { .. } => err.message()
                 .MissingPreset { preset, .. } => "The preset $preset is missing."
@@ -98,7 +102,7 @@ fn preview_answer(mut p: Preview, answer: town.desk.Answer, mut out: town.desk.A
     p.playing = true
     let .Some(req) = p.request else { return }
     let result = std.json.object()
-    if req.tool == "audition_sound" {
+    if req.tool == "audition_sound" || req.tool == "play_sample" {
         result.push("playing", as_json(p.name))
         if req.with.get_view("soundId") is .Some(id) { result.push("soundId", id.clone()) }
         if req.with.get_view("fromSec").is_some() && p.frames is .Some(f) {
@@ -121,10 +125,18 @@ fn audition_errand(mut p: Preview, b: BrowserState, desk: town.desk.Town, bench:
         if req.with.get_view("soundId") is .Some(v) && v.as_u64() is .Some(n) { id = "$n" }
         if req.with.get_view("fromSec") is .Some(v) { from = v.as_f64() ?? -1.0 }
     } else if req.with.get_view("patchId") is .Some(v) { id = v.as_str() ?? "" }
-    let .Some(ix) = idx.sounds.find_index({ e => e.sample_id == id }) else { return false }
+    let sample: Option<(str, str)> = .None
+    let found = if req.tool == "play_sample" {
+        if id.is_empty() { p.notice = "Give a sound number."; return false }
+        let url = arg(req.with, "url")
+        let base = parse_factory_url(url) catch { _ => { p.notice = "Give a factory sound URL."; return false } }
+        sample = .Some((id.clone(), url))
+        idx.sounds.find_index({ e => e.id == base })
+    } else { idx.sounds.find_index({ e => e.sample_id == id }) }
+    let .Some(ix) = found else { return false }
     stop(mut p, mut out)
     if from < 0.0 || !std.f64.is_finite(from) { p.notice = "Give a non-negative start in seconds."; return false }
-    if !audition(mut p, b, desk, bench, ix) { return false }
+    if !audition(mut p, b, desk, bench, ix, move sample) { return false }
     p.from = from
     p.request = .Some(req.clone())
     true

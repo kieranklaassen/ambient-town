@@ -22,6 +22,8 @@ priv fn described(mut app: SheetTest) {
     let count = 0u64
     let unavailable = if app.desk.sheet == .Export { "By layer" } else { "Link" }
     let found = false
+    let publish = false
+    let keep = false
     for i in 0..w.slab.shown.id.len() {
         if !(w.slab.shown.kind[i] is .Button) { continue }
         let r = w.slab.shown.presented[i]
@@ -37,6 +39,12 @@ priv fn described(mut app: SheetTest) {
             assert (node.flags & ui.DISABLED) != 0
             found = true
         }
+        if app.last is .Some(.Say(entry)) && (entry.title == "Publish" || entry.title == "Keep exports") {
+            if entry.title == "Publish" { publish = true } else { keep = true }
+            w.input_with(mut app, .Down { x, y }, show_sheet, receive)
+            w.input_with(mut app, .Up { x, y }, show_sheet, receive)
+            assert app.last == .Some(.Publish)
+        }
         if (node.flags & ui.DISABLED) != 0 {
             w.input_with(mut app, .Down { x, y }, show_sheet, receive)
             w.input_with(mut app, .Up { x, y }, show_sheet, receive)
@@ -45,6 +53,7 @@ priv fn described(mut app: SheetTest) {
         count += 1
     }
     assert count > 1 && found
+    assert publish == (app.desk.sheet == .Export) && keep == publish
     w.input_with(mut app, .Key { key: .Escape }, show_sheet, receive)
     assert app.last == .Some(.Close)
     app.last = .None

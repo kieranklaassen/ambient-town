@@ -7,7 +7,7 @@ original in live-mix.
 It needs `kkf`, Clang and Blood 0.0.22 on the path, and three checkouts: the
 private `kkfonie-plugins` and `kkfonie-lang` side by side, and `kkfonie-studio`
 at the commit that `package.json` pins for live-mix (`3e6fae9577`). Use
-`ambient-town-sine` (`721d65ea10`) in `kkfonie-plugins` and
+`ambient-town-sine` (`fb960e3427`) in `kkfonie-plugins` and
 `ambient-town-voices` (`c66a4129cb`) in `kkfonie-lang`.
 Ember needs ordered key history for Mono and Legato. Felt uses a voice limit
 and sostenuto protection. Glitch Kit lets each hit end while a key stays
@@ -38,7 +38,9 @@ The menu lists the live-mix instruments and effects. The player gets Zone
 Sampler separately in `catalog.zone_sampler` (`zoneSampler` in JSON). A full
 build or one naming `zone-sampler` writes `zone_sampler.dylib` alongside the
 catalog. The player supplies the stereo recording for slot 0 and sets times in
-seconds. A sound with no compatible KKF version has a
+seconds. Full builds and builds naming `town-tick` also write `town_tick.dylib`.
+The metronome uses `catalog.tick`, outside the menu, with pitch and velocity
+from each note. A sound with no compatible KKF version has a
 `missing` reason instead of a library. Even a partial build checks the device
 and Faust manifests for new ids. The tests also name the browser devices.
 The extra KKF winds use their own ranges. `kkf-flute` and `kkf-clarinet`

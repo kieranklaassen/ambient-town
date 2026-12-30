@@ -173,7 +173,8 @@ fn picked(menu: TopMenu, desk: town.desk.Town, id: str) -> Msg {
             "open" => .OpenPiece
             "save" => .SavePiece
             "as" => .SaveAs
-            _ => .OpenSheet { sheet: .Account, title: "Account" }
+            "account" => .OpenSheet { sheet: .Account, title: "Account" }
+            _ => .Recent(id.clone())
         }
         .KeepSource => .PickKeepSource(id.clone())
         .KeyRoot => for i in 0u64..12 { if NOTES[i] == id { break Msg.ChangeKey(.Root(i.to_u8())) } } else { Msg.CloseMenu }
@@ -202,6 +203,11 @@ priv fn top_rows(mut rows: town.pro.MenuRows, menu: TopMenu, desk: town.desk.Tow
             rows.item("save", "Save", words_for("Save", "Saves the piece to its file.\nKey: ⌘+S."), "⌘S")
             rows.item("as", "Save As…", words_for("Save As…", "Saves the piece to a file you pick.\nKey: ⇧+⌘+S."), "⇧⌘S")
             rows.item("account", "Account…", words_for("Account…", "Opens your account: sign in, save this piece there, and open the pieces you saved there on any machine."))
+            if !desk.recent.is_empty() { rows.head("Open recent", "") }
+            for path in desk.recent {
+                let parts = path.split("/")
+                rows.item(path, parts[parts.len()-1], words_for("Open recent", "Open $path."))
+            }
         }
         .KeepSource => for from in [town.desk.Kept.Played, .Keys, .Input, .Strokes, .Mix] {
             let id = match from { .Played => "played", .Keys => "keys", .Input => "input", .Strokes => "strokes", .Mix => "mix" }
@@ -280,6 +286,7 @@ pub fn menus(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
     if !menu_open(s, desk) { return }
     let l = town.pro.Look.of(desk.scheme)
     if s.menu is .ConfirmNew { confirm_new(mut v, desk, l); return }
+    if s.menu is .Desk { desk_menu(mut v, s, desk, l); return }
     if s.menu is .Rack { rack_menu(s, desk, mut v, l); return }
     // A pressed menu row has focus too. Hiding it while typing is true loses its mouse-up.
     let p = places(desk, mut v, l)

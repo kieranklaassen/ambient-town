@@ -162,9 +162,14 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         .Changed => update(mut s, desk, b, mut out, mut cmds, false)
         .Poll => { s.polling = false; update(mut s, desk, b, mut out, mut cmds, true) }
         .Timeout(id) => timeout(mut s, id)
-        .Answer(_) => {}
+        .Answer(answer) => kept_answer(mut s, answer)
         .Do(e) => {
-            if e.tool == "open_device_window" {
+            if e.tool == "capture_states" {
+                let reply = town.desk.Request { id: e.id, by: .Plugins, ask: .Reply { to: e.id, outcome: .Done } }
+                if !prepare(mut s, desk, move reply, mut cmds) {
+                    let _ = out.ask(.Reply { to: e.id, outcome: .Refused { why: "The plug-ins are busy. Try again." } })
+                }
+            } else if e.tool == "open_device_window" {
                 update(mut s, desk, b, mut out, mut cmds, false)
                 editor(mut s, desk, b, e, mut out)
             } else {

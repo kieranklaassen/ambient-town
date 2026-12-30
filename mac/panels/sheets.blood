@@ -16,6 +16,7 @@ pub enum SheetMsg {
     Close, Section(u64), Dress(town.desk.Scheme), Talk, Details
     Change(Change), Tap, Type { name: str, value: str }, Apply(str)
     FocusSearch, Search(town.pro.SearchEvent), Run(u64)
+    Field { tool: str, with: std.json.Value }
 }
 
 pub enum Change {
@@ -42,7 +43,7 @@ priv fn tapped(mut taps: Vec<u64>, now: u64) -> Option<f64> {
         let last = taps[taps.len() - 1]
         if now <= last || now - last > 2000000000 { taps = [] }
     }
-    if taps.len() == 5 { let _ = taps.remove(0) catch { _ => return .None } }
+    if taps.len() == 5 { taps = [taps[1], taps[2], taps[3], taps[4]] }
     taps.push(now)
     if taps.len() < 2 { return .None }
     .Some(std.f64.round(60000000000.0 * (taps.len() - 1).to_f64() / (now - taps[0]).to_f64()))
@@ -63,23 +64,24 @@ fn figure(name: str, value: str) -> Option<Change> {
     if name == "signature" {
         let parts = std.text.split(value, "/")
         if parts.len() != 2 { return .None }
-        let beats = std.num.parse_u64(parts[0]) catch { _ => return .None }
-        let unit = std.num.parse_u64(parts[1]) catch { _ => return .None }
+        let beats = std.num.parse_u64(parts[0]) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+        let unit = std.num.parse_u64(parts[1]) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
         if beats < 1 || beats > 32 || !(unit == 2 || unit == 4 || unit == 8 || unit == 16) || beats * 4 < unit || beats * 4 > 16 * unit { return .None }
         return .Some(.Signature(beats, unit))
     }
     if name == "length" || name == "bars" {
-        let n = std.num.parse_u64(value) catch { _ => return .None }
+        let n = std.num.parse_u64(value) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
         return if n > 0 { .Some(.Bars(n)) } else { .None }
     }
     if name != "tempo" && name != "bpm" { return .None }
-    let n = std.num.parse_f64(value) catch { _ => return .None }
+    let n = std.num.parse_f64(value) catch { std.Malformed { .. } => return .None }
     if n.is_finite() && n > 0.0 { .Some(.Tempo(n)) } else { .None }
 }
 
 fn sheet_on(mut s: State, desk: town.desk.Town, move m: SheetMsg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
     match move m {
         .Close => show_sheet(mut s, .None, "Close", mut out, mut cmds)
+        .Field { tool, with } => ask_named(mut s, mut out, "Field", .Have { part: .Field, tool: move tool, with: move with })
         .Details => s.sheets.details = !s.sheets.details
         .Section(n) => s.sheets.section = n
         .Dress(scheme) => if scheme != desk.scheme { ask_named(mut s, mut out, "Colour scheme", .Dress(scheme)) }

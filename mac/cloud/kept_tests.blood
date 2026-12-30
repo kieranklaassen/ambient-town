@@ -1,0 +1,264 @@
+namespace town.cloud
+
+priv fn test_exports() -> State {
+    State { started: true, server: .Some("https://example.org"), kept_dir: "/prefs", account: .Some(Account { email: "test@example.org" }), token: SecretToken.from_str("test-token"), link_doc_number: 7 }
+}
+
+priv fn ask_export(id: u64, tool: str, with: std.json.Value) -> Msg {
+    .Do(town.desk.Errand { id, tool: tool.clone(), with: with.clone() })
+}
+
+priv fn turn(mut s: State, desk: town.desk.Town, move msg: Msg, b: Bench, mut a: town.desk.Asks) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, town.net.Net, Keychain } {
+    let c = ui.Cmds.new<Msg>()
+    drain_bench(b)
+    on(mut s, desk, move msg, b, mut a, mut c)
+}
+
+priv fn answer_export(text: str) needs { town.net.TestControl } {
+    let body: Vec<u8> = []
+    body.push_bytes(text)
+    town.net.TestControl.push(.Answer(town.net.Answer { status: 200, headers: [], body }))
+}
+
+priv const LIST: str = "{\"exports\":[{\"uid\":\"web_1234\",\"name\":\"Web.mp3\",\"format\":\"mp3\",\"status\":\"kept\",\"duration\":12.3,\"byte_size\":1024,\"bytes_received\":1024,\"url\":\"https://other.example/file\"}],\"used\":{\"files\":1,\"bytes\":1024},\"limits\":{\"files\":100,\"bytes\":5368709120,\"file_bytes\":1258291200}}"
+
+test "get_kept_exports reads the room and builds the audio address itself" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = test_exports()
+        let b = Bench.new()
+        defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        let desk = test_town(test_doc(7), false)
+        answer_export(LIST)
+        turn(mut s, desk, ask_export(1, "get_kept_exports", .Null), b, mut a)
+        turn(mut s, desk, .Look, b, mut a)
+        let sent = town.net.TestControl.sent()
+        assert sent.len() == 1 && sent[0].method == "GET" && sent[0].url == "https://example.org/exports" && sent[0].body.is_empty()
+        let .Reply { outcome: .Told(v), .. } = a.all[0].ask else { assert false; return }
+        assert text_at(v, "state") == "ready" && count_at(field(v, "limits"), "files") == 100
+        assert contains_str(v.encode(), "https://example.org/exports/web_1234/audio") && !contains_str(v.encode(), "other.example")
+    }
+}
+
+test "the kept audio gate is separate and accepts only one exact GET" {
+    let path = "/exports/web_1234/audio"
+    assert allowed(.ExportAudio, "GET", path) && !allowed(.Account, "GET", path)
+    for method in ["PUT", "POST", "DELETE", "get"] { assert !allowed(.ExportAudio, method, path) }
+    for bad in ["$path?offset=1", "$path/", "/exports/1234567/audio", "/exports/../../foo/audio", "/exports/web%2F1234/audio", "/library/42/audio", "https://example.org$path"] {
+        assert !allowed(.ExportAudio, "GET", bad)
+    }
+}
+
+priv fn audio_fixture(wav: bool) -> Vec<u8> {
+    let body: Vec<u8> = []
+    if wav { body.push_bytes("RIFF1234WAVE") } else { body.push_bytes("ID3") }
+    while body.len() < 1024 { body.push(17u8) }
+    body
+}
+
+priv fn rendered(both: bool) -> Msg needs { std.sys.Fs } {
+    let files: Vec<ExportFile> = []
+    for wav in [true, false] {
+        if !wav && !both { continue }
+        let name = if wav { "Home.wav" } else { "Home.mp3" }
+        let path = "/$name"
+        let data = audio_fixture(wav)
+        std.sys.Fs.write(path, data) catch { _ => assert false }
+        files.push(ExportFile { path, name, bytes: 1024 })
+    }
+    .Exported { era: 0, number: 7, files, duration: 12.5, lufs: -16.24, peak: -0.94 }
+}
+
+priv fn upload_reply(uid: str, count: u64) needs { town.net.TestControl } {
+    let status = if count == 1024 { "kept" } else { "receiving" }
+    answer_export("{\"uid\":\"$uid\",\"status\":\"$status\",\"byte_size\":1024,\"bytes_received\":$count}")
+}
+
+test "both files are announced once by default and waitSec sees the last slice kept" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = test_exports()
+        let b = Bench.new()
+        defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        let desk = test_town(test_doc(7), false)
+        s.link = .Some(SessionLink { score_hash: "old", id: .Some(2), name: "Home" })
+        turn(mut s, desk, rendered(true), b, mut a)
+        let wav = s.kept.files[0].uid.clone()
+        let mp3 = s.kept.files[1].uid.clone()
+        assert wav != mp3
+        for uid in [wav, mp3] { upload_reply(uid, 0); upload_reply(uid, 1024) }
+        answer_export(LIST)
+        turn(mut s, desk, ask_export(5, "get_kept_exports", wire([("waitSec", num(10))])), b, mut a)
+        assert a.all.is_empty()
+        for _i in 0..9u64 { turn(mut s, desk, .Look, b, mut a) }
+        let sent = town.net.TestControl.sent()
+        assert sent.len() == 5 && town.net.TestControl.active() == 0
+        for i in 0..2u64 {
+            let post = sent[2*i]
+            let put = sent[2*i+1]
+            let data = std.json.Value.parse_bytes(post.body.view_of()) catch { _ => .Null }
+            let uid = text_at(data, "uid")
+            let name = if i == 0 { "Home.wav" } else { "Home.mp3" }
+            let mime = if i == 0 { "audio/wav" } else { "audio/mpeg" }
+            assert post.url == "https://example.org/exports" && post.method == "POST" && post.header("Content-Type") == .Some("application/json")
+            let expected = std.json.Value.parse("{\"uid\":\"$uid\",\"name\":\"$name\",\"content_type\":\"$mime\",\"byte_size\":1024,\"duration\":12.5,\"lufs\":-16.2,\"peak\":-0.9,\"piece\":\"Home\",\"made_on\":\"Mac app\"}") catch { _ => .Null }
+            assert data == expected
+            assert put.url == "https://example.org/exports/$uid/audio?offset=0" && put.method == "PUT" && put.header("Content-Type") == .Some("application/octet-stream")
+            assert put.body == audio_fixture(i == 0)
+        }
+        assert a.all.len() == 1 && a.all[0].ask is .Reply { to: 5, outcome: .Told(v) } && !text_at(v, "waited").is_empty() && json_bool_field(v, "canKeepLast") == .Some(false)
+        assert s.kept.files[0].state == "kept" && s.kept.files[1].state == "kept"
+    }
+}
+
+test "Keep after off resumes the same uid, corrects an offset and refuses a changed file" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = test_exports()
+        let b = Bench.new()
+        defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        let desk = test_town(test_doc(7), false)
+        std.sys.Env.TestControl.set("TOWN_KEPT", "/prefs")
+        turn(mut s, desk, ask_export(1, "set_keep_exports", wire([("keep", flag(false))])), b, mut a)
+        let fresh = State {}
+        turn(mut fresh, desk, .Begin, b, mut a)
+        turn(mut fresh, desk, .Look, b, mut a)
+        assert !fresh.kept.on
+        turn(mut s, desk, rendered(false), b, mut a)
+        turn(mut s, desk, .Look, b, mut a)
+        assert town.net.TestControl.sent().is_empty()
+        let uid = s.kept.files[0].uid.clone()
+        town.net.TestControl.push(.Fail(.NotReachable))
+        turn(mut s, desk, .Kept(.Last), b, mut a)
+        for _i in 0..3u64 { turn(mut s, desk, .Look, b, mut a) }
+        assert s.kept.files[0].state == "failed"
+        upload_reply(uid, 300)
+        town.net.TestControl.push(.Answer(town.net.Answer { status: 409, headers: [], body: json_body_bytes(wire([("bytes_received", num(512))])) }))
+        town.net.TestControl.push(.Fail(.RedirectRefused))
+        turn(mut s, desk, ask_export(2, "set_keep_exports", wire([("keepLast", flag(true))])), b, mut a)
+        for _i in 0..6u64 { turn(mut s, desk, .Look, b, mut a) }
+        let sent = town.net.TestControl.sent()
+        assert sent.len() == 4 && sent[0].body == sent[1].body
+        assert sent[2].url == "https://example.org/exports/$uid/audio?offset=300" && sent[2].body.len() == 724
+        assert sent[3].url == "https://example.org/exports/$uid/audio?offset=512" && sent[3].body.len() == 512
+        let data = audio_fixture(true)
+        data[30] = 0
+        std.sys.Fs.write("/Home.wav", data) catch { _ => assert false }
+        turn(mut s, desk, .Kept(.Last), b, mut a)
+        for _i in 0..3u64 { turn(mut s, desk, .Look, b, mut a) }
+        assert town.net.TestControl.sent().len() == 4 && contains_str(s.kept.files[0].error, "changed")
+    }
+}
+
+test "Save uses Downloads, not the supplied URL, and never replaces a file; Delete reads the new list" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = test_exports()
+        let b = Bench.new()
+        defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        let desk = test_town(test_doc(7), false)
+        std.sys.Env.TestControl.set("HOME", "/me")
+        std.sys.Fs.make_dir_all("/me/Downloads") catch { _ => assert false }
+        std.sys.Fs.write("/me/Downloads/Web.mp3", [1u8]) catch { _ => assert false }
+        let args = wire([("exportId", word("web_1234"))])
+        answer_export(LIST)
+        town.net.TestControl.push(.Answer(town.net.Answer { status: 200, headers: [], body: audio_fixture(false) }))
+        turn(mut s, desk, ask_export(7, "save_kept_export", args), b, mut a)
+        for _i in 0..6u64 { turn(mut s, desk, .Look, b, mut a) }
+        let original = std.sys.Fs.read("/me/Downloads/Web.mp3") catch { _ => [] }
+        let saved = std.sys.Fs.read("/me/Downloads/Web-2.mp3") catch { _ => [] }
+        assert original == [1u8] && saved == audio_fixture(false)
+        assert a.all.len() == 1 && a.all[0].ask is .Reply { to: 7, outcome: .Told(v) } && text_at(v, "saved") == "Web-2.mp3"
+        turn(mut s, desk, .Kept(.Ask("web_1234")), b, mut a)
+        turn(mut s, desk, .Kept(.Ask("")), b, mut a)
+        turn(mut s, desk, .Kept(.Delete("web_1234")), b, mut a)
+        assert town.net.TestControl.sent().len() == 2
+        answer_export(LIST)
+        answer_export("{\"exports\":[],\"used\":{\"files\":0,\"bytes\":0},\"limits\":{\"files\":100,\"bytes\":5368709120,\"file_bytes\":1258291200}}")
+        turn(mut s, desk, ask_export(8, "delete_kept_export", args), b, mut a)
+        for _i in 0..3u64 { turn(mut s, desk, .Look, b, mut a) }
+        let sent = town.net.TestControl.sent()
+        assert sent.len() == 4 && sent[1].url == "https://example.org/exports/web_1234/audio" && sent[1].method == "GET" && sent[1].body.is_empty()
+        assert sent[1].header("Authorization") == .Some("Bearer test-token")
+        assert sent[3].url == "https://example.org/exports/web_1234" && sent[3].method == "DELETE" && sent[3].body.is_empty()
+        assert a.all.len() == 2 && a.all[1].ask is .Reply { to: 8, outcome: .Told(v) } && text_at(v, "deleted") == "Web.mp3" && count_at(field(v, "used"), "files") == 0
+        assert s.kept.rows.is_empty()
+        turn(mut s, desk, .Kept(.Back), b, mut a)
+        assert a.all[2].ask is .Show(.Export)
+    }
+}
+
+test "old renders, reads and uploads cannot cross a change of piece or account" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        for account in [true, false] {
+            let s = test_exports()
+            let b = Bench.new()
+            defer b.release()
+            let a = town.desk.Asks.new(.Cloud, 1)
+            let desk = test_town(test_doc(7), false)
+            town.net.TestControl.reset()
+            turn(mut s, desk, rendered(true), b, mut a)
+            town.net.TestControl.push(.Hold {})
+            town.net.TestControl.push(.Hold {})
+            turn(mut s, desk, .Look, b, mut a)
+            turn(mut s, desk, ask_export(2, "get_kept_exports", .Null), b, mut a)
+            assert town.net.TestControl.active() == 2
+            if account { s.account_era += 1; s.account = .Some(Account { email: "other@example.org" }) } else { desk.piece.number += 1 }
+            turn(mut s, desk, .Look, b, mut a)
+            turn(mut s, desk, rendered(true), b, mut a)
+            turn(mut s, desk, .Look, b, mut a)
+            assert town.net.TestControl.active() == 0 && town.net.TestControl.sent().len() == 2 && s.kept.files.is_empty()
+            assert a.all.len() == 1 && a.all[0].ask is .Reply { to: 2, outcome: .Refused { .. } }
+        }
+    }
+}
+
+test "a file over eight MiB goes in bounded slices and progress counts the bytes on the wire" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = test_exports()
+        let b = Bench.new()
+        defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        let desk = test_town(test_doc(7), false)
+        let data = std.Vec.zeroed_u8(8388609)
+        data[0] = 73; data[1] = 68; data[2] = 51; data[8388608] = 42
+        std.sys.Fs.write("/Large.mp3", data) catch { _ => assert false }
+        let file = ExportFile { name: "Large.mp3", path: "/Large.mp3", bytes: data.len() }
+        turn(mut s, desk, .Exported { era: 0, number: 7, files: [file], duration: 500.0, lufs: -18.0, peak: -3.0 }, b, mut a)
+        let uid = s.kept.files[0].uid.clone()
+        answer_export("{\"uid\":\"$uid\",\"status\":\"receiving\",\"byte_size\":8388609,\"bytes_received\":0}")
+        let reply = wire([("uid", word(uid)), ("status", word("receiving")), ("byte_size", num(8388609)), ("bytes_received", num(8388608))])
+        town.net.TestControl.push(.Steps { progress: [(4194304, 0)], then: .Answered(town.net.Answer { status: 200, headers: [], body: json_body_bytes(reply) }) })
+        answer_export("{\"uid\":\"$uid\",\"status\":\"kept\",\"byte_size\":8388609,\"bytes_received\":8388609}")
+        answer_export(LIST)
+        for _i in 0..3u64 { turn(mut s, desk, .Look, b, mut a) }
+        assert s.kept.files[0].sent == 4194304 && s.kept.files[0].state == "sending"
+        for _i in 0..4u64 { turn(mut s, desk, .Look, b, mut a) }
+        let sent = town.net.TestControl.sent()
+        assert sent.len() == 4 && sent[1].body.len() == 8388608 && sent[2].body == [42u8]
+        assert sent[2].url == "https://example.org/exports/$uid/audio?offset=8388608" && s.kept.files[0].state == "kept"
+    }
+}
+
+test "opening Publish reads exports only and a short download leaves no file" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = test_exports()
+        let b = Bench.new()
+        defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        let desk = test_town(test_doc(7), false)
+        desk.sheet = .Publish
+        std.sys.Env.TestControl.set("HOME", "/me")
+        std.sys.Fs.make_dir_all("/me/Downloads") catch { _ => assert false }
+        answer_export(LIST)
+        turn(mut s, desk, .Shown, b, mut a)
+        turn(mut s, desk, .Look, b, mut a)
+        assert town.net.TestControl.sent().len() == 1 && s.kept.rows.len() == 1
+        answer_export(LIST)
+        town.net.TestControl.push(.Answer(town.net.Answer { status: 200, headers: [], body: [73u8, 68u8, 51u8] }))
+        turn(mut s, desk, ask_export(42, "save_kept_export", wire([("exportId", word("web_1234"))])), b, mut a)
+        for _i in 0..5u64 { turn(mut s, desk, .Look, b, mut a) }
+        assert a.all.len() == 1 && a.all[0].ask is .Reply { to: 42, outcome: .Refused { .. } }
+        assert !(std.sys.Fs.exists("/me/Downloads/Web.mp3") catch { _ => true })
+    }
+}

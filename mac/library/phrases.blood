@@ -38,7 +38,7 @@ fn preview_recipe(row: SoundEntry, move patch: Patch) -> FactorySound fails { Re
     }
     let sound = FactorySound { id: row.id.clone(), name: row.name.clone(), kind: row.kind.clone(), phrase, patch: move patch,
         duration_sec: 8.0, fade_out_sec: .Some(0.25) }
-    validate_recipe_tuning(sound, "equal")?
+    validate_recipe(sound)?
     sound
 }
 
@@ -64,5 +64,5 @@ fn render_chain(chain: Patch, move dry: town.sound.Frames, cat: town.sound.Catal
     }
     let recipe = FactorySound { id: chain.id.clone(), name: chain.name.clone(), kind: chain.category.clone(), patch: chain.clone(),
         phrase: Phrase { notes: [] }, duration_sec: 8.0, fade_out_sec: .Some(0.25) }
-    render_recipe_with(recipe, 0, .None, cat, dir, chain.id, .Some(move dry))?
+    render_recipe_with(recipe, 0, .None, cat, dir, chain.id, town.play.EQUAL_TUNING, .Some(move dry))?
 }

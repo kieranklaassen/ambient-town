@@ -18,6 +18,7 @@ fn tell_field(mut a: FieldTest, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds
             .Cancel => a.history.cancels(mut a.desk.piece.session.score) catch { _ => assert false }
             .Take(hand) => a.desk.hand = hand.clone()
             .Brush(sound) => a.desk.brush = sound.clone()
+            .Click(on) => a.desk.click = on
             .Seek { sec } => a.desk.at = sec
             _ => {}
         }
@@ -298,7 +299,9 @@ test "the marker keeps its name while crossing the lane and Escape puts it back"
 fn ask_field(mut w: ui.Scene<Msg>, mut a: FieldTest, tool: str, args: std.json.Value) -> std.json.Value {
     let job = town.desk.Errand { id: a.asks.next, tool: tool.clone(), with: args.clone() }
     ui.dispatch_with(mut w, mut a, .Do(job), show_field, tell_field)
-    if a.after_pending() is .Some(id) {
+    // A single set_time can change the piece and then the metronome.
+    for _ in 0..2 {
+        let .Some(id) = a.after_pending() else { break }
         ui.dispatch_with(mut w, mut a, .Answer(town.desk.Answer { id, outcome: .Done }), show_field, tell_field)
     }
     let .Reply { outcome: .Told(result), .. } = a.asks.all[a.asks.all.len() - 1].ask else { assert false; return .Null }
@@ -575,11 +578,21 @@ test "signature changes keep the last stroke, while changing the triplet grid co
     provide { std.sys.Host } {
         let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
         let w = scene(a)
-        let time = ask_field(mut w, mut a, "set_time", std.json.Value.parse(r#"{"signature":"3/4"}"#)?)
+        let time = ask_field(mut w, mut a, "set_time", std.json.Value.parse(r#"{"signature":"3/4","click":true}"#)?)
+        assert a.desk.click && time.get("click")?.as_bool() == .Some(true)
         assert time.get("bars")?.as_f64() == .Some(22.0) && time.get("loopLengthSec")?.as_f64() == .Some(33.0)
         let grid = ask_field(mut w, mut a, "set_time", std.json.Value.parse(r#"{"grid":"1/8","triplets":true,"snap":false}"#)?)
         assert grid.get("snapSec")?.as_f64() == .Some(0.1667) && grid.get("landsOn")?.as_bool() == .Some(false)
+        assert grid.get("click")?.as_bool() == .Some(true)
         assert a.history.back.len() == 1
+        let _ = ask_field(mut w, mut a, "set_time", std.json.Value.parse(r#"{"by":"time"}"#)?)
+        assert a.desk.click
+        let off = ask_field(mut w, mut a, "set_time", std.json.Value.parse(r#"{"click":false}"#)?)
+        assert !a.desk.click && off.get("click")?.as_bool() == .Some(false)
+        let job = town.desk.Errand { id: a.asks.next, tool: "set_time", with: std.json.Value.parse(r#"{"click":true}"#)? }
+        ui.dispatch_with(mut w, mut a, .Do(job), show_field, tell_field)
+        assert a.asks.all[a.asks.all.len()-1].ask is .Reply { outcome: .Refused { .. }, .. }
+        assert !a.desk.click && a.history.back.len() == 2
     }
 }
 

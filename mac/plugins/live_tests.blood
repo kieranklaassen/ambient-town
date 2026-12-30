@@ -117,6 +117,41 @@ test "a late save cannot answer another save and a crashed helper does not print
     }
 }
 
+test "channel edits wait for every Keep and refuse stale settings" {
+    let session = provide { std.sys.Host } { town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)? }
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let desk = piece(move session)
+        desk.piece.session.score.master.inserts.push(instance("other", "Verb"))
+        let b = Bench.new("", "")
+        defer release(move b)
+        let s = State { found: [example()] }
+        let out = town.desk.Asks.new(.Plugins, 100)
+        let cmds = ui.Cmds.new<Msg>()
+        let capture = town.desk.Errand { id: 8, tool: "capture_states", with: .Null }
+        on(mut s, desk, .Do(capture.clone()), mut out, mut cmds, b)
+        on(mut s, desk, .Changed, mut out, mut cmds, b)
+        out.all.clear()
+        for l in s.live { assert notify(b, l.token, .Saved { state: "fresh" }) }
+        on(mut s, desk, .Poll, mut out, mut cmds, b)
+        assert ready(mut s, desk, b, mut out) is .None && out.all.len() == 2
+        assert out.all[0].ask is .Keep { .. } && out.all[1].ask is .Keep { .. }
+        let first = out.all[0].id
+        let last = out.all[1].id
+        out.all.clear()
+        for d in mut desk.piece.session.score.master.inserts { d.state = .Some("fresh") }
+        on(mut s, desk, .Answer(town.desk.Answer { id: last, outcome: .Done }), mut out, mut cmds, b)
+        assert ready(mut s, desk, b, mut out) is .None && out.all.is_empty()
+        on(mut s, desk, .Answer(town.desk.Answer { id: first, outcome: .Done }), mut out, mut cmds, b)
+        assert ready(mut s, desk, b, mut out) is .None && out.all[0].ask is .Reply { to: 8, outcome: .Done }
+        out.all.clear()
+        capture.id = 9
+        on(mut s, desk, .Do(move capture), mut out, mut cmds, b)
+        on(mut s, desk, .Changed, mut out, mut cmds, b)
+        on(mut s, desk, .Timeout(9), mut out, mut cmds, b)
+        assert ready(mut s, desk, b, mut out) is .None && out.all[0].ask is .Reply { to: 9, outcome: .Refused { .. } }
+    }
+}
+
 test "a render uses the offline link only after Apply and closes just that copy" {
     let session = provide { std.sys.Host } { town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)? }
     provide { std.sys.MemFs, std.sys.Env.Test } {

@@ -2,15 +2,14 @@ namespace town.field
 
 fn time_edit(score: town.score.Score, args: std.json.Value) -> town.score.Edit fails { town.piece.Refused } {
     only(args, ["by", "signature", "grid", "triplets", "snap", "click"])?
-    if argument(args, "click").as_bool() ?? false { fail .DoesNotFit { why: "The metronome is not built yet." } }
     let signature = argument(args, "signature").as_str()
     let bpm = signature.is_some() || meter(score).bpm
     if argument(args, "by").as_str() is .Some(by) {
         if by != "time" && by != "bpm" { fail .DoesNotFit { why: "Give time or bpm." } }
         bpm = by == "bpm"
     }
-    if !bpm && (args.get_view("grid").is_some() || args.get_view("triplets").is_some() || args.get_view("snap").is_some()) {
-        fail .DoesNotFit { why: "The field has a grid only while the piece is read by bpm." }
+    if !bpm && (args.get_view("grid").is_some() || args.get_view("triplets").is_some() || args.get_view("snap").is_some() || argument(args, "click").as_bool() == .Some(true)) {
+        fail .DoesNotFit { why: "The field has a grid and a click only while the piece is read by bpm. Give by: bpm with it." }
     }
     if argument(args, "grid").as_str() is .Some(step) {
         let known = false
@@ -33,8 +32,9 @@ fn time_edit(score: town.score.Score, args: std.json.Value) -> town.score.Edit f
     town.piece.time_base(score, base)?
 }
 
-// Keep the local grid only once the piece has accepted the signature and time base.
-fn time_reply(mut s: State, score: town.score.Score, args: std.json.Value) -> town.desk.Outcome {
+// Keep the local grid only after the piece and the metronome accept the change.
+fn time_reply(mut s: State, desk: town.desk.Town, args: std.json.Value) -> town.desk.Outcome {
+    let score = desk.piece.session.score
     if argument(args, "grid").as_str() is .Some(step) {
         for i in 0u64..9 { if STEPS[i] == step { s.grid.index = i } }
     }
@@ -53,7 +53,7 @@ fn time_reply(mut s: State, score: town.score.Score, args: std.json.Value) -> to
     a.push("signature", .Str { value: "${(m.bar / m.count).to_u64()}/${(4.0 / m.count).to_u64()}" })
     a.push("barBeats", number(m.bar)); a.push("bars", number((sec / bar_sec(score)).round()))
     a.push("mostBars", number((1024.0 / m.bar).floor())); a.push("bpm", number(60.0 / beat(score)))
-    a.push("grid", grid.finish()); a.push("click", .Bool { value: false })
+    a.push("grid", grid.finish()); a.push("click", .Bool { value: desk.click })
     a.push("snapSec", number((g.beats(m) * beat(score) * 10000.0).round() / 10000.0))
     a.push("landsOn", .Bool { value: !m.bpm || g.snap })
     a.push("loopLengthSec", number((sec * 10000.0).round() / 10000.0))
