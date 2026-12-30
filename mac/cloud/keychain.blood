@@ -1,0 +1,355 @@
+/// Shareable Mac keychain capability for the account's device token, backed by
+/// `ui.desktop`'s Darwin Keychain C ABI (`blood_ui_desktop_cred_*`) so keychain
+/// calls run off the window's thread on `cloud`'s `Bench`.
+namespace town.cloud
+
+/// Service name under which this app stores its device token in the Mac keychain.
+pub const KEYCHAIN_SERVICE: str = "town.ambient.cloud"
+
+priv const CRED_OK: i32 = 0i32
+priv const CRED_ERR_NOT_FOUND: i32 = -1i32
+priv const CRED_ERR_ACCESS_DENIED: i32 = -2i32
+priv const CRED_ERR_INVALID_KEY: i32 = -3i32
+priv const CRED_ERR_INVALID_SECRET: i32 = -4i32
+priv const CRED_ERR_BUFFER_TOO_SMALL: i32 = -5i32
+priv const CRED_ERR_FAILED: i32 = -6i32
+
+/// Failure from the keychain.
+@derive(Copy, Eq, Show)
+pub enum KeychainError {
+    NotFound
+    InvalidKey
+    InvalidSecret
+    AccessDenied
+    Unsupported
+    Failed
+}
+
+/// Opaque holder for the active device token in memory. Never implements `Show` or `Json`,
+/// so the token cannot be formatted or written into a file.
+pub struct SecretToken {
+    priv bytes: Vec<u8> = []
+}
+
+pub fn SecretToken.empty() -> SecretToken { SecretToken {} }
+
+pub fn SecretToken.from_str(token: str) -> SecretToken {
+    let raw: [u8] = token
+    let out: Vec<u8> = Vec.with_capacity_u8(raw.len)
+    out.push_bytes(raw)
+    SecretToken { bytes: move out }
+}
+
+pub fn SecretToken.from_bytes(move bytes: Vec<u8>) -> SecretToken {
+    SecretToken { bytes: move bytes }
+}
+
+/// Human-readable sentence explaining why the keychain could not keep the sign-in.
+pub fn keychain_error_note(err: KeychainError) -> str {
+    match err {
+        .AccessDenied => "This Mac's keychain was locked or refused access, so your sign-in holds until the app closes."
+        .Unsupported => "This computer has no keychain for the app, so your sign-in holds until the app closes."
+        _ => "This Mac's keychain could not keep the sign-in, so it holds until the app closes."
+    }
+}
+
+pub fn SecretToken.is_empty(t: SecretToken) -> bool { t.bytes.is_empty() }
+
+pub fn SecretToken.clear(mut t: SecretToken) {
+    for b in mut t.bytes { b = 0u8 }
+    std.Vec.zeroize(mut t.bytes)
+    t.bytes = []
+}
+
+/// Extracts the token only for constructing an `Authorization: Bearer ...` header
+/// or storing it into the keychain. Package-private so no other package can read it.
+fn SecretToken.as_bearer_value(t: SecretToken) -> Option<str> {
+    if t.bytes.is_empty() { return .None }
+    let s = std.text.from_utf8(t.bytes.clone()) catch { _ => return .None }
+    .Some("Bearer $s")
+}
+
+fn SecretToken.raw_bytes(t: SecretToken) -> Vec<u8> {
+    t.bytes.clone()
+}
+
+/// Shareable keychain service usable from the `Bench` worker thread.
+pub shareable service Keychain {
+    fn get(service_name: str, account: str) -> Vec<u8> from {} fails { KeychainError }
+    fn set(service_name: str, account: str, secret: [u8]) fails { KeychainError }
+    fn delete(service_name: str, account: str) fails { KeychainError }
+}
+
+/// Shareable Darwin Keychain C ABI bindings, matching `ui.desktop`'s `darwin/keychain_darwin.m`.
+@target(os: "macos")
+pub shareable extern service KeychainSys {
+    priv fn cred_get(
+        svc: [u8],
+        acct: [u8],
+        mut out: [u8],
+        mut out_len: u64,
+    ) -> i32 = "blood_ui_desktop_cred_get"
+
+    priv fn cred_set(
+        svc: [u8],
+        acct: [u8],
+        secret: [u8],
+    ) -> i32 = "blood_ui_desktop_cred_set"
+
+    priv fn cred_delete(
+        svc: [u8],
+        acct: [u8],
+    ) -> i32 = "blood_ui_desktop_cred_delete"
+}
+
+priv fn validate_key_part(value: str) fails { KeychainError } {
+    if value.is_empty() || value.len() > ui.desktop.MAX_CREDENTIAL_KEY_BYTES {
+        fail .InvalidKey
+    }
+    let bs: [u8] = value
+    if std.bytes.find_byte_opt(bs, 0u8) is .Some(_) {
+        fail .InvalidKey
+    }
+}
+
+priv fn validate_key(service_name: str, account: str) fails { KeychainError } {
+    validate_key_part(service_name)?
+    validate_key_part(account)?
+}
+
+priv fn validate_secret(secret: [u8]) fails { KeychainError } {
+    if secret.is_empty() || secret.len() > ui.desktop.MAX_CREDENTIAL_SECRET_BYTES {
+        fail .InvalidSecret
+    }
+}
+
+priv fn status_to_error(code: i32) -> KeychainError {
+    if code == CRED_ERR_NOT_FOUND { .NotFound }
+    else if code == CRED_ERR_ACCESS_DENIED { .AccessDenied }
+    else if code == CRED_ERR_INVALID_KEY { .InvalidKey }
+    else if code == CRED_ERR_INVALID_SECRET { .InvalidSecret }
+    else if code == CRED_ERR_BUFFER_TOO_SMALL || code == CRED_ERR_FAILED { .Failed }
+    else { .Failed }
+}
+
+/// Live Darwin Keychain provider. On non-macOS targets fails with `KeychainError.Unsupported`.
+pub layer Keychain.Live: Keychain needs { KeychainSys } {
+    fn get(service_name: str, account: str) -> Vec<u8> fails { KeychainError } {
+        validate_key(service_name, account)?
+        if !(std.os.target() is .MacOs) { fail .Unsupported }
+        provide { std.mem.Arena } {
+            let buf: [u8] = std.slice.new<u8>(ui.desktop.MAX_CREDENTIAL_SECRET_BYTES, 0u8)
+            defer std.mem.volatile_zero(mut buf)
+            let out_len: u64 = 0u64
+            let rc: i32 = KeychainSys.cred_get(service_name, account, mut buf, mut out_len)
+            if rc != CRED_OK { fail status_to_error(rc) }
+            if out_len == 0u64 || out_len > ui.desktop.MAX_CREDENTIAL_SECRET_BYTES {
+                fail .Failed
+            }
+            let out: Vec<u8> = Vec.with_capacity_u8(out_len)
+            out.push_bytes(buf[0u64..out_len])
+            out
+        }
+    }
+
+    fn set(service_name: str, account: str, secret: [u8]) fails { KeychainError } {
+        validate_key(service_name, account)?
+        validate_secret(secret)?
+        if !(std.os.target() is .MacOs) { fail .Unsupported }
+        let rc: i32 = KeychainSys.cred_set(service_name, account, secret)
+        if rc != CRED_OK { fail status_to_error(rc) }
+    }
+
+    fn delete(service_name: str, account: str) fails { KeychainError } {
+        validate_key(service_name, account)?
+        if !(std.os.target() is .MacOs) { fail .Unsupported }
+        let rc: i32 = KeychainSys.cred_delete(service_name, account)
+        if rc != CRED_OK { fail status_to_error(rc) }
+    }
+}
+
+/// Control handle for `Keychain.Memory` in tests.
+pub shareable service KeychainTestCtrl {
+    fn set_next_error(err: Option<KeychainError>)
+    fn set_always_error(err: Option<KeychainError>)
+    fn use_other_build()
+    fn count() -> u64
+    fn contains(service_name: str, account: str) -> bool
+    fn delete_count() -> u64
+    fn reset()
+}
+
+priv struct MemCredEntry {
+    service_name: str
+    account: str
+    secret: Vec<u8>
+}
+
+priv struct MemCredState {
+    entries: Vec<MemCredEntry> = []
+    next_error: Option<KeychainError> = .None
+    always_error: Option<KeychainError> = .None
+    other_build: bool = false
+    deletes: u64 = 0u64
+}
+
+priv fn mem_cred_empty() -> MemCredState { MemCredState {} }
+
+priv fn mem_cred_find(entries: [MemCredEntry], service_name: str, account: str) -> Option<u64> {
+    for i in 0..entries.len() {
+        if entries[i].service_name == service_name && entries[i].account == account {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn zeroize_bytes(mut secret: Vec<u8>) {
+    for b in mut secret { b = 0u8 }
+    std.Vec.zeroize(mut secret)
+}
+
+priv fn release_mem_cred(move state: std.sync.Shared<std.sync.Mutex<MemCredState>>) {
+    std.sync.Shared.release_mutex_with<MemCredState>(
+        move state,
+        |move st: MemCredState| {
+            let MemCredState { entries, next_error: _, always_error: _, other_build: _, deletes: _ } = move st
+            for entry in mut entries { zeroize_bytes(mut entry.secret) }
+        },
+    )
+}
+
+/// Shareable in-memory keychain for tests on Linux and macOS.
+pub layer Keychain.Memory: Keychain, KeychainTestCtrl {
+    let state: std.sync.Shared<std.sync.Mutex<MemCredState>> =
+        std.sync.Shared.new_mutex<MemCredState>(mem_cred_empty())
+    defer release_mem_cred(move state)
+
+    fn set_next_error(err: Option<KeychainError>) {
+        std.sync.Shared.with_mutex<MemCredState, ()>(state, |mut st: MemCredState| {
+            st.next_error = err
+        })
+    }
+
+    fn set_always_error(err: Option<KeychainError>) {
+        std.sync.Shared.with_mutex<MemCredState, ()>(state, |mut st: MemCredState| {
+            st.always_error = err
+        })
+    }
+
+    fn use_other_build() {
+        std.sync.Shared.with_mutex<MemCredState, ()>(state, |mut st: MemCredState| {
+            st.other_build = true
+        })
+    }
+
+    fn count() -> u64 {
+        std.sync.Shared.with_mutex<MemCredState, u64>(state, |mut st: MemCredState| -> u64 {
+            st.entries.len()
+        })
+    }
+
+    fn contains(service_name: str, account: str) -> bool {
+        std.sync.Shared.with_mutex<MemCredState, bool>(state, |mut st: MemCredState| -> bool {
+            mem_cred_find(st.entries.view_of(), service_name, account) is .Some(_)
+        })
+    }
+
+    fn delete_count() -> u64 {
+        std.sync.Shared.with_mutex<MemCredState, u64>(state, |mut st: MemCredState| -> u64 {
+            st.deletes
+        })
+    }
+
+    fn reset() {
+        std.sync.Shared.with_mutex<MemCredState, ()>(state, |mut st: MemCredState| {
+            for entry in mut st.entries { zeroize_bytes(mut entry.secret) }
+            st = mem_cred_empty()
+        })
+    }
+
+    fn get(service_name: str, account: str) -> Vec<u8> fails { KeychainError } {
+        validate_key(service_name, account)?
+        let err_out: Option<KeychainError> = .None
+        let found: Vec<u8> = []
+        std.sync.Shared.with_mutex<MemCredState, ()>(state, |mut st: MemCredState| {
+            if st.next_error is .Some(err) {
+                st.next_error = .None
+                err_out = .Some(err)
+                return
+            }
+            if st.always_error is .Some(err) {
+                err_out = .Some(err)
+                return
+            }
+            match mem_cred_find(st.entries.view_of(), service_name, account) {
+                .Some(idx) => {
+                    if st.other_build { err_out = .Some(.AccessDenied); return }
+                    found = st.entries[idx].secret.clone()
+                }
+                .None => { err_out = .Some(.NotFound) }
+            }
+        })
+        if err_out is .Some(err) { fail err }
+        found
+    }
+
+    fn set(service_name: str, account: str, secret: [u8]) fails { KeychainError } {
+        validate_key(service_name, account)?
+        validate_secret(secret)?
+        let err_out: Option<KeychainError> = .None
+        std.sync.Shared.with_mutex<MemCredState, ()>(state, |mut st: MemCredState| {
+            if st.next_error is .Some(err) {
+                st.next_error = .None
+                err_out = .Some(err)
+                return
+            }
+            if st.always_error is .Some(err) {
+                err_out = .Some(err)
+                return
+            }
+            let copy: Vec<u8> = Vec.with_capacity_u8(secret.len)
+            copy.push_bytes(secret)
+            match mem_cred_find(st.entries.view_of(), service_name, account) {
+                .Some(idx) => {
+                    zeroize_bytes(mut st.entries[idx].secret)
+                    st.entries[idx].secret = move copy
+                }
+                .None => {
+                    st.entries.push(MemCredEntry {
+                        service_name: service_name.clone()
+                        account: account.clone()
+                        secret: move copy
+                    })
+                }
+            }
+        })
+        if err_out is .Some(err) { fail err }
+    }
+
+    fn delete(service_name: str, account: str) fails { KeychainError } {
+        validate_key(service_name, account)?
+        let err_out: Option<KeychainError> = .None
+        std.sync.Shared.with_mutex<MemCredState, ()>(state, |mut st: MemCredState| {
+            st.deletes += 1u64
+            if st.next_error is .Some(err) {
+                st.next_error = .None
+                err_out = .Some(err)
+                return
+            }
+            if st.always_error is .Some(err) {
+                err_out = .Some(err)
+                return
+            }
+            match mem_cred_find(st.entries.view_of(), service_name, account) {
+                .Some(idx) => {
+                    if st.other_build { err_out = .Some(.Failed); return }
+                    zeroize_bytes(mut st.entries[idx].secret)
+                    try { let _ = st.entries.swap_remove(idx)? } catch { std.NotFound => { err_out = .Some(.NotFound) } }
+                }
+                .None => { err_out = .Some(.NotFound) }
+            }
+        })
+        if err_out is .Some(err) { fail err }
+    }
+}

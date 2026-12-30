@@ -1,0 +1,119 @@
+namespace town.engine
+
+test "the fader tap hears a muted strip and Painted hears the group before its own mute but not muted children" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let s = piece(0, false, false)
+        let muted = plain(); muted.mute = true; muted.level = 0.25
+        let bus = town.score.Destination.Group { id: "clips" }
+        s.groups = [town.score.Group { id: "clips", name: "Painted", destination: .Master, strip: muted.clone() }]
+        s.tracks = [track("鍵", muted, bus, "linear", 0.0), track("two", plain(), bus, "linear", 0.0)]
+        e.listen([.Strip { owner: "鍵" }, .Strip { owner: "two" }, .Painted, .Master])
+        e.show(s, town.sound.Catalog { sounds: [] }); e.play(0.0)
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        for _ in 0..3 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        let blocks = e.heard()
+        assert blocks.len() == 12 && e.heard().is_empty()
+        assert blocks[8].frames.left[44] == 0.125 && blocks[9].frames.right[44] == 0.5
+        assert blocks[10].frames.left[44] == 0.125 && blocks[11].frames.left[44] == 0.0
+        assert read(p, 44) == 0.0
+        e.finish(); town.sound.Library.free(p)
+    } }
+}
+
+test "Master takes the input of the first lifting limiter, subtracting only the latency before the tap" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let catalog = town.sound.Catalog { sounds: [fixture("ambient-limiter", 17)] }
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        for mode in 0..3 {
+            let e = tone()
+            e.give("tone", town.sound.Frames { rate: RATE, left: [0.5, 0.0], right: [] })
+            let s = piece(10, false, false)
+            let d = town.score.Device { id: "a", device_id: "ambient-limiter", params: Map.new() }
+            d.params.insert("autoGain", if mode == 2 { 0.0 } else { 1.0 })
+            let b = d.clone(); b.id = "b"
+            d.bypass = mode == 1
+            s.master.inserts = [d, b]
+            e.show(s, catalog); e.listen([.Master]); e.play(0.0)
+            live(e.clock, p, p + BLOCK * 4, BLOCK)
+            let blocks = e.heard()
+            let delay = mode * 17
+            assert blocks[0].frames.left[10 + delay] == 0.5
+            assert blocks[0].at == .Some(-delay.to_f64() / RATE)
+            assert read(p, 44) == 0.5
+            e.finish()
+        }
+        town.sound.Library.free(p)
+    } }
+}
+
+test "the tap follows stops, identical seeks, pass jumps, tempo and loop boundaries" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        let s = piece(0, false, false)
+        s.tempo = [town.score.Tempo { at_sec: 400.0 / RATE, bpm: 90.0 }]
+        let catalog = town.sound.Catalog { sounds: [] }
+        e.show(s, catalog)
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        for _ in 0..5 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        e.listen([.Master]); live(e.clock, p, p + BLOCK * 4, 17)
+        assert std.ffi.MutPtr.from_raw<Graph>(e.graph.root).read().resting
+        e.play(380.0 / RATE); live(e.clock, p, p + BLOCK * 4, BLOCK)
+        e.seek(e.at()); live(e.clock, p, p + BLOCK * 4, 37)
+        e.go(9); live(e.clock, p, p + BLOCK * 4, 20)
+        s.transport.brace.length_sec = .Some(0.02); e.show(s, catalog)
+        live(e.clock, p, p + BLOCK * 4, 10)
+        e.stop(); live(e.clock, p, p + BLOCK * 4, 12)
+        let b = e.heard()
+        assert b.len() == 8 && b[0].first == 0 && b[0].at is .None && b[0].frames.left[16] == 0.0
+        assert b[1].first == 17 && b[1].frames.left.len() == 20 && b[1].at == .Some(380.0 / RATE)
+        assert b[2].first == 37 && b[2].frames.left.len() == 80 && b[3].at == .Some(0.0)
+        assert b[4].first == 145 && b[4].seek && !b[5].seek && b[7].at is .None
+        for i in 1..8 { assert b[i].turn == b[i - 1].turn + 1 && b[i].speed == 1.0 }
+        e.listen([.Master]); e.listen([]); e.listen([.Keys])
+        live(e.clock, p, p + BLOCK * 4, 12)
+        let next = e.heard()
+        assert next.len() == 1 && next[0].from is .Keys && next[0].first == 0 && e.waiting.is_empty()
+        e.finish(); town.sound.Library.free(p)
+    } }
+}
+
+test "ten seconds of unread sound stay intact and lost blocks leave a gap in first" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone()
+        e.give("tone", town.sound.Frames { rate: RATE, left: [0.5, 0.0], right: [] })
+        e.show(stroke_score(plain(), [long_clip()]), town.sound.Catalog { sounds: [] })
+        e.listen([.Master]); e.play(0.0)
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        for _ in 0..3752 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        let b = e.heard()
+        assert b.len() == 3750 && b[0].frames.left[0] == 0.5 && b[3749].first == 480000 - BLOCK
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        assert e.heard()[0].first == 480000 + 2 * BLOCK
+        e.finish(); town.sound.Library.free(p)
+    } }
+}
+
+test "Keys puts the finger down and up on the same clock as the stopped sound" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+        let folder = std.sys.Env.var("TOWN_KEYS") ?? ""
+        let catalog = town.sound.Catalog { sounds: [] }
+        if folder != "" { catalog = std.json.decode_bytes<town.sound.Catalog>(std.sys.Fs.read("$folder/notes.json")?)? }
+        let e = Engine.offline(folder, catalog)
+        let s = piece(0, false, false); s.tracks = [instrument("keys", "tine")]
+        e.show(s, catalog)
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        for _ in 0..4 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        e.listen([.Keys]); live(e.clock, p, p + BLOCK * 4, 19)
+        e.note_on("keys", town.desk.Note { id: 12, hz: 330.0, force: 0.625 })
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        let b = e.heard()
+        assert b[1].first == 19 && b[1].notes.len() == 1 && b[1].notes[0].down
+        assert b[1].notes[0].at == 19 && b[1].notes[0].hz == 330.0 && b[1].notes[0].force == 0.625
+        for i in 0..BLOCK { assert b[1].frames.left[i] == read(p, i) }
+        e.note_off("keys", 12); live(e.clock, p, p + BLOCK * 4, 44)
+        let up = e.heard()
+        assert up[0].notes[0].at == 147 && up[0].notes[0].id == 12 && !up[0].notes[0].down
+        e.finish(); town.sound.Library.free(p)
+    } }
+}

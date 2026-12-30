@@ -1,0 +1,220 @@
+/// Whole-file persistence for non-secret account metadata, the open piece's link,
+/// and any offline save waiting for the server. Never reads or writes `account.json`
+/// and never writes any token to disk.
+namespace town.cloud
+
+/// Non-secret account file beside the keychain entry. Never named `account.json`.
+pub const CLOUD_ACCOUNT_FILE: str = "cloud-account.json"
+
+/// Open piece's link to the account.
+pub const CLOUD_LINK_FILE: str = "cloud-link.json"
+
+/// Queued offline save metadata and document manifest.
+pub const CLOUD_PENDING_FILE: str = "cloud-pending.json"
+
+/// Folder for binary audio assets belonging to a queued offline save.
+pub const CLOUD_PENDING_DIR: str = "cloud-pending"
+
+/// Resolves the app's kept folder: `TOWN_KEPT` if set and non-empty,
+/// else `~/Library/Application Support/Ambient Town`.
+pub fn resolve_kept_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("TOWN_KEPT") is .Some(dir) {
+        let clean = trim_ascii(dir)
+        if !clean.is_empty() { return clean }
+    }
+    if std.sys.Env.var("HOME") is .Some(home) && !home.is_empty() {
+        return "$home/Library/Application Support/Ambient Town"
+    }
+    ".ambient-town"
+}
+
+/// Writes `bytes` whole to `path`: ensures the directory exists, writes to a sibling
+/// temporary file, then renames it atomically over `path`.
+pub fn write_whole(dir: str, name: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let path = "$dir/$name"
+    let tmp = "$dir/.$name.tmp"
+    std.sys.Fs.write(tmp, bytes)?
+    std.sys.Fs.rename(tmp, path)?
+}
+
+/// Reads non-secret account metadata for `server` from `cloud-account.json`.
+/// Returns `.None` if missing, unreadable, or saved for a different server.
+pub fn read_kept_account(dir: str, server: str) -> Option<Account> needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read("$dir/$CLOUD_ACCOUNT_FILE") catch { _ => return .None }
+    let val = std.json.Value.parse_bytes(raw.view_of()) catch { _ => return .None }
+    let .Some(saved_server) = json_str_field(val, "server") else { return .None }
+    if saved_server != server { return .None }
+    account_from_json(val)
+}
+
+/// Writes non-secret account metadata (`server`, `email`, `name`, `id`, `invites`) whole.
+/// Never contains a token.
+pub fn write_kept_account(dir: str, server: str, account: Account) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let b = std.json.object()
+    b.push("version", std.json.Value.from_u64(1u64))
+    b.push("server", .Str { value: server.clone() })
+    b.push("email", .Str { value: account.email.clone() })
+    match account.name {
+        .Some(n) => b.push("name", .Str { value: n.clone() })
+        .None => b.push("name", .Null)
+    }
+    match account.id {
+        .Some(i) => b.push("id", .Str { value: i.clone() })
+        .None => b.push("id", .Null)
+    }
+    b.push("invites", .Bool { value: account.invites })
+    let text = "${b.finish().encode()}\n"
+    let bytes: Vec<u8> = []
+    let raw: [u8] = text
+    bytes.push_bytes(raw)
+    write_whole(dir, CLOUD_ACCOUNT_FILE, bytes)?
+}
+
+/// Removes `cloud-account.json` if present.
+pub fn remove_kept_account(dir: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.remove("$dir/$CLOUD_ACCOUNT_FILE")
+}
+
+/// Reads the kept `SessionLink` from `cloud-link.json`.
+pub fn read_kept_link(dir: str) -> Option<SessionLink> needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read("$dir/$CLOUD_LINK_FILE") catch { _ => return .None }
+    let val = std.json.Value.parse_bytes(raw.view_of()) catch { _ => return .None }
+    let .Some(name) = json_str_field(val, "name") else { return .None }
+    let id = json_i64_field(val, "id")
+    let revision = json_i64_field(val, "revision")
+    let account = json_str_field(val, "account")
+    let shared_by = json_str_field(val, "shared_by")
+    let edited = json_bool_field(val, "edited") ?? false
+    let behind = json_bool_field(val, "behind") ?? false
+    let .Some(score_hash) = json_str_field(val, "sha256") else { return .None }
+    if id is .None { return .None }
+    .Some(SessionLink { id, name, revision, account, shared_by, edited, behind, score_hash })
+}
+
+/// Writes or removes `cloud-link.json` whole.
+pub fn write_kept_link(dir: str, link: Option<SessionLink>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    match link {
+        .None => { let _ = try std.sys.Fs.remove("$dir/$CLOUD_LINK_FILE") }
+        .Some(l) => {
+            let b = std.json.object()
+            b.push("version", std.json.Value.from_u64(1u64))
+            match l.id {
+                .Some(id) => b.push("id", std.json.Value.from_i64(id))
+                .None => b.push("id", .Null)
+            }
+            b.push("name", .Str { value: l.name.clone() })
+            b.push("sha256", .Str { value: l.score_hash.clone() })
+            match l.revision {
+                .Some(r) => b.push("revision", std.json.Value.from_i64(r))
+                .None => b.push("revision", .Null)
+            }
+            match l.account {
+                .Some(a) => b.push("account", .Str { value: a.clone() })
+                .None => b.push("account", .Null)
+            }
+            match l.shared_by {
+                .Some(sb) => b.push("shared_by", .Str { value: sb.clone() })
+                .None => b.push("shared_by", .Null)
+            }
+            b.push("edited", .Bool { value: l.edited })
+            b.push("behind", .Bool { value: l.behind })
+            let text = "${b.finish().encode()}\n"
+            let bytes: Vec<u8> = []
+            let raw: [u8] = text
+            bytes.push_bytes(raw)
+            write_whole(dir, CLOUD_LINK_FILE, bytes)?
+        }
+    }
+}
+
+/// Writes a queued offline save whole (each binary asset written whole first, then `cloud-pending.json` last).
+pub fn write_pending_save(dir: str, pending: PendingSave, doc: town.score.Document) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let assets_dir = "$dir/$CLOUD_PENDING_DIR/${pending.key}"
+    std.sys.Fs.make_dir_all("$dir/$CLOUD_PENDING_DIR")?
+    std.sys.Fs.create_dir_mode(assets_dir, 0o700u32)?
+
+    let asset_keys = std.buf.new<std.json.Value>()
+    let idx: u64 = 0u64
+    for (k, bytes) in doc.assets.entries() {
+        let slot_file = "asset-$idx.bin"
+        write_whole(assets_dir, slot_file, bytes)?
+        let entry = std.json.object()
+        entry.push("key", .Str { value: k.clone() })
+        asset_keys.push(entry.finish())
+        idx += 1u64
+    }
+
+    let session_json = std.json.Value.parse(std.json.encode(doc.session)) catch { _ => fail std.sys.io(.Invalid, assets_dir) }
+    let b = std.json.object()
+    b.push("version", std.json.Value.from_u64(1u64))
+    b.push("name", .Str { value: pending.name.clone() })
+    match pending.over_id {
+        .Some(id) => b.push("over_id", std.json.Value.from_i64(id))
+        .None => b.push("over_id", .Null)
+    }
+    match pending.over_revision {
+        .Some(r) => b.push("over_revision", std.json.Value.from_i64(r))
+        .None => b.push("over_revision", .Null)
+    }
+    match pending.over_account {
+        .Some(a) => b.push("over_account", .Str { value: a.clone() })
+        .None => b.push("over_account", .Null)
+    }
+    match pending.shared_by {
+        .Some(sb) => b.push("shared_by", .Str { value: sb.clone() })
+        .None => b.push("shared_by", .Null)
+    }
+    b.push("is_copy", .Bool { value: pending.is_copy })
+    b.push("session", session_json)
+    b.push("assets", .List { items: asset_keys })
+
+    let text = "${b.finish().encode()}\n"
+    let out: Vec<u8> = []
+    let raw: [u8] = text
+    out.push_bytes(raw)
+    write_whole(assets_dir, CLOUD_PENDING_FILE, out)?
+}
+
+/// Only a folder with a finished manifest is a save.
+pub fn pending_saves(dir: str) -> Vec<PendingSave> needs { std.sys.Fs } {
+    let saves: Vec<PendingSave> = []
+    let folders = std.sys.Fs.list("$dir/$CLOUD_PENDING_DIR") catch { _ => return saves }
+    for folder in folders {
+        let key = folder.name
+        let raw = std.sys.Fs.read("$dir/$CLOUD_PENDING_DIR/$key/$CLOUD_PENDING_FILE") catch { _ => continue }
+        let val = std.json.Value.parse_bytes(raw.view_of()) catch { _ => continue }
+        let .Some(name) = json_str_field(val, "name") else { continue }
+        saves.push(PendingSave {
+            key: key.clone()
+            name
+            over_id: json_i64_field(val, "over_id")
+            over_revision: json_i64_field(val, "over_revision")
+            over_account: json_str_field(val, "over_account")
+            shared_by: json_str_field(val, "shared_by")
+            is_copy: json_bool_field(val, "is_copy") ?? false
+        })
+    }
+    saves
+}
+
+pub fn read_pending_save(dir: str, pending: PendingSave) -> Option<town.score.Document> needs { std.sys.Fs } {
+    let assets_dir = "$dir/$CLOUD_PENDING_DIR/${pending.key}"
+    let raw = std.sys.Fs.read("$assets_dir/$CLOUD_PENDING_FILE") catch { _ => return .None }
+    let val = std.json.Value.parse_bytes(raw.view_of()) catch { _ => return .None }
+    if json_str_field(val, "over_account") != pending.over_account { return .None }
+    let .Some(sess_val) = val.get_view("session") else { return .None }
+    let session = std.json.decode<town.score.Session>(sess_val.encode()) catch { _ => return .None }
+    let assets: Map<str, Vec<u8>> = Map.new()
+    let .Some(.List { items }) = val.get_view("assets") else { return .None }
+    for i in 0..items.len() {
+        let .Some(k) = json_str_field(items.get(i), "key") else { return .None }
+        let bytes = std.sys.Fs.read("$assets_dir/asset-$i.bin") catch { _ => return .None }
+        let _ = assets.insert(move k, move bytes)
+    }
+    .Some(town.score.Document { session, assets, number: pending.number ?? 0u64 })
+}
+
+pub fn remove_pending_save(dir: str, key: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.remove_tree("$dir/$CLOUD_PENDING_DIR/$key")
+}

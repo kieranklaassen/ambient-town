@@ -7,6 +7,9 @@ pub struct Property { selector: u32, scope: u32 = 0x676c6f62, element: u32 = 0 }
 pub struct Capture { priv raw: u64 }
 
 pub extern service CoreAudio {
+    fn start(mut thread: u64, attrs: u64, run: u64, context: u64) -> i32 = "pthread_create"
+    fn detach(thread: u64) -> i32 = "pthread_detach"
+    @c_symbol("town_read_devices") fn reader() -> std.ffi.CFn<fn(u64) -> u64>
     fn size(id: u32, address: Property, n: u32, qualifier: u64, mut bytes: u32) -> i32 = "AudioObjectGetPropertyDataSize"
     fn get(id: u32, address: Property, n: u32, qualifier: u64, mut bytes: u32, @ptr mut data: [u8]) -> i32 = "AudioObjectGetPropertyData"
     fn watch(id: u32, address: Property, listener: u64, context: u64) -> i32 = "AudioObjectAddPropertyListener"
@@ -64,6 +67,7 @@ priv const DEVICES: u32 = 0x64657623
 priv const DEFAULT_IN: u32 = 0x64496e20
 priv const DEFAULT_OUT: u32 = 0x644f7574
 priv const RATE: u32 = 0x6e737274
+priv const NAME: u32 = 0x6c6e616d
 
 priv fn data(id: u32, address: Property) -> Vec<u8> needs { CoreAudio } {
     let n: u32 = 0
@@ -101,11 +105,11 @@ priv fn channel_count(id: u32, scope: u32) -> u32 needs { CoreAudio } {
 fn State.watch_audio(mut s: State) needs { CoreAudio, town.sound.Library, std.Unsafe, std.os.Libc } {
     let (read, write) = std.os.unix_pair_nonblocking() catch { _ => { s.audio.watch_error = true; return } }
     s.audio_wake = .Some(std.os.into_raw(move read))
-    s.audio_writer = std.os.into_raw(move write)
-    for selector in [DEVICES, DEFAULT_IN, DEFAULT_OUT] {
-        if CoreAudio.watch(1, Property { selector }, CoreAudio.listener().raw(), s.audio_writer.to_u64()) != 0 { s.audio.watch_error = true }
-    }
-    s.block = completion_block(s.audio_writer)
+    let writer = std.os.into_raw(move write)
+    s.audio_lists = start_reader(writer)
+    if s.audio_lists is .Some(fd) && s.audio.request_list() { signal_audio(fd.to_u64()) }
+    else { s.audio.watch_error = true }
+    s.block = completion_block(writer)
     // Class lookup alone need not keep the framework linked.
     let av = town.sound.Library.open(c"/System/Library/Frameworks/AVFoundation.framework/AVFoundation", 2)
     if av == 0 { return }
@@ -122,11 +126,7 @@ fn State.access(s: State) -> Permission needs { CoreAudio } {
     }
 }
 
-fn State.devices(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) needs { CoreAudio, CoreMidi, std.os.Libc } {
-    if s.audio_wake is .Some(fd) {
-        let bytes = std.Vec.zeroed_u8(1024)
-        let _ = std.os.Libc.read(fd, mut bytes) catch { _ => 0 }
-    }
+priv fn scan(writer: u64, mut previous: Vec<u32>, serial: u64, failed: bool) -> DeviceList needs { CoreAudio, CoreMidi } {
     let ids = data(1, Property { selector: DEVICES })
     let mic = number(1, DEFAULT_IN)
     let speakers = number(1, DEFAULT_OUT)
@@ -136,13 +136,15 @@ fn State.devices(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) ne
     for i in 0..ids.len() / 4 {
         let id = std.bytes.load_u32_le(ids, i * 4)
         let .Some(uid) = label(id, 0x75696420) else { continue }
-        let name = label(id, 0x6c6e616d) ?? uid.clone()
+        let name = label(id, NAME) ?? uid.clone()
         let transport = number(id, 0x7472616e)
         let lower = std.text.lower(name)
         let bluetooth = transport == 0x626c7565 || transport == 0x626c6561 || std.text.contains(lower, "airpods") || std.text.contains(lower, "bluetooth")
-        // A Bluetooth device can enter call mode without changing the list.
-        if s.audio_writer >= 0 && !s.watched.contains(id) {
-            let _ = CoreAudio.watch(id, Property { selector: RATE }, CoreAudio.listener().raw(), s.audio_writer.to_u64())
+        // Renames and Bluetooth call mode need not change the device list.
+        if !previous.contains(id) {
+            for selector in [RATE, NAME] {
+                let _ = CoreAudio.watch(id, Property { selector }, CoreAudio.listener().raw(), writer)
+            }
         }
         watched.push(id)
         let rate = data(id, Property { selector: RATE })
@@ -158,7 +160,88 @@ fn State.devices(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) ne
         d.system = id == speakers
         if d.channels > 0 { outputs.push(move d) }
     }
-    s.watched = move watched
+    previous = move watched
+    DeviceList { serial, inputs, outputs, failed }
+}
+
+// Only descriptors cross into the detached thread. It may outlive the window
+// if CoreAudio waits for a permission prompt, so it cannot borrow the bench.
+priv fn start_reader(writer: i32) -> Option<i32> needs { CoreAudio, std.os.Libc } {
+    let (window, reader) = std.os.unix_pair() catch { _ => { return .None } }
+    let ok = try {
+        std.os.set_nonblocking(window)?
+        std.os.set_option(reader, std.os.SOL_SOCKET, std.os.SO_NOSIGPIPE, 1)?
+        std.os.set_option(window, std.os.SOL_SOCKET, std.os.SO_NOSIGPIPE, 1)?
+        true
+    } catch { _ => false }
+    let fd = std.os.into_raw(move reader)
+    let thread: u64 = 0
+    if !ok || CoreAudio.start(mut thread, 0, CoreAudio.reader().raw(), (writer.to_u64() << 32) | fd.to_u64()) != 0 {
+        std.os.close_quiet(std.os.from_raw(fd))
+        std.os.close_quiet(move window)
+        return .None
+    }
+    let _ = CoreAudio.detach(thread)
+    .Some(std.os.into_raw(move window))
+}
+
+@c_fn("town_read_devices")
+pub fn read_devices(context: u64) -> u64 {
+    provide { std.os.Libc, CoreAudio, CoreMidi } {
+        read_lists((context & 0xffffffff).to_i32(), context >> 32)
+    }
+    0
+}
+
+priv fn read_lists(raw: i32, writer: u64) needs { std.os.Libc, CoreAudio, CoreMidi } {
+    let socket = std.os.from_raw(raw)
+    defer std.os.close_quiet(move socket)
+    let failed = false
+    for selector in [DEVICES, DEFAULT_IN, DEFAULT_OUT] {
+        if CoreAudio.watch(1, Property { selector }, CoreAudio.listener().raw(), writer) != 0 { failed = true }
+    }
+    let watched: Vec<u32> = []
+    let serial = 0u64
+    let request = [0u8]
+    loop {
+        let n = std.os.read(socket, mut request) catch { _ => { return } }
+        if n == 0 { return }
+        serial += 1
+        let text = std.json.encode(scan(writer, mut watched, serial, failed))
+        std.os.write_all(socket, std.bytes.of_str("$text\n")) catch { _ => { return } }
+    }
+}
+
+pub fn stop(mut s: State) needs { std.os.Libc } {
+    if s.audio_lists.take() is .Some(fd) { std.os.close_quiet(std.os.from_raw(fd)) }
+}
+
+fn State.changed(mut s: State) needs { std.os.Libc } {
+    let .Some(fd) = s.audio_wake else { return }
+    let bytes = std.Vec.zeroed_u8(1024)
+    let changed = false
+    loop {
+        let n = std.os.Libc.read(fd, mut bytes) catch { _ => 0 }
+        if n == 0 { break }
+        changed = true
+    }
+    if changed && s.audio_lists is .Some(reader) && s.audio.request_list() { signal_audio(reader.to_u64()) }
+}
+
+fn State.listed_devices(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) needs { CoreAudio, std.os.Libc, std.sys.Fs, std.sys.Env } {
+    let .Some(fd) = s.audio_lists else { return }
+    let bytes = std.Vec.zeroed_u8(8192)
+    let n = std.os.Libc.read(fd, mut bytes) catch { _ => { return } }
+    if n == 0 { stop(mut s); s.audio.watch_error = true; return }
+    // One request at a time: a reply may span reads, but never shares one.
+    for i in 0..n.to_u64() { s.partial.push(bytes[i]) }
+    if bytes[n.to_u64() - 1] != 10 { return }
+    let list = std.json.decode_bytes<DeviceList>(s.partial) catch { _ => { stop(mut s); s.audio.watch_error = true; return } }
+    s.partial.clear()
+    // Both descriptors may be ready in the same turn of the window.
+    s.changed()
     let permission = s.access()
-    s.audio.refresh(move inputs, move outputs, permission, desk, mut out)
+    let before = s.audio.choices.clone()
+    if s.audio.receive_list(move list, permission, desk, mut out) { signal_audio(fd.to_u64()) }
+    if before != s.audio.choices { s.keep() }
 }

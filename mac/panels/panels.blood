@@ -38,9 +38,7 @@ pub struct PendingAsk {
 }
 
 @derive(Eq)
-pub enum EditTarget {
-    StripLevel { owner: str, default_level: f64 }
-}
+pub enum EditTarget { StripLevel { owner: str } }
 
 pub enum Msg {
     Begin
@@ -65,8 +63,15 @@ pub enum Msg {
     OpenSheet { sheet: town.desk.Sheet, title: str }
     ToggleMix
     TogglePerform
+    Letter(u32)
+    Release(u32)
+    ReleaseAll
     Undo
     Redo
+    ComputerKeys
+    MapMode(town.desk.Mapping)
+    WatchPeaks
+    ScrollMix(f32)
     ResetPeaks
     ResetPeak(str)
     SelectStrip(str)
@@ -80,11 +85,11 @@ pub enum Msg {
     DragEnd { kind: DragKind, owner: str, final_val: f64 }
     DragCancel
     ResetControl { kind: DragKind, owner: str, default_val: f64 }
-    StartEdit { target: EditTarget, initial: str }
+    StartEdit { target: EditTarget, field: ui.Id }
+    FocusEdit(ui.Id)
     EditChanged(str)
     CommitEdit
     CancelEdit
-    FieldFocus(bool)
     HoverInfo { key: str, title: str, text: str }
     LeaveInfo(str)
     NotYet { title: str, text: str }
@@ -94,7 +99,9 @@ pub struct State {
     pub bottom: bool = true
     pub info_open: bool = true
     pub prev_tab: town.desk.Tab = .Sound
-    pub typing: bool = false
+    pub before_mix: Option<(town.desk.Tab, bool)> = .None
+    pub held: Vec<u32> = []
+    pub scroll: f32 = 0.0
     pub drag: Option<Drag> = .None
     pub hovered_info: str = ""
     pub peaks: Vec<PeakEntry> = []
@@ -170,11 +177,7 @@ priv fn sync_peaks(mut s: State, desk: town.desk.Town) {
         s.peaks = []
         s.peak_doc = desk.piece.number
     }
-    record_peak(mut s, "master", desk)
-    for t in desk.piece.session.score.tracks {
-        let id = match t { .Audio { id, .. } | .Live { id, .. } | .Instrument { id, .. } => id }
-        record_peak(mut s, id, desk)
-    }
+    desk.levels.for_each { id, _ => record_peak(mut s, id, desk) }
 }
 
 priv fn record_peak(mut s: State, owner: str, desk: town.desk.Town) {
@@ -251,7 +254,7 @@ pub fn solo_count(score: town.score.Score) -> u64 {
     n
 }
 
-priv fn tool_spec(tool: StripTool, channel: StripChannel, kind: SoundKind) -> (str, str, str) {
+fn tool_spec(tool: StripTool, channel: StripChannel, kind: SoundKind) -> (str, str, str) {
     match tool {
         .Eq => {
             let preset = match channel {
@@ -371,6 +374,21 @@ priv fn parse_db_input(text: str) -> Option<f64> {
 priv fn ask_named(mut s: State, mut out: town.desk.Asks, title: str, move what: town.desk.Ask) {
     let id = out.ask(move what)
     s.pending.push(PendingAsk { id, title: title.clone() })
+}
+
+priv fn pick_sound(mut s: State, desk: town.desk.Town, owner: str, mut out: town.desk.Asks) {
+    let score = desk.piece.session.score
+    for t in score.tracks {
+        if t is .Audio { id, clips, .. } && id == owner {
+            for src in score.sources {
+                if id == "brush-${src.id}" || (clips.len() > 0 && clips[0].source_id == src.id) {
+                    ask_named(mut s, mut out, "Sound", .Brush(.Some(src.clone())))
+                    ask_named(mut s, mut out, "Sound", .Have { part: .Field, tool: "set_paint_tool", with: parse_json_or_null(r#"{"tool":"paint"}"#) })
+                    return
+                }
+            }
+        }
+    }
 }
 
 priv fn tab_title(tab: town.desk.Tab) -> str {
@@ -588,14 +606,19 @@ fn shared_track(score: town.score.Score, ids: Vec<str>) -> Option<str> {
     .None
 }
 
+fn in_hand(desk: town.desk.Town) -> str {
+    match desk.hand {
+        .Strip { owner } => owner.clone()
+        .Clips { ids } => shared_track(desk.piece.session.score, ids) ?? ""
+        _ => ""
+    }
+}
+
 /// Returns the currently active sound's `(soundId, name)` if one is in hand or on the brush.
 priv fn current_sound_shown(desk: town.desk.Town) -> (Option<u64>, str) {
     let score = desk.piece.session.score
-    let want_track: str = match desk.hand {
-        .Strip { owner } => owner
-        .Clips { ids } => match shared_track(score, ids) { .Some(id) => id, .None => return (.None, "") }
-        _ => ""
-    }
+    let want_track = in_hand(desk)
+    if desk.hand is .Clips { .. } && want_track == "" { return (.None, "") }
     let want_source: str = match desk.brush {
         .Some(src) => src.id
         .None => ""
@@ -747,25 +770,25 @@ priv fn handle_errand(mut s: State, desk: town.desk.Town, errand: town.desk.Erra
 
 /// Top bar (placeholder until the next pass; keeps the tree compiling).
 pub fn top(_s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.panels.Msg>) {
-    let l = town.pro.Look.own()
+    let l = town.pro.Look.of(desk.scheme)
     v.row("top", ui.Box { h: .Fixed { pt: l.bar }, gap: 16.0, align: .Center, style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets { left: 84.0, top: 0.0, right: l.space, bottom: 0.0 } }) }) { mut v =>
         v.text("name", desk.piece.session.score.name, v.style(l.words(l.text, 1.0)))
         let on = !(desk.playing is .Stopped)
-        v.button_styled("play", if on { "Stop" } else { "Play" }, v.style(ui.Style {
-            pad: ui.Insets.xy(12.0, 4.0), radius: l.radius, font: ui.Font { scale: l.text_size, face: town.pro.JOST }
-            color: .Some(if on { l.on_accent } else { l.text }), bg: .Some(if on { l.accent } else { l.raised })
-        }), if on { .Stop } else { .Play })
+        let action = if on { "Stop" } else { "Play" }
+        let info = town.pro.Info { title: action.clone(), text: if on { "Stops playing." } else { "Starts playing from where the playhead is." } }
+        town.pro.chosen(mut v, "play", action, town.pro.Press { on }, info, l, { move i => Msg.HoverInfo { key: i.title.clone(), title: i.title, text: i.text } }, if on { .Stop } else { .Play })
+        v.key(ui.KeyIn.Char { ch: 'k' }, ui.Mods { cmd: true }, .OpenSheet { sheet: .Find, title: "Find" })
         v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .OpenPiece)
         v.key(ui.KeyIn.Char { ch: 's' }, ui.Mods { cmd: true }, .SavePiece)
         v.text("time", "${(desk.at * 10.0).round() / 10.0}", v.style(l.words(l.muted, 1.0)))
     }
 }
 
-/// Draws the tabs `Mix` and `Sound` (placeholder until the next pass).
 pub fn bottom(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.panels.Msg>) {
     if !s.bottom { return }
-    let l = town.pro.Look.own()
-    v.row("bottom", ui.Box { h: .Fixed { pt: 200.0 }, gap: 1.0, style: v.style(ui.Style { bg: .Some(l.line) }) }) { mut v =>
+    let l = town.pro.Look.of(desk.scheme)
+    if desk.tab is .Mix { mixer(s, desk, mut v, l); return }
+    v.row("bottom", ui.Box { h: .Fixed { pt: 300.0 }, gap: 1.0, style: v.style(ui.Style { bg: .Some(l.line) }) }) { mut v =>
         for track in desk.piece.session.score.tracks {
             let (id, name) = match track { .Audio { id, name, .. } | .Live { id, name, .. } | .Instrument { id, name, .. } => (id.clone(), name.clone()) }
             v.col(id, ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(l.space) }) }) { mut v =>
@@ -775,13 +798,26 @@ pub fn bottom(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pa
     }
 }
 
+/// Draws the menu that is open, over all of the window. The app calls it last.
+pub fn menus(_s: town.panels.State, _desk: town.desk.Town, mut _v: ui.View<town.panels.Msg>) {}
+
 /// Draws the sheets `Settings`, `Shortcuts` and `Find`.
 pub fn sheet(_s: town.panels.State, _desk: town.desk.Town, mut _v: ui.View<town.panels.Msg>) {}
 
-pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.Msg, mut out: town.desk.Asks, mut _cmds: ui.Cmds<town.panels.Msg>) {
-    sync_peaks(mut s, desk)
+pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<town.panels.Msg>) {
     match move msg {
-        .Begin => {}
+        // The app sends `WatchPeaks` each time it has read the levels.
+        .Begin | .WatchPeaks => sync_peaks(mut s, desk)
+        .ScrollMix(x) => s.scroll = x
+        .ComputerKeys => {
+            let with = parse_json_or_null(if desk.keys.computer { r#"{"on":false}"# } else { r#"{"on":true}"# })
+            ask_named(mut s, mut out, "Computer keys", .Have { part: .Play, tool: "set_computer_keys", with })
+        }
+        .MapMode(map) => {
+            let mode = if desk.keys.map == map { "off" } else if map is .Key { "key" } else { "midi" }
+            let with = parse_json_or_null("{\"mode\":\"$mode\"}")
+            ask_named(mut s, mut out, if map is .Key { "Key Map" } else { "MIDI Map" }, .Have { part: .Play, tool: "set_map_mode", with })
+        }
         .Answer(ans) => {
             let title_found: Option<str> = .None
             for p in s.pending {
@@ -866,33 +902,50 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
             ask_named(mut s, mut out, "Save", .Save)
         }
         .TurnTab(tab) => {
+            if !(tab is .Mix) { s.before_mix = .None }
             s.bottom = true
-            if !(desk.tab is .Mix) && !(desk.tab is .Perform) && desk.tab != tab {
+            if !(desk.tab is .Perform) && desk.tab != tab {
                 s.prev_tab = desk.tab
             }
             ask_named(mut s, mut out, tab_title(tab), .Turn(tab))
         }
-        .ToggleFold => { s.bottom = !s.bottom }
+        .ToggleFold => { s.bottom = !s.bottom; s.before_mix = .None }
         .ToggleInfo => { s.info_open = !s.info_open }
         .OpenSheet { sheet, title } => {
             s.menu = .None
             let next: town.desk.Sheet = if desk.sheet == sheet { town.desk.Sheet.None } else { sheet }
             ask_named(mut s, mut out, title, .Show(next))
         }
+        .Release(ch) => s.held.retain { held => held != ch }
+        .ReleaseAll => s.held = []
+        .Letter(ch) => {
+            s.held.push(ch)
+            let action: Msg = match ch {
+                'm' => .ToggleMix
+                'p' => .TogglePerform
+                '?' => .ToggleInfo
+                _ => {
+                    for row in channels(desk) {
+                        if row.selected { break Msg.ToggleSolo { owner: row.owner.clone(), solo: !row.strip.solo } }
+                    } else { return }
+                }
+            }
+            on(mut s, desk, move action, mut out, mut cmds)
+        }
         .ToggleMix => {
             if desk.tab is .Mix && s.bottom {
-                if s.prev_tab is .Mix {
-                    s.bottom = false
-                } else {
-                    ask_named(mut s, mut out, "Mix", .Turn(s.prev_tab))
-                }
+                let (tab, open) = s.before_mix ?? (town.desk.Tab.Mix, false)
+                s.before_mix = .None
+                s.bottom = open
+                if tab != desk.tab { ask_named(mut s, mut out, "Mix", .Turn(tab)) }
             } else {
-                if !(desk.tab is .Mix) { s.prev_tab = desk.tab }
+                s.before_mix = .Some((desk.tab, s.bottom))
                 s.bottom = true
                 ask_named(mut s, mut out, "Mix", .Turn(.Mix))
             }
         }
         .TogglePerform => {
+            s.before_mix = .None
             if desk.tab is .Perform {
                 let target: town.desk.Tab = if s.prev_tab is .Perform { town.desk.Tab.Mix } else { s.prev_tab }
                 ask_named(mut s, mut out, "Perform", .Turn(target))
@@ -909,10 +962,13 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
             s.peaks.retain { p => p.owner != owner }
         }
         .SelectStrip(owner) => {
+            pick_sound(mut s, desk, owner, mut out)
             ask_named(mut s, mut out, "Channel", .Take(.Strip { owner }))
         }
         .OpenChain { tab, owner } => {
+            s.before_mix = .None
             s.bottom = true
+            if tab is .Sound { pick_sound(mut s, desk, owner, mut out) }
             ask_named(mut s, mut out, tab_title(tab), .Take(.Strip { owner }))
             ask_named(mut s, mut out, tab_title(tab), .Turn(tab))
         }
@@ -958,30 +1014,17 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
                 .None => {
                     let id = fresh_device_id(desk.piece.session.score, device_id)
                     let params = preset_params(desk.catalog, device_id, preset_name)
-                    let before_idx: Option<u64> = match tool {
-                        .Eq => {
-                            let found: Option<u64> = .None
-                            for i in 0u64..inserts.len() {
-                                if inserts[i].device_id == "ambient-comp" || inserts[i].device_id == "ambient-limiter" {
-                                    found = .Some(i)
-                                    break
-                                }
-                            }
-                            found
+                    // EQ before Comp before Limit. A desk's channel strip always goes last.
+                    let before_idx: Option<u64> = .None
+                    for i in 0u64..inserts.len() {
+                        let later = inserts[i].device_id
+                        if (tool is .Eq && later == "ambient-comp") || later == "ambient-limiter"
+                            || (owner != "master" && i + 1 == inserts.len() && inserts[i].id.starts_with("desk:")) {
+                            before_idx = .Some(i)
+                            break
                         }
-                        .Comp => {
-                            let found: Option<u64> = .None
-                            for i in 0u64..inserts.len() {
-                                if inserts[i].device_id == "ambient-limiter" {
-                                    found = .Some(i)
-                                    break
-                                }
-                            }
-                            found
-                        }
-                        .Limit => .None
                     }
-                    let dev = town.score.Device { id, device_id, preset: .Some(preset_name), params, bypass: false }
+                    let dev = town.score.Device { id, device_id, params }
                     ask_named(mut s, mut out, tool_name, .Edit(town.score.Edit {
                         operations: [.AddDevice { owner, device: dev, index: before_idx }]
                         label: "$tool_name on"
@@ -994,7 +1037,7 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
         }
         .DragMove { kind, owner, next } => {
             let updated: Option<Drag> = match s.drag {
-                .Some(d) if d.kind == kind && d.owner == owner => .Some(Drag {
+                .Some(d) if d.kind == kind && d.owner == owner && d.last_val != next => .Some(Drag {
                     kind: d.kind
                     owner: d.owner.clone()
                     start_val: d.start_val
@@ -1032,31 +1075,31 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
         .ResetControl { kind, owner, default_val } => {
             s.drag = .None
             s.editing = .None
-            s.typing = false
             let title = match kind { .Level => "Level", .Pan => "Pan" }
             ask_named(mut s, mut out, title, .Edit(strip_edit(kind, owner, default_val)))
         }
-        .StartEdit { target, initial } => {
+        .StartEdit { target, field } => {
             s.editing = .Some(target)
-            s.edit_text = initial
-            s.typing = true
+            s.edit_text = ""
+            // The field replaces the button on the next draw.
+            cmds.after(std.time.millis(1), .FocusEdit(field))
         }
+        .FocusEdit(field) => if s.editing is .Some(_) { cmds.focus(field) }
         .EditChanged(text) => { s.edit_text = text }
         .CommitEdit => {
             if s.editing is .Some(.StripLevel { owner, .. }) {
                 if parse_db_input(s.edit_text) is .Some(db) {
-                    let lvl = fader_db_to_level(db)
+                    let lvl = at_level(owner, db)
                     ask_named(mut s, mut out, "Level", .Edit(strip_edit(.Level, owner, lvl)))
                 }
             }
             s.editing = .None
-            s.typing = false
+            cmds.focus(ui.Id.none())
         }
         .CancelEdit => {
             s.editing = .None
-            s.typing = false
+            cmds.focus(ui.Id.none())
         }
-        .FieldFocus(focused) => { s.typing = focused }
         .HoverInfo { key, title, text } => {
             if s.hovered_info != key {
                 s.hovered_info = key
