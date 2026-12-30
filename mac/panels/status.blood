@@ -1,0 +1,361 @@
+/// The status bar along the foot of the window: Info, Find, hint, history, keyboard/maps, CPU, Settings, Focus, Perform and Mix.
+namespace town.panels
+
+/// Draws one quiet cell in the status bar.
+/// `view_switch` items (Info, Perform, Mix, Focus) show active state by accent ink on a clear ground;
+/// sheet buttons (Key Map, MIDI Map, Settings) lift to `l.raised` while open.
+priv fn status_cell(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    on: bool,
+    view_switch: bool,
+    hovered_info: str,
+    info: Info,
+    move msg: Msg,
+    l: town.pro.Look
+) {
+    let bg = if on && !view_switch { l.raised } else { ui.Color.clear() }
+    let fg = if on { if view_switch { l.accent } else { l.text } } else { l.muted }
+    let h_fg = if on && view_switch { accent_ink(l) } else { l.text }
+    let style = v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(if on && !view_switch { l.raised } else { surface_hover(l) })
+        color: .Some(fg)
+        hover_color: .Some(h_fg)
+        radius: l.radius
+        pad: ui.Insets.xy(6.0, 0.0)
+        font: ui.Font { scale: l.label_size }
+    })
+    v.button_box(key, label, .Hug, .Fill, style, move msg)
+    attach_info(mut v, hovered_info, info)
+}
+
+/// Whether the Perform layer currently has anything active (scene, dial off rest, or sound level override).
+priv fn is_performing(desk: town.desk.Town) -> bool {
+    let p = desk.perform
+    if p.scene is .Some(_) { return true }
+    if p.energy != 1.0 || p.space != 0.5 || p.tone != 0.5 { return true }
+    p.levels.len() > 0
+}
+
+/// Draws the status bar at the bottom of the window.
+pub fn status(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.panels.Msg>) {
+    let l = town.pro.Look.own()
+    let mix_shown = desk.tab is .Mix && s.bottom
+    let perform_shown = desk.tab is .Perform
+    let performing = is_performing(desk)
+
+    v.col("status_wrap", ui.Box {
+        h: .Fixed { pt: 21.0 }
+        style: v.style(ui.Style { bg: .Some(l.panel) })
+    }) { mut v =>
+        v.rect("top_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(l.line) }) })
+        v.row("bar", ui.Box {
+            h: .Fixed { pt: 20.0 }
+            align: .Center
+            pad: ui.Insets { left: 4.0, top: 0.0, right: 4.0, bottom: 0.0, specified: true }
+        }) { mut v =>
+            // Left: Info, Find
+            status_cell(
+                mut v,
+                "info",
+                "Info",
+                s.info_open,
+                true,
+                s.hovered_info,
+                Info {
+                    key: "status:info"
+                    title: "Info"
+                    text: if s.info_open {
+                        "Hides the box in the bottom left corner that says what the control under the pointer does. The bottom bar takes its room.\nKey: ?."
+                    } else {
+                        "Shows a box in the bottom left corner that says what the control under the pointer does.\nKey: ?."
+                    }
+                },
+                .ToggleInfo,
+                l
+            )
+
+            // Find with shortcut hint
+            let find_open = desk.sheet is .Find
+            let find_style = v.style(ui.Style {
+                bg: .Some(if find_open { l.raised } else { ui.Color.clear() })
+                hover_bg: .Some(surface_hover(l))
+                radius: l.radius
+                pad: ui.Insets.xy(6.0, 0.0)
+            })
+            v.row("find", ui.Box { w: .Hug, h: .Fill, gap: 6.0, align: .Center, style: find_style }) { mut v =>
+                v.text("label", "Find", v.style(l.words(if find_open { l.text } else { l.muted }, l.label_size)))
+                v.text("key", "⌘+K", v.style(l.words(l.off, l.hint_size)))
+            }
+            v.on_input({ move ev =>
+                match ev.kind {
+                    .Down { button: .Left, .. } => .Send(.OpenSheet { sheet: .Find, title: "Find" })
+                    k => hover_reply(s.hovered_info.clone(), Info {
+                        key: "status:find"
+                        title: "Find"
+                        text: "Opens a list of everything the app does. Type a few letters of what you want, and Return does it or says where it is. What has no name there goes to the agent, and this bar says what it did.\nKey: ⌘+K."
+                    }, k)
+                }
+            })
+
+            // Middle hint (takes remaining width; hidden while info view is open as in open.png)
+            v.row("hint_wrap", ui.Box {
+                w: .Fill
+                h: .Fill
+                align: .Center
+                pad: ui.Insets { left: 20.0, top: 0.0, right: 12.0, bottom: 0.0, specified: true }
+                style: v.style(ui.Style { clip_children: true })
+            }) { mut v =>
+                if !s.info_open {
+                    v.text(
+                        "hint",
+                        "Drag across the field to paint the brush. Bigger brush, louder. Lower, further away.",
+                        v.style(l.words(l.muted, l.label_size))
+                    )
+                }
+            }
+            attach_info(mut v, s.hovered_info, Info {
+                key: "status:hint"
+                title: "Hint"
+                text: "One line on what the tool in hand does, or on what a press would do to the part of a stroke under the pointer."
+            })
+
+            // Group 1: Undo / Redo
+            let icon_btn_style = v.style(ui.Style {
+                hover_bg: .Some(surface_hover(l))
+                radius: l.radius
+                pad: ui.Insets.xy(5.0, 0.0)
+            })
+            v.row("history", ui.Box { w: .Hug, h: .Fill, gap: 2.0, align: .Center }) { mut v =>
+                v.row("undo", ui.Box { w: .Hug, h: .Fill, align: .Center, style: icon_btn_style }) { mut v =>
+                    v.canvas("icon", ui.Size { w: 12.0, h: 10.0 }) { mut c, _ =>
+                        paint_undo_icon(mut c, l.muted)
+                    }
+                }
+                v.on_input({ move ev =>
+                    match ev.kind {
+                        .Down { button: .Left, .. } => .Send(.Undo)
+                        k => hover_reply(s.hovered_info.clone(), Info {
+                            key: "status:undo"
+                            title: "Undo"
+                            text: "Takes back the last change to the arrangement, whether to a stroke, to the mix or to an effect chain. Press again to go further back.\nKey: ⌘+Z."
+                        }, k)
+                    }
+                })
+
+                v.row("redo", ui.Box { w: .Hug, h: .Fill, align: .Center, style: icon_btn_style }) { mut v =>
+                    v.canvas("icon", ui.Size { w: 12.0, h: 10.0 }) { mut c, _ =>
+                        paint_redo_icon(mut c, l.muted)
+                    }
+                }
+                v.on_input({ move ev =>
+                    match ev.kind {
+                        .Down { button: .Left, .. } => .Send(.Redo)
+                        k => hover_reply(s.hovered_info.clone(), Info {
+                            key: "status:redo"
+                            title: "Redo"
+                            text: "Brings back the change that Undo last took away.\nKey: ⌘+Shift+Z."
+                        }, k)
+                    }
+                })
+            }
+
+            v.spacer("gap_maps", .Fixed { pt: 20.0 }, .Fixed { pt: 1.0 })
+
+            // Group 2: Computer keys (unlit until Town exposes its state), Key Map, MIDI Map
+            v.row("maps", ui.Box { w: .Hug, h: .Fill, gap: 2.0, align: .Center }) { mut v =>
+                let ck_style = v.style(ui.Style {
+                    bg: .Some(ui.Color.clear())
+                    hover_bg: .Some(surface_hover(l))
+                    radius: l.radius
+                    pad: ui.Insets.xy(6.0, 0.0)
+                })
+                v.row("computer_keys", ui.Box { w: .Hug, h: .Fill, gap: 6.0, align: .Center, style: ck_style }) { mut v =>
+                    v.canvas("icon", ui.Size { w: 13.0, h: 10.0 }) { mut c, _ =>
+                        paint_piano_keys_icon(mut c, l.muted)
+                    }
+                    v.text("label", "Computer keys", v.style(l.words(l.muted, l.label_size)))
+                }
+                v.on_input({ move ev =>
+                    match ev.kind {
+                        .Down { button: .Left, .. } => .Send(.NotYet {
+                            title: "Computer keys"
+                            text: "The new app cannot switch computer keys on or off from here yet."
+                        })
+                        k => hover_reply(s.hovered_info.clone(), Info {
+                            key: "status:computer_keys"
+                            title: "Computer keys"
+                            text: "Off: the letters are shortcuts (A the automate tool, S solo, W the whole loop) and play no notes. Turn it on to play the instrument from the computer keyboard.\nKey: N."
+                        }, k)
+                    }
+                })
+
+                let map_open = desk.sheet is .Mapping
+                status_cell(
+                    mut v,
+                    "key_map",
+                    "Key Map",
+                    map_open,
+                    false,
+                    s.hovered_info,
+                    Info {
+                        key: "status:key_map"
+                        title: "Key Map"
+                        text: if map_open {
+                            "Key Map is on: click a marked control or a marker, then press the key it should have. Press again, or Esc, to leave.\nKey: ⌘+Shift+K."
+                        } else {
+                            "Gives keys of the computer keyboard to buttons, markers and knobs: every control that can take one is marked, a click picks one, and the next key pressed is its key. A mapped key is no longer a shortcut or a note.\nKey: ⌘+Shift+K."
+                        }
+                    },
+                    .OpenSheet { sheet: .Mapping, title: "Key Map" },
+                    l
+                )
+                status_cell(
+                    mut v,
+                    "midi_map",
+                    "MIDI Map",
+                    false,
+                    false,
+                    s.hovered_info,
+                    Info {
+                        key: "status:midi_map"
+                        title: "MIDI Map"
+                        text: "Gives the knobs, faders, pads and pedals of a MIDI controller to buttons, markers and knobs: a click picks a marked control, and the next thing moved on the controller is its. MIDI has to be connected first: Connect MIDI, in the sheet What plays the Keys, which Set up inputs in the Play block of the Keys opens.\nKey: ⌘+M."
+                    },
+                    .OpenSheet { sheet: .Mapping, title: "MIDI Map" },
+                    l
+                )
+            }
+
+            v.spacer("gap_sys", .Fixed { pt: 20.0 }, .Fixed { pt: 1.0 })
+
+            // Group 3: CPU (unmeasured -> empty bar and "n/a", matching performance-meter.tsx), Settings
+            v.row("sys", ui.Box { w: .Hug, h: .Fill, gap: 2.0, align: .Center }) { mut v =>
+                let cpu_style = v.style(ui.Style {
+                    hover_bg: .Some(l.raised)
+                    radius: l.radius
+                    pad: ui.Insets.xy(6.0, 0.0)
+                })
+                v.row("cpu", ui.Box { w: .Hug, h: .Fill, gap: 6.0, align: .Center, style: cpu_style }) { mut v =>
+                    v.text("label", "CPU", v.style(l.words(l.muted, l.label_size)))
+                    v.canvas("scale", ui.Size { w: 26.0, h: 4.0 }) { mut c, _ =>
+                        c.line(ui.canvas.Pt.new(0.0, 2.0), ui.canvas.Pt.new(26.0, 2.0), ui.canvas.StrokeStyle { width: 4.0, ink: surface_hover(l) })
+                    }
+                    v.text("figure", "n/a", v.style(l.words(l.muted, l.label_size)))
+                }
+                v.on_input({ move ev =>
+                    match ev.kind {
+                        .Down { button: .Left, .. } => .Send(.NotYet {
+                            title: "CPU"
+                            text: "The new app does not measure CPU load yet."
+                        })
+                        k => hover_reply(s.hovered_info.clone(), Info {
+                            key: "status:cpu"
+                            title: "CPU"
+                            text: "CPU cannot be read on this page. The cell still turns red for a moment when the sound drops out, where the browser counts that.\nA figure that cannot be measured here is shown as missing; none is estimated."
+                        }, k)
+                    }
+                })
+
+                let settings_open = desk.sheet is .Settings
+                status_cell(
+                    mut v,
+                    "settings",
+                    "Settings",
+                    settings_open,
+                    false,
+                    s.hovered_info,
+                    Info {
+                        key: "status:settings"
+                        title: "Settings"
+                        text: if settings_open {
+                            "Closes the settings. Close in the window or a press anywhere outside it does the same.\nKey: Esc."
+                        } else {
+                            "Opens the settings in a window of sections: the colour scheme, the audio devices and buffer, the agent, the list of keyboard shortcuts, Clear field and Sign out."
+                        }
+                    },
+                    .OpenSheet { sheet: .Settings, title: "Settings" },
+                    l
+                )
+            }
+
+            v.spacer("gap_view", .Fixed { pt: 20.0 }, .Fixed { pt: 1.0 })
+
+            // Group 4: Focus, Perform, Mix
+            v.row("views", ui.Box { w: .Hug, h: .Fill, gap: 2.0, align: .Center }) { mut v =>
+                status_cell(
+                    mut v,
+                    "focus",
+                    "Focus",
+                    false,
+                    true,
+                    s.hovered_info,
+                    Info {
+                        key: "status:focus"
+                        title: "Focus mode"
+                        text: "Puts the top bar, the browser, the bottom bar and the status bar away, and leaves the field with one bar under it: a hand of five sounds to draw with, dealt by lot. Leave, at the end of that bar, brings everything back as it was.\nOn a phone and an iPad the app opens this way until it is left once.\nKey: Shift+F twice; once is full screen."
+                    },
+                    .NotYet {
+                        title: "Focus mode"
+                        text: "The new app cannot enter focus mode yet."
+                    },
+                    l
+                )
+
+                // Perform button (turns .Perform tab, with active dot if performing)
+                let perf_style = v.style(ui.Style {
+                    bg: .Some(ui.Color.clear())
+                    hover_bg: .Some(surface_hover(l))
+                    radius: l.radius
+                    pad: ui.Insets.xy(6.0, 0.0)
+                })
+                v.row("perform", ui.Box { w: .Hug, h: .Fill, gap: 4.0, align: .Center, style: perf_style }) { mut v =>
+                    if performing {
+                        v.rect("dot", ui.Box { w: .Fixed { pt: 5.0 }, h: .Fixed { pt: 5.0 }, style: v.style(ui.Style { bg: .Some(l.accent), radius: 2.5 }) })
+                    }
+                    v.text("label", "Perform", v.style(l.words(if perform_shown { l.accent } else { l.muted }, l.label_size)))
+                }
+                let perf_dot_note = if performing {
+                    "\nThe dot says something is being performed now: a sound is out, a dial is off its rest, or a scene is in play. Reset, in the deck, gives the piece back as composed."
+                } else { "" }
+                let perf_text = if perform_shown {
+                    "The bottom bar shows the perform deck: scenes to go to, the sounds that are in, three dials and the cues. Turned off, it shows the chain or the mix again, and what is being performed goes on.$perf_dot_note\nKey: Shift+P."
+                } else {
+                    "Shows the perform deck in the bottom bar: scenes to go to, the sounds that are in, three dials and the cues. What is played there rides on top of the piece and is not written to it.$perf_dot_note\nKey: Shift+P."
+                }
+                v.on_input({ move ev =>
+                    match ev.kind {
+                        .Down { button: .Left, .. } => .Send(.TogglePerform)
+                        k => hover_reply(s.hovered_info.clone(), Info {
+                            key: "status:perform"
+                            title: "Perform"
+                            text: perf_text.clone()
+                        }, k)
+                    }
+                })
+
+                status_cell(
+                    mut v,
+                    "mix",
+                    "Mix",
+                    mix_shown,
+                    true,
+                    s.hovered_info,
+                    Info {
+                        key: "status:mix"
+                        title: "Mix"
+                        text: if mix_shown {
+                            "The bottom bar shows the mix: a strip for every sound, the keys, the mic and the master. Turned off, the bar is as it was before the mix was asked for: on its chain, on the perform deck or folded. A mix that was there all along is folded away.\nKey: M."
+                        } else {
+                            "Shows the mix in the bottom bar, and opens the bar if it is folded: a strip for every sound, the keys, the mic and the master. Pressed again, the bar is as it was before.\nKey: M."
+                        }
+                    },
+                    .ToggleMix,
+                    l
+                )
+            }
+        }
+    }
+}

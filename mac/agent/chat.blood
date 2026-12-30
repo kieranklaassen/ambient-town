@@ -156,6 +156,7 @@ fn Chat.answer(mut c: Chat, answer: town.desk.Answer, desk: town.desk.Town, mut 
     let reply = match answer.outcome {
         .Done => result(call, desk),
         .Told(what) => outcome(what.encode(), false),
+        .Rendered(_) => result(call, desk),
         .Refused { why } => outcome(why, true)
     }
     c.waiting = .None

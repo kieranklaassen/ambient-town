@@ -25,12 +25,12 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Pick the output device the sound goes to | set_audio_output, get_audio_output | no |  |
 | Pick the buffer the output device is asked for, from the smallest to 2048 frames | set_audio_output, get_audio_output | no |  |
 | Connect MIDI keyboards, choose which is listened to, and hold notes with the sustain pedal |  | part | Keyboards connect by themselves, one can be chosen and is remembered, and whole messages go to Play (checked on macOS 27 with a virtual keyboard, no real one). The picker is not drawn. Play decides the notes and holds them under the pedal. Two keyboards with the same name are let go of together. |
-| Export the piece to a file, of one pass of the loop or many | export_audio | part | The export runs from `export_audio` to a WAV in Downloads. The app does not give it the engine's render yet, and there is no sheet. |
-| Choose what an export writes: a WAV, an MP3 or both | export_audio | part | WAV only. MP3 is refused with the reason. |
-| Choose an export's shape: a one shot with its tail, a loop that ends on the loop's edge, or a fade-out that plays on past the last pass and fades to silence | export_audio | part | All three are made from a render. The engine does not play the tail or the lead-in yet, so a one shot ends dry and a loop fails. No sheet. |
+| Export the piece to a file, of one pass of the loop or many | export_audio | part | `export_audio` writes to Downloads from the running app (checked on macOS 27 with the town piece, by an agent in a terminal). The app does not give the engine the piece's sounds when it opens, so until then every export is silent and says so. No sheet. |
+| Choose what an export writes: a WAV, an MP3 or both | export_audio | part | WAV, MP3 or both from one render, by `export_audio`. No sheet. |
+| Choose an export's shape: a one shot with its tail, a loop that ends on the loop's edge, or a fade-out that plays on past the last pass and fades to silence | export_audio | part | All three, by `export_audio`. No sheet. |
 | Set how many seconds an export's fade-out takes | export_audio | part | From `export_audio`. No sheet. |
 | Choose how an export comes in: as the piece is, the whole of it on one slow fade, or layer by layer | export_audio | part | As it is, or on one fade. Layer by layer is refused: it needs a fade for each stroke in the engine. |
 | Set how many seconds an export takes to come in | export_audio | part | From `export_audio`. No sheet. |
 | Set how many passes an export holds | export_audio | part | From `export_audio`. No sheet. |
-| See how far an export is, and how loud the file came out | get_state, export_audio | part | Loudness, peak and length come back with the file. The engine does not say how far a render is, and `get_state` has none of it. |
+| See how far an export is, and how loud the file came out | get_state, export_audio | part | Loudness, peak and length come back with the file, and `Town.bounce` says how far the render is. `get_state` has none of it, and no sheet shows it. Auto gain is not yet applied to the whole file as today. |
 | Play an exported file back, or save it again; play a kept export back from the account |  | no |  |

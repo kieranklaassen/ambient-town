@@ -1,0 +1,110 @@
+namespace town.ports
+
+struct Bits { bytes: std.bytes.Bytes, pending: u64 = 0, used: u64 = 0 }
+
+fn Bits.put(mut b: Bits, value: u64, width: u64) {
+    b.pending = (b.pending << width) | (value & ((1u64 << width) - 1))
+    b.used += width
+    while b.used >= 8 {
+        b.used -= 8
+        b.bytes.push_byte((b.pending >> b.used).to_u8())
+    }
+    b.pending &= (1u64 << b.used) - 1
+}
+
+priv fn width(code: u32) -> u64 { 31 - std.u32.leading_zeros(code).to_u64() }
+
+priv fn pair(book: u64, x: u64, y: u64) -> u32 {
+    PAIR_CODE[BOOK_START[book] + std.num.min(15u64, x) * BOOK_DIM[book] + std.num.min(15u64, y)]
+}
+
+// Sign bits and escapes are separate from the prefix. Among books with the
+// same prefix tree only the narrowest escape that fits can win.
+priv fn cheapest(q: [u64], start: u64, end: u64) -> (u64, u64) {
+    let high: u64 = 0
+    let signs: u64 = 0
+    let escapes: u64 = 0
+    for i in start..end {
+        high = std.num.max(high, q[i])
+        if q[i] > 0 { signs += 1 }
+        if q[i] >= 15 { escapes += 1 }
+    }
+    if high == 0 { return (0, 0) }
+    let best: u64 = 0
+    let cost: u64 = 65536
+    for book in 1..32u64 {
+        let dim = BOOK_DIM[book]
+        if dim == 0 || high >= dim - 1 + (1u64 << LIN_BITS[book]) { continue }
+        if book >= 16 && book != 16 && book != 24 && high < 15 + (1u64 << LIN_BITS[book - 1]) { continue }
+        let bits = signs + escapes * LIN_BITS[book]
+        for i in start / 2..end / 2 {
+            bits += width(pair(book, q[i * 2], q[i * 2 + 1]))
+            if bits >= cost { break }
+        }
+        if bits < cost { cost = bits; best = book }
+    }
+    (best, cost)
+}
+
+@derive(Copy)
+struct Layout {
+    books: [u64; 3] = [0, 0, 0]
+    ends: [u64; 3] = [0, 0, 0]
+    big: u64 = 0
+    last: u64 = 0
+    quad: u64 = 0
+    bits: u64 = 0
+}
+
+priv fn four(q: [u64], i: u64) -> u64 { 8 * q[i] + 4 * q[i + 1] + 2 * q[i + 2] + q[i + 3] }
+
+fn layout_mp3(q: [u64], first: u64, second: u64) -> Layout {
+    let plan = Layout { last: 576 }
+    while plan.last > 0 && q[plan.last - 1] == 0 { plan.last -= 1 }
+    plan.last += plan.last % 2
+    plan.big = plan.last
+    let variable: u64 = 0
+    while plan.big >= 4 {
+        let j = plan.big - 4
+        if q[j] > 1 || q[j + 1] > 1 || q[j + 2] > 1 || q[j + 3] > 1 { break }
+        variable += width(QUAD_CODE[four(q, j)])
+        plan.bits += q[j] + q[j + 1] + q[j + 2] + q[j + 3]
+        plan.big = j
+    }
+    if variable > plan.last - plan.big { plan.quad = 1 }
+    plan.bits += std.num.min(variable, plan.last - plan.big)
+    plan.ends = [std.num.min(first, plan.big), std.num.min(second, plan.big), plan.big]
+    let start: u64 = 0
+    for i in 0..3u64 {
+        let (book, bits) = cheapest(q, start, plan.ends[i])
+        plan.books[i] = book
+        plan.bits += bits
+        start = plan.ends[i]
+    }
+    plan
+}
+
+fn Bits.spectrum(mut b: Bits, plan: Layout, q: [u64], lines: [f64]) {
+    let start: u64 = 0
+    for i in 0..3u64 {
+        let book = plan.books[i]
+        if book != 0 {
+            for j in start / 2..plan.ends[i] / 2 {
+                let code = pair(book, q[2 * j], q[2 * j + 1])
+                b.put(code.to_u64(), width(code))
+                for k in 2 * j..2 * j + 2 {
+                    if q[k] >= 15 { b.put(q[k] - 15, LIN_BITS[book]) }
+                    if q[k] != 0 { b.put(if lines[k] < 0.0 { 1 } else { 0 }, 1) }
+                }
+            }
+        }
+        start = plan.ends[i]
+    }
+    for j in 0..(plan.last - plan.big) / 4 {
+        let at = plan.big + 4 * j
+        let v = four(q, at)
+        if plan.quad == 1 { b.put(15 - v, 4) }
+        else { b.put(QUAD_CODE[v].to_u64(), width(QUAD_CODE[v])) }
+        for k in at..at + 4 { if q[k] != 0 { b.put(if lines[k] < 0.0 { 1 } else { 0 }, 1) } }
+    }
+}

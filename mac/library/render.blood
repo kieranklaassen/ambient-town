@@ -88,19 +88,10 @@ priv fn tuning_name_from(entry: std.json.Value) -> Option<str> {
     if is_key_tuning_id(name) { .Some(move name) } else { .None }
 }
 
-/// The tuning name that holds for `recipe` in `piece`, following `own-tuning.ts` and `tuning-of.ts`.
-fn sound_tuning(recipe: town.library.FactorySound, piece: town.score.Document) -> str {
-    let inst_is_kit = match recipe.patch.instrument {
-        .Some(dev) => is_kit_instrument(dev.device_id)
-        .None => false
-    }
-    if recipe.kit == .Some(true) || inst_is_kit { return "equal" }
-    match recipe.patch.tuning {
-        .Some(t) => if is_key_tuning_id(t) { return t.clone() }
-        .None => {}
-    }
+/// The tuning name specified for `source_id` in `piece.session.score.meta`, or `"equal"` when absent or unknown.
+fn piece_source_tuning(piece: town.score.Document, source_id: str) -> str {
     let .Some(meta) = piece.session.score.meta else { return "equal" }
-    let holder = "brush-${FACTORY_SAMPLE_ID_BASE + recipe.number}"
+    let holder = "brush-$source_id"
     if meta.get_view("tunings") is .Some(tunings) {
         if tunings.get_view(holder) is .Some(own) {
             if tuning_name_from(own) is .Some(name) { return name }
@@ -110,6 +101,40 @@ fn sound_tuning(recipe: town.library.FactorySound, piece: town.score.Document) -
         if tuning_name_from(piece_tuning) is .Some(name) { return name }
     }
     "equal"
+}
+
+/// The tuning name that holds for `recipe` given the piece/track tuning `piece_tuning`.
+fn effective_tuning(recipe: town.library.FactorySound, piece_tuning: str) -> str {
+    let inst_is_kit = match recipe.patch.instrument {
+        .Some(dev) => is_kit_instrument(dev.device_id)
+        .None => false
+    }
+    if recipe.kit == .Some(true) || inst_is_kit { return "equal" }
+    match recipe.patch.tuning {
+        .Some(t) => if is_key_tuning_id(t) { return t.clone() }
+        .None => {}
+    }
+    if is_key_tuning_id(piece_tuning) { piece_tuning.clone() } else { "equal" }
+}
+
+/// The tuning name that holds for `recipe` in `piece`, following `own-tuning.ts` and `tuning-of.ts`.
+fn sound_tuning(recipe: town.library.FactorySound, piece: town.score.Document) -> str {
+    let holder_id = "${FACTORY_SAMPLE_ID_BASE + recipe.number}"
+    effective_tuning(recipe, piece_source_tuning(piece, holder_id))
+}
+
+/// Whether transposing the key changes any note or pitched device parameter of `recipe`.
+fn sound_moves_with_key(recipe: town.library.FactorySound) -> bool {
+    if recipe.kit != .Some(true) && !recipe.phrase.notes.is_empty() { return true }
+    match recipe.patch.instrument {
+        .Some(dev) => if !dev.bypass && !pitched_params(dev.device_id).is_empty() { return true }
+        .None => {}
+    }
+    for i in 0..recipe.patch.effects.len() {
+        let fx = recipe.patch.effects[i]
+        if !fx.bypass && !pitched_params(fx.device_id).is_empty() { return true }
+    }
+    false
 }
 
 /// Equal-temperament frequency in Hz for a MIDI note number (A4 = 440 Hz).
@@ -170,7 +195,7 @@ fn piece_bpm(piece: town.score.Document) -> Option<f64> {
     if piece.session.score.tempo.is_empty() { .None } else { .Some(piece.session.score.tempo[0].bpm) }
 }
 
-priv fn factory_tempo(bpm: f64) -> f64 {
+fn factory_tempo(bpm: f64) -> f64 {
     std.f64.clamp(bpm, MIN_TEMPO, MAX_TEMPO)
 }
 
@@ -490,8 +515,8 @@ fn parse_factory_url(url: str) -> str fails { town.library.RenderError } {
     id
 }
 
-/// Rejects recipes or piece tunings not yet supported in this stage.
-fn validate_recipe(recipe: town.library.FactorySound, piece: town.score.Document) fails { town.library.RenderError } {
+/// Rejects recipes or tuning names not yet supported in this stage.
+fn validate_recipe_tuning(recipe: town.library.FactorySound, piece_tuning: str) fails { town.library.RenderError } {
     if recipe.source.is_some() { fail .NotYet { why: "sounds rendered from another source sound" } }
     if recipe.patch.maker.is_some() { fail .NotYet { why: "patches with a note maker" } }
     if recipe.kit_level == .Some(true) { fail .NotYet { why: "kit-level gain recipes" } }
@@ -501,8 +526,13 @@ fn validate_recipe(recipe: town.library.FactorySound, piece: town.score.Document
             fail .NotYet { why: "note finger expression lines" }
         }
     }
-    let tuning = sound_tuning(recipe, piece)
+    let tuning = effective_tuning(recipe, piece_tuning)
     if tuning != "equal" { fail .NotYet { why: "tuning \"$tuning\"" } }
+}
+
+/// Rejects recipes or piece tunings not yet supported in this stage.
+fn validate_recipe(recipe: town.library.FactorySound, piece: town.score.Document) fails { town.library.RenderError } {
+    validate_recipe_tuning(recipe, piece_source_tuning(piece, "${FACTORY_SAMPLE_ID_BASE + recipe.number}"))?
 }
 
 priv fn load_device(sounds_dir: str, about: town.sound.About, device: town.library.PatchDevice, rate: f64, need_notes: bool) -> town.sound.Sound needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.library.RenderError } {
@@ -574,11 +604,11 @@ priv fn faded_peak_stereo(left: [f32], right: [f32], frames: u64, fade_out: u64)
     peak
 }
 
-/// Renders one already-validated `FactorySound` at 48 kHz against `catalog` and compiled libraries in `sounds_dir`.
-fn render_recipe(recipe: town.library.FactorySound, piece: town.score.Document, catalog: town.sound.Catalog, sounds_dir: str, url: str) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.library.RenderError } {
+/// Renders one already-validated `FactorySound` at 48 kHz for a given key shift and optional piece BPM.
+fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option<f64>, catalog: town.sound.Catalog, sounds_dir: str, url: str) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.library.RenderError } {
     let rate = SAMPLE_RATE
-    let semitones = piece_transpose(piece).to_f64()
-    let ratio = tempo_ratio(recipe.bpm, piece_bpm(piece))
+    let semitones = shift.to_f64()
+    let ratio = tempo_ratio(recipe.bpm, bpm)
 
     // Transform instrument and effects: key transposition first, then tempo scaling.
     let raw_inst = match recipe.patch.instrument {
@@ -791,31 +821,43 @@ fn render_recipe(recipe: town.library.FactorySound, piece: town.score.Document, 
     town.sound.Frames { rate, left: move kept_l, right: move kept_r }
 }
 
+/// Renders one already-validated `FactorySound` at 48 kHz against `catalog` and compiled libraries in `sounds_dir`.
+fn render_recipe(recipe: town.library.FactorySound, piece: town.score.Document, catalog: town.sound.Catalog, sounds_dir: str, url: str) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.library.RenderError } {
+    render_recipe_with(recipe, piece_transpose(piece), piece_bpm(piece), catalog, sounds_dir, url)?
+}
+
+/// Reads and indexes `sounds.json` from `bpath` by sound id.
+fn load_bank_sounds(bpath: str) -> Map<str, town.library.FactorySound> needs { std.sys.Fs } fails { town.library.RenderError } {
+    let archive_bytes = std.sys.Fs.read(bpath) catch { _ => { fail .Unreadable { what: "bank at \"$bpath\"" } } }
+    let sounds = town.library.read_sounds(archive_bytes)?
+    let by_id: Map<str, town.library.FactorySound> = Map.with_capacity(sounds.len())
+    for s in move sounds {
+        let id = s.id.clone()
+        by_id.insert(move id, move s)
+    }
+    by_id
+}
+
+/// Reads `catalog.json` inside `sounds_dir`.
+fn load_catalog(sounds_dir: str) -> town.sound.Catalog needs { std.sys.Fs } fails { town.library.RenderError } {
+    if sounds_dir.is_empty() { fail .Unreadable { what: "TOWN_SOUNDS (empty)" } }
+    let cat_path = std.path.join(sounds_dir, "catalog.json")
+    let cat_bytes = std.sys.Fs.read(cat_path) catch { _ => { fail .Unreadable { what: "catalog at \"$cat_path\"" } } }
+    std.json.decode_bytes<town.sound.Catalog>(cat_bytes) catch { _ => { fail .Unreadable { what: "catalog at \"$cat_path\"" } } }
+}
+
 /// Renders a sound named by `url` at 48 kHz in the key and tempo of `piece`.
 pub fn sound(url: str, piece: town.score.Document) -> town.sound.Frames needs { std.sys.Fs, std.sys.Env, town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.library.RenderError } {
     let id = parse_factory_url(url)?
-
-    let bpath = town.library.bank_path()
-    let archive_bytes = std.sys.Fs.read(bpath) catch { _ => { fail .Unreadable { what: "bank at \"$bpath\"" } } }
-    let sounds = town.library.read_sounds(archive_bytes)?
-    let found: Option<town.library.FactorySound> = .None
-    for i in 0..sounds.len() {
-        if sounds[i].id == id {
-            found = .Some(sounds[i].clone())
-            break
-        }
-    }
-    let .Some(recipe) = move found else { fail .NoSuchSound { url: url.clone() } }
-
-    validate_recipe(recipe, piece)?
+    let sounds = load_bank_sounds(town.library.bank_path())?
+    let .Some(recipe) = sounds.get_view_str(id) else { fail .NoSuchSound { url: url.clone() } }
+    let owned = recipe.to_owned()
+    validate_recipe(owned, piece)?
 
     let sounds_dir = match std.sys.Env.var("TOWN_SOUNDS") {
         .Some(d) => if d.is_empty() { fail .Unreadable { what: "TOWN_SOUNDS (empty)" } } else { move d }
         .None => fail .Unreadable { what: "TOWN_SOUNDS (not set)" }
     }
-    let cat_path = std.path.join(sounds_dir, "catalog.json")
-    let cat_bytes = std.sys.Fs.read(cat_path) catch { _ => { fail .Unreadable { what: "catalog at \"$cat_path\"" } } }
-    let catalog = std.json.decode_bytes<town.sound.Catalog>(cat_bytes) catch { _ => { fail .Unreadable { what: "catalog at \"$cat_path\"" } } }
-
-    render_recipe(recipe, piece, catalog, sounds_dir, url)?
+    let catalog = load_catalog(sounds_dir)?
+    render_recipe(owned, piece, catalog, sounds_dir, url)?
 }

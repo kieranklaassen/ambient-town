@@ -1,0 +1,384 @@
+/// Tests for `town.pro.Look` (all nine schemes) and `town.pro` press controls.
+namespace town.pro.press_tests
+
+@derive(Eq)
+priv enum Msg {
+    Hit { tag: str }
+    Say(town.pro.Info)
+    ToggleSwitch
+    ToggleView
+    ToggleChosen
+    ToggleRecord
+}
+
+priv struct Harness {
+    scheme: town.desk.Scheme = .Graphite
+    switch_on: bool = false
+    view_on: bool = false
+    chosen_on: bool = false
+    record_on: bool = false
+    hits: Vec<str> = []
+    said: Vec<town.pro.Info> = []
+}
+
+priv fn info_of(title: str, text: str) -> town.pro.Info {
+    town.pro.Info { title: title.clone(), text: text.clone() }
+}
+
+priv fn draw_all(s: Harness, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.of(s.scheme)
+    v.col("root", ui.Box { gap: 8.0, style: v.style(ui.Style { bg: .Some(l.ground), pad: ui.Insets.all(8.0) }) }) { mut v =>
+        v.row("row1", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            town.pro.button(mut v, "plain", "Duplicate", town.pro.Press {}, info_of("Duplicate", "Copies the selection."), l, { move i => Msg.Say(move i) }, .Hit { tag: "plain" })
+            town.pro.button(mut v, "plain_off", "Duplicate", town.pro.Press { off: true }, info_of("Duplicate", "Off."), l, { move i => Msg.Say(move i) }, .Hit { tag: "plain_off" })
+            town.pro.main_button(mut v, "main", "Export", town.pro.Press {}, info_of("Export", "Writes audio."), l, { move i => Msg.Say(move i) }, .Hit { tag: "main" })
+            town.pro.main_button(mut v, "main_off", "Export", town.pro.Press { off: true }, info_of("Export", "Off."), l, { move i => Msg.Say(move i) }, .Hit { tag: "main_off" })
+        }
+        v.row("row2", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            town.pro.word(mut v, "word", "File", town.pro.Press {}, info_of("File", "Piece menu."), l, { move i => Msg.Say(move i) }, .Hit { tag: "word" })
+            town.pro.word(mut v, "word_open", "File", town.pro.Press { open: true }, info_of("File", "Open."), l, { move i => Msg.Say(move i) }, .Hit { tag: "word_open" })
+            town.pro.word(mut v, "word_off", "File", town.pro.Press { off: true }, info_of("File", "Off."), l, { move i => Msg.Say(move i) }, .Hit { tag: "word_off" })
+            town.pro.switch(mut v, "sw", "Loop", town.pro.Press { on: s.switch_on }, info_of("Loop", "Loops playback."), l, { move i => Msg.Say(move i) }, .ToggleSwitch)
+            town.pro.view_switch(mut v, "vw", "Follow", town.pro.Press { on: s.view_on }, info_of("Follow", "Follows playhead."), l, { move i => Msg.Say(move i) }, .ToggleView)
+            town.pro.chosen(mut v, "ch", "Paint", town.pro.Press { on: s.chosen_on }, info_of("Paint", "Paint tool."), l, { move i => Msg.Say(move i) }, .ToggleChosen)
+            town.pro.record(mut v, "rec", "Rec", town.pro.Press { on: s.record_on }, info_of("Record", "Records audio."), l, { move i => Msg.Say(move i) }, .ToggleRecord)
+        }
+    }
+}
+
+priv fn on_all(mut s: Harness, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Hit { tag } => { s.hits.push(move tag) }
+        .Say(info) => { s.said.push(move info) }
+        .ToggleSwitch => { s.switch_on = !s.switch_on; s.hits.push("sw") }
+        .ToggleView => { s.view_on = !s.view_on; s.hits.push("vw") }
+        .ToggleChosen => { s.chosen_on = !s.chosen_on; s.hits.push("ch") }
+        .ToggleRecord => { s.record_on = !s.record_on; s.hits.push("rec") }
+    }
+    cmds
+}
+
+priv fn rect_of(w: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
+    let .Some(ix) = w.slab.shown.find(id) else { assert false; return ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
+    w.slab.shown.presented[ix]
+}
+
+priv fn center_of(w: ui.Scene<Msg>, id: ui.Id) -> (f32, f32) {
+    let r = rect_of(w, id)
+    (r.x + r.w * 0.5, r.y + r.h * 0.5)
+}
+
+priv fn click(mut w: ui.Scene<Msg>, mut app: Harness, mut sh: ui.FakeShell, id: ui.Id) {
+    let (x, y) = center_of(w, id)
+    w.input_with(mut app, .Move { x, y }, draw_all, on_all)
+    w.input_with(mut app, .Down { x, y }, draw_all, on_all)
+    w.input_with(mut app, .Up { x, y }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+}
+
+priv fn assert_rgb(c: ui.Color, r: u8, g: u8, b: u8) {
+    assert ui.linear_to_srgb_u8(c.r) == r
+    assert ui.linear_to_srgb_u8(c.g) == g
+    assert ui.linear_to_srgb_u8(c.b) == b
+    assert (ui.clamp01(c.a) * 255.0 + 0.5).to_u8() == 255u8
+}
+
+priv fn near_u8(got: u8, want: u8) -> bool {
+    if got >= want { got - want <= 1u8 } else { want - got <= 1u8 }
+}
+
+priv fn assert_rgb_near(c: ui.Color, r: u8, g: u8, b: u8) {
+    assert near_u8(ui.linear_to_srgb_u8(c.r), r)
+    assert near_u8(ui.linear_to_srgb_u8(c.g), g)
+    assert near_u8(ui.linear_to_srgb_u8(c.b), b)
+    assert (ui.clamp01(c.a) * 255.0 + 0.5).to_u8() == 255u8
+}
+
+test "Look.own, Look.of and Look.over match hand-worked sRGB values on panel and raised" {
+    let own = town.pro.Look.own()
+    let g = town.pro.Look.of(.Graphite)
+    assert own.ground == g.ground && own.panel == g.panel && own.raised == g.raised
+    assert own.accent == g.accent && own.on_accent == g.on_accent && own.press == g.press
+
+    // Graphite on panel (42,48,45): text (226,231,228), accent_fill (127,208,189), press_part 0.08, accent_soft 0.20.
+    // press: (42*0.92 + 226*0.08, 48*0.92 + 231*0.08, 45*0.92 + 228*0.08) = (56.72, 62.64, 59.64) -> (57, 63, 60).
+    // accent_soft: (42*0.80 + 127*0.20, 48*0.80 + 208*0.20, 45*0.80 + 189*0.20) = (59, 80, 73.8) -> (59, 80, 74).
+    assert_rgb(g.ground, 31, 36, 33)
+    assert_rgb(g.panel, 42, 48, 45)
+    assert_rgb(g.accent, 127, 208, 189)
+    assert_rgb(g.record, 215, 54, 75)
+    assert_rgb_near(g.press, 57, 63, 60)
+    assert_rgb_near(g.accent_soft, 59, 80, 74)
+    assert_rgb_near(g.quiet_over, 60, 66, 63)
+    assert_rgb_near(g.view_over, 55, 65, 61)
+
+    // Graphite on raised (58,65,61): press (71.44, 78.28, 74.36) -> (71,78,74); accent_soft (71.8, 93.6, 86.6) -> (72,94,87).
+    let gr = g.over(g.raised)
+    assert_rgb_near(gr.press, 71, 78, 74)
+    assert_rgb_near(gr.accent_soft, 72, 94, 87)
+    assert gr.off == g.off_raised && g.off != g.off_raised
+    assert gr.over(g.panel).off == g.off
+
+    // Paper on panel (235,237,232): text (27,38,34), accent_fill (46,111,99), press_part 0.08, accent_soft 0.15.
+    // press: (218.36, 221.08, 216.16) -> (218, 221, 216).
+    // accent_soft: (206.65, 218.10, 212.05) -> (207, 218, 212).
+    let p = town.pro.Look.of(.Paper)
+    assert_rgb(p.ground, 219, 222, 216)
+    assert_rgb(p.text, 27, 38, 34)
+    assert_rgb(p.accent_fill, 46, 111, 99)
+    assert_rgb_near(p.press, 218, 221, 216)
+    assert_rgb_near(p.accent_soft, 207, 218, 212)
+
+    // Paper on raised (252,252,250): press (234, 234.88, 232.72) -> (234,235,233); accent_soft (221.1, 230.85, 227.35) -> (221,231,227).
+    let pr = p.over(p.raised)
+    assert_rgb_near(pr.press, 234, 235, 233)
+    assert_rgb_near(pr.accent_soft, 221, 231, 227)
+    assert pr.off == p.off_raised
+
+    // Night on panel (30,28,26): text (188,177,162), accent_fill (185,141,78), press_part 0.10, accent_soft 0.20.
+    // press: (45.8, 42.9, 39.6) -> (46, 43, 40).
+    // accent_soft: (61.0, 50.6, 36.4) -> (61, 51, 36).
+    let n = town.pro.Look.of(.Night)
+    assert_rgb_near(n.press, 46, 43, 40)
+    assert_rgb_near(n.accent_soft, 61, 51, 36)
+
+    // Night on raised (40,37,34): press (54.8, 51.0, 46.8) -> (55,51,47); accent_soft (69.0, 57.8, 42.8) -> (69,58,43).
+    let nr = n.over(n.raised)
+    assert_rgb_near(nr.press, 55, 51, 47)
+    assert_rgb_near(nr.accent_soft, 69, 58, 43)
+    assert nr.off == n.off_raised && n.off != n.off_raised
+
+    // Type sizes (scales of 13 pt) and face constants.
+    assert (g.text_size * 13.0 - 13.0).abs() < 0.001
+    assert (g.label_size * 13.0 - 12.0).abs() < 0.001
+    assert (g.number_size * 13.0 - 12.0).abs() < 0.001
+    assert (g.hint_size * 13.0 - 11.0).abs() < 0.001
+    assert (g.title_size * 13.0 - 18.0).abs() < 0.001
+    assert (g.time_size * 13.0 - 22.0).abs() < 0.001
+    assert town.pro.JOST == ui.FACE_USER
+    assert town.pro.MONO == ui.FACE_USER + 1u8
+    assert town.pro.JOST_LIGHT == ui.FACE_USER + 2u8
+    assert town.pro.JOST_MEDIUM == ui.FACE_USER + 3u8
+    let ws = g.words(g.text, g.text_size)
+    assert ws.font.face == town.pro.JOST
+}
+
+test "every pair of schemes differs in every token except the named shared tokens" {
+    // Shared across all nine schemes: record, on_record, mute_fill, on_mute, solo_fill, on_solo_fill.
+    // Shared across subsets of schemes: note, on_clip, record_ring.
+    // Every other token (43 of 52, including quiet_over and view_over) differs for every pair of schemes.
+    let schemes: [town.desk.Scheme; 9] = [
+        .Graphite, .Water, .Dusk, .Night, .Paper, .Sand, .Groovebox, .Chalk, .Mist
+    ]
+    for i in 0u64..9u64 {
+        let a = town.pro.Look.of(schemes[i])
+        let g = town.pro.Look.own()
+        assert a.record == g.record && a.on_record == g.on_record
+        assert a.mute_fill == g.mute_fill && a.on_mute == g.on_mute
+        assert a.solo_fill == g.solo_fill && a.on_solo_fill == g.on_solo_fill
+
+        for j in (i + 1u64)..9u64 {
+            let b = town.pro.Look.of(schemes[j])
+            assert a.ground != b.ground
+            assert a.panel != b.panel
+            assert a.raised != b.raised
+            assert a.sunken != b.sunken
+            assert a.field != b.field
+            assert a.line != b.line
+            assert a.edge != b.edge
+            assert a.text != b.text
+            assert a.muted != b.muted
+            assert a.off != b.off
+            assert a.off_raised != b.off_raised
+            assert a.accent != b.accent
+            assert a.on_accent != b.on_accent
+            assert a.accent_soft != b.accent_soft
+            assert a.accent_fill != b.accent_fill
+            assert a.on_soft != b.on_soft
+            assert a.danger != b.danger
+            assert a.on_danger != b.on_danger
+            assert a.warn != b.warn
+            assert a.mute != b.mute
+            assert a.solo != b.solo
+            assert a.automation != b.automation
+            assert a.playhead != b.playhead
+            for k in 0u64..8u64 { assert a.clip[k] != b.clip[k] }
+            assert a.press != b.press
+            assert a.press_over != b.press_over
+            assert a.press_chosen != b.press_chosen
+            assert a.press_row_over != b.press_row_over
+            assert a.press_row_chosen != b.press_row_chosen
+            assert a.press_muted != b.press_muted
+            assert a.quiet_over != b.quiet_over
+            assert a.view_over != b.view_over
+            assert a.meter != b.meter
+            assert a.meter_warm != b.meter_warm
+            assert a.meter_hot != b.meter_hot
+            assert a.meter_track != b.meter_track
+        }
+    }
+}
+
+test "all seven button kinds lay out to spec heights and click sends their message" {
+    let w = ui.Scene.open<Msg>(128, 800.0, 200.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let app = Harness {}
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+
+    let r1 = ui.key("root").child("row1")
+    let r2 = ui.key("root").child("row2")
+
+    // Heights: 24 pt for regular buttons, 28 pt for main_button.
+    assert rect_of(w, r1.child("plain")).h == 24.0
+    assert rect_of(w, r1.child("plain_off")).h == 24.0
+    assert rect_of(w, r1.child("main")).h == 28.0
+    assert rect_of(w, r1.child("main_off")).h == 28.0
+    assert rect_of(w, r2.child("word")).h == 24.0
+    assert rect_of(w, r2.child("word_open")).h == 24.0
+    assert rect_of(w, r2.child("word_off")).h == 24.0
+    assert rect_of(w, r2.child("sw")).h == 24.0
+    assert rect_of(w, r2.child("vw")).h == 24.0
+    assert rect_of(w, r2.child("ch")).h == 24.0
+    assert rect_of(w, r2.child("rec")).h == 24.0
+
+    // Main button inner action is inset by 1 pt on all sides for its inner focus ring.
+    let mo = rect_of(w, r1.child("main"))
+    let mi = rect_of(w, r1.child("main").child("action"))
+    assert mi.x == mo.x + 1.0 && mi.y == mo.y + 1.0 && mi.w == mo.w - 2.0 && mi.h == mo.h - 2.0
+
+    click(mut w, mut app, mut sh, r1.child("plain"))
+    click(mut w, mut app, mut sh, r1.child("main"))
+    click(mut w, mut app, mut sh, r2.child("word"))
+    click(mut w, mut app, mut sh, r2.child("sw"))
+    click(mut w, mut app, mut sh, r2.child("vw"))
+    click(mut w, mut app, mut sh, r2.child("ch"))
+    click(mut w, mut app, mut sh, r2.child("rec"))
+
+    assert app.hits == ["plain", "main", "word", "sw", "vw", "ch", "rec"]
+    assert app.switch_on && app.view_on && app.chosen_on && app.record_on
+
+    // After turning on, switch/chosen/record inner action is inset by 1 pt; view_switch stays flush.
+    for name in ["sw", "ch", "rec"] {
+        let o = rect_of(w, r2.child(name))
+        let i = rect_of(w, r2.child(name).child("action"))
+        assert i.x == o.x + 1.0 && i.y == o.y + 1.0 && i.w == o.w - 2.0 && i.h == o.h - 2.0
+    }
+    let vo = rect_of(w, r2.child("vw"))
+    let vi = rect_of(w, r2.child("vw").child("action"))
+    assert vi == vo
+}
+
+test "a control that is off sends nothing for press, drag or key and is skipped by Tab" {
+    let w = ui.Scene.open<Msg>(128, 800.0, 200.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let app = Harness {}
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+
+    let r1 = ui.key("root").child("row1")
+    let r2 = ui.key("root").child("row2")
+
+    // Accessibility marks disabled controls with ui.DISABLED.
+    for id in [r1.child("plain_off"), r1.child("main_off"), r2.child("word_off")] {
+        let .Some(node) = w.a11y.node(id) else { assert false; return }
+        assert (node.flags & ui.DISABLED) != 0u8
+    }
+
+    // Blood 0.0.22 couples Tab focusability and pointer hit-testing (projection.blood:757, routes.blood:295),
+    // so a disabled node skipped by Tab cannot also receive Move events for info.
+    for id in [r1.child("plain_off"), r1.child("main_off"), r2.child("word_off")] {
+        let (x, y) = center_of(w, id)
+        w.input_with(mut app, .Move { x, y }, draw_all, on_all)
+        w.input_with(mut app, .Down { x, y }, draw_all, on_all)
+        w.input_with(mut app, .Move { x: x + 10.0, y }, draw_all, on_all)
+        w.input_with(mut app, .Up { x: x + 10.0, y }, draw_all, on_all)
+        w.input_with(mut app, .Key { key: .Space }, draw_all, on_all)
+        w.input_with(mut app, .Key { key: .Enter }, draw_all, on_all)
+    }
+    assert app.hits.is_empty() && app.said.is_empty()
+
+    // Tab walks only enabled controls: plain -> main -> word -> word_open -> sw -> vw -> ch -> rec.
+    let expected: [ui.Id; 8] = [
+        r1.child("plain").child("action")
+        r1.child("main").child("action")
+        r2.child("word").child("action")
+        r2.child("word_open").child("action")
+        r2.child("sw").child("action")
+        r2.child("vw").child("action")
+        r2.child("ch").child("action")
+        r2.child("rec").child("action")
+    ]
+    for exp in expected {
+        w.input_with(mut app, .Key { key: .Tab }, draw_all, on_all)
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+        assert w.focused() == exp
+        assert w.focus_visible()
+        assert w.slab.shown.focus_anchor == ui.NO_NODE
+    }
+    // Space activates the focused button and keeps focus when toggling a switch.
+    w.input_with(mut app, .Key { key: .Space }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    assert app.record_on && w.focused() == r2.child("rec").child("action")
+}
+
+test "info is told once on entering, not on each move inside, and once on Tab focus" {
+    let w = ui.Scene.open<Msg>(128, 800.0, 200.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let app = Harness {}
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+
+    let r1 = ui.key("root").child("row1")
+    let plain = rect_of(w, r1.child("plain"))
+    let main_r = rect_of(w, r1.child("main"))
+
+    // Enter plain button: one Say message.
+    w.input_with(mut app, .Move { x: plain.x + 6.0, y: plain.y + 12.0 }, draw_all, on_all)
+    assert app.said.len() == 1u64
+    assert app.said[0u64] == info_of("Duplicate", "Copies the selection.")
+
+    // Moving further inside the same button (before and after stepping) sends nothing more.
+    w.input_with(mut app, .Move { x: plain.x + 12.0, y: plain.y + 12.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    w.input_with(mut app, .Move { x: plain.x + 18.0, y: plain.y + 12.0 }, draw_all, on_all)
+    assert app.said.len() == 1u64
+
+    // Move outside, then back in: told once again.
+    w.input_with(mut app, .Move { x: 780.0, y: 180.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    w.input_with(mut app, .Move { x: main_r.x + 8.0, y: main_r.y + 14.0 }, draw_all, on_all)
+    assert app.said.len() == 2u64
+    assert app.said[1u64] == info_of("Export", "Writes audio.")
+
+    // Tab brings focus to plain: told once.
+    w.input_with(mut app, .Move { x: 780.0, y: 180.0 }, draw_all, on_all)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+    w.input_with(mut app, .Key { key: .Tab }, draw_all, on_all)
+    assert app.said.len() == 3u64
+    assert app.said[2u64] == info_of("Duplicate", "Copies the selection.")
+}
+
+test "accessibility exposes switch, expanded and selected states" {
+    let w = ui.Scene.open<Msg>(128, 800.0, 200.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let app = Harness { switch_on: true, view_on: false, chosen_on: true, record_on: true }
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw_all)
+
+    let r2 = ui.key("root").child("row2")
+    let .Some(wo) = w.a11y.node(r2.child("word_open").child("action")) else { assert false; return }
+    assert (wo.flags & ui.EXPANDED) != 0u8
+
+    let .Some(sw) = w.a11y.node(r2.child("sw").child("action")) else { assert false; return }
+    assert sw.role is .Switch && (sw.flags & ui.CHECKED) != 0u8
+
+    let .Some(vw) = w.a11y.node(r2.child("vw").child("action")) else { assert false; return }
+    assert vw.role is .Switch && (vw.flags & ui.CHECKED) == 0u8
+
+    let .Some(ch) = w.a11y.node(r2.child("ch").child("action")) else { assert false; return }
+    assert (ch.flags & ui.SELECTED) != 0u8
+
+    let .Some(rec) = w.a11y.node(r2.child("rec").child("action")) else { assert false; return }
+    assert rec.role is .Switch && (rec.flags & ui.CHECKED) != 0u8
+}

@@ -1,0 +1,121 @@
+namespace town.ports
+
+// The polyphase sum is Davis Pan, A Tutorial on MPEG/Audio Compression, eq. 1.
+// Fold the sine windows into the MDCT matrices once, not once per subband.
+struct Bank { window: Vec<f64>, cosine: Vec<f64>, mdct: Vec<f64> }
+
+priv fn window_at(kind: u64, i: u64) -> f64 {
+    let n = if kind == 3 { 35 - i } else { i }
+    if (kind == 1 || kind == 3) && n >= 18 {
+        if n < 24 { return 1.0 }
+        if n >= 30 { return 0.0 }
+        return std.f64.sin(std.f64.PI * (n.to_f64() - 17.5) / 12.0)
+    }
+    std.f64.sin(std.f64.PI * (n.to_f64() + 0.5) / if kind == 2 { 12.0 } else { 36.0 })
+}
+
+fn Bank.new() -> Bank {
+    let window: Vec<f64> = []
+    for i in 0..512u64 {
+        let h = PROTOTYPE[std.num.min(i, 512 - i)].to_f64() / 2097152.0
+        window.push(if i & 64 == 0 { h } else { -h })
+    }
+    let cosine: Vec<f64> = []
+    for b in 0..32u64 {
+        for k in 0..64u64 {
+            cosine.push(std.f64.cos((2 * b + 1).to_f64() * (k.to_f64() - 16.0) * std.f64.PI / 64.0))
+        }
+    }
+    let mdct = std.Vec.filled(4 * 648, 0.0f64)
+    for kind in 0..4u64 {
+        let n: u64 = if kind == 2 { 6 } else { 18 }
+        for k in 0..n {
+            for i in 0..2 * n {
+                let phase = std.f64.PI * (i.to_f64() + 0.5 + n.to_f64() / 2.0) * (k.to_f64() + 0.5) / n.to_f64()
+                mdct[kind * 648 + k * 36 + i] = window_at(kind, i) * std.f64.cos(phase) * 2.0 / n.to_f64()
+            }
+        }
+    }
+    Bank { window, cosine, mdct }
+}
+
+priv fn pcm_at(side: [f32], i: i64) -> f64 {
+    if i < 0 || i.to_u64() >= side.len() { return 0.0 }
+    let x = side[i.to_u64()].to_f64()
+    if x.is_finite() { x } else { 0.0 }
+}
+
+// The analysis filter delays an attack by about eight 32-sample slots. Look
+// ahead far enough to put the transition before it, on both channels together.
+fn attack(sound: town.sound.Frames, at: u64) -> bool {
+    let last = 0.0
+    for block in 0..15u64 {
+        let energy = 0.0
+        for j in 0..64u64 {
+            let i = (at + block * 64 + j).to_i64() - 640
+            let l = pcm_at(sound.left, i)
+            let r = pcm_at(sound.right, i)
+            energy += l * l + r * r
+        }
+        if block > 0 && energy > 12.0 * last + 1e-12 { return true }
+        last = energy
+    }
+    false
+}
+
+fn block_type(previous: u64, sound: town.sound.Frames, at: u64) -> u64 {
+    if previous == 1 { return 2 }
+    let next = attack(sound, at + 576)
+    if previous == 2 { return if next || attack(sound, at) { 2 } else { 3 } }
+    if next { 1 } else { 0 }
+}
+
+// ISO alias butterflies: transpose of the rotations in minimp3.h g_aa (CC0).
+priv const CS: [f64; 8] = [0.85749293,0.88174200,0.94962865,0.98331459,0.99551782,0.99916056,0.99989920,0.99999316]
+priv const CA: [f64; 8] = [0.51449576,0.47173197,0.31337745,0.18191320,0.09457419,0.04096558,0.01419856,0.00369997]
+
+fn Bank.analyse(bank: Bank, side: [f32], at: u64, kind: u64, mut history: Vec<f64>) -> Vec<f64> {
+    let folded = std.Vec.filled(64, 0.0f64)
+    for slot in 0..18u64 {
+        let newest = (at + slot * 32 + 31).to_i64()
+        for k in 0..64u64 {
+            let sum = 0.0
+            for j in 0..8u64 {
+                let i = k + 64 * j
+                sum += pcm_at(side, newest - i.to_i64()) * bank.window[i]
+            }
+            folded[k] = sum
+        }
+        for b in 0..32u64 {
+            let sum = 0.0
+            for k in 0..64u64 { sum += folded[k] * bank.cosine[b * 64 + k] }
+            history[576 + slot * 32 + b] = if (slot & b & 1) == 1 { -sum } else { sum }
+        }
+    }
+    let lines = std.Vec.filled(576, 0.0f64)
+    let n: u64 = if kind == 2 { 6 } else { 18 }
+    for b in 0..32u64 {
+        for w in 0..18 / n {
+            let start: u64 = if kind == 2 { 6 + w * 6 } else { 0 }
+            for k in 0..n {
+                let sum = 0.0
+                for i in 0..2 * n { sum += history[(start + i) * 32 + b] * bank.mdct[kind * 648 + k * 36 + i] }
+                lines[w * 192 + b * n + k] = sum
+            }
+        }
+    }
+    history.copy_within(0, 576, 576)
+    if kind != 2 {
+        for b in 1..32u64 {
+            for j in 0..8u64 {
+                let lo = 18 * b - 1 - j
+                let hi = 18 * b + j
+                let x = lines[lo]
+                let y = lines[hi]
+                lines[lo] = CS[j] * x - CA[j] * y
+                lines[hi] = CA[j] * x + CS[j] * y
+            }
+        }
+    }
+    move lines
+}

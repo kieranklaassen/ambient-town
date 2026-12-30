@@ -96,6 +96,7 @@ fn State.answered(mut s: State, desk: town.desk.Town, answer: town.desk.Answer) 
         match answer.outcome {
             .Done => s.reply(call.id, result(call, desk))
             .Told(what) => s.reply(call.id, outcome(what.as_str() ?? what.encode(), false))
+            .Rendered(_) => s.reply(call.id, result(call, desk))
             .Refused { why } => s.reply(call.id, outcome(why, true))
         }
         return
