@@ -138,6 +138,7 @@ fn frame(set: std.json.Value, s: Signals, beat: f64, levels: Map<str, f64>, f: F
 
 pub struct Follower {
     pub styles: Map<str,bool> = Map.new(), pub presets: Map<str,str> = Map.new()
+    cue_serial: u64 = 0
     signals: Signals = Signals {}, hit_at: f64 = -1000.0, cue_at: f64 = -1000.0, flares: Vec<Flare> = []
 }
 
@@ -145,6 +146,8 @@ pub fn Follower.step(mut f: Follower, desk: town.desk.Town, went: f64) -> Frame 
     let score: view town.score.Score = desk.piece.session.score
     let .Some(meta) = score.meta else { return Frame {} }
     let .Some(set) = meta.get_view("visuals") else { return Frame {} }
+    let length = score.transport.brace.length_sec ?? 32.0
+    f.cue(desk.perform.cue_serial, if length > 0.0 { unit(desk.perform.cue_at / length) } else { 0.0 })
     let levels = follow(mut f.signals, mut f.hit_at, score, desk.at, desk.perform, went, f.flares)
     f.signals.cue = std.f64.exp(-(f.signals.time-f.cue_at)/1.2)
     let bpm = if score.tempo.len() == 0 { 120.0 } else { score.tempo[0].bpm }

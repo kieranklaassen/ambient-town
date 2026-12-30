@@ -158,16 +158,11 @@ fn handle(mut b: Browser, mut strength: f32, desk: town.desk.Town, move msg: Msg
             }
         }
         .Dial(key,event) => {
-            if event is .Hover { .. } {
-                if key == "strength" { let _ = out.ask(.Say { title: "Strength", text: "Sets how strongly the picture shows behind the strokes." }) }
-                if key == "grain" { let _ = out.ask(.Say { title: "Grain", text: "Sets the film grain over the whole picture." }) }
-            }
             let value = if key == "strength" { strength.to_f64() } else { town.paint.number(set,"grain",0.5) }
             let first: f32 = if key == "strength" { 0.7 } else { 0.5 }
             let source = ""
             for spec in knobs(b.book,town.paint.text(v,"kind")) {
                 if spec.id == key {
-                    if event is .Hover { .. } { let _ = out.ask(.Say { title: spec.name.clone(), text: spec.what.clone() }) }
                     let (n,by) = settings(v,spec); value = n; source = move by; first = spec.first.to_f32()
                 }
             }
