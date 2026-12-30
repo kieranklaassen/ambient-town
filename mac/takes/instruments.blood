@@ -12,8 +12,8 @@ fn playing(piece: town.score.Document) -> Option<Named> {
 
 // The window borrows the document. Pass only a bounded slice of the WAV
 // to the worker each turn, never a clone of the document or whole take.
-struct Transfer { raw: std.json.Value, file: str, rate: f64, offset: u64 = 0 }
-struct Part { bytes: Vec<u8>, last: Option<(std.json.Value, f64)> = .None }
+struct Transfer { raw: std.json.Value, file: str, rate: f64, offset: u64 = 0, save: Option<str> = .None }
+struct Part { bytes: Vec<u8>, last: Option<(std.json.Value, f64)> = .None, save: Option<str> = .None }
 
 fn opening(piece: town.score.Document) -> Option<Transfer> {
     let ref = playing(piece)?
@@ -35,10 +35,10 @@ fn opening(piece: town.score.Document) -> Option<Transfer> {
 
 fn part(mut s: State, piece: town.score.Document) -> Option<Part> {
     let .Some(t) = std.mem.replace(mut s.transfer, .None) else { return .None }
-    let .Some(bytes) = piece.assets.get_view(t.file) else { return .Some(Part { bytes: [], last: .Some((t.raw, 0.0)) }) }
+    let .Some(bytes) = piece.assets.get_view(t.file) else { return .Some(Part { bytes: [], save: t.save, last: .Some((t.raw, 0.0)) }) }
     let end = std.num.min(bytes.len(), t.offset + 1048576)
     let p = Part { bytes: bytes.slice(t.offset, end) }
-    if end == bytes.len() { p.last = .Some((t.raw, t.rate)) }
+    if end == bytes.len() { p.last = .Some((t.raw, t.rate)); p.save = t.save }
     else { t.offset = end; s.transfer = .Some(move t) }
     .Some(move p)
 }
@@ -56,7 +56,7 @@ fn recording_rate(dir: str, book: Book, id: str) -> Option<f64> needs { std.sys.
 }
 
 struct Request { e: town.desk.Errand, ref: Option<Named> }
-struct Response { answer: std.json.Value, edit: Option<town.score.Edit> = .None }
+struct Response { answer: std.json.Value, edit: Option<town.score.Edit> = .None, save: Option<InstrumentZip> = .None }
 struct Problem { why: str }
 
 priv fn read_book(dir: str) -> Book needs { std.sys.Fs } fails { Problem } {
@@ -79,10 +79,9 @@ priv fn write_book(dir: str, book: Book) needs { std.sys.Fs } fails { Problem } 
     } }
 }
 
-fn add_instrument(place: Option<str>, raw: std.json.Value, rate: f64, wav: [u8]) needs { std.sys.Fs, std.sys.Random } fails { Problem } {
+fn add_instrument(dir: str, raw: std.json.Value, rate: f64, wav: [u8]) needs { std.sys.Fs, std.sys.Random } fails { Problem } {
     let .Some(r) = recipe(raw) else { return }
     let bad = Problem { why: "The instrument's recording could not be saved on this Mac." }
-    let .Some(dir) = place else { fail bad }
     let book = read_book(dir)?
     let known = for old in book.instruments { if text(old, "id") == r.id { break true } } else { false }
     let missing = recording_rate(dir, book, r.id).is_none()
@@ -125,8 +124,8 @@ priv fn instrument_name(input: str) -> str {
     std.text.trim(out)
 }
 
-fn instrument_job(place: Option<str>, q: Request) -> Response needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
-    let .Some(dir) = place else { fail Problem { why: "The instrument library could not be found on this Mac." } }
+fn instrument_job(library: Option<str>, q: Request) -> Response needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+    let .Some(dir) = library else { fail Problem { why: "The instrument library could not be found on this Mac." } }
     let book = read_book(dir)?
     let extra: Map<str, std.json.Value> = Map.new()
     let tool = q.e.tool

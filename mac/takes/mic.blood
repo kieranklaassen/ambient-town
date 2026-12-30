@@ -1,0 +1,81 @@
+namespace town.takes
+
+priv fn press(tool: str, key: str, argument: std.json.Value) -> Msg {
+    let args: Map<str, std.json.Value> = Map.new()
+    if key != "" { args.insert(key.clone(), argument.clone()) }
+    .Press { tool: tool.clone(), with: value(args) }
+}
+
+priv fn choice(mut v: ui.View<Msg>, l: town.pro.Look, key: str, label: str, on: bool, text: str, move action: Msg) {
+    town.pro.chosen(mut v, key, label, town.pro.Press { on }, town.pro.Info { title: label.clone(), text: text.clone() }, l, { move i => Msg.Say(move i) }, move action)
+}
+
+pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    if !(desk.tab is .Mic) || desk.sheet is .Record || desk.sheet is .Wave { return }
+    let l = town.pro.Look.of(desk.scheme)
+    let label = v.style(l.words(l.muted, l.label_size))
+    let row = ui.Box { h: .Hug, gap: l.gap, align: .Center }
+    v.col("mic", ui.Box { h: .Hug, gap: l.space, style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(l.space) }) }) { mut v =>
+        v.row("source", row) { mut v =>
+            let (title, text) = match s.shown.recording {
+                .Off => ("Record", "Records the live input onto the field: it opens the input if needed and starts the loop if it is not playing. Press it on and off as often as you like while the loop plays: the music never stops for it. Each time the loop comes round, what was played lands as a stroke and the next layer starts on the rows below. Played something with it off? Keep has it.")
+                .Opening => ("Opening…", "Opening the live input. Recording starts as soon as it is open.")
+                .On => ("Stop recording", "Stops recording here and lays the take in progress on the field as a stroke. The loop plays on with it, and the button is ready to record again. Moving the playhead or changing the tempo does not end the recording: the next layer starts where the playhead is.")
+                .Finishing => ("Finishing…", "The last of the take is arriving. It lands on the field as a stroke in a moment.")
+            }
+            town.pro.record(mut v, "record", title, town.pro.Press { on: s.recording, off: s.finishing || s.arming.is_some() }, town.pro.Info { title: title.clone(), text }, l, { move i => Msg.Say(move i) }, press("set_recording", "recording", value(!s.recording)))
+            v.text("input", "Live input", label)
+            let device = s.input.device_id.clone() ?? "default"
+            let next = "default"
+            if desk.input_devices is .Some(names) {
+                let found = device == "default"
+                for name in names {
+                    if found { next = name.clone(); break }
+                    found = name == device
+                }
+            }
+            let title = if device == "default" { "Default" } else { device.clone() }
+            let info = town.pro.Info { title: "Input device", text: "Which device the input is taken from: pick the audio interface the microphone or instrument is plugged into. An input that is on moves to it at once. The choice is kept for the next visit. Press for the next device: $next." }
+            town.pro.button(mut v, "device", title, town.pro.Press { off: device == next }, info, l, { move i => Msg.Say(move i) }, press("set_input_source", "deviceId", value(next)))
+            let status = match desk.inputs[0] {
+                .Off => "Off", .Opening => "Opening…", .Refused { why } => why.clone()
+                .On { level, .. } => if level > 0.0 { let db = ""; std.text.push_f64(mut db, 20.0 * level.to_f64().log10(), 1); "$db dB" } else { "−∞ dB" }
+            }
+            v.text("status", status, v.style(l.words(if desk.inputs[0] is .Refused { .. } { l.danger } else { l.text }, l.number_size)))
+        }
+        v.row("channels", row) { mut v =>
+            v.text("label", "Channels", label)
+            for (mode, title, text) in [
+                ("stereo", "Stereo", "Takes inputs 1 and 2 as left and right: a stereo source, such as a pair of microphones or the two outputs of a keyboard."),
+                ("mono", "Mono", "Adds inputs 1 and 2 together and plays the sum in the middle."),
+                ("left", "In 1", "Takes input 1 alone and plays it in the middle: one microphone or a guitar on the first socket of an interface."),
+                ("right", "In 2", "Takes input 2 alone and plays it in the middle: a source on the second socket of an interface.")
+            ] { choice(mut v, l, mode, title, s.input.mode == mode, text, press("set_input_source", "channels", value(mode))) }
+            v.text("takes", "A take keeps", label)
+            choice(mut v, l, "wet", "With effects", s.input.record_wet, "Takes are recorded after the effects and level of this channel, so a take sounds as the input did; the master reverb is not in it. The other setting, dry, records the input as it comes in.", press("set_input_source", "recordWithEffects", value(true)))
+            choice(mut v, l, "dry", "Dry", !s.input.record_wet, "Takes are recorded as the input comes in, without the effects and level of this channel, so effects can still be chosen for the take afterwards. The other setting, with effects, records what the channel sounds like.", press("set_input_source", "recordWithEffects", value(false)))
+        }
+        v.row("layers", row) { mut v =>
+            v.text("label", "Earlier layers", label)
+            for db in [0.0f64, 1.5, 3.0, 6.0] {
+                let amount = digits(db)
+                let text = if db == 0.0 { "Every layer of a recording stays at the level it was played at, however many passes of the loop follow." } else { "Each layer that lands turns the earlier layers of the same recording down by $amount dB. They drop on their own faders in the mix, where a layer can be pushed back up." }
+                choice(mut v, l, amount, if db == 0.0 { "Keep" } else { "−$amount" }, db == s.layer_fade_db, text, press("set_input_source", "layerFadeDb", value(db)))
+            }
+            v.text("units", "dB a pass", label)
+        }
+        v.row("keep", row) { mut v =>
+            v.text("label", "Keep from", label)
+            for (source, title, text) in [
+                ("played", "What I played", "Everything you play by hand: the keys, a MIDI keyboard and the chords, and the live input while it is on. Each shows on the field as it is played and lands where it shows, as a sound of its own."),
+                ("keys", "Keys", "What the keys, a MIDI keyboard and the chords play, after the instrument's effects. It shows on the field as it is played, notes and sound, and lands where it shows."),
+                ("input", "Mic", "The live input, as takes are recorded. It shows on the field as it is played, and lands where it shows."),
+                ("strokes", "Sounds", "All painted sound, with every stroke's effects and room: the last pass becomes one new brush under Takes."),
+                ("mix", "Mix", "Everything, as it leaves the master, before the limiter's Auto gain turns it up: the last pass becomes one new brush under Takes, which the limiter does not turn up a second time when it is played.")
+            ] { choice(mut v, l, source, title, s.source == source, text, press("set_keep_source", "from", value(source))) }
+            let busy = s.keeping.is_some()
+            let info = town.pro.Info { title: "Keep", text: if busy { "Keeping: it waits for the sound to die away, or for the next note, so the tail is not cut off. The section then lands as a stroke." } else { "Keeps what was just played, with nothing armed beforehand." } }
+            town.pro.button(mut v, "press", if busy { "Keeping…" } else { "Keep" }, town.pro.Press { off: busy }, info, l, { move i => Msg.Say(move i) }, press("keep_played", "", .Null))
+        }
+    }
+}
