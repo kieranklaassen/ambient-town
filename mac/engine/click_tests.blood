@@ -1,0 +1,34 @@
+namespace town.engine
+
+test "the metronome counts eighths after master latency on tape, outside the mix and only in BPM mode" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp, town.sound.Wake, town.sound.Sleep } {
+        let folder = std.sys.Env.var("TOWN_TICK") ?? ""
+        if folder == "" { return }
+        let catalog = std.json.decode_bytes<town.sound.Catalog>(std.sys.Fs.read("$folder/catalog.json")?)?
+        catalog.sounds.push(fixture("late", 77))
+        let e = Engine.offline(folder, catalog)
+        defer e.finish()
+        let s = piece(0, true, false)
+        s.master.inserts = [town.score.Device { id: "a", device_id: "late", params: Map.new() }]
+        s.transport.brace.length_sec = .Some(1.0)
+        e.click(true); e.show(s, catalog); e.play(0.0)
+        for x in e.read(512).left { assert x == 0.0 }
+        s.meta = .Some(std.json.Value.parse(r#"{"time":{"by":"bpm","unit":8,"beats":3}}"#)?)
+        e.show(s, catalog); e.listen([.Master]); e.tape(2.0); e.seek(0.0)
+        let out = e.read(26000)
+        assert out.left == out.right
+        for bar in 0..5u64 {
+            let at = 77 + bar * 6000
+            assert out.left[at - 1] == 0.0 && out.left[at + 1] != 0.0 && out.left[at + 1921] == 0.0
+            let peak: f32 = 0.0
+            for i in 0..100u64 { peak = std.f32.max(peak, std.f32.abs(out.left[at + i])) }
+            if bar == 0 || bar >= 3 { assert peak > 0.3 } else { assert peak > 0.18 && peak < 0.21 }
+        }
+        for b in e.heard() { for x in b.frames.left { assert x == 0.0 } }
+        for x in e.bounce(s, [], 0.0, 0.1, town.desk.Pass {}, Map.new()).left { assert x == 0.0 }
+        e.seek(0.0); let _ = e.read(30); e.seek(0.1)
+        for x in e.read(512).left { assert x == 0.0 }
+        e.click(false); e.seek(0.0)
+        for x in e.read(512).left { assert x == 0.0 }
+    } }
+}

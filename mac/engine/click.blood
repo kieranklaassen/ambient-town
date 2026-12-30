@@ -1,0 +1,92 @@
+namespace town.engine
+
+priv const CLICK: u64 = 47
+priv const TICK_FRAMES: u64 = 1920
+
+/// Keep the switch when the field changes between seconds and bars.
+pub fn Engine.click(mut e: Engine, on: bool) needs { std.Unsafe } {
+    tell(e.clock, CLICK, if on { 1 } else { 0 })
+}
+
+@derive(Copy)
+struct Click {
+    state: u64 = 0, ticks: u64 = 0, delay: u64 = 0, beats: u64 = 4, unit: u64 = 4
+}
+
+/// The two notes never change. Render them once, away from the callback.
+fn metronome(mut h: Heap, mut old: Heap, score: town.score.Score, catalog: town.sound.Catalog, folder: str) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    let .Some(meta) = score.meta else { return }
+    let .Some(time) = meta.get_view("time") else { return }
+    let .Some(by) = time.get_view("by") else { return }
+    if by.as_str() != .Some("bpm") { return }
+    let .Some(a) = catalog.tick else { return }
+    if a.library == "" { return }
+    let click = Click { delay: h.delay }
+    if time.get_view("beats") is .Some(b) { click.beats = std.num.clamp(b.as_u64() ?? 4, 1, 32) }
+    if time.get_view("unit") is .Some(u) { click.unit = std.num.clamp(u.as_u64() ?? 4, 2, 16) }
+    let key = "tick:${a.library}:${a.floats}"
+    let fresh = !old.states.contains(key)
+    if fresh {
+        let s = town.sound.load("$folder/${a.library}", a.floats, RATE.to_f32()) catch { _ => { return } }
+        defer s.release()
+        if s.on == 0 || s.off == 0 { return }
+        click.ticks = h.keep(mut old, key, TICK_FRAMES * 8)
+        let right = town.sound.Library.zeroed(TICK_FRAMES, 4)
+        defer town.sound.Library.free(right)
+        for i in 0..2u64 {
+            town.sound.Dsp.on(s.on, s.state, i.to_i32(), if i == 0 { 1100.0 } else { 1650.0 }, if i == 0 { 0.2 } else { 0.32 })
+            town.sound.Dsp.play(s.run, s.state, click.ticks + i * TICK_FRAMES * 4, TICK_FRAMES, right, TICK_FRAMES)
+            town.sound.Dsp.off(s.off, s.state, i.to_i32())
+        }
+    } else { click.ticks = h.keep(mut old, key, TICK_FRAMES * 8) }
+    click.state = h.keep(mut old, "count:${h.delay}:${click.unit}:${click.beats}", 32 + (h.delay + TICK_FRAMES) * 8)
+    let ptr = std.ffi.MutPtr.from_raw<Graph>(h.root)
+    let g = ptr.read(); g.click = click; ptr.write(g)
+}
+
+/// A future sample carries its speaker frame, so a jump discards the whole
+/// queue without clearing the delay line. The click never enters a tap.
+@overflow(wrap)
+fn Click.sound(c: Click, here: Place, tempo: Tempo, motion: Motion, l: u64, r: u64, n: u64) needs { std.Unsafe } {
+    let p = c.state
+    let size = c.delay + TICK_FRAMES
+    let clock = word(p, 0)
+    let left = word(p, 1)
+    let last = word(p, 2)
+    let on = motion is .Play && heard(here.inputs, CLICK) != 0
+    if !on && last == 0 { return }
+    if !on || here.jump { clock += size; left = 0; last = 0 }
+    if !on { put(p, 0, clock); put(p, 1, 0); put(p, 2, 0); return }
+    let steps = c.unit.to_f64() / 4.0
+    let per_frame = tempo.bpm * steps / (60.0 * RATE)
+    let first = tempo.beat_at(here.at) * steps + here.fraction * per_frame
+    let rate = per_frame * here.speed
+    let ring = p + 32
+    for i in 0..n {
+        let position = first + i.to_f64() * rate + 1e-10
+        let count = position.floor().to_u64()
+        if last != count + 1 || word(p, 3) != here.pass {
+            if position - count.to_f64() < rate {
+                let wave = c.ticks + (if count % c.beats == 0 { TICK_FRAMES * 4 } else { 0 })
+                for j in 0..TICK_FRAMES {
+                    let at = clock + c.delay + j
+                    let cell = ring + (at % size) * 8
+                    let before = if word(cell, 0) >> 32 == (at & 0xffffffff) { read(cell, 0) } else { 0.0 }
+                    put(cell, 0, (at << 32) | std.f32.to_bits(before + read(wave, j)).to_u64())
+                }
+                left = size
+            }
+            last = count + 1; put(p, 3, here.pass)
+        }
+        if left > 0 {
+            let cell = ring + (clock % size) * 8
+            if word(cell, 0) >> 32 == (clock & 0xffffffff) {
+                let x = read(cell, 0)
+                write(l, i, read(l, i) + x); write(r, i, read(r, i) + x)
+            }
+            left -= 1
+        }
+        clock += 1
+    }
+    put(p, 0, clock); put(p, 1, left); put(p, 2, last)
+}

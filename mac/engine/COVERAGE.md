@@ -13,7 +13,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Give a sound its own loop length | set_realign | part | Audio tracks count their own passes. Lane lengths round to the nearest sample, less than a sample from today's app in the first passes (0.2–0.6 samples measured in the third), drifting by up to half a sample per pass. Level automation is not wired yet. |
 | Set the piece's seed | set_seed | part | Stroke chance uses the seed and the counted pass. The Linux tests check draws against live-mix, including non-ASCII stroke ids. |
 | Push and pull the tape: play a little faster or slower, by hand | set_tape_speed | part | Tape moves the playhead and strokes at 0.25–4×, keeping fractional frames across changes. Keys, inputs, previews and effects keep the speaker clock. Tested in the callback on macOS 27, not by hand. The caller must restore normal speed for recording. |
-| Hear a click on every count of the bar while the piece plays | set_time | no |  |
+| Hear a click on every count of the bar while the piece plays | set_time | part | `click` sounds only in BPM mode, after master latency, outside the taps and export. A compiled KKF tick counted 3/8 at double tape speed through a loop on Linux and macOS 27. The switch still needs the app and Field. |
 
 On Linux the bounce and callback tests cover turn sources, including a
 stroke that runs over the loop edge. A job pins all its turns. The tests
