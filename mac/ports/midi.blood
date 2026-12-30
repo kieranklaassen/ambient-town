@@ -1,107 +1,74 @@
 namespace town.ports
 
-/// Channels start at 1. A wheel rests at 0, with -1 and 1 at the stops.
-@derive(Copy, Eq)
-pub enum Midi {
-    On { channel: u8, key: u8, force: f32 }
-    Off { channel: u8, key: u8, gone: bool }
-    Bend { channel: u8, value: f32 }
-    Press { channel: u8, key: Option<u8>, value: f32 }
-    Control { channel: u8, number: u8, value: u8 }
-}
-
-pub struct Reader { status: u8 = 0, first: Option<u8> = .None }
-
-/// One reader per input. Realtime bytes interrupt nothing; system common and sysex cancel running status.
-pub fn Reader.read(mut r: Reader, byte: u8) -> Option<Midi> {
-    if byte >= 0xf8 { return .None }
-    if byte >= 0x80 {
-        r.first = .None
-        r.status = if byte < 0xf0 { byte } else { 0 }
-        return .None
-    }
-    let channel = (r.status & 15) + 1
-    let kind = r.status & 0xf0
-    if kind == 0 || kind == 0xc0 { return .None }
-    if kind == 0xd0 { return .Some(.Press { channel, key: .None, value: byte.to_f32() / 127.0 }) }
-    let .Some(key) = r.first.take() else { r.first = .Some(byte); return .None }
-    match kind {
-        0x90 if byte > 0 => .Some(.On { channel, key, force: std.f32.max(0.05, (byte.to_f64() / 127.0 * 0.8).to_f32()) })
-        0x80 | 0x90 => .Some(.Off { channel, key, gone: false })
-        0xa0 => .Some(.Press { channel, key: .Some(key), value: byte.to_f32() / 127.0 })
-        0xb0 => .Some(.Control { channel, number: key, value: byte })
-        0xe0 => {
-            let wheel = byte.to_f32() * 128.0 + key.to_f32() - 8192.0
-            .Some(.Bend { channel, value: wheel / if wheel > 0.0 { 8191.0 } else { 8192.0 } })
-        }
-        _ => .None
-    }
-}
-
 @derive(Eq)
 pub enum Input { All, Named(str), None }
 @derive(Eq)
 pub struct Source { pub id: i32, pub name: str, endpoint: u32 = 0 }
-pub struct Event { pub name: str, pub message: Midi }
 
 struct Port {
     source: Source
-    reader: Reader = Reader {}
-    down: Vec<(u8, u8)> = []
-    pedals: Vec<u8> = []
+    status: u8 = 0
+    bytes: Vec<u8> = []
     connection: u64 = 0
+    lost: u64 = 0
 }
 
-// When Play can take a MIDI ask this is the one place that hands it over.
-priv fn send(mut events: Vec<Event>, name: str, message: Midi) { events.push(Event { name: name.clone(), message }) }
-
-fn Port.release(mut p: Port, mut events: Vec<Event>) {
-    for (channel, key) in p.down { send(mut events, p.source.name, .Off { channel, key, gone: true }) }
-    for channel in p.pedals { send(mut events, p.source.name, .Control { channel, number: 64, value: 0 }) }
-    p.down.clear()
-    p.pedals.clear()
-    p.reader = Reader {}
+fn Port.release(mut p: Port, mut out: town.desk.Asks) {
+    p.status = 0
+    p.bytes.clear()
+    let _ = out.ask(.MidiGone { port: p.source.name.clone() })
 }
 
-fn Port.byte(mut p: Port, byte: u8, mut events: Vec<Event>) {
-    let .Some(message) = p.reader.read(byte) else { return }
-    match message {
-        .On { channel, key, .. } => {
-            if p.down.contains((channel, key)) { return }
-            p.down.push((channel, key))
-        }
-        .Off { channel, key, .. } => {
-            if !p.down.contains((channel, key)) { return }
-            p.down.retain { held => held != (channel, key) }
-        }
-        .Control { channel, number: 64, value } => {
-            p.pedals.retain { c => c != channel }
-            if value >= 64 { p.pedals.push(channel) }
-        }
-        _ => {}
+fn Port.byte(mut p: Port, byte: u8, mut out: town.desk.Asks) {
+    // A clock tick is a message in its own right, even inside sysex.
+    if byte >= 0xf8 {
+        let _ = out.ask(.MidiIn { port: p.source.name.clone(), bytes: [byte] })
+        return
     }
-    send(mut events, p.source.name, message)
+    if byte >= 0x80 && !(byte == 0xf7 && p.status == 0xf0) {
+        p.bytes.clear()
+        if byte == 0xf7 { p.status = 0; return }
+        p.status = byte
+    } else {
+        if p.status == 0 { return }
+        if p.bytes.is_empty() { p.bytes.push(p.status) }
+    }
+    p.bytes.push(byte)
+    if p.status == 0xf0 {
+        if byte != 0xf7 {
+            // Leave room for the terminator in one packet's 16-bit length.
+            if p.bytes.len() >= 65535 { p.status = 0; p.bytes.clear() }
+            return
+        }
+    } else {
+        let n: u64 = match p.status {
+            0xf1 | 0xf3 => 2
+            0xf2 => 3
+            _ if p.status >= 0xf0 => 1
+            _ if (p.status & 0xe0) == 0xc0 => 2
+            _ => 3
+        }
+        if p.bytes.len() < n { return }
+    }
+    if p.status >= 0xf0 { p.status = 0 }
+    let bytes: Vec<u8> = []
+    std.mem.swap(mut bytes, mut p.bytes)
+    let _ = out.ask(.MidiIn { port: p.source.name.clone(), bytes: move bytes })
 }
 
-pub fn State.take_midi(mut s: State) -> Vec<Event> {
-    let events: Vec<Event> = []
-    std.mem.swap(mut events, mut s.events)
-    move events
-}
-
-pub fn State.receive(mut s: State, id: i32, bytes: [u8]) {
+pub fn State.receive(mut s: State, id: i32, bytes: [u8], mut out: town.desk.Asks) {
     for p in mut s.ports {
-        if p.source.id == id { for byte in bytes { p.byte(byte, mut s.events) } }
+        if p.source.id == id { for byte in bytes { p.byte(byte, mut out) } }
     }
 }
 
-pub fn State.choose(mut s: State, move input: Input) {
+pub fn State.choose(mut s: State, move input: Input, mut out: town.desk.Asks) {
     s.input = move input
-    s.list(s.sources.clone())
+    s.list(s.sources.clone(), mut out)
 }
 
-/// Keep both partial messages and keys on the ports still heard. A missing name stays picked.
-pub fn State.list(mut s: State, sources: [Source]) {
+/// Keep partial messages on the ports still heard. A missing name stays picked.
+pub fn State.list(mut s: State, sources: [Source], mut out: town.desk.Asks) {
     let next: Vec<Port> = []
     s.sources.clear()
     for source in sources {
@@ -114,7 +81,7 @@ pub fn State.list(mut s: State, sources: [Source]) {
         next.push(move port)
     }
     for p in mut s.ports {
-        p.release(mut s.events)
+        p.release(mut out)
         if p.connection != 0 { s.disconnect.push(p.source.endpoint) }
     }
     s.ports = move next

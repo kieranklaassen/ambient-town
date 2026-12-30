@@ -36,16 +36,16 @@ priv fn pcm(x: f32) -> u32 {
     std.num.clamp(step, -8388608, 8388607).to_u32() & 0xffffff
 }
 
-/// None if the stereo sound cannot fit in RIFF.
-pub fn encode_wav(sound: town.sound.Frames, kind: Wav) -> Option<std.bytes.Bytes> {
+priv fn size(sound: town.sound.Frames, floats: bool) -> Option<u64> {
     let count = sound.left.len()
-    let floats = kind is .Float32
     let (start, step): (u64, u64) = if floats { (80, 8) } else { (44, 6) }
     if sound.right.len() != count || count > (0xffffffff + 8u64 - start) / step { return .None }
     if sound.rate <= 0.0 || sound.rate > 0xffffffffu64.to_f64() / step.to_f64() || sound.rate != sound.rate.floor() { return .None }
-    let b = std.bytes.Bytes.with_capacity(start + count * step)
-    header(mut b, sound.rate.to_u32(), count, floats)
-    for i in 0..count {
+    .Some(start + count * step)
+}
+
+priv fn samples(mut b: std.bytes.Bytes, sound: town.sound.Frames, floats: bool, start: u64, end: u64) {
+    for i in start..end {
         if floats {
             b.push_u32_le(std.f32.to_bits(sound.left[i]))
             b.push_u32_le(std.f32.to_bits(sound.right[i]))
@@ -54,7 +54,40 @@ pub fn encode_wav(sound: town.sound.Frames, kind: Wav) -> Option<std.bytes.Bytes
             b.push_u24_le(pcm(sound.right[i]))
         }
     }
+}
+
+/// None if the stereo sound cannot fit in RIFF.
+pub fn encode_wav(sound: town.sound.Frames, kind: Wav) -> Option<std.bytes.Bytes> {
+    let floats = kind is .Float32
+    let b = std.bytes.Bytes.with_capacity(size(sound, floats)?)
+    header(mut b, sound.rate.to_u32(), sound.left.len(), floats)
+    samples(mut b, sound, floats, 0, sound.left.len())
     .Some(move b)
+}
+
+const CHUNK: u64 = 32768
+
+fn write_frames(move fd: std.os.Fd, sound: town.sound.Frames, floats: bool) -> bool needs { std.sys.Fs } {
+    let b = std.bytes.Bytes.with_capacity(CHUNK * 8 + 80)
+    header(mut b, sound.rate.to_u32(), sound.left.len(), floats)
+    let start: u64 = 0
+    loop {
+        let end = std.num.min(start + CHUNK, sound.left.len())
+        samples(mut b, sound, floats, start, end)
+        std.sys.Fs.write_all(fd, b.view_of()) catch { _ => { std.sys.Fs.close_quiet(move fd); return false } }
+        if end == sound.left.len() { break }
+        start = end
+        b.clear()
+    }
+    std.sys.Fs.close(move fd) catch { _ => { return false } }
+    true
+}
+
+/// The path is the temporary file reserved by the Bounce ask.
+pub fn write_float_wav(path: str, sound: town.sound.Frames) -> bool needs { std.sys.Fs } {
+    if size(sound, true) is .None { return false }
+    let fd = std.sys.Fs.open(path, .Truncate) catch { _ => { return false } }
+    write_frames(move fd, sound, true)
 }
 
 priv fn sample(b: [u8], at: u64, floats: bool) -> f32 {
@@ -64,23 +97,49 @@ priv fn sample(b: [u8], at: u64, floats: bool) -> f32 {
 }
 
 /// Reads the two layouts we write. Check the whole header against the actual length before allocating either side.
-pub fn read_wav(b: [u8]) -> Option<town.sound.Frames> {
-    if b.len() < 44 || b.len() - 8 > 0xffffffff { return .None }
+priv fn layout(b: [u8], len: u64) -> Option<(u64, u64, u64, u32)> {
+    if b.len() < 44 || len - 8 > 0xffffffff { return .None }
     let floats = std.bytes.load_u16_le(b, 20) == 0xfffe
     let (start, step): (u64, u64) = if floats { (80, 8) } else { (44, 6) }
-    if b.len() < start || (b.len() - start) % step != 0 { return .None }
-    let count = (b.len() - start) / step
+    if b.len() < start || (len - start) % step != 0 { return .None }
+    let count = (len - start) / step
     let rate = std.bytes.load_u32_le(b, 24)
     if rate == 0 || rate.to_u64() * step > 0xffffffff { return .None }
     let expected = std.bytes.Bytes.with_capacity(start)
     header(mut expected, rate, count, floats)
     if !std.bytes.starts_with(b, expected.view_of()) { return .None }
+    .Some((start, step, count, rate))
+}
+
+pub fn read_wav(b: [u8]) -> Option<town.sound.Frames> {
+    let (start, step, count, rate) = layout(b, b.len())?
+    let floats = step == 8
     let left = std.Vec.with_capacity<f32>(count)
     let right = std.Vec.with_capacity<f32>(count)
     for i in 0..count {
         let at = start + i * step
         left.push(sample(b, at, floats))
         right.push(sample(b, at + step / 2, floats))
+    }
+    .Some(town.sound.Frames { rate: rate.to_f64(), left: move left, right: move right })
+}
+
+fn read_render(path: str) -> Option<town.sound.Frames> needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .Read) catch { _ => { return .None } }
+    defer std.sys.Fs.close_quiet(move fd)
+    let stat = std.sys.Fs.stat_fd(fd) catch { _ => { return .None } }
+    let head = std.sys.Fs.read_exact_at(fd, 0, 80) catch { _ => { return .None } }
+    let (start, step, count, rate) = layout(head, stat.len)?
+    if step != 8 { return .None }
+    let left = std.Vec.with_capacity<f32>(count)
+    let right = std.Vec.with_capacity<f32>(count)
+    while left.len() < count {
+        let n = std.num.min(count - left.len(), CHUNK)
+        let b = std.sys.Fs.read_exact_at(fd, start + left.len() * step, n * step) catch { _ => { return .None } }
+        for i in 0..n {
+            left.push(sample(b, i * 8, true))
+            right.push(sample(b, i * 8 + 4, true))
+        }
     }
     .Some(town.sound.Frames { rate: rate.to_f64(), left: move left, right: move right })
 }

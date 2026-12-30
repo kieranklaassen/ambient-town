@@ -1,7 +1,7 @@
 /// What comes in and goes out: keys, MIDI, the microphone, Link and exports.
 Package {
     name: "town.ports"
-    caps: [.Env, .Fs]
+    caps: [.Env, .Fs, .Clock]
     deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "town.desk" }, Dep { name: "town.pro" }, Dep { name: "town.score" }, Dep { name: "town.sound", allow_ffi: true }]
     ffi: Ffi {
         symbols: ["MIDI*", "CFString*", "CFRelease", "town_midi_read", "town_midi_changed"]

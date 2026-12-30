@@ -1,46 +1,53 @@
 namespace town.ports
 
-test "running status and a half-read key cross packets, but not a system message" {
-    let reader = Reader {}
-    assert reader.read(0x92) is .None
-    assert reader.read(60) is .None
-    assert reader.read(0xf8) is .None
-    assert reader.read(127) == .Some(.On { channel: 3, key: 60, force: 0.8 })
-    assert reader.read(60) is .None
-    assert reader.read(0) == .Some(.Off { channel: 3, key: 60, gone: false })
-    let skipped: [u8; 7] = [0xf0, 60, 0xf8, 42, 0xf7, 60, 127]
-    for b in skipped { assert reader.read(b) is .None }
-    assert reader.read(0xe0) is .None && reader.read(127) is .None
-    assert reader.read(127) == .Some(.Bend { channel: 1, value: 1.0 })
-    assert reader.read(0xd1) is .None
-    assert reader.read(127) == .Some(.Press { channel: 2, key: .None, value: 1.0 })
-    assert reader.read(0xaf) is .None && reader.read(60) is .None
-    assert reader.read(0) == .Some(.Press { channel: 16, key: .Some(60), value: 0.0 })
+priv fn keys(ask: town.desk.Ask, expected: [u8]) -> bool {
+    let .MidiIn { port, bytes } = ask else { return false }
+    port == "Keys" && std.bytes.eq(bytes, expected)
 }
 
-test "a keyboard keeps its key when another arrives and releases it and its pedal once when pulled" {
+test "running status, program changes and sysex cross packets; clocks pass at once" {
     let s = State {}
+    let out = town.desk.Asks.new(.Ports, 1)
+    s.list([Source { id: 10, name: "Keys" }], mut out)
+    s.receive(10, [0x92, 60, 0xf8], mut out)
+    assert out.all.len() == 1 && keys(out.all[0].ask, [0xf8])
+    s.receive(10, [100, 60], mut out)
+    s.receive(10, [0, 0xc1, 7, 8, 0xf0, 1], mut out)
+    s.receive(10, [2, 0xf7, 4], mut out)
+    assert out.all.len() == 6
+    assert keys(out.all[1].ask, [0x92, 60, 100])
+    assert keys(out.all[2].ask, [0x92, 60, 0])
+    assert keys(out.all[3].ask, [0xc1, 7])
+    assert keys(out.all[4].ask, [0xc1, 8])
+    assert keys(out.all[5].ask, [0xf0, 1, 2, 0xf7])
+}
+
+test "an oversized sysex is dropped whole and the next message gets through" {
+    let s = State {}
+    let out = town.desk.Asks.new(.Ports, 1)
+    s.list([Source { id: 10, name: "Keys" }], mut out)
+    s.receive(10, [0xf0], mut out)
+    s.receive(10, std.Vec.zeroed_u8(65535), mut out)
+    s.receive(10, [0xf7, 0xf2, 1, 2], mut out)
+    assert out.all.len() == 1 && keys(out.all[0].ask, [0xf2, 1, 2])
+}
+
+test "only the missing input goes away, once, and a picked name can return" {
+    let s = State {}
+    let out = town.desk.Asks.new(.Ports, 1)
     let a = Source { id: 10, name: "Keys" }
     let b = Source { id: 11, name: "Pads" }
-    s.list([a.clone()])
-    s.receive(10, [0x90, 60])
-    s.receive(10, [100, 60, 110, 0xb0, 64, 127])
-    assert s.take_midi().len() == 2
-    s.list([a, b.clone()])
-    s.receive(11, [0x90, 60, 100])
-    assert s.take_midi().len() == 1
-    s.list([b.clone()])
-    s.list([b.clone()])
-    let gone = s.take_midi()
-    assert gone.len() == 2 && gone[0].name == "Keys"
-    assert gone[0].message == .Off { channel: 1, key: 60, gone: true }
-    assert gone[1].message == .Control { channel: 1, number: 64, value: 0 }
-    s.choose(.Named("Keys"))
-    assert s.take_midi()[0].name == "Pads"
-    s.list([b, Source { id: 12, name: "Keys" }])
-    s.receive(11, [0x90, 60, 100])
-    s.receive(12, [0x90, 61, 100])
-    assert s.take_midi().len() == 1
-    s.choose(.None)
-    assert s.take_midi()[0].message == .Off { channel: 1, key: 61, gone: true }
+    s.list([a.clone()], mut out)
+    s.receive(10, [0x90, 60], mut out)
+    s.list([a, b.clone()], mut out)
+    s.receive(10, [100], mut out)
+    s.list([b.clone()], mut out)
+    s.list([b], mut out)
+    s.choose(.Named("Keys"), mut out)
+    s.list([Source { id: 12, name: "Keys" }], mut out)
+    s.receive(12, [0x90, 61, 100], mut out)
+    assert out.all.len() == 4
+    assert out.all[1].ask is .MidiGone { port: "Keys" }
+    assert out.all[2].ask is .MidiGone { port: "Pads" }
+    assert keys(out.all[3].ask, [0x90, 61, 100])
 }
