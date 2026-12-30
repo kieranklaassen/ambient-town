@@ -117,7 +117,7 @@ fn Settings.rise(s: Settings, length: f64) -> f64 {
 
 pub fn finish(job: Job) -> Export needs { std.sys.Fs, std.sys.Clock } {
     defer discard_render(job.path)
-    let .Some(sound) = read_render(job.path) else { return .Failed("The rendered WAV could not be read.") }
+    let .Some(sound) = read_render(job.path, .Float32) else { return .Failed("The rendered WAV could not be read.") }
     let settings = job.settings
     if settings.format != "wav" && rate_index(sound.rate) is .None {
         return .Failed("The Mac app can write MP3 only at 32, 44.1 or 48 kHz.")
