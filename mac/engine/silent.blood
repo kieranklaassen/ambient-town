@@ -10,7 +10,10 @@ priv fn check_device(e: Engine, mut ids: Vec<str>, d: town.score.Device) {
 pub fn Engine.silent(e: Engine, score: town.score.Score) -> Vec<str> needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     let ids: Vec<str> = []
     for track in score.tracks {
-        if track is .Instrument { device, .. } { check_device(e, mut ids, device) }
+        if track is .Instrument { id, device, .. } {
+            let ready = id == "synth" && device.device_id == "zone-sampler" && e.graph.bank is .Some(b) && instrument_id(score) == .Some(b.id.clone())
+            if !ready { check_device(e, mut ids, device) }
+        }
         match track {
             .Instrument { strip, .. } => { for d in strip.inserts { check_device(e, mut ids, d) } }
             .Live { strip, .. } => { for d in strip.inserts { check_device(e, mut ids, d) } }
