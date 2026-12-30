@@ -13,6 +13,15 @@ pub struct Menu {
     pub mark: Option<str> = .None
     pub ring: bool = false
     pub follow: bool = false
+    pub pulling: Option<town.pro.Amount> = .None
+}
+
+/// A press gives one done value. A drag gives live values and one done value.
+@derive(Eq)
+pub struct Amount {
+    pub id: str
+    pub amount: u64
+    pub done: bool
 }
 
 @derive(Eq)
@@ -24,6 +33,7 @@ pub enum MenuEvent {
     Scroll(f32)
     Pick { id: str, choice: bool, keyboard: bool = false }
     Fold { id: str, keyboard: bool }
+    Amount { change: town.pro.Amount, stop: str, keyboard: bool }
     Undo
     Redo
     Wait
@@ -38,6 +48,14 @@ pub fn Menu.at(m: town.pro.Menu, turns: u64) -> town.pro.Menu {
 
 /// Apply the event before acting on Pick, showing Walk's info or passing on Undo and Redo.
 pub fn Menu.take(mut m: town.pro.Menu, event: town.pro.MenuEvent, turns: u64 = 0) {
+    let _ = m.take_amount(event, turns)
+}
+
+/// Use instead of take to receive an amount, including its last value on dismissal.
+/// Pass .Wait with the new turns when the window changes without a menu event.
+pub fn Menu.take_amount(mut m: town.pro.Menu, event: town.pro.MenuEvent, turns: u64 = 0) -> Option<town.pro.Amount> {
+    let expired = turns != m.opened
+    if expired { m.key = ""; m.walk.close() }
     match event {
         .Open { key, x, y } => {
             m.key = key.clone()
@@ -51,6 +69,13 @@ pub fn Menu.take(mut m: town.pro.Menu, event: town.pro.MenuEvent, turns: u64 = 0
             m.walk = ui.kit.MenuState { open: true }
         }
         .Close | .Pick { choice: false, .. } => { m.key = ""; m.walk.close() }
+        .Amount { change, stop, keyboard } => if m.walk.open {
+            m.mark = .Some(stop.clone())
+            m.ring = keyboard
+            m.follow = keyboard
+            m.pulling = if change.done { .None } else { .Some(change.clone()) }
+            return .Some(change.clone())
+        }
         .Fold { id, keyboard } | .Pick { id, keyboard, choice: true } => {
             if event is .Fold { .. } {
                 if m.folds.contains(id) { let _ = m.folds.remove(id) }
@@ -79,6 +104,14 @@ pub fn Menu.take(mut m: town.pro.Menu, event: town.pro.MenuEvent, turns: u64 = 0
         .Scroll(offset) => { m.offset = offset; m.follow = false }
         _ => {}
     }
+    if expired || !m.walk.open || event is .Open { .. } {
+        if m.pulling is .Some(change) {
+            let last = town.pro.Amount { id: change.id.clone(), amount: change.amount, done: true }
+            m.pulling = .None
+            return .Some(move last)
+        }
+    }
+    .None
 }
 
 /// The key identifies the menu, not just this trigger. Control-click opens at the pointer.
@@ -163,6 +196,7 @@ priv struct Heading {
 
 priv struct MenuDetail {
     info: town.pro.Info
+    amount: Option<town.pro.Amount> = .None
     top: f32 = 0.0
     choice: Option<bool> = .None
     stay: bool = false
@@ -195,6 +229,7 @@ pub struct MenuRows {
     priv details: Vec<MenuDetail> = []
     priv folds: Set<str> = Set.new()
     priv ring: bool = false
+    priv pulling: Option<town.pro.Amount> = .None
     priv lines: Vec<MenuLine> = []
     priv offset: f32 = 0.0
     priv most: f32 = 0.0
@@ -262,6 +297,29 @@ pub fn MenuRows.cell(mut rows: town.pro.MenuRows, id: str, label: str, info: tow
     rows.details.push(MenuDetail { info: info.clone(), stay: !how.shuts, cell: .Some(how.clone()) })
 }
 
+priv const VARY_STEP: u64 = 5
+
+/// A scale in whole per cent. The three places and the two signs are separate stops.
+pub fn MenuRows.amount(mut rows: town.pro.MenuRows, id: str, word: str, amount: u64, info: town.pro.Info) {
+    let i = rows.entries.len()
+    let value = (std.num.min(amount, 100u64) + VARY_STEP / 2) / VARY_STEP * VARY_STEP
+    rows.note(word, info)
+    rows.details[i].amount = .Some(town.pro.Amount { id: id.clone(), amount: value, done: true })
+    for n in 0u64..5u64 {
+        let label = match n { 3 => "−", 4 => "+", _ => "${n*50}" }
+        let off = n == 3 && value == 0 || n == 4 && value == 100
+        let next = match n {
+            3 => if off { 0u64 } else { value - VARY_STEP }
+            4 => std.num.min(value + VARY_STEP, 100u64)
+            _ => n * 50
+        }
+        let what = match n { 3 => "$VARY_STEP less", 4 => "$VARY_STEP more", _ => "Set to $next per cent" }
+        rows.item("$id:$n", label, town.pro.Info { title: info.title.clone(), text: "$what. ${info.text}" }, "", off)
+        rows.details[i+n+1].amount = .Some(town.pro.Amount { id: id.clone(), amount: next, done: true })
+    }
+    rows.details[i].cells_end = rows.entries.len()
+}
+
 // Every stop on a wrapped line shares its top and the height of one action.
 priv fn reveal(rows: town.pro.MenuRows, i: u64) -> f32 {
     let top = rows.details[i].top
@@ -283,10 +341,12 @@ priv fn menu_walk(rows: town.pro.MenuRows, walk: ui.kit.MenuState, key: ui.KeyIn
 }
 
 priv fn menu_pick(rows: town.pro.MenuRows, walk: ui.kit.MenuState) -> town.pro.MenuEvent {
+    if rows.pulling is .Some(_) { return .Wait }
     let .Some(index) = walk.select_highlighted(rows.entries.view_of()) else { return .Wait }
     let i = index.to_u64()
     if reveal(rows, i) != rows.offset { return .Wait }
     let .Action { id, .. } = rows.entries[i] else { return .Wait }
+    if rows.details[i].amount is .Some(change) { return .Amount { change: change.clone(), stop: id.clone(), keyboard: true } }
     if rows.details[i].fold is .Some(_) { return .Fold { id: id.clone(), keyboard: true } }
     .Pick { id: id.clone(), choice: rows.details[i].stay, keyboard: true }
 }
@@ -357,7 +417,14 @@ priv fn layout_menu<Msg>(mut v: ui.View<Msg>, mut rows: town.pro.MenuRows, width
         }
         let h = menu_height(rows, i, l)
         let end = i + 1
-        if cells {
+        if rows.details[i].amount is .Some(_) {
+            let word = cell_size(mut v, rows, i, inside, l)
+            let available = width - if inside { 10.0 } else { 2.0 }
+            // Four gaps, 8 extra before the signs, then 24 + 32 + 24.
+            rows.details[i].width = word
+            rows.details[i+1].width = std.f32.max(0.0, available - word - 96.0)
+            end = limit
+        } else if cells {
             let available = width - if inside { 10.0 } else { 2.0 }
             let used = 0.0f32
             end = i
@@ -517,6 +584,96 @@ priv fn menu_row<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, i: u64, hot:
     row_input(mut v, over, detail.info, rows.offset, rows.most, say, send)
 }
 
+// Blood captures the third that was pressed. Its origin and width give the whole scale.
+priv fn pull_amount(e: ui.DragEvent, n: u64, jump: town.pro.Amount, held: Option<town.pro.Amount>) -> Option<town.pro.Amount> {
+    match e.kind {
+        .Start => .None
+        .Move => {
+            if e.rect.w <= 0.0 || held == .None && e.dx.abs() < 3.0 { return .None }
+            let x = e.x - e.rect.x + n.to_f32() * e.rect.w
+            let ratio = ui.clamp01(x / (3.0 * e.rect.w))
+            let amount = (ratio * 100.0 / VARY_STEP.to_f32() + 0.5).to_u64() * VARY_STEP
+            if held is .Some(last) && last.amount == amount { return .None }
+            .Some(town.pro.Amount { id: jump.id.clone(), amount, done: false })
+        }
+        .End | .Cancel => {
+            if held is .Some(last) { return .Some(town.pro.Amount { id: last.id.clone(), amount: last.amount, done: true }) }
+            if e.kind is .End && e.rect.contains(e.x, e.y) { return .Some(jump.clone()) }
+            .None
+        }
+    }
+}
+
+priv fn amount_stop<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, first: u64, n: u64, mark: Option<u32>, l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg, send: |move town.pro.MenuEvent| -> Msg) {
+    let i = first + 1 + n
+    let .Action { id, label, disabled, .. } = rows.entries[i] else { return }
+    let .SectionHeader { label: word } = rows.entries[first] else { return }
+    let .Some(current) = rows.details[first].amount else { return }
+    let .Some(change) = rows.details[i].amount else { return }
+    let over = v.is_hovered(v.id_at("stop", n))
+    let jump = n < 3
+    let chosen = jump && change.amount == current.amount
+    let hot = mark == .Some(i.to_u32())
+    let bg = if jump { ui.Color.clear() } else { l.quiet_over }
+    let hover = if jump { if chosen { bg } else { l.press_row_over } } else { ui.Color.over_srgb(bg, l.text, 0.08) }
+    let left = if n == 3 { l.radius } else { 0.0 }
+    let right = if n == 4 { l.radius } else { 0.0 }
+    let style = v.style(ui.Style {
+        bg: .Some(bg), hover_bg: .Some(if disabled { bg } else { hover })
+        pressed_bg: .Some(if rows.ring || chosen || disabled { bg } else { l.accent_soft })
+        border: .Some(l.accent_fill), border_w: if hot { 2.0 } else { 0.0 }
+        radii: .Some(ui.CornerRadii.new(left, right, right, left))
+        pad: ui.Insets.xy(if jump { 6.0 } else { 0.0 }, 0.0)
+    })
+    let w: ui.Sizing = if jump { .Fill } else { .Fixed { pt: 24.0 } }
+    v.row_at("stop", n, ui.Box { w, h: .Fill, style, align: .Center }) { mut v =>
+        let align: ui.TextAlign = match n { 0 => .Left, 2 => .Right, _ => .Center }
+        let ink = if disabled { l.off } else if jump && !chosen && !over { l.press_muted } else { l.text }
+        let font = l.font(if jump { l.label_size } else { l.text_size }, if chosen { .Medium } else { .Regular }, align)
+        v.text_box("name", label, .Fill, .Hug, v.style(ui.Style { font, color: .Some(ink) }))
+    }
+    let name = if jump { "$word at $label" } else { "$word, now ${current.amount}: $VARY_STEP ${if n == 3 { "less" } else { "more" }}" }
+    if disabled { v.describe(ui.DISABLED, name); return }
+    if jump {
+        let held: Option<town.pro.Amount> = if rows.pulling is .Some(last) && last.id == change.id { .Some(last.clone()) } else { .None }
+        v.on_drag { e =>
+            let .Some(value) = pull_amount(e, n, change, held) else { return .None }
+            .Some(send(.Amount { change: move value, stop: id.clone(), keyboard: false }))
+        }
+    } else { v.on_click(send(.Amount { change: change.clone(), stop: id.clone(), keyboard: false })) }
+    v.describe(if chosen { ui.CHECKED } else { 0u8 }, name)
+    row_input(mut v, over, rows.details[i].info, rows.offset, rows.most, say, send)
+}
+
+priv fn amount_controls<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, first: u64, mark: Option<u32>, l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg, send: |move town.pro.MenuEvent| -> Msg) {
+    let .Some(value) = rows.details[first].amount else { return }
+    let width = rows.details[first+1].width
+    let scale = v.style(ui.Style { bg: .Some(l.press), radius: l.radius })
+    v.row("track", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, right: 8.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("scale", ui.Box { w: .Fixed { pt: width }, h: .Fill, style: scale }) { mut v =>
+            v.row("places", ui.Box { h: .Fill }) { mut v =>
+                for n in 0u64..3u64 { amount_stop(mut v, rows, first, n, mark, l, say, send) }
+            }
+            if value.amount > 0 {
+                let r = if value.amount == 100 { l.radius } else { 0.0 }
+                let line = v.style(ui.Style { bg: .Some(l.accent_fill), radii: .Some(ui.CornerRadii.new(0.0, 0.0, r, l.radius)) })
+                v.col("foot", ui.Box { h: .Fill, pad: ui.Insets { top: l.row - 3.0, left: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    v.rect("line", ui.Box { w: .Fixed { pt: width * value.amount.to_f32() / 100.0 }, h: .Fixed { pt: 3.0 }, style: line })
+                }
+            }
+        }
+    }
+    amount_stop(mut v, rows, first, 3, mark, l, say, send)
+    let over = v.is_hovered(v.scope_id().child("figure"))
+    v.row("figure", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fill, align: .Center, style: v.style(ui.Style { bg: .Some(l.field) }) }) { mut v =>
+        v.text_box("number", "${value.amount}", .Fill, .Hug, v.style(ui.Style { font: l.font(l.number_size, .Regular, .Center), color: .Some(l.text) }))
+    }
+    row_input(mut v, over, rows.details[first].info, rows.offset, rows.most, say, send)
+    amount_stop(mut v, rows, first, 4, mark, l, say, send)
+}
+
 priv fn menu_line<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, line: MenuLine, mark: Option<u32>, inside: bool, l: town.pro.Look,
     say: |move town.pro.Info| -> Msg, send: |move town.pro.MenuEvent| -> Msg) {
     if line.before > 0.0 { v.row_at("air", line.first, ui.Box { h: .Fixed { pt: line.before } }) { mut _v => } }
@@ -534,6 +691,10 @@ priv fn menu_line<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, line: MenuL
                 v.row_at("word", i, ui.Box { w: .Fixed { pt: d.width }, h: .Fill, align: .Center, pad: inset }) { mut v =>
                     v.text("name", label, v.style(l.words(l.muted, l.label_size)))
                 }
+                if d.amount is .Some(_) {
+                    amount_controls(mut v, rows, i, mark, l, say, send)
+                    return
+                }
             } else { menu_row(mut v, rows, i, mark == .Some(i.to_u32()), inside, l, say, send) }
         }
     }
@@ -543,7 +704,7 @@ priv fn menu_line<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, line: MenuL
 pub fn menu<Msg>(mut v: ui.View<Msg>, key: str, m: town.pro.Menu, label: str, l: town.pro.Look,
     say: |move town.pro.Info| -> Msg, send: |move town.pro.MenuEvent| -> Msg, body: |mut town.pro.MenuRows| -> ()) {
     if m.key != key || !m.walk.open { return }
-    let rows = town.pro.MenuRows { folds: m.folds.clone(), ring: m.ring }
+    let rows = town.pro.MenuRows { folds: m.folds.clone(), ring: m.ring, pulling: m.pulling.clone() }
     body(mut rows)
     let vw = v.width()
     let vh = v.height()

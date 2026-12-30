@@ -1,0 +1,303 @@
+namespace town.piece
+
+/// A desk in the picker, with its short and long descriptions.
+@derive(Eq)
+pub struct Desk { pub id: str, pub name: str, pub word: str, pub line: str }
+
+/// The desks this build can play, in the engine's order.
+pub fn desks() -> Vec<Desk> {
+    [Desk { id: "iron-desk", name: "Iron Desk", word: "Weight", line: "Thick and heavy: the lows bloom in iron, and the middle steps forward." },
+     Desk { id: "valve-desk", name: "Valve Desk", word: "Bloom", line: "Soft and glowing: what is loud sinks a little, turns fuller, and comes back slowly." },
+     Desk { id: "punch-desk", name: "Punch Desk", word: "Front", line: "Quick and close: the front of every sound jumps out and its body thickens." },
+     Desk { id: "glue-desk", name: "Glue Desk", word: "Together", line: "One thing out of many: the loud moments lean on each other and the mix moves as one." },
+     Desk { id: "broadcast-desk", name: "Broadcast Desk", word: "Clear", line: "Open and plain: a little weight under the mix, and nothing in its way." },
+     Desk { id: "cassette-desk", name: "Cassette Desk", word: "Worn", line: "Small and used: tape that wavers a little, with its edges rubbed off." },
+     Desk { id: "club-mixer", name: "Club Mixer", word: "Loud", line: "Warm and pushed: the lows swell as the mix leans on it." }]
+}
+
+priv fn desk_name(id: str) -> Option<str> {
+    for d in desks() { if d.id == id { return .Some(d.name.clone()) } }
+    .None
+}
+
+/// A mix saved elsewhere can already be on a desk this build does not know.
+priv fn name_from_id(id: str) -> str {
+    let words = std.text.split_whitespace(std.text.replace(std.text.replace(id, "-", " "), "_", " "))
+    let names: Vec<str> = []
+    for word in words {
+        let name = ""
+        for c in std.text.chars(word) {
+            let first = name == ""
+            std.text.push_char(mut name, c)
+            if first { name = std.text.upper(name) }
+        }
+        names.push(move name)
+    }
+    std.text.join(names, " ")
+}
+
+/// Nothing to compare, a mix without a desk, or the previous desk's id.
+@derive(Eq)
+pub enum LastDesk { Missing, Plain, On(str) }
+
+/// The mix as it sounds now. Hiss runs from zero to one even on desks that count in dB.
+@derive(Eq)
+pub struct MixDesk {
+    pub desk: Option<str> = .None, pub here: bool = true, pub amount: f64 = 1.0, pub hiss: f64 = 0.0
+    pub off: Vec<str> = [], pub strips: u64 = 0, pub last: LastDesk = .Missing
+}
+
+priv fn amount_of(n: f64) -> f64 { if n.is_finite() { std.num.clamp(n, 0.0, 2.0) } else { 1.0 } }
+priv fn hiss_of(n: f64) -> f64 { if n.is_finite() { std.num.clamp(n, 0.0, 1.0) } else { 0.0 } }
+
+priv fn hiss_range(desk: str) -> (f64, f64) {
+    if desk == "broadcast-desk" { (-100.0, 60.0) } else { (0.0, 1.0) }
+}
+
+priv fn desk_values(desk: str, params: Map<str, f64>) -> (f64, f64) {
+    let (low, span) = hiss_range(desk)
+    (amount_of(params.get_cloned("amount") ?? 1.0), hiss_of(((params.get_cloned("hiss") ?? low) - low) / span))
+}
+
+priv fn desk_params(desk: str, amount: f64, hiss: f64) -> Map<str, f64> {
+    let p: Map<str, f64> = Map.new()
+    let (low, span) = hiss_range(desk)
+    p.insert("amount", amount_of(amount))
+    p.insert("hiss", low + hiss_of(hiss) * span)
+    p
+}
+
+priv fn last_id(score: town.score.Score) -> LastDesk {
+    let last = field_of(entry(score.meta, "desk"), "last")
+    match last.get_view("desk") {
+        .Some(.Null) => .Plain
+        .Some(.Str { value }) => .On(value.clone())
+        _ => .Missing
+    }
+}
+
+priv fn current_desk(score: town.score.Score, laid: Laid) -> MixDesk {
+    let mix = MixDesk { last: last_id(score) }
+    if laid.devices.is_empty() {
+        if mix.last is .Plain { mix.last = .Missing }
+        return mix
+    }
+    let d = laid.devices[speaker(laid)]
+    if mix.last is .On(id) && id == d.device_id { mix.last = .Missing }
+    mix.desk = .Some(d.device_id.clone())
+    mix.here = desk_name(d.device_id).is_some()
+    let (amount, hiss) = desk_values(d.device_id, d.params)
+    mix.amount = amount
+    if mix.here { mix.hiss = hiss }
+    mix
+}
+
+/// Read the desk from the sum, or from the last strip if the sum is off.
+pub fn mix_desk(score: town.score.Score) -> MixDesk {
+    let laid = every_laid(score)
+    let mix = current_desk(score, laid)
+    if mix.desk.is_none() { return mix }
+    for owner in desk_seats(score, false).order {
+        if !laid.at.contains(owner) { mix.off.push(owner.clone()) }
+        else if owner != "master" { mix.strips += 1 }
+    }
+    mix
+}
+
+@derive(std.Json)
+priv struct KeptStrip { params: Map<str, f64>, @std.Json(omit_empty) bypass: Option<bool> = .None }
+
+/// Only the previous desk is saved. The one in use lives in the chains.
+@derive(std.Json)
+priv struct Standing { desk: Option<str> = .None, strips: Map<str, KeptStrip> = Map.new(), off: Vec<str> = [] }
+
+priv fn standing(seats: Seats, laid: Laid) -> Standing {
+    if laid.devices.is_empty() { return Standing {} }
+    let was = Standing { desk: .Some(laid.devices[speaker(laid)].device_id.clone()) }
+    for owner in seats.order {
+        let .Some(at) = laid.at.get_cloned(owner) else { was.off.push(owner.clone()); continue }
+        let d = laid.devices[at]
+        let kept = KeptStrip { params: d.params.clone() }
+        let _ = kept.params.shift_remove("place")
+        if d.bypass { kept.bypass = .Some(true) }
+        was.strips.insert(owner.clone(), move kept)
+    }
+    was
+}
+
+priv fn previous(score: town.score.Score, desk: str) -> Standing {
+    let last = field_of(entry(score.meta, "desk"), "last")
+    let was = Standing { desk: .Some(desk.clone()) }
+    if last.get_view("off") is .Some(.List { items }) {
+        for i in 0..items.len() { if items.get(i).as_str() is .Some(id) { was.off.push(id.clone()) } }
+    }
+    let strips = fields(field_of(last, "strips"))
+    for pair in move strips.into_entries() {
+        let (owner, raw) = move pair
+        if !(raw is .Object { .. }) { continue }
+        let kept = KeptStrip { params: Map.new() }
+        if marked(raw, "bypass") { kept.bypass = .Some(true) }
+        let params = fields(field_of(raw, "params"))
+        for item in move params.into_entries() {
+            let (name, v) = move item
+            if v.as_f64() is .Some(n) && n.is_finite() { kept.params.insert(move name, n) }
+        }
+        was.strips.insert(move owner, move kept)
+    }
+    was
+}
+
+priv fn desk_edit(move ops: Vec<town.score.Operation>, move label: str, move joins: str) -> town.score.Edit {
+    if ops.is_empty() { return idle() }
+    town.score.Edit { operations: move ops, label, joins }
+}
+
+priv fn changed_params(mut ops: Vec<town.score.Operation>, d: town.score.Device, params: Map<str, f64>) {
+    let changed: Map<str, f64> = Map.new()
+    for key in params.keys_view() {
+        if params.get_cloned(key) is .Some(n) && d.params.get_cloned(key) != .Some(n) { changed.insert(key.clone(), n) }
+    }
+    if changed.is_empty() { return }
+    let patch = json(changed) catch { _ => return }
+    ops.push(.SetParams { device: d.id.clone(), params: patch })
+}
+
+priv fn turn_knobs(laid: Laid, amount: Option<f64>, hiss: Option<f64>) -> Vec<town.score.Operation> {
+    let ops: Vec<town.score.Operation> = []
+    for d in laid.devices {
+        if desk_name(d.device_id).is_none() { continue }
+        let (low, span) = hiss_range(d.device_id)
+        let p: Map<str, f64> = Map.new()
+        if amount is .Some(n) && (d.params.get_cloned("amount") ?? 1.0) != amount_of(n) { p.insert("amount", amount_of(n)) }
+        if hiss is .Some(n) && (d.params.get_cloned("hiss") ?? low) != low + hiss_of(n) * span { p.insert("hiss", low + hiss_of(n) * span) }
+        changed_params(mut ops, d, p)
+    }
+    ops
+}
+
+/// Turn every strip and the sum together, from zero to twice the usual amount.
+pub fn desk_amount(score: town.score.Score, to: f64) -> town.score.Edit {
+    desk_edit(turn_knobs(every_laid(score), .Some(to), .None), "Change how much of the desk", "desk-amount")
+}
+
+/// Turn the hiss on every strip and the sum, from zero to one.
+pub fn desk_hiss(score: town.score.Score, to: f64) -> town.score.Edit {
+    desk_edit(turn_knobs(every_laid(score), .None, .Some(to)), "Change the desk's hiss", "desk-hiss")
+}
+
+/// Take one strip or the master's sum out of the chain.
+pub fn take_off_desk(score: town.score.Score, owner: str) -> town.score.Edit {
+    if !every_laid(score).at.contains(owner) { return idle() }
+    desk_edit([.RemoveDevice { id: "desk:$owner" }], "Take a channel off the desk", "")
+}
+
+/// A fresh desk keeps bypass and the channels left off. Comparing also recalls the hand settings.
+priv fn lay(score: town.score.Score, seats: Seats, laid: Laid, desk: str, knobs: Map<str, f64>, kept: Standing, restore: bool) -> Vec<town.score.Operation> {
+    let ops: Vec<town.score.Operation> = []
+    for d in laid.devices {
+        let owner = std.text.strip_prefix(d.id, "desk:") catch { _ => continue }
+        if !seats.owners.contains(owner) { ops.push(.RemoveDevice { id: d.id.clone() }) }
+    }
+    let order = owners(score)
+    let numbers = strip_numbers(order, seats, laid)
+    order.push("master")
+    for owner in order {
+        if !seats.owners.contains(owner) { continue }
+        let sum = owner == "master"
+        let place = if sum { 2.0 } else if owner.starts_with("channel-") { 1.0 } else { 0.0 }
+        let d = town.score.Device { id: "desk:$owner", device_id: desk.clone(), params: knobs.clone() }
+        d.params.insert("place", place)
+        d.params.insert("strip", numbers.get_cloned(owner) ?? 1.0)
+        let at = laid.at.get_cloned(owner)
+        // A strip already on the right desk stays wherever the person put it.
+        if at is .Some(i) && laid.devices[i].device_id == desk {
+            changed_params(mut ops, laid.devices[i], d.params)
+            continue
+        }
+        if kept.off.contains(owner) {
+            if at.is_some() { ops.push(.RemoveDevice { id: d.id }) }
+            continue
+        }
+        if kept.strips.get_cloned(owner) is .Some(strip) {
+            d.bypass = strip.bypass == .Some(true)
+            if restore {
+                for key in strip.params.keys_view() {
+                    if key != "place" && strip.params.get_cloned(key) is .Some(n) { d.params.insert(key.clone(), n) }
+                }
+            }
+        }
+        if at.is_some() { ops.push(.ReplaceDevice { id: d.id.clone(), device: move d }) }
+        else { ops.push(.AddDevice { owner: owner.clone(), device: move d, index: if sum { .Some(0) } else { .None } }) }
+    }
+    ops
+}
+
+priv fn lift_desk(score: town.score.Score, laid: Laid) -> Vec<town.score.Operation> {
+    let ops: Vec<town.score.Operation> = []
+    for t in score.tracks {
+        let id = track_id(t)
+        if laid.at.contains(id) { ops.push(.RemoveDevice { id: "desk:$id" }) }
+    }
+    for g in score.groups { if laid.at.contains(g.id) { ops.push(.RemoveDevice { id: "desk:${g.id}" }) } }
+    if laid.at.contains("master") { ops.push(.RemoveDevice { id: "desk:master" }) }
+    ops
+}
+
+/// Choose a desk or none. Unspecified settings travel with the mix.
+pub fn put_on_desk(score: town.score.Score, desk: Option<str>, amount: Option<f64>, hiss: Option<f64>) -> town.score.Edit fails { Refused } {
+    let laid = every_laid(score)
+    let mix = current_desk(score, laid)
+    if desk == mix.desk {
+        let .Some(id) = desk else { return idle() }
+        let label = "Mix on ${desk_name(id) ?? name_from_id(id)}"
+        return desk_edit(turn_knobs(laid, amount, hiss), move label, "")
+    }
+    let seats = desk_seats(score, false)
+    let was = standing(seats, laid)
+    let label = "Take the mix off its desk"
+    let ops: Vec<town.score.Operation> = []
+    if desk is .Some(id) {
+        let .Some(name) = desk_name(id) else { fail refused("There is no desk named $id.") }
+        label = "Mix on $name"
+        let knobs = desk_params(id, amount ?? mix.amount, hiss ?? mix.hiss)
+        ops = lay(score, seats, laid, id, knobs, was, false)
+    } else {
+        ops = lift_desk(score, laid)
+    }
+    if ops.is_empty() { return idle() }
+    ops.push(setting(score, "desk", "last", json(was)?))
+    desk_edit(move ops, move label, "")
+}
+
+/// Swap the current desk with the last one, including its individual strip settings.
+pub fn compare_desks(score: town.score.Score) -> town.score.Edit {
+    let laid = every_laid(score)
+    let mix = current_desk(score, laid)
+    let seats = desk_seats(score, false)
+    let ops = match mix.last {
+        .Missing => return idle()
+        .Plain => lift_desk(score, laid)
+        .On(id) => {
+            if desk_name(id).is_none() { return idle() }
+            let last = previous(score, id)
+            let sum = last.strips.get_cloned("master") ?? KeptStrip { params: Map.new() }
+            let (amount, hiss) = desk_values(id, sum.params)
+            lay(score, seats, laid, id, desk_params(id, amount, hiss), last, true)
+        }
+    }
+    let was = json(standing(seats, laid)) catch { _ => return idle() }
+    ops.push(setting(score, "desk", "last", move was))
+    desk_edit(move ops, "Compare desks", "desk-compare")
+}
+
+/// Put the named channels back on the desk, or all missing channels with None.
+pub fn put_back_on_desk(score: town.score.Score, owners: Option<Vec<str>>) -> town.score.Edit {
+    let laid = every_laid(score)
+    let mix = current_desk(score, laid)
+    let .Some(id) = mix.desk else { return idle() }
+    if !mix.here { return idle() }
+    let knobs = desk_params(id, mix.amount, mix.hiss)
+    let ops = lay(score, desk_seats(score, false), laid, id, knobs, Standing {}, false)
+    ops.retain { op => op is .AddDevice { owner, .. } && (owners.is_none() || (owners is .Some(ids) && ids.contains(owner))) }
+    desk_edit(move ops, "Put back on the desk", "")
+}

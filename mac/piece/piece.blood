@@ -6,10 +6,10 @@ pub enum Refused { NothingToUndo, NothingToRedo, DoesNotFit { why: str } }
 priv fn refused(move why: str) -> Refused { .DoesNotFit { why } }
 
 /// The changes in a step face the direction in which it can next be taken.
-pub struct Step { pub label: str, changes: Vec<Change>, epochs: Vec<u64> = [] }
+pub struct Step { pub label: str, joins: str = "", changes: Vec<Change>, epochs: Vec<u64> = [] }
 
 /// The steps that can be taken back and done again.
-pub struct History { pub back: Vec<Step>, pub forth: Vec<Step>, hand: Step, layers: Vec<Amendment> = [], epoch: u64 = 0 }
+pub struct History { pub back: Vec<Step>, pub forth: Vec<Step>, hand: Step, layers: Vec<Amendment> = [], epoch: u64 = 0, joining: bool = false }
 
 priv fn empty() -> Step { Step { label: "", changes: [] } }
 
@@ -52,45 +52,74 @@ pub fn History.amends(mut h: History, mut s: town.score.Score, operations: Vec<t
     h.layers.push(Amendment { operations: operations.clone(), before, epoch: h.epoch })
 }
 
+/// Within a run of independent settings the first value is all undo needs.
+priv fn remember(mut step: Step, move change: Change, epoch: u64) {
+    if key(change) is .Some(k) {
+        let i = step.changes.len()
+        while i > 0 {
+            i -= 1
+            if step.epochs[i] != epoch { break }
+            let .Some(prior) = key(step.changes[i]) else { break }
+            if prior == k { return }
+        }
+    }
+    step.changes.push(move change)
+    step.epochs.push(epoch)
+}
+
 pub fn History.moves(mut h: History, mut s: town.score.Score, move edit: town.score.Edit) fails { Refused } {
     let changes = desk_frame(mut s, edit.operations)?
-    for change in move changes {
-        // Within a run of independent settings the first value is all undo needs.
-        // Turning the step around collects the actual final values for redo.
-        let keep = true
-        if key(change) is .Some(k) {
-            let i = h.hand.changes.len()
-            while i > 0 {
-                i -= 1
-                if h.hand.epochs[i] != h.epoch { break }
-                let .Some(prior) = key(h.hand.changes[i]) else { break }
-                if prior == k { keep = false; break }
-            }
-        }
-        if keep { h.hand.changes.push(move change); h.hand.epochs.push(h.epoch) }
-    }
-    h.hand.label = edit.label
+    for change in move changes { remember(mut h.hand, move change, h.epoch) }
+    if !edit.operations.is_empty() { h.hand.joins = edit.joins }
+    if !edit.operations.is_empty() || edit.label != "" { h.hand.label = edit.label }
 }
 
 pub fn History.cancels(mut h: History, mut s: town.score.Score) fails { Refused } {
+    if h.is_moving() { h.joining = false }
     across(mut s, mut h.hand, mut h.layers)?
     h.hand = empty()
     if h.back.is_empty() && h.forth.is_empty() { h.layers.clear() }
 }
 
-priv fn finish(mut h: History) {
+/// Compare the whole piece: changing desks can detach automation even on a round trip.
+priv fn returned(s: town.score.Score, step: Step, mut layers: Vec<Amendment>) -> bool {
+    let copy = s.clone()
+    let undo = step.clone()
+    let amended = layers.clone()
+    across(mut copy, mut undo, mut amended) catch { _ => return false }
+    if copy != s { return false }
+    layers = move amended
+    true
+}
+
+priv fn finish(mut h: History, s: town.score.Score, join: bool) {
+    if !join { h.joining = false }
     if !h.is_moving() { return }
     h.forth.clear()
-    if h.back.len() == 500 { let _ = h.back.remove(0) catch { _ => return } }
-    h.back.push(std.mem.replace(mut h.hand, empty()))
+    let next = std.mem.replace(mut h.hand, empty())
+    let n = h.back.len()
+    if h.joining && n > 0 && h.back[n-1].joins == next.joins {
+        let step = h.back.pop() catch { _ => return }
+        let i = 0u64
+        for c in move next.changes { remember(mut step, move c, next.epochs[i]); i += 1 }
+        step.label = next.label
+        if returned(s, step, mut h.layers) { h.joining = false }
+        else { h.back.push(move step) }
+    } else {
+        h.joining = join && next.joins != ""
+        if n == 500 { let _ = h.back.remove(0) catch { _ => return } }
+        h.back.push(move next)
+    }
+    if h.back.is_empty() { h.layers.clear(); return }
     let oldest = h.back[0].epochs[0]
     h.layers.retain { layer => layer.epoch > oldest }
 }
 
 /// Makes a change to the piece and keeps how to take it back.
 pub fn History.does(mut h: History, mut s: town.score.Score, move edit: town.score.Edit) fails { Refused } {
+    let join = !h.is_moving()
     h.moves(mut s, move edit) catch { e => { h.cancels(mut s)?; fail e } }
-    finish(mut h)
+    finish(mut h, s, join)
 }
 
 priv fn transfer(mut s: town.score.Score, mut from: Vec<Step>, mut to: Vec<Step>, mut layers: Vec<Amendment>, move missing: Refused) fails { Refused } {
@@ -100,11 +129,11 @@ priv fn transfer(mut s: town.score.Score, mut from: Vec<Step>, mut to: Vec<Step>
 }
 
 pub fn History.undo(mut h: History, mut s: town.score.Score) fails { Refused } {
-    finish(mut h)
+    finish(mut h, s, false)
     transfer(mut s, mut h.back, mut h.forth, mut h.layers, .NothingToUndo)?
 }
 
 pub fn History.redo(mut h: History, mut s: town.score.Score) fails { Refused } {
-    finish(mut h)
+    finish(mut h, s, false)
     transfer(mut s, mut h.forth, mut h.back, mut h.layers, .NothingToRedo)?
 }

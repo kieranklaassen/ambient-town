@@ -9,6 +9,7 @@ pub enum Msg {
     Wake
     Poll
     WaitEnded(u64)
+    Pack
     Toggle
     Settings
     Draft(str)
@@ -32,6 +33,7 @@ pub struct State {
     pub status: str = "looking"
     wire: Wire = Wire {}
     pending: Vec<Call> = []
+    packing: Vec<Preview> = []
     watched: bool = false
     settings: Vec<u64> = []
     showing_settings: bool = false
@@ -52,6 +54,7 @@ struct Call {
     body: str = ""
     waiting: u64 = 0
     split_notes: str = ""
+    cut: Option<Cut> = .None
 }
 
 fn State.reply(mut s: State, id: u64, result: str) {
@@ -155,7 +158,25 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             else { cmds.after(std.time.millis(1000), .Check) }
             return
         }
+        .Pack => {
+            let p = s.packing.pop() catch { _ => return }
+            if p.call == 0 {
+                if !(s.chat.waiting is .Some(call) && call.ask == p.ask) { return }
+            } else if s.pending.find_index({ c => c.ask == p.ask }) is .None { return }
+            if (p.call == 0 || s.wire.output.is_empty()) && p.pack(mut s.wire) {
+                cmds.send(.Answer(town.desk.Answer { id: p.ask, outcome: .Told(p.report()) }))
+            } else {
+                s.packing.push(move p)
+                cmds.after(std.time.millis(5), .Pack)
+            }
+            if s.wire.output.is_empty() { return }
+        }
         .Answer(answer) => {
+            let id = answer.id
+            let answer = match move answer.outcome {
+                .Rendered(audio) => { s.begin_preview(id, move audio, desk, mut cmds); return }
+                other => town.desk.Answer { id, outcome: move other }
+            }
             if s.chat.waiting is .Some(call) && call.ask == answer.id {
                 s.chat.answer(answer, desk, mut out)
                 s.chat.offers.wake(desk, mut out, .None)

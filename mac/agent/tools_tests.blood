@@ -11,7 +11,7 @@ priv fn message(id: u64, name: str, args: str) -> std.json.Value {
 
 test "every tool has one home or a named refusal" {
     let tools = json(TOOLS)
-    let names = std.text.split("find_tools get_guide get_notes set_outside_agent get_mix get_sound get_state list_sounds list_strokes new_session open_session_file redo save_session_file seek set_channel_mix set_control set_loop set_sound_mix set_theme set_transport undo $SETTINGS $ARRANGEMENT $UNBUILT", " ")
+    let names = std.text.split("find_tools get_guide get_notes set_outside_agent get_mix get_sound get_state list_sounds list_strokes new_session open_session_file redo save_session_file seek set_channel_mix set_control render_audio_preview set_sound_mix set_theme set_transport undo $SETTINGS $ARRANGEMENT $UNBUILT", " ")
     for (part, group) in errands() {
         assert !(part is .App) && !(part is .Agent)
         for name in std.text.split(group, " ") { names.push(name.clone()) }
@@ -213,6 +213,122 @@ test "the window answers from the open piece, or says it cannot do the work" {
     }
 }
 
+test "turning off the loop resets the independent lanes in the same undo step" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        let h = town.piece.History.new()
+        let apart = town.piece.realign(desk.piece.session.score, .Never)?
+        h.does(mut desk.piece.session.score, move apart)?
+        let before = desk.piece.session.score.clone()
+        let ops = edit(desk, "set_loop", r#"{"enabled":false}"#)
+        assert ops.find_index({ op => op is .LoopTrack { length_sec: .None, .. } }).is_some()
+        h.does(mut desk.piece.session.score, town.score.Edit { label: "Loop off", operations: move ops })?
+        assert !desk.piece.session.score.transport.brace.enabled && town.piece.settle(desk.piece.session.score)?.is_empty()
+        h.undo(mut desk.piece.session.score)?
+        assert desk.piece.session.score == before
+    }
+}
+
+test "the preview joins the end to the beginning and only MCP gets the WAV" {
+    provide { std.Unsafe } { provide { System, std.os.Libc, std.sys.SystemFs, std.sys.Clock.Live } {
+        let desk = sample()?
+        desk.piece.session.score.transport.brace.length_sec = .Some(1.0)
+        let args = r#"{"target":"master","span":{"kind":"loop_seam","beforeSec":0.5,"afterSec":0.25}}"#
+        assert validate(json(TOOLS), "render_audio_preview", json(args)).is_empty()
+        let s = State {}
+        let out = town.desk.Asks.new(.Agent, 8)
+        let cmds = ui.Cmds.new<Msg>()
+        s.receive(desk, message(5, "render_audio_preview", args), mut out, 0)
+        assert out.all.len() == 1 && out.all[0].ask is .Render { clips, from, to } && clips.is_empty() && from == 0.0 && to == 1.0
+        let audio = town.sound.Frames { rate: 48000.0, left: [], right: [] }
+        for i in 0..48000u64 {
+            audio.left.push(if i >= 24000 { 0.5 } else { 0.0 })
+            audio.right.push(if i >= 24000 { -0.5 } else { 0.0 })
+        }
+        on(mut s, desk, .Answer(town.desk.Answer { id: 8, outcome: .Rendered(move audio) }), mut out, mut cmds)
+        let p = s.packing.pop()?
+        let client = Client { wire: Wire {}, waiting: 5, deadline: 100 }
+        loop {
+            let done = p.pack(mut s.wire)
+            assert !client.receive_answer(std.json.Value.parse_bytes(s.wire.output)?)
+            s.wire.output.clear()
+            if done { break }
+        }
+        s.answered(desk, town.desk.Answer { id: 8, outcome: .Told(p.report()) }, mut out)
+        assert client.receive_answer(std.json.Value.parse_bytes(s.wire.output)?)
+        let blocks = json(client.batch.body()).get("result")?.get("content")?
+        let report = json(text(blocks.at(0)?, "text"))
+        assert flag(report, "audioSent") && text(report, "revision") == revision(desk.piece.session.score)
+        assert number(report, "seamAtSec", 0.0) == 0.5 && report.get("segments")?.len() == 2
+        assert number(report.get("seamLevel")?.get("before")?, "peakDb", 0.0) == -6.0
+        assert report.get("seamLevel")?.get("after")?.get("peakDb")?.is_null()
+        let block = blocks.at(1)?
+        assert text(block, "type") == "audio" && text(block, "mimeType") == "audio/wav"
+        let wav = std.enc.base64_decode_vec(text(block, "data"), .Standard)?
+        assert wav.len() == 144044 && std.bytes.load_u32_le(wav, 24) == 48000 && std.bytes.load_u16_le(wav, 34) == 16
+        assert std.bytes.load_u16_le(wav, 44) == 16384 && std.bytes.load_u16_le(wav, 46) == 49152
+        assert std.bytes.load_u32_le(wav, 44 + 24000 * 4) == 0
+        p.call = 0
+        p.at = 0
+        s.wire.output.clear()
+        while !p.pack(mut s.wire) {}
+        assert s.wire.output.is_empty() && !flag(p.report(), "audioSent") && text(p.report(), "audioNote").contains("model")
+    } }
+}
+
+test "thirty seconds of stereo fit in one MCP answer, not twice in one batch" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        let s = State {}
+        let out = town.desk.Asks.new(.Agent, 1)
+        let args = r#"{"target":"master","span":{"kind":"range","startSec":0,"durationSec":30}}"#
+        s.receive(desk, message(1, "render_audio_preview", args), mut out, 0)
+        let audio = town.sound.Frames { rate: 48000.0, left: [], right: [] }
+        for _ in 0..1440000u64 { audio.left.push(0.25); audio.right.push(0.5) }
+        let cmds = ui.Cmds.new<Msg>()
+        s.begin_preview(1, move audio, desk, mut cmds)
+        let p = s.packing.pop()?
+        let client = Client { wire: Wire {}, waiting: 1, deadline: 100 }
+        loop {
+            let done = p.pack(mut s.wire)
+            assert s.wire.output.len() < 131072
+            let _ = client.receive_answer(std.json.Value.parse_bytes(s.wire.output)?)
+            s.wire.output.clear()
+            if done { break }
+        }
+        assert client.wav.len() == 7680060
+        s.answered(desk, town.desk.Answer { id: 1, outcome: .Told(p.report()) }, mut out)
+        assert client.receive_answer(std.json.Value.parse_bytes(s.wire.output)?)
+        let one = client.batch.body()
+        assert one.len() > 7680060 && one.len() < 8388608
+        client.batch.many = true
+        client.batch.reply(one)
+        assert client.batch.body().contains("answers are too large")
+    }
+}
+
+test "preview rejects an invalid span, stale revision and a channel before the master" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        let tools = json(TOOLS)
+        let name = "render_audio_preview"
+        for span in [r#"{"kind":"range","startSec":0,"durationSec":31}"#, r#"{"kind":"range","startSec":0,"durationSec":0}"#, r#"{"kind":"loop_seam","beforeSec":16,"afterSec":1}"#, r#"{"kind":"other","beforeSec":1,"afterSec":1}"#] {
+            assert !validate(tools, name, json("{\"target\":\"master\",\"span\":$span}")).is_empty()
+        }
+        let out = town.desk.Asks.new(.Agent, 1)
+        let s = State {}
+        for target in [r#""target":"master","expectedRevision":"old""#, r#""target":"sound","soundId":1000000101"#, r#""target":"source","soundId":1000000101"#, r#""target":"master""#] {
+            s.receive(desk, message(1, name, "{$target,\"span\":{\"kind\":\"range\",\"startSec\":31,\"durationSec\":2}}"), mut out, 0)
+            assert out.all.is_empty() && flag(std.json.Value.parse_bytes(s.wire.output)?.get("result")?, "isError")
+            s.wire.output.clear()
+        }
+        s.receive(desk, message(2, name, r#"{"target":"master","span":{"kind":"range","startSec":31,"durationSec":2,"wrapLoop":true}}"#), mut out, 0)
+        assert out.all.len() == 1 && out.all[0].ask is .Render { .. }
+        s.answered(desk, town.desk.Answer { id: 1, outcome: .Refused { why: "Another file is still being made." } }, mut out)
+        assert s.wire.output.to_str()?.contains("Another file is still being made.")
+    }
+}
+
 test "the transport and the theme each take one ask" {
     provide { std.sys.Host } {
         let desk = sample()?
@@ -223,7 +339,7 @@ test "the transport and the theme each take one ask" {
         s.receive(desk, message(3, "redo", "{}"), mut out, 0)
         assert out.all.len() == 3 && out.all[0].ask is .Play && out.all[1].ask is .Stop && out.all[2].ask is .Redo
         let off = edit(desk, "set_loop", r#"{"enabled":false}"#)
-        assert off.len() == 1 && off[0] == town.score.Operation.SetLoop { enabled: .Some(false), length_sec: .Set { value: 32.0 } }
+        assert off[0] == town.score.Operation.SetLoop { enabled: .Some(false), length_sec: .Unchanged }
         s.receive(desk, message(4, "set_theme", r#"{"theme":"mist"}"#), mut out, 0)
         s.receive(desk, message(5, "new_session", "{}"), mut out, 0)
         assert out.all.len() == 5 && out.all[3].ask is .Dress(.Mist) && out.all[4].ask is .New

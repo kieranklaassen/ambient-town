@@ -10,6 +10,9 @@ priv struct State {
     history: i32 = 0i32
     title: str = ""
     parts: bool = false
+    vary: bool = false
+    amount: u64 = 40
+    changes: Vec<town.pro.Amount> = []
     turns: u64 = 0
     count: u64 = 0
     off: bool = false
@@ -28,6 +31,13 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
         }
         v.on_input { move e => if e.kind is .Key { .. } || e.kind is .Text { .. } { .Send(Msg.Behind) } else { .Pass } }
         town.pro.menu(mut v, "actions", shown, "Actions", l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
+            if s.vary {
+                rows.fold("vary", "Randomize", "", true, info("Vary")) { mut rows =>
+                    rows.amount("speed", "Speed", s.amount, info("Speed"))
+                    for i in 0u64..s.count { rows.item("$i", "$i", info("$i")) }
+                }
+                return
+            }
             if s.parts {
                 rows.fold("fold", "Fold", "", true, info("Fold")) { mut rows =>
                     if s.picks.len() == 1 { rows.choice("new", "New", true, info("New")) }
@@ -62,7 +72,10 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
 priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
         .Menu(e) => {
-            s.menu.take(e, s.turns)
+            if s.menu.take_amount(e, s.turns) is .Some(change) {
+                s.amount = change.amount
+                s.changes.push(move change)
+            }
             match move e {
                 .Walk { info, .. } => s.title = move info.title
                 .Pick { id, choice: _ } => s.picks.push(move id)
@@ -328,4 +341,108 @@ test "six cells fit, seven wrap; three lines of note take 56 and End reveals the
     step(mut small, mut s, mut sh, .Key { key: .Up })
     let .Some(seventh) = small.rect_of(pane.child("cells").index(11)) else { assert false; return }
     assert s.title == "6" && seventh.y == 10.0 && seventh.h == 24.0
+}
+
+priv fn randomize(mut w: ui.Scene<Msg>, mut s: State, mut sh: ui.FakeShell) {
+    let _ = s.menu.folds.insert("vary")
+    s.menu.take(.Open { key: "actions", x: 4.0, y: 4.0 }, s.turns)
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+}
+
+test "a place jumps on release; three horizontal points begin one drag even outside the scale" {
+    let s = State { vary: true }
+    let w = ui.Scene.open<Msg>(128, 500.0, 300.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    randomize(mut w, mut s, mut sh)
+    // 4 + 6 + 4 + 52 + 2 = 68. The scale is 110 wide, centred at 123.
+    step(mut w, mut s, mut sh, .Down { x: 123.0, y: 50.0 })
+    assert s.changes.is_empty()
+    step(mut w, mut s, mut sh, .Up { x: 123.0, y: 50.0 })
+    assert s.menu.walk.open && s.changes.len() == 1
+    assert s.changes[0] == town.pro.Amount { id: "speed", amount: 50, done: true }
+    step(mut w, mut s, mut sh, .Down { x: 87.0, y: 50.0 })
+    step(mut w, mut s, mut sh, .Move { x: 89.0, y: 65.0 })
+    assert s.amount == 50 && s.changes.len() == 1
+    step(mut w, mut s, mut sh, .Move { x: 90.0, y: 50.0 })
+    assert s.changes.len() == 2 && s.amount == 20 && !s.changes[1].done
+    step(mut w, mut s, mut sh, .Move { x: 3.0, y: 30.0 })
+    assert s.amount == 0
+    step(mut w, mut s, mut sh, .Move { x: 390.0, y: 100.0 })
+    assert s.amount == 100
+    step(mut w, mut s, mut sh, .Move { x: 88.0, y: 50.0 })
+    step(mut w, mut s, mut sh, .Up { x: 88.0, y: 50.0 })
+    assert s.changes.len() == 6 && s.amount == 20 && s.changes[5].done && s.menu.walk.open
+    step(mut w, mut s, mut sh, .Down { x: 160.0, y: 50.0 })
+    step(mut w, mut s, mut sh, .Move { x: 161.0, y: 50.0 })
+    step(mut w, mut s, mut sh, .Up { x: 161.0, y: 50.0 })
+    assert s.amount == 100 && s.changes.len() == 7 && s.changes[6].done
+    step(mut w, mut s, mut sh, .Down { x: 199.0, y: 50.0 })
+    step(mut w, mut s, mut sh, .Up { x: 199.0, y: 50.0 })
+    assert s.amount == 95 && s.changes.len() == 8 && s.changes[7].done
+    step(mut w, mut s, mut sh, .Down { x: 260.0, y: 50.0 })
+    step(mut w, mut s, mut sh, .Up { x: 260.0, y: 50.0 })
+    assert s.amount == 100 && s.changes.len() == 9 && s.changes[8].done
+}
+
+test "five amount stops walk in order; plus stays marked until 100 and the scale takes the wheel" {
+    let s = State { vary: true, amount: 90, count: 6 }
+    let w = ui.Scene.open<Msg>(128, 500.0, 120.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    randomize(mut w, mut s, mut sh)
+    step(mut w, mut s, mut sh, .Key { key: .Home })
+    for i in 0u64..5u64 {
+        step(mut w, mut s, mut sh, .Key { key: .Right })
+        assert s.menu.mark == .Some("speed:$i")
+    }
+    step(mut w, mut s, mut sh, .Key { key: .Enter })
+    assert s.amount == 95 && s.menu.ring && s.changes[0].done
+    let list = ui.key("window").child("actions").child("place").child("panel").child("rows")
+    let plus = list.child("part").index(0).child("inside").child("cells").index(1).child("stop").index(4)
+    let .Some(marked) = w.slab.shown.find(plus) else { assert false; return }
+    assert w.slab.shown.style[marked].border_w == 2.0
+    step(mut w, mut s, mut sh, .Key { key: .Space })
+    assert s.amount == 100 && s.changes[1].done
+    let .Some(off) = w.slab.shown.find(plus) else { assert false; return }
+    assert w.slab.shown.style[off].border_w == 0.0
+    step(mut w, mut s, mut sh, .Key { key: .Enter })
+    step(mut w, mut s, mut sh, .Down { x: 260.0, y: 50.0 })
+    step(mut w, mut s, mut sh, .Up { x: 260.0, y: 50.0 })
+    assert s.changes.len() == 2 && s.menu.walk.open
+    step(mut w, mut s, mut sh, .Key { key: .Right })
+    assert s.title == "Vary"
+    step(mut w, mut s, mut sh, .Wheel { x: 123.0, y: 50.0, dy: 10.0, precise: true })
+    assert s.menu.offset == 10.0
+}
+
+test "Escape and a window turn each end a drag once, keeping its last amount" {
+    let s = State { vary: true }
+    let w = ui.Scene.open<Msg>(128, 500.0, 300.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    for escape in [false, true] {
+        randomize(mut w, mut s, mut sh)
+        step(mut w, mut s, mut sh, .Down { x: 123.0, y: 50.0 })
+        step(mut w, mut s, mut sh, .Move { x: 156.0, y: 50.0 })
+        assert s.menu.pulling is .Some(_) && s.amount == 80
+        if escape { step(mut w, mut s, mut sh, .Key { key: .Escape }) }
+        else {
+            s.turns += 1
+            assert s.menu.at(s.turns).pulling == .None
+            let .Some(last) = s.menu.take_amount(.Wait, s.turns) else { assert false; return }
+            s.changes.push(move last)
+        }
+        assert !s.menu.walk.open && s.menu.pulling == .None
+        assert s.changes.len() == 2 && !s.changes[0].done && s.changes[1].done && s.changes[1].amount == 80
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        randomize(mut w, mut s, mut sh)
+        step(mut w, mut s, mut sh, .Move { x: 80.0, y: 50.0 })
+        step(mut w, mut s, mut sh, .Up { x: 80.0, y: 50.0 })
+        assert s.changes.len() == 2 && s.amount == 80
+        s.changes = []
+        s.amount = 40
+    }
 }

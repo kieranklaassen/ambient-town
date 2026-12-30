@@ -10,7 +10,7 @@ extern service CF {
     fn decode(allocator: u64, data: u64, options: u64, format: u64, error: u64) -> u64 = "CFPropertyListCreateWithData"
 }
 
-priv fn narrow(p: u64, limit: u64) -> str needs { std.Unsafe } {
+fn narrow(p: u64, limit: u64) -> str needs { std.Unsafe } {
     let out = std.bytes.Bytes.new()
     for i in 0..limit {
         let c = byte(p + i)
@@ -36,7 +36,7 @@ fn wide(p: u64) -> str needs { std.Unsafe } {
     out.to_str() catch { _ => "" }
 }
 
-priv fn cf_string(s: u64, tmp: u64) -> str needs { CF, std.Unsafe } {
+fn cf_string(s: u64, tmp: u64) -> str needs { CF, std.Unsafe } {
     if s == 0 || CF.text(s, tmp, 4096, 0x08000100) == 0 { return "" }
     narrow(tmp, 4096)
 }
@@ -47,19 +47,30 @@ fn suffix(path: str, uid: u32) -> str {
     "${std.text.fmt_hex_u64(hash, 1)}-${std.text.fmt_hex_u64(uid.to_u64(), 1)}"
 }
 
-fn identifier(p: u64, plugin: str, au: bool) -> str needs { Audio, CF, std.Unsafe } {
-    let info = p + CLASS
-    if !au {
-        let hash = 0u64
-        for i in 0..4 { hash = (hash * 31 + uint(info + 4 * i).swap_bytes().to_u64()) & 0xFFFFFFFF }
-        return "VST3-${narrow(info + 52, 64)}-${suffix(plugin, hash.to_u32())}"
-    }
+fn plugin_name(p: u64, au: bool) -> str needs { Audio, CF, std.Unsafe } {
+    if !au { return narrow(p + CLASS + 52, 64) }
     let tmp = p + CONTROL
     if Audio.name(word(p + COMPONENT), tmp) != 0 || word(tmp) == 0 { return "" }
     let full = cf_string(word(tmp), tmp + 1024)
     CF.release(word(tmp))
-    let name = try { std.text.split_once(full, ":")?.after.trim() } catch { _ => full.clone() }
-    let folder = match uint(info) {
+    try { std.text.split_once(full, ":")?.after.trim() } catch { _ => full.clone() }
+}
+
+fn identifier(p: u64, plugin: str, au: bool) -> str needs { Audio, CF, std.Unsafe } {
+    let info = p + CLASS
+    let name = plugin_name(p, au)
+    if !au {
+        let hash = 0u64
+        for i in 0..4 { hash = (hash * 31 + uint(info + 4 * i).swap_bytes().to_u64()) & 0xFFFFFFFF }
+        return "VST3-$name-${suffix(plugin, hash.to_u32())}"
+    }
+    let path = au_file(uint(info), plugin)
+    let id = uint(info) ^ uint(info + 4) ^ uint(info + 8)
+    "AudioUnit-$name-${suffix(path, id)}"
+}
+
+fn au_file(kind: u32, plugin: str) -> str {
+    let folder = match kind {
         0x61756D75 => "Synths/"
         0x61756D66 | 0x61756678 => "Effects/"
         0x6175676E => "Generators/"
@@ -68,9 +79,7 @@ fn identifier(p: u64, plugin: str, au: bool) -> str needs { Audio, CF, std.Unsaf
         0x61756D69 => "MidiEffects/"
         _ => ""
     }
-    let path = "AudioUnit:$folder${std.text.replace(plugin, ":", ",")}"
-    let id = uint(info) ^ uint(info + 4) ^ uint(info + 8)
-    "AudioUnit-$name-${suffix(path, id)}"
+    "AudioUnit:$folder${std.text.replace(plugin, ":", ",")}"
 }
 
 fn proxy(name: str) -> bool { name.starts_with("MIDI CC") || name.starts_with("MIDI Ch.") }
