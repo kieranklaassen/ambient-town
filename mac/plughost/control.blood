@@ -15,7 +15,10 @@ extern service Pipe {
 }
 
 fn send(fd: i32, move reply: town.plugins.Reply) -> bool needs { Pipe } {
-    let line = std.json.encode(reply)
+    send_line(fd, std.json.encode(reply))
+}
+
+fn send_line(fd: i32, move line: str) -> bool needs { Pipe } {
     line.push("\n")
     let bytes: [u8] = line
     let at = 0u64
@@ -112,8 +115,17 @@ fn edits(fd: i32, p: u64, au: bool) -> bool needs { Pipe, Files, Audio, Vst, std
     true
 }
 
-priv fn answer(p: u64, au: bool, request: town.plugins.Request) -> town.plugins.Reply needs { std.Unsafe, CF, Audio, Vst, Tables, Streams, town.sound.Library, Files } {
+fn hide(p: u64, au: bool, user: bool) -> town.plugins.Reply needs { std.Unsafe, CF, Cocoa, Audio, Vst, Tables, Streams, town.sound.Library, Files } {
+    if word(p + WINDOW) == 0 { return .NoWindow }
+    if !dismiss(p) { return .Error { why: "editor still visible" } }
+    let result = if au { au_save(p) } else { vst_save(p) }
+    .Hidden { user, state: result ?? "" }
+}
+
+priv fn answer(p: u64, au: bool, request: town.plugins.Request) -> town.plugins.Reply needs { std.Unsafe, CF, Mac, Cocoa, Audio, Vst, Tables, Streams, town.sound.Library, Files } {
     match request {
+        .Show => show(p, au)
+        .Hide => hide(p, au, false)
         .Knobs => .Knobs { params: if au { au_knobs(p) } else { vst_knobs(p) } }
         .Set { index, value: x } => if set_knob(p, au, index, x, false) { .Done } else { .Error { why: "set parameter $index failed" } }
         .Capture => {
@@ -151,7 +163,7 @@ priv fn answer(p: u64, au: bool, request: town.plugins.Request) -> town.plugins.
 
 // The first thread owns the controller and the run loop. Never read an
 // incomplete line synchronously: large states may span many pipe writes.
-fn service_pipe(fd: i32, p: u64, au: bool, mut line: std.bytes.Bytes) -> bool needs { Pipe, std.Unsafe, CF, Audio, Vst, Tables, Streams, town.sound.Library, Files } {
+fn service_pipe(fd: i32, p: u64, au: bool, mut line: std.bytes.Bytes) -> bool needs { Pipe, std.Unsafe, CF, Mac, Cocoa, Audio, Vst, Tables, Streams, town.sound.Library, Files } {
     let poll = Poll {}
     let buf = [0u8; 8192]
     while Pipe.poll(mut poll, 1, 0) > 0 {
