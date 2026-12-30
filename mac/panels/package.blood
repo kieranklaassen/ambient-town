@@ -2,5 +2,5 @@
 Package {
     name: "town.panels"
     caps: [.Env, .Fs]
-    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "town.desk" }, Dep { name: "town.score" }, Dep { name: "town.sound" }, Dep { name: "town.pro" }]
+    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "town.desk" }, Dep { name: "town.score" }, Dep { name: "town.sound" }, Dep { name: "town.pro" }, Dep { name: "town.piece" }]
 }

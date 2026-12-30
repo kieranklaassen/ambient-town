@@ -1,0 +1,181 @@
+namespace town.panels
+
+// Web references never enter this list. Only a row with a local message can run.
+struct Command { group: str, title: str, keys: str, text: str, action: Msg, off: bool }
+
+priv fn add(mut rows: Vec<Command>, group: str, title: str, keys: str, text: str, move action: Msg, off: bool = false) {
+    rows.push(Command { group: group.clone(), title: title.clone(), keys: keys.clone(), text: text.clone(), action, off })
+}
+
+fn commands(desk: town.desk.Town, query: str) -> Vec<Command> {
+    let rows: Vec<Command> = []
+    let q = std.text.ascii_lower_str(query.trim())
+    let words = std.text.split(q, " ")
+    if words.len() == 2 && figure(words[0], words[1]) is .Some(change) {
+        add(mut rows, "Time", "Set $q", "", "Save this change with the piece. Undo brings the previous setting back.", .Sheets(.Change(change)))
+    }
+    add(mut rows, "Transport", "Play or stop", "Space", "Start playing, or stop if already playing.", .Play)
+    add(mut rows, "Transport", "Record, or stop recording", "", "Record the live input onto the field.", .ToggleRecord)
+    add(mut rows, "Transport", "Keep what was just played", "⌘+Shift+C", "Keep a pass as a stroke, with nothing armed beforehand.", .KeepNow)
+    add(mut rows, "Transport", "Loop on or off", "", "Switch the loop on or off.", .ToggleLoop)
+    add(mut rows, "Session", "Start a new session", "⌘+N", "Ask before clearing the session.", .NewPiece)
+    add(mut rows, "Session", "Open a session", "⌘+O", "Pick a session file to open.", .OpenPiece)
+    add(mut rows, "Session", "Save", "⌘+S", "Save the session to its file.", .SavePiece)
+    add(mut rows, "Session", "Save As…", "⌘+Shift+S", "Save the session to another file.", .SaveAs)
+    add(mut rows, "Session", "Export audio", "", "Open the export window.", .OpenSheet { sheet: .Export, title: "Export" })
+    add(mut rows, "Session", "Account", "", "Open the account window.", .OpenSheet { sheet: .Account, title: "Account" })
+    add(mut rows, "Editing", "Undo", "⌘+Z", desk.undo ?? "Nothing to undo.", .Undo, desk.undo is .None)
+    add(mut rows, "Editing", "Redo", "⌘+Shift+Z", desk.redo ?? "Nothing to redo.", .Redo, desk.redo is .None)
+    add(mut rows, "Editing", "Clear field", "", "Take every stroke off the field. Undo brings them back.", .Sheets(.Change(.Clear)))
+    let strips = channels(desk)
+    for i in 0..std.num.min(8u64, strips.len()) {
+        let row = strips[i]
+        add(mut rows, "Mixer and MIDI", "Mute or unmute ${row.name}", "F${i+1}", "Mute or unmute strip ${i+1} of the mixer.", .ToggleMute { owner: row.owner.clone(), mute: !row.strip.mute })
+    }
+    let picked = strips.find_index({ row => row.selected })
+    let solo: Msg = if picked is .Some(i) { .ToggleSolo { owner: strips[i].owner.clone(), solo: !strips[i].strip.solo } } else { .ClearSolo }
+    add(mut rows, "Mixer and MIDI", "Solo the selected sound", "S", "Only the selected sound plays. S works with the computer keys off.", move solo, picked is .None)
+    add(mut rows, "Mixer and MIDI", "Swap an effect", "Q", "Swap the effect under the pointer or the last effect of the chain.", .Rack(.Swap))
+    add(mut rows, "Mixer and MIDI", "Computer keys", "", "Play the instrument with the computer keyboard.", .ComputerKeys)
+    add(mut rows, "Mixer and MIDI", "Key Map", "", "Assign computer keys to controls.", .MapMode(.Key))
+    add(mut rows, "Mixer and MIDI", "MIDI Map", "", "Assign MIDI controls.", .MapMode(.Midi))
+    add(mut rows, "View", "Show the mixer along the bottom", "M", "Press again to put the bottom bar back as it was.", .ToggleMix)
+    add(mut rows, "View", "Perform in the bottom bar", "Shift+P", "Show Perform or return to the previous view.", .TogglePerform)
+    add(mut rows, "View", "Show or hide the browser", "", "Show the browser at the left of the field or put it away.", .Browser)
+    add(mut rows, "View", "Fold or open the bottom bar", "", "Fold the bar down to the tabs or open it again.", .ToggleFold)
+    add(mut rows, "View", "Open the settings", "⌘+,", "Colour scheme, tempo, signature, length, realign, audio, agent and keyboard shortcuts.", .OpenSheet { sheet: .Settings, title: "Settings" })
+    add(mut rows, "View", "Show or hide the info view", "?", "Read what the control under the pointer does.", .ToggleInfo)
+    add(mut rows, "View", "Keyboard shortcuts", "⌘+/", "Show the keys and what they do.", .OpenSheet { sheet: .Shortcuts, title: "Keyboard shortcuts" })
+    add(mut rows, "View", "Find", "⌘+K", "Type a few letters and Return runs the lit command.", .OpenSheet { sheet: .Find, title: "Find" })
+    add(mut rows, "View", "Audio devices", "", "Open input and output settings.", .OpenSheet { sheet: .Devices, title: "Devices" })
+    add(mut rows, "View", "Show or hide the agent", "", "Show the agent beside the field or put it away.", .Agent)
+    add(mut rows, "View", "Focus mode", "", "Leave the field more room. Escape brings the bars back.", .Focus)
+    if q != "" {
+        rows.retain { row =>
+            let hay = std.text.ascii_lower_str("${row.title} ${row.group} ${row.keys} ${row.text}")
+            for word in words { if !hay.contains(word) { break false } } else { true }
+        }
+    }
+    move rows
+}
+
+fn search(mut s: State, desk: town.desk.Town, move event: town.pro.SearchEvent, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    if !(desk.sheet is .Find) { return }
+    match event {
+        .Edit(query) => {
+            s.sheets = Sheets { query: query.clone() }
+            let rows = commands(desk, s.sheets.query)
+            s.sheets.at = rows.find_index({ row => !row.off }) ?? rows.len()
+            let q = query.trim()
+            if q == "" { return }
+            let args = std.json.object()
+            args.push("query", .Str { value: q })
+            args.push("limit", std.json.Value.from_u64(5))
+            s.sheets.waiting = .Some(out.next)
+            ask_named(mut s, mut out, "Find", .Have { part: .Agent, tool: "find_tools", with: args.finish() })
+        }
+        .Key(.Escape) => sheet_on(mut s, desk, .Close, mut out, mut cmds)
+        .Key(.Enter) => {
+            let at = s.sheets.at
+            sheet_on(mut s, desk, .Run(at), mut out, mut cmds)
+        }
+        .Key(key) if key is .Up || key is .Down => {
+            let rows = commands(desk, s.sheets.query)
+            let n = rows.len()
+            for _ in 0..n {
+                s.sheets.at = (s.sheets.at + (if key is .Down { 1 } else { n - 1 })) % n
+                if !rows[s.sheets.at].off { break }
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn word(row: std.json.Value, key: str) -> str {
+    if row.get_view(key) is .Some(v) { v.as_str() ?? "" } else { "" }
+}
+
+fn take_matches(mut p: Sheets, desk: town.desk.Town, ans: town.desk.Answer) -> bool {
+    if p.waiting != .Some(ans.id) { return false }
+    p.waiting = .None
+    if !(desk.sheet is .Find) { return true }
+    if ans.outcome is .Told(body) && body.get_view("tools") is .Some(.List { items }) {
+        for i in 0..std.num.min(items.len(), 5u64) {
+            let row = items[i]
+            let title = word(row, "title")
+            let place = word(row, "place")
+            let action = word(row, "action")
+            let area = word(row, "area")
+            if title != "" { p.references.push((title, "$area · $place  $action")) }
+        }
+    }
+    !(ans.outcome is .Refused { .. })
+}
+
+fn find_list(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.Look, height: f32) {
+    let rows = commands(desk, s.sheets.query)
+    let at = s.sheets.at
+    v.row("head", ui.Box { h: .Fixed(46.0), align: .Center }) { mut v =>
+        town.pro.search_field(mut v, "search", "Find anything by name, or say what you want", s.sheets.query, town.pro.Search { find: true }, words_for("Find", "Type a name, tempo 96, signature 7/8 or length 16. Use the arrows and Return."), l, say_sheet, { move event => Msg.Sheets(.Search(move event)) })
+        town.pro.word(mut v, "esc", "Esc", town.pro.Press {}, words_for("Close", "Close Find without running anything."), l, say_sheet, .Sheets(.Close))
+    }
+    let shown = std.num.max(1u64, (std.f32.max(0.0, height - 116.0) / 36.0).to_u64())
+    let start = if at >= shown { at - shown + 1 } else { 0u64 }
+    v.scroll("results$start", ui.Box { h: .Fill, pad: ui.Insets.all(7.0) }) { mut v =>
+        for i in start..rows.len() {
+            let row = rows[i]
+            if i == start || row.group != rows[i-1].group { v.text_box("group$i", row.group, .Fill, .Fixed(27.0), v.style(l.words(l.muted, l.hint_size))) }
+            let ink = if row.off { l.off } else if i == at { l.on_accent } else { l.text }
+            v.row("row$i", ui.Box { h: .Fixed(28.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center, style: v.style(ui.Style { bg: .Some(if i == at { l.accent_fill } else { ui.Color.clear() }), hover_bg: .Some(l.press_over), radius: 4.0 }) }) { mut v =>
+                v.text_box("title", row.title, .Fill, .Hug, v.style(l.words(ink, l.text_size)))
+                v.text("keys", row.keys, v.style(l.words(if i == at { ink } else { l.muted }, l.label_size)))
+            }
+            if !row.off { v.on_click(.Sheets(.Run(i))) }
+            attach_info(mut v, s.hovered_info, Info { key: "find$i", title: row.title.clone(), text: row.text.clone() })
+        }
+        if !s.sheets.references.is_empty() {
+            v.text_box("web", "Web reference only", .Fill, .Fixed(30.0), v.style(l.words(l.muted, l.label_size)))
+            for i in 0..s.sheets.references.len() {
+                let (title, text) = s.sheets.references[i]
+                v.text_box("name$i", title, .Fill, .Hug, v.style(l.words(l.text, l.text_size)))
+                v.text_box("place$i", text, .Fill, .Hug, v.style(l.words(l.muted, l.label_size)))
+            }
+        } else if rows.is_empty() { v.text("none", "No matching commands.", v.style(l.words(l.muted, l.text_size))) }
+    }
+    v.row("foot", ui.Box { h: .Fixed(36.0), pad: ui.Insets.xy(16.0, 0.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+        v.text("count", "${rows.len()} commands", v.style(l.words(l.muted, l.label_size)))
+        if at < rows.len() { v.text("enter", "Return does the lit one.", v.style(l.words(l.muted, l.label_size))) }
+    }
+}
+
+fn shortcuts(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.Look, width: f32) {
+    let rows = commands(desk, "")
+    let count = if width < 820.0 { 1u64 } else { 3u64 }
+    v.scroll("keys", ui.Box { h: .Fill, pad: ui.Insets.xy(24.0, 14.0) }) { mut v =>
+        v.row("columns", ui.Box { h: .Hug, gap: 36.0 }) { mut v =>
+            for c in 0..count {
+                v.col("col$c", ui.Box { h: .Hug, gap: 4.0 }) { mut v =>
+                    for i in 0..rows.len() {
+                        let r = rows[i]
+                        let column = if r.group == "Transport" || r.group == "Session" || r.group == "Editing" { 0u64 } else if r.group == "View" { 2u64 } else { 1u64 }
+                        if r.keys == "" || column % count != c { continue }
+                        if i == 0 || rows[i-1].group != r.group { v.text_box("group$i", r.group, .Fill, .Fixed(26.0), v.style(l.words(l.muted, l.label_size))) }
+                        let ink = if r.off || (r.keys == "S" && desk.keys.computer) { l.off } else { l.text }
+                        v.row("key$i", ui.Box { h: .Hug, gap: 4.0, align: .Center, style: v.style(ui.Style { hover_bg: .Some(l.quiet_over) }) }) { mut v =>
+                            v.text_box("title", r.title, .Fill, .Hug, v.style(l.words(ink, l.text_size)))
+                            for cap in std.text.split(r.keys, "+") {
+                                v.row(cap, ui.Box { w: .Hug, h: .Fixed(21.0), align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: v.style(ui.Style { border_w: 1.0, border: .Some(l.edge), radius: l.radius }) }) { mut v =>
+                                    v.text("letter", cap, v.style(l.words(ink, l.hint_size)))
+                                }
+                            }
+                        }
+                        if !r.off { v.on_click(.Sheets(.Run(i))) }
+                        attach_info(mut v, s.hovered_info, Info { key: "shortcut$i", title: r.title.clone(), text: r.text.clone() })
+                        if s.sheets.details { v.text_box("text$i", r.text, .Fill, .Hug, v.style(l.words(l.muted, l.label_size))) }
+                    }
+                }
+            }
+        }
+    }
+    v.text_box("foot", "A dim key is unavailable.   ⌘+/ opens this list again.", .Fill, .Fixed(38.0), v.style(l.words(l.muted, l.label_size)))
+}
