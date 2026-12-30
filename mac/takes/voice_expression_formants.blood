@@ -1,0 +1,142 @@
+namespace town.takes
+
+// A pitch window is 1024 samples. The predictor uses at most 20 lags.
+struct VocalTract {
+    step: u64 = 1, rate: f64 = 0.0, order: u64 = 0
+    lowpass: Vec<f64> = [], shape: Vec<f64> = [], turns: Vec<f64> = []
+}
+
+fn VocalTract.new(rate: f64) -> VocalTract {
+    let step = std.num.max(1u64, (rate / 11025.0).round().to_u64())
+    let lowered = rate / step.to_f64()
+    let order = std.num.clamp((lowered / 1000.0).round().to_u64() + 2, 8, 20)
+    let t = VocalTract { step, rate: lowered, order }
+    let middle = if step == 1 { 0u64 } else { 4 * step }
+    let sum = 0.0f64
+    for i in 0..(2 * middle + 1) {
+        let at = std.f64.PI * (i.to_f64() - middle.to_f64())
+        let phase = at * 0.9 / step.to_f64()
+        let sinc = if i == middle { 1.0 } else { std.f64.sin(phase) / phase }
+        let tap = sinc * (0.5 + 0.5 * std.f64.cos(at / (middle+1).to_f64()))
+        t.lowpass.push(tap); sum += tap
+    }
+    for tap in mut t.lowpass { tap /= sum }
+    let n = 1024 / step
+    for i in 0..n { t.shape.push(0.54 - 0.46 * std.f64.cos(2.0 * std.f64.PI * i.to_f64() / (n-1).to_f64())) }
+    for lag in 0..(order+1) {
+        for i in 0..129 { t.turns.push(std.f64.cos(std.f64.PI * i.to_f64() * lag.to_f64() / 128.0)) }
+    }
+    t
+}
+
+// Durand–Kerner: each root moves by the polynomial at that point divided
+// by the product of its distances to the others, all in the complex plane.
+priv fn resonances(c: [f64; 21], order: u64, rate: f64) -> Option<Formants> {
+    let re: [f64; 20] = [0.0; 20]; let im: [f64; 20] = [0.0; 20]
+    for i in 0..order {
+        let angle = 2.0 * std.f64.PI * i.to_f64() / order.to_f64() + 0.4
+        re[i] = 0.9 * std.f64.cos(angle); im[i] = 0.9 * std.f64.sin(angle)
+    }
+    for _ in 0..120 {
+        let moved = 0.0f64
+        for i in 0..order {
+            let a = re[i]; let b = im[i]
+            let pr = 1.0f64; let pi = 0.0f64
+            for k in 1..(order+1) {
+                let next = pr*a - pi*b + c[k]
+                pi = pr*b + pi*a; pr = next
+            }
+            let qr = 1.0f64; let qi = 0.0f64
+            for j in 0..order {
+                if i == j { continue }
+                let dr = a - re[j]; let di = b - im[j]
+                let next = qr*dr - qi*di
+                qi = qr*di + qi*dr; qr = next
+            }
+            let size = qr*qr + qi*qi
+            if size <= 0.0 { continue }
+            let dx = (pr*qr + pi*qi) / size; let dy = (pi*qr - pr*qi) / size
+            re[i] -= dx; im[i] -= dy
+            moved = std.f64.max(moved, std.f64.max(std.f64.abs(dx), std.f64.abs(dy)))
+        }
+        if moved < 1e-9 { break }
+    }
+    let found: Vec<(f64, f64)> = []
+    let first = std.f64.MAX
+    for i in 0..order {
+        let radius = std.f64.sqrt(re[i]*re[i] + im[i]*im[i])
+        if !(im[i] > 0.0 && radius > 0.0 && radius < 1.0) { continue }
+        let width = -std.f64.ln(radius) * rate / std.f64.PI
+        let hz = std.f64.atan2(im[i], re[i]) * rate / (2.0 * std.f64.PI)
+        if width > 700.0 || hz < 200.0 || hz > 3300.0 { continue }
+        first = std.f64.min(first, hz)
+        found.push((hz, width))
+    }
+    if first > 1150.0 { return .None }
+    let second = std.f64.MAX
+    for (hz, width) in found {
+        if hz < first + 150.0 || hz >= second { continue }
+        let blurred = for (other, spread) in found {
+            if other > hz && other <= hz + 600.0 && spread < width * 0.85 { break true }
+        } else { false }
+        if !blurred { second = hz }
+    }
+    .Some(Formants { f1: first, f2: if second == std.f64.MAX { first * 1.6 } else { second } })
+}
+
+fn VocalTract.read(t: VocalTract, window: [f32], pitch: f64) -> Option<Formants> {
+    let n = t.shape.len()
+    let samples: [f64; 1024] = [0.0; 1024]
+    let previous = 0.0f64
+    let middle = t.lowpass.len() / 2
+    for i in 0..n {
+        let sum = 0.0f64
+        for j in 0..t.lowpass.len() {
+            let at = i*t.step + j
+            if at >= middle && at-middle < window.len() { sum += window[at-middle].to_f64() * t.lowpass[j] }
+        }
+        samples[i] = (sum - 0.97 * previous) * t.shape[i]
+        previous = sum
+    }
+    let lags: [f64; 21] = [0.0; 21]
+    let count = (0.47 * t.rate / pitch).floor().to_u64()
+    if count >= 4 {
+        // Measure each harmonic by Goertzel and interpolate log power across
+        // them. The predictor should see the mouth, not the individual notes.
+        let levels: Vec<f64> = [0.0]
+        for k in 1..(count+1) {
+            let twice = 2.0 * std.f64.cos(2.0 * std.f64.PI * k.to_f64() * pitch / t.rate)
+            let one = 0.0f64; let two = 0.0f64
+            for i in 0..n {
+                let next = samples[i] + twice * one - two
+                two = one; one = next
+            }
+            levels.push(std.f64.ln(std.f64.max(0.0, one*one + two*two - twice*one*two) + 1e-30))
+        }
+        for i in 0..129 {
+            let at = std.num.clamp(i.to_f64() / 128.0 * t.rate / 2.0 / pitch, 1.0, count.to_f64())
+            let j = std.num.min(count-1, at.floor().to_u64())
+            let power = std.f64.exp(levels[j] + (levels[j+1] - levels[j]) * (at - j.to_f64()))
+            let weight = if i == 0 || i == 128 { 0.5 * power } else { power }
+            for lag in 0..(t.order+1) { lags[lag] += weight * t.turns[lag*129+i] }
+        }
+    } else {
+        for lag in 0..(t.order+1) { for i in lag..n { lags[lag] += samples[i] * samples[i-lag] } }
+    }
+    if !(lags[0] > 1e-18) { return .None }
+    // Levinson–Durbin, with the same small noise floor as vowel.ts.
+    lags[0] *= 1.0001
+    let error = lags[0]
+    let predictor: [f64; 21] = [0.0; 21]
+    for at in 1..(t.order+1) {
+        let sum = lags[at]
+        for i in 1..at { sum += predictor[i] * lags[at-i] }
+        let reflection = -sum / error
+        let old = predictor
+        for i in 1..at { predictor[i] = old[i] + reflection * old[at-i] }
+        predictor[at] = reflection
+        error *= 1.0 - reflection * reflection
+        if !(error > 0.0) { return .None }
+    }
+    resonances(predictor, t.order, t.rate)
+}

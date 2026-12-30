@@ -69,23 +69,25 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Show the chain of another channel: a sound, the Keys, the Mic or the Master | show_channel | part | Chain of, tabs and strip arrows. Sound and Master have sideways page buttons. Keys scrolls beside Play. Mic shows the strip and chain beside Takes on macOS 27. |
 | Open the effects of the sound a stroke or a sample plays | show_channel | part | Sound follows the selection or brush. Merged sounds share a chain. |
 | Read a channel's instrument and effects | get_channel | part | Flat plates use the catalog. Missing libraries and devices the engine could not load show why they are silent. On macOS 27 get_channel reported the Mic's Chorus settings, including its LFO. |
-| Turn the instrument's knobs | set_instrument_params | part | Keys shows the chain after Play. Sine to Drone checked on macOS 27. No tool here. |
-| Turn an effect's knobs, bypass it | update_effect | part | Drag, Shift, typed values, choices and the lamp. No tool here. |
+| Turn the instrument's knobs | set_instrument_params | yes | Keys shows the chain after Play. On macOS 27 I switched Sine to Drone and separately checked Sine gain at 0.61 through the tool. |
+| Turn an effect's knobs, bypass it | update_effect | yes | Drag, Shift, typed values, choices and the lamp. On macOS 27 the tool bypassed Chorus and set depth to 27 in one edit. |
 | Put an LFO on a knob of an effect, so the knob's value swings by itself | set_knob_lfo | part | Click the knob name. A right-click did not open the menu on macOS 27. Audible modulation not verified. |
-| Set an LFO's shape, its rate and its depth | set_knob_lfo | part | Seven shapes, rate and depth. On macOS 27 get_channel confirmed triangle at 0.25 Hz and 51% depth. No write tool yet. |
+| Set an LFO's shape, its rate and its depth | set_knob_lfo | yes | Seven shapes, rate and depth. On macOS 27 get_channel confirmed triangle at 0.25 Hz and 51% depth from the panel, and 0.83 Hz and 19% from the tool. |
 | See which knobs an LFO moves, and how | get_channel | part | A red arc marks the range. No live position. |
-| Take an LFO off a knob | remove_knob_lfo | part | Remove LFO cleared the Chorus Rate entry on macOS 27. No write tool yet. |
+| Take an LFO off a knob | remove_knob_lfo | yes | On macOS 27 Remove LFO cleared the Chorus Rate entry and the tool cleared Mix. |
 | Put a knob, a fader or a dial back to its default | update_effect, set_instrument_params, set_channel_mix, set_control, set_dial | part | Double-click a knob, fader or pan dial. |
 | Drag a point on an effect's display: an EQ band, a filter's cutoff, a compressor's threshold | update_effect | no |  |
-| Reorder effects | move_effect | part | Drag the name. No tool here. |
-| Remove an effect | remove_effect | part | The cross removes an insert. No tool here. |
-| Drag an effect into a chain, between two of its effects | add_effect | part | Linux tests send the pickup and drop directly. On macOS 27 add_effect put Chorus on Mic at index 0 and Undo removed it. Browser drop not checked through the window. |
-| Swap an effect for another, in its place in the chain | replace_effect | part | Swap cell or Q, then search. No tool here. |
+| Reorder effects | move_effect | yes | Drag the name. On macOS 27 the tool moved Tape Echo ahead of Chorus. |
+| Remove an effect | remove_effect | yes | The cross removes an insert. On macOS 27 the tool removed AUDelay and Undo brought it back. |
+| Drag an effect into a chain, between two of its effects | add_effect | yes | On macOS 27 add_effect put Chorus on Mic at index 0 and Undo removed it. Dragging Hall Reverb from Effects between Plate Reverb and Chorus put it at index 1, with the Chorus LFO intact. |
+| Swap an effect for another, in its place in the chain | replace_effect | yes | Swap cell or Q, then search. On macOS 27 the tool swapped AUDelay for Chorus and Undo restored the edited value of 0.21. |
 
 On macOS 27, Settings → Plug-ins opened the host. In Keys, swapping Sine
 for Dexed and adding AUReverb2 put both plates in the chain. Edit opened
 each plug-in's own window. Dexed paged to the second of 16 sets of knobs.
 The plates use normalized values. Use Edit for each plug-in's own units.
+The first add_effect reply for AUDelay said unavailable. A second later
+get_channel reported its editor and all three exposed knobs.
 
 On macOS 27, the compiled KKF sounds for town.ambient played on Space and
 drove the Master meters. With a stand-in catalog, the Master chain paged to the last

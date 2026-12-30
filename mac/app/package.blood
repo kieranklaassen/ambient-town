@@ -24,5 +24,5 @@ Package {
         Dep { name: "town.score" }
         Dep { name: "town.sound", allow_ffi: true }
     ]
-    ffi: Ffi { symbols: ["@indirect", "chdir"] }
+    ffi: Ffi { symbols: ["@indirect", "chdir", "getpid", "proc_pidinfo"] }
 }

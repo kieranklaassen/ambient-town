@@ -3,7 +3,7 @@ namespace town.takes
 
 pub enum Msg {
     Ways
-    VoicePage(bool)
+    VoicePage(str)
     VoiceAmount(str, town.pro.NumberEvent)
     Wave(WaveMsg)
     Say(town.pro.Info)
@@ -124,6 +124,7 @@ priv fn errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out:
     let from = member(e.with, "from").as_str() ?? ""
     match e.tool {
         "set_record_mode" | "set_sing" => sing_order(mut s.sing, desk, e, mut out)
+        "map_voice" | "unmap_voice" => move_order(mut s.sing, desk, e, mut out)
         "open_instrument" => {
             if s.instrument.is_some() || s.transfer.is_some() { refuse(mut out, id, "The last instrument change is still finishing. Ask again in a moment."); return .Sync }
             s.instrument = .Some(Request { e: e.clone(), ref: playing(desk.piece) })
@@ -208,6 +209,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     if changed {
         let why = "Another piece was opened before this could finish."
         s.sing.release(mut out)
+        if s.sing.moves.pending is .Some((_, e)) { refuse(mut out, e.id, why) }
         if s.sing.opening is .Some((_, id, _)) { refuse(mut out, id, why) }
         if s.arming is .Some(id) { refuse(mut out, id, why) }
         if s.keeping is .Some(id) { refuse(mut out, id, why) }
@@ -217,6 +219,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         for id in s.reports { refuse(mut out, id, why) }
         s = State { number: .Some(desk.piece.number), source: s.source.clone(), listening: s.listening.clone(), sent: s.sent, polling: s.polling, layer_fade_db: s.layer_fade_db, shown: s.shown.clone(), input: s.input.clone() }
     }
+    if changed { s.sing.restore() }
     prepare_active(mut s, desk.piece, changed)
     let before = s.recording
     let was_keys = s.sing.settings.keys_only()
@@ -240,7 +243,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     let files: Option<Vec<str>> = .None
     match move msg {
         .Ways => s.sing.view = false
-        .VoicePage(feel) => s.sing.feel_page = feel
+        .VoicePage(page) => s.sing.page = move page
         .VoiceAmount(key, event) => voice_amount(mut s.sing, key, move event, mut cmds)
         .Wave(m) => wave_on(mut s.wave, move m, mut out, mut cmds)
         .Say(info) => { let _ = out.ask(.Say { title: info.title, text: info.text }) }
@@ -259,7 +262,8 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             if s.arming.is_some() && s.opening.is_none() && desk.inputs[0] is .Off { s.off_polls += 1 }
         }
         .Answer(a) => {
-            if s.sing.opening is .Some((ask, id, next)) && ask == a.id {
+            if s.sing.moves.pending is .Some((ask, _)) && ask == a.id { move_answer(mut s.sing, desk, a, mut out) }
+            else if s.sing.opening is .Some((ask, id, next)) && ask == a.id {
                 let settings = next.clone()
                 s.sing.opening = .None
                 if a.outcome is .Refused { why } { refuse(mut out, id, why); let _ = out.ask(.Turn(.Mic)); s.sing.view = true }
@@ -368,6 +372,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             if update.hits is .Some(hits) { s.sing.hits = move hits }
             for edge in update.edges { s.sing.play(edge, mut out) }
             if update.voice_clock is .Some((now, rate)) {
+                if update.reading is .Some(reading) { expression(mut s.sing, move reading, now, rate, mut out) }
                 while !s.sing.heard.is_empty() {
                     let at = s.sing.heard[0].at
                     if at <= now && now-at <= (6.0*rate).to_u64() { break }

@@ -262,6 +262,19 @@ pub fn recording_name(id: str, sample: KkfSample, data: [u8], code: str) -> str 
     if sample.channels == 2 { "$id-$stem.stereo.f32" } else { "$id-$stem.f32" }
 }
 
+/// Sounds without a Studio manifest use the control names and units from the library.
+priv fn kkf_spec(entry: SoundEntry, info: KkfInfo, notes: bool) -> DeviceSpec {
+    let params: Vec<DeviceParam> = []
+    for k in info.knobs {
+        let scale = if k.suffix == "%" { 0.01 } else { k.scale }
+        params.push(DeviceParam {
+            key: k.name.clone(), name: k.name.clone(), unit: k.suffix.clone()
+            least: k.min / scale, most: k.max / scale, start: k.def / scale
+        })
+    }
+    DeviceSpec { id: entry.id.clone(), name: entry.display_name.clone(), kind: "kkf", category: if notes { "instrument" } else { "effect" }, notes, params }
+}
+
 /// The zone player sends base units directly to KKF and loads its own stereo take.
 pub fn zone_about(compiled: CompiledKkf) -> town.sound.About fails { Problem } {
     let keys = ["from", "to", "rate", "level", "side", "attack", "release", "loopFrom", "loopTo", "crossfade", "sustainLoop", "tune", "fine", "tone", "volume"]
@@ -305,12 +318,10 @@ pub fn build_sounds(
     std.sys.Fs.make_dir_all(out_abs)?
     std.sys.Fs.make_dir_all(scratch_abs)?
 
-    let zones = ids.is_empty()
-    let ticking = ids.is_empty()
     let selected: Vec<str> = []
+    let hidden: Vec<str> = []
     for id in ids {
-        if id == "zone-sampler" { zones = true }
-        else if id == "town-tick" { ticking = true }
+        if id == "zone-sampler" || id == "town-tick" || id == "room-drive" || id == "room-drift" { hidden.push(id.clone()) }
         else { selected.push(id.clone()) }
     }
     let entries: Vec<SoundEntry> = if !ids.is_empty() && selected.is_empty() { [] } else { select_entries(selected)? }
@@ -323,7 +334,7 @@ pub fn build_sounds(
             continue
         }
         let compiled = run_kkf_compile(plugins_abs, entry.kkf_path, scratch_abs, entry.id)?
-        let spec = if entry.kkf_only { wind_spec(entry, compiled.info) } else { load_device_spec(live_abs, entry.id)? }
+        let spec = if entry.kkf_only { kkf_spec(entry, compiled.info, true) } else { load_device_spec(live_abs, entry.id)? }
         let lib_name = "${entry.id}${lib_suffix()}"
         let lib_path = std.path.join(out_abs, lib_name)
         compile_kkf_library(compiled.plugin_dir, lib_path)?
@@ -343,19 +354,27 @@ pub fn build_sounds(
     }
 
     let catalog = town.sound.Catalog { rate: SAMPLE_RATE, sounds }
-    if zones {
+    if ids.is_empty() || hidden.contains("zone-sampler") {
         let compiled = run_kkf_compile(plugins_abs, "keys/zone_sampler.kkf", scratch_abs, "zone-sampler")?
         let zone = zone_about(compiled)?
         compile_kkf_library(compiled.plugin_dir, std.path.join(out_abs, zone.library))?
         catalog.zone_sampler = .Some(move zone)
     }
-    if ticking {
-        let compiled = run_kkf_compile(plugins_abs, "players/town_tick.kkf", scratch_abs, "town-tick")?
-        if !compiled.info.samples.is_empty() { fail Problem { message: "town-tick cannot require a recording" } }
-        let spec = DeviceSpec { id: "town-tick", name: "Metronome", kind: "kkf", category: "instrument", notes: true }
-        let tick = build_about(spec, SoundEntry { id: spec.id.clone() }, compiled.info, compiled.header, "town_tick${lib_suffix()}", [])?
-        compile_kkf_library(compiled.plugin_dir, std.path.join(out_abs, tick.library))?
-        catalog.tick = .Some(move tick)
+    for (id, name) in [("town-tick", "Metronome"), ("room-drive", "Room Drive"), ("room-drift", "Room Drift")] {
+        if !ids.is_empty() && !hidden.contains(id) { continue }
+        let tick = id == "town-tick"
+        let stem = id.replace("-", "_")
+        let path = if tick { "players/$stem.kkf" } else { "effects/reverbs/room_colour/$stem.kkf" }
+        if !tick && ids.is_empty() && !std.sys.Fs.exists(std.path.join(plugins_abs, path))? { continue }
+        let compiled = run_kkf_compile(plugins_abs, path, scratch_abs, id)?
+        if !compiled.info.samples.is_empty() || compiled.header.keyed { fail Problem { message: "$id cannot require a recording or a sidechain" } }
+        let entry = SoundEntry { id: id.clone(), display_name: name.clone() }
+        let spec = kkf_spec(entry, compiled.info, tick)
+        let about = build_about(spec, entry, compiled.info, compiled.header, "$stem${lib_suffix()}", [])?
+        compile_kkf_library(compiled.plugin_dir, std.path.join(out_abs, about.library))?
+        if tick { catalog.tick = .Some(move about) }
+        else if id == "room-drive" { catalog.room_drive = .Some(move about) }
+        else { catalog.room_drift = .Some(move about) }
     }
     let json = std.json.encode_pretty(catalog)
     std.sys.Fs.write_atomic(std.path.join(out_abs, "catalog.json"), std.bytes.of_str("$json\n"))?

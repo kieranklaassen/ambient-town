@@ -1,0 +1,170 @@
+namespace town.takes
+
+@derive(Copy, Eq, std.Json)
+pub struct Formants { pub f1: f64, pub f2: f64 }
+
+@std.Json(rename_all: "camelCase") @derive(Eq, std.Json)
+pub struct Reading {
+    pub loudness: f64 = 0.0, pub vowel: f64 = 0.0, pub has_vowel: bool = false
+    // A knob holds its position through a breath. Learn needs a fresh vowel.
+    pub formants: Option<Formants> = .None
+    pub learning: str = "off"
+    pub vowel_from: Option<Formants> = .None, pub vowel_to: Option<Formants> = .None
+}
+
+pub struct Expression {
+    ear: VoiceEar = VoiceEar {}, tract: VocalTract = VocalTract {}
+    reading: Reading = Reading {}, history: Vec<Formants> = [], age: u64 = 0
+    held: Vec<Formants> = [], ticks: u64 = 0, clock: f64 = 0.0
+}
+
+// A saved endpoint can be the vowel's name or the JSON of a learned pair.
+priv fn vowel_end(s: str, fallback: Formants) -> Formants {
+    match s {
+        "oo" => Formants { f1: 320.0, f2: 820.0 }
+        "oh" => Formants { f1: 480.0, f2: 880.0 }
+        "ah" => Formants { f1: 760.0, f2: 1200.0 }
+        "eh" => Formants { f1: 560.0, f2: 1850.0 }
+        "ee" => Formants { f1: 290.0, f2: 2300.0 }
+        _ => {
+            let f = std.json.decode<Formants>(s) catch { _ => return fallback }
+            if f.f1 >= 100.0 && f.f1 <= 2000.0 && f.f2 >= 300.0 && f.f2 <= 4000.0 { f } else { fallback }
+        }
+    }
+}
+
+priv fn bark(hz: f64) -> f64 { 26.81 * hz / (1960.0 + hz) - 0.53 }
+
+priv fn median_hz(mut values: Vec<f64>) -> f64 {
+    values.sort()
+    let mid = (values[values.len()/2] + values[(values.len()-1)/2]) / 2.0
+    1960.0 * (mid + 0.53) / (26.28 - mid)
+}
+
+priv fn middle_vowel(values: Vec<Formants>) -> Formants {
+    let first: Vec<f64> = []; let second: Vec<f64> = []
+    for f in values { first.push(bark(f.f1)); second.push(bark(f.f2)) }
+    Formants { f1: median_hz(mut first), f2: median_hz(mut second) }
+}
+
+priv fn apart(a: Formants, b: Formants) -> f64 {
+    let dx = bark(a.f1) - bark(b.f1); let dy = bark(a.f2) - bark(b.f2)
+    std.f64.sqrt(dx*dx + dy*dy)
+}
+
+priv fn place(f: Formants, a: Formants, b: Formants) -> f64 {
+    let x = bark(a.f1); let y = bark(a.f2)
+    let dx = bark(b.f1) - x; let dy = bark(b.f2) - y
+    let length = dx*dx + dy*dy
+    if length <= 1e-6 { return 0.0 }
+    std.num.clamp(((bark(f.f1)-x)*dx + (bark(f.f2)-y)*dy) / length, 0.0, 1.0)
+}
+
+// Sample the latest fresh reading every 50 ms of audio, independent of how
+// many blocks the worker receives. Eight steady readings make one end.
+priv fn Expression.learn_end(mut x: Expression) {
+    if x.reading.learning != "from" && x.reading.learning != "to" { return }
+    x.ticks += 1
+    if x.ticks > 200 { x.reading.learning = "gave-up"; return }
+    let .Some(f) = x.reading.formants else { x.held.clear(); return }
+    x.held.push(f)
+    if x.held.len() > 8 { let _ = x.held.try_remove(0) }
+    if x.held.len() < 8 { return }
+    let mid = middle_vowel(x.held)
+    for one in x.held { if apart(one, mid) > 0.6 { return } }
+    if x.reading.vowel_from is .Some(a) {
+        if apart(a, mid) < 1.0 { return }
+        x.reading.vowel_to = .Some(mid)
+        x.reading.learning = "done"
+    } else {
+        x.reading.vowel_from = .Some(mid)
+        x.reading.learning = "to"
+        x.ticks = 0; x.held.clear()
+    }
+}
+
+// Follow the level even without a pitch. Keep the same reference as note
+// dynamics: a 30 dB range, shortened when the microphone gate is nearer.
+priv fn expression_level(mut ear: VoiceEar, rms: f64, hop: f64) -> f64 {
+    let time = if rms > ear.level { 0.01 } else { 0.15 }
+    ear.level += (rms - ear.level) * (1.0 - std.f64.exp(-hop / time))
+    if ear.level < 0.005 { return 0.0 }
+    let db = 20.0 * ear.level.log10()
+    if db > ear.top { ear.top += (db - ear.top) * (1.0 - std.f64.exp(-hop / 0.25)) }
+    else { ear.top = std.f64.max(-36.0, std.f64.max(db, ear.top - 0.3 * hop)) }
+    let bottom = std.f64.max(ear.top - 30.0, 20.0 * std.f64.log10(0.005))
+    std.num.clamp((db - bottom) / (ear.top - bottom), 0.0, 1.0)
+}
+
+priv fn Expression.analyse(mut x: Expression, rate: f64, a: Formants, b: Formants) {
+    let hop = 256.0 / rate
+    let squares = 0.0f64
+    for s in x.ear.window { squares += s.to_f64() * s.to_f64() }
+    let rms = if std.f64.is_finite(squares) { std.f64.sqrt(squares / 1024.0) } else { 0.0 }
+    x.reading.loudness = expression_level(mut x.ear, rms, hop)
+    let pitch: Option<f64> = if rms >= 0.005 { voice_pitch(x.ear.window.view_of(), rate, mut x.ear.difference) } else { .None }
+    x.age += 1
+    if pitch is .Some(key) {
+        let hz = 440.0 * std.f64.exp2((key - 69.0)/12.0)
+        if hz <= 480.0 {
+            if x.tract.read(x.ear.window.view_of(), hz) is .Some(f) {
+                x.history.push(f)
+                if x.history.len() > 5 { let _ = x.history.try_remove(0) }
+                x.age = 1
+            }
+            if !x.history.is_empty() {
+                let mid = middle_vowel(x.history)
+                x.reading.formants = .Some(mid)
+                let target = place(mid, a, b)
+                let share = if x.reading.has_vowel { 1.0 - std.f64.exp(-hop / 0.07) } else { 1.0 }
+                x.reading.vowel += (target - x.reading.vowel) * share
+                x.reading.has_vowel = true
+            }
+        }
+    } else if x.reading.loudness == 0.0 {
+        x.history.clear(); x.reading.formants = .None
+    }
+    if x.age > 12 { x.reading.formants = .None }
+}
+
+/// Pass learn throughout an attempt, then false to dismiss or rearm it.
+/// Returns the latest completed analysis, not a repeat on every small block.
+pub fn Expression.hear(mut x: Expression, b: town.desk.Heard, from: str, to: str, learn: bool) -> Option<Reading> {
+    let rate = b.frames.rate
+    if !(b.from is .DryInput) || b.frames.left.is_empty() || !std.f64.is_finite(rate) || rate <= 0.0 { return .None }
+    let step = voice_step(rate)
+    let analysis = rate / step.to_f64()
+    if b.first != x.ear.end || x.ear.rate != rate {
+        if x.ear.rate != rate { x.tract = VocalTract.new(analysis) }
+        x.ear = VoiceEar { rate, top: x.ear.top }
+        x.history.clear(); x.held.clear(); x.age = 0; x.clock = 0.0
+        x.reading.loudness = 0.0; x.reading.formants = .None
+    }
+    if learn != (x.reading.learning != "off") {
+        x.held.clear(); x.ticks = 0; x.clock = 0.0
+        x.reading.learning = if learn { "from" } else { "off" }
+        x.reading.vowel_from = .None; x.reading.vowel_to = .None
+    }
+    let a = vowel_end(from, Formants { f1: 480.0, f2: 880.0 })
+    let z = vowel_end(to, Formants { f1: 760.0, f2: 1200.0 })
+    let ready = false
+    for sample in b.frames.left {
+        x.ear.carry += sample.to_f64(); x.ear.carried += 1
+        if x.ear.carried == step {
+            x.ear.window.push((x.ear.carry / step.to_f64()).to_f32())
+            x.ear.carry = 0.0; x.ear.carried = 0
+            if x.ear.window.len() == 1024 {
+                x.analyse(analysis, a, z)
+                for i in 0..768 { x.ear.window[i] = x.ear.window[i+256] }
+                x.ear.window.truncate(768)
+                ready = true
+            }
+        }
+        if learn {
+            x.clock += 20.0
+            if x.clock >= rate { x.clock -= rate; x.learn_end(); ready = true }
+        }
+    }
+    x.ear.end = b.first + b.frames.left.len()
+    if ready { .Some(x.reading.clone()) } else { .None }
+}

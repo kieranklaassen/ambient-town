@@ -976,6 +976,88 @@ test "effect indices skip trim, protect the limiter and keep the instrument apar
     }
 }
 
+test "effect tools edit in one step and report only the resulting chain" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        let s = State {}
+        let h = town.piece.History.new()
+        for (tool, args, label) in [
+            ("update_effect", r#"{"channel":"master","index":0,"preset":"Low-pass gentle","params":{"frequency":1234},"bypass":true}"#, "Edit filter"),
+            ("move_effect", r#"{"channel":"master","index":0,"toIndex":99}"#, "Move filter"),
+            ("replace_effect", r#"{"channel":"master","index":1,"deviceId":"filter","params":{"type":1}}"#, "Swap filter for filter"),
+            ("remove_effect", r#"{"channel":"master","index":1}"#, "Remove filter")
+        ] {
+            let ask = send(mut s,desk,tool_call(tool,args))
+            assert ask.all.len() == 1
+            let .Edit(e) = ask.all[0].ask else { assert false; return }
+            assert e.label == label
+            h.does(mut desk.piece.session.score,e.clone())?
+            let reply = send(mut s,desk,.Answer(town.desk.Answer { id: ask.all[0].id, outcome: .Done }))
+            let .Reply { to: 37, outcome: .Told(result) } = reply.all[0].ask else { assert false; return }
+            let .Some(.List { items }) = result.get_view("effects") else { assert false; return }
+            assert items[items.len()-1].get("deviceId")?.as_str() == .Some("ambient-limiter")
+            if tool == "update_effect" { assert items[0].get("bypass")?.as_bool() == .Some(true) && items[0].get("params")?.get("frequency")?.as_f64() == .Some(1234.0) }
+            if tool == "move_effect" { assert desk.piece.session.score.master.inserts[1].id == "one" }
+            if tool == "replace_effect" { assert result.get("replaced")?.as_str() == .Some("filter") && items[1].get("params")?.get("type")?.as_f64() == .Some(1.0) }
+            if tool == "remove_effect" { assert result.get("removed")?.as_str() == .Some("filter") && items.len() == 2 }
+        }
+    }
+}
+
+test "instrument params target the voice and not its first effect" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        let s = State {}
+        let h = town.piece.History.new()
+        let strip = town.score.Strip { sends: [], inserts: [town.score.Device { id: "insert", device_id: "filter", params: Map.new() }] }
+        desk.piece.session.score.tracks = [.Instrument { id: "synth", name: "Keys", destination: .Master, strip, device: town.score.Device { id: "voice", device_id: "filter", params: Map.new() } }]
+        let ask = send(mut s,desk,tool_call("set_instrument_params",r#"{"params":{"frequency":500}}"#))
+        let .Edit(e) = ask.all[0].ask else { assert false; return }
+        assert e.operations[0] is .SetParams { device, .. } && device == "voice"
+        h.does(mut desk.piece.session.score,e.clone())?
+        let reply = send(mut s,desk,.Answer(town.desk.Answer { id: ask.all[0].id, outcome: .Done }))
+        let .Reply { outcome: .Told(result), .. } = reply.all[0].ask else { assert false; return }
+        assert result.get("instrument")?.get("params")?.get("frequency")?.as_f64() == .Some(500.0) && result.get_view("effects").is_none()
+    }
+}
+
+test "LFO tools report unchanged patches and refuse removing a missing LFO" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        let s = State {}
+        let h = town.piece.History.new()
+        let args = r#"{"channel":"master","index":0,"param":"frequency","shape":"triangle","depth":0.4,"rateHz":2}"#
+        for tool in ["set_knob_lfo", "remove_knob_lfo"] {
+            let ask = send(mut s,desk,tool_call(tool,args))
+            let .Edit(e) = ask.all[0].ask else { assert false; return }
+            h.does(mut desk.piece.session.score,e.clone())?
+            let reply = send(mut s,desk,.Answer(town.desk.Answer { id: ask.all[0].id, outcome: .Done }))
+            let .Reply { outcome: .Told(result), .. } = reply.all[0].ask else { assert false; return }
+            let again = send(mut s,desk,tool_call(tool,args))
+            if tool == "set_knob_lfo" {
+                assert result.get("changed")?.as_bool() == .Some(true)
+                assert town.piece.knob_lfo_of(desk.piece.session.score,"one","frequency") is .Some(w) && w.shape == "triangle" && w.depth == 0.4 && w.rate_hz == 2.0
+                assert again.all[0].ask is .Reply { outcome: .Told(r), .. } && r.get("changed")?.as_bool() == .Some(false)
+            } else { assert again.all[0].ask is .Reply { outcome: .Refused { .. }, .. } }
+        }
+    }
+}
+
+test "a refused capture or changed native target prevents removal" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        let s = State {}
+        desk.piece.session.score.master.inserts[0].device_id = "native:echo"
+        for stale in [false,true] {
+            let ask = send(mut s,desk,tool_call("remove_effect",r#"{"channel":"master","index":0}"#))
+            assert ask.all.len() == 1 && ask.all[0].ask is .Have { part: .Plugins, tool: "capture_states", .. }
+            if stale { desk.piece.session.score.master.inserts[0].id = "new" }
+            let reply = send(mut s,desk,.Answer(town.desk.Answer { id: ask.all[0].id, outcome: if stale { .Done } else { .Refused { why: "Closed" } } }))
+            assert reply.all.len() == 1 && reply.all[0].ask is .Reply { to: 37, outcome: .Refused { .. } }
+        }
+    }
+}
+
 priv fn draw_channels(p: MenuPress, mut v: ui.View<Msg>) {
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
         bottom(p.panels, p.desk, mut v)

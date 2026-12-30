@@ -5,6 +5,7 @@ struct VoiceSettings {
     on: bool = false, mode: str = "voice", pitch: str = "key", pull: f64 = 1.0
     grid: u64 = 0, hit_grid: u64 = 4, tight: f64 = 1.0, feel: str = "even", dynamics: f64 = 0.5
     play_notes: bool = true, keep_voice: bool = false
+    vowel_from: str = "oh", vowel_to: str = "ah", learn: bool = false
 }
 
 fn VoiceSettings.plays(v: VoiceSettings) -> bool { v.on && v.play_notes && v.mode == "voice" }
@@ -16,7 +17,7 @@ struct Sing {
     opening: Option<(u64, u64, VoiceSettings)> = .None
     generation: u64 = 0, sounding: bool = false
     heard: Vec<Sung> = [], hits: Vec<Hit> = []
-    feel_page: bool = false
+    page: str = "notes", moves: Moves = Moves {}
 }
 
 @derive(std.Json)
@@ -24,10 +25,15 @@ struct Sung { pitch: f64, loud: f64, at: u64 }
 
 fn voice_reply(v: Sing, id: u64, mut out: town.desk.Asks) {
     let report = fields(value(v.settings))
+    report.insert("moves", value(v.moves.rows))
+    report.insert("learning", value(v.moves.reading.learning))
+    for (key, end) in [("vowelFrom", v.settings.vowel_from.clone()), ("vowelTo", v.settings.vowel_to.clone())] {
+        if end.starts_with("{") { report.insert(key.clone(), std.json.Value.parse(end) catch { _ => .Null }) }
+    }
     report.insert("playsKeys", value(v.settings.plays()))
     report.insert("microphone", value(if v.settings.keys_only() { "keys" } else { "voice" }))
     report.insert("snap", value(if v.settings.mode == "hits" { v.settings.hit_grid > 0 } else { v.settings.pitch == "key" }))
-    let heard: Map<str, std.json.Value> = Map.new()
+    let heard = fields(value(v.moves.reading))
     heard.insert("notes", value(v.heard))
     heard.insert("hits", value(v.hits))
     report.insert("heard", value(heard))
@@ -41,18 +47,20 @@ fn Sing.release(mut v: Sing, mut out: town.desk.Asks) {
     v.sounding = false
 }
 
-fn Sing.change(mut v: Sing, move settings: VoiceSettings, mut out: town.desk.Asks) {
+fn Sing.change(mut v: Sing, move settings: VoiceSettings, mut out: town.desk.Asks) needs { std.sys.Env, std.sys.Fs } {
     if v.settings == settings { return }
     if v.settings.on != settings.on || v.settings.feel != settings.feel || v.settings.play_notes != settings.play_notes || v.settings.mode != settings.mode {
         v.release(mut out)
         v.generation += 1
         v.heard.clear()
         v.hits.clear()
+        v.moves.reading = Reading {}; v.moves.last.clear()
     }
     v.settings = move settings
+    v.save()
 }
 
-fn sing_order(mut v: Sing, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) {
+fn sing_order(mut v: Sing, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) needs { std.sys.Env, std.sys.Fs } {
     if e.tool == "set_record_mode" {
         if e.with.get_view("mode").is_some() {
             if member(e.with, "mode").as_str() != .Some("sing") { refuse(mut out, e.id, "Only Sing is available on this Mac yet."); return }
@@ -83,6 +91,19 @@ fn sing_order(mut v: Sing, desk: town.desk.Town, e: town.desk.Errand, mut out: t
         next.insert(key.clone(), arg.clone())
     }
     let settings = std.json.decode<VoiceSettings>(std.json.encode(next)) catch { _ => { refuse(mut out, e.id, "Check the Sing settings."); return } }
+    let vowels: Vec<str> = ["oo", "oh", "ah", "eh", "ee"]
+    for key in ["vowelFrom", "vowelTo"] {
+        if args.get_view(key).is_some() && !vowels.contains(text(e.with, key)) { refuse(mut out, e.id, "Choose oo, oh, ah, eh or ee."); return }
+    }
+    if settings.vowel_from == settings.vowel_to {
+        if args.get_view("vowelFrom").is_some() && args.get_view("vowelTo").is_some() { refuse(mut out, e.id, "Choose two different vowels."); return }
+        if args.get_view("vowelFrom").is_some() { settings.vowel_to = v.settings.vowel_from.clone() }
+        else { settings.vowel_from = v.settings.vowel_to.clone() }
+    }
+    if !settings.on || settings.mode != "voice" {
+        if member(e.with, "learn").as_bool() == .Some(true) { refuse(mut out, e.id, "Listen in Voice before learning vowels."); return }
+        settings.learn = false
+    }
     if settings.mode != "voice" && settings.mode != "hits" { refuse(mut out, e.id, "Choose voice or hits."); return }
     let pitches: Vec<str> = ["key", "keys", "free"]
     let feels: Vec<str> = ["quick", "even", "steady"]
@@ -127,6 +148,7 @@ fn Sing.play(mut v: Sing, edge: VoiceEdge, mut out: town.desk.Asks) {
 }
 
 struct Listener {
+    expression: Expression = Expression {}
     mouth: Mouth = Mouth {}
     generation: u64 = 0, ear: VoiceEar = VoiceEar {}
     waiting: Option<VoiceEdge> = .None, next: u64 = 0
@@ -141,6 +163,7 @@ fn Listener.listen(mut l: Listener, b: town.desk.Heard, voice: VoiceSettings, bp
     }
     l.next = b.first + b.frames.left.len()
     result.voice_clock = .Some((l.next, rate))
+    if l.expression.hear(b, voice.vowel_from, voice.vowel_to, voice.learn) is .Some(reading) { result.reading = .Some(move reading) }
     let edges = l.ear.hear(b, voice.feel)
     for edge in move edges {
         if l.waiting is .Some(w) && w.at <= edge.at { result.edges.push(w.clone()); l.waiting = .None }

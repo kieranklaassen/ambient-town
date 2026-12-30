@@ -41,5 +41,7 @@ test "MIDI Learn remembers a channel, an omni pad is not a note, and a prior key
         assert note_events(out) == ["on synth 64","off synth 64"] && out.all[out.all.len()-1].ask is .Stop
         send_msg(mut s,desk,errand("move_control",r#"{"control":"strip:synth:pan","value":0.75}"#)?,mut out)
         assert out.all[out.all.len()-2].ask is .Edit(turn) && turn.operations[0] is .SetStrip { value: n,.. } && n == 0.5
+        send_msg(mut s,desk,errand("move_control",r#"{"control":"strip:synth:pan","value":0.25,"voice":true}"#)?,mut out)
+        assert out.all[out.all.len()-2].ask is .Amend(ops) && ops[0] is .SetStrip { value: n,.. } && n == -0.5
     }
 }

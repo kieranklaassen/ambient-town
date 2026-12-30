@@ -2,8 +2,8 @@ namespace town.panels
 
 priv enum ChainError { Invalid(str) }
 
-pub struct Adding {
-    to: u64, number: u64, owner: str, instance: str, args: std.json.Value
+pub struct EffectJob {
+    call: town.desk.Errand, number: u64, owner: str, instance: str = "", old: str = "", capturing: bool = false
 }
 
 priv fn chain_owner(score: town.score.Score, args: std.json.Value) -> str fails { ChainError } {
@@ -71,12 +71,20 @@ priv fn describe_device(desk: town.desk.Town, d: town.score.Device, index: Optio
     row.finish()
 }
 
-priv fn describe_chain(desk: town.desk.Town, owner: str, args: std.json.Value) -> std.json.Value {
+priv fn describe_chain(desk: town.desk.Town, job: EffectJob, changed: bool) -> std.json.Value {
+    let owner = job.owner
+    let args = job.call.with
     let score = desk.piece.session.score
     let result = std.json.object()
+    match job.call.tool {
+        "replace_effect" => result.push("replaced", .Str { value: job.old.clone() })
+        "remove_effect" => result.push("removed", .Str { value: job.old.clone() })
+        "set_knob_lfo" => result.push("changed", .Bool { value: changed })
+        _ => {}
+    }
     let channel = args.get("channel") ?? .Null
     let painted = channel.as_str() == .Some("sound")
-    result.push("channel", channel)
+    if job.call.tool != "set_instrument_params" { result.push("channel", channel) }
     for t in score.tracks {
         if t is .Instrument { id, device, .. } && id == owner { result.push("instrument", describe_device(desk, device, .None)) }
         if painted && t is .Audio { id, name, .. } && args.get_view("soundId") is .Some(n) && n.as_i64() is .Some(sid) && id == "brush-$sid" {
@@ -86,6 +94,7 @@ priv fn describe_chain(desk: town.desk.Town, owner: str, args: std.json.Value) -
             result.push("sound", sound.finish())
         }
     }
+    if job.call.tool == "set_instrument_params" { return result.finish() }
     let effects = std.buf.new<std.json.Value>()
     for device in owner_inserts(score, owner) {
         if device.id == "$owner-trim" { continue }
@@ -96,8 +105,7 @@ priv fn describe_chain(desk: town.desk.Town, owner: str, args: std.json.Value) -
     result.finish()
 }
 
-priv fn effect_to_add(desk: town.desk.Town, args: std.json.Value, owner: str) -> (town.score.Device, u64) fails { ChainError } {
-    let score = desk.piece.session.score
+priv fn new_effect(desk: town.desk.Town, args: std.json.Value) -> town.score.Device fails { ChainError } {
     let value = args.get("deviceId") ?? .Null
     let id = value.as_str() ?? ""
     let .Some(a) = desk.catalog.find(id) else { fail .Invalid("There is no effect with deviceId '$id'.") }
@@ -105,7 +113,13 @@ priv fn effect_to_add(desk: town.desk.Town, args: std.json.Value, owner: str) ->
     if (native && a.kind != "effect") || (!native && a.notes) { fail .Invalid("${a.name} is not an effect.") }
     let why = silent(desk, a)
     if why != "" { fail .Invalid(why) }
-    let device = town.score.Device { id: fresh_device_id(score,id), device_id: id.clone(), params: Map.new() }
+    let device = device_patch(a, args)?
+    device.id = fresh_device_id(desk.piece.session.score,id)
+    move device
+}
+
+priv fn device_patch(a: town.sound.About, args: std.json.Value) -> town.score.Device fails { ChainError } {
+    let device = town.score.Device { id: "", device_id: a.id.clone(), params: Map.new() }
     if args.get_view("bypass") is .Some(b) {
         let .Some(on) = b.as_bool() else { fail .Invalid("Give bypass as true or false.") }
         device.bypass = on
@@ -126,38 +140,153 @@ priv fn effect_to_add(desk: town.desk.Town, args: std.json.Value, owner: str) ->
             device.params.insert(key.clone(), n)
         }
     }
-    let inserts = owner_inserts(score, owner)
-    let last = append_index(score, owner) ?? inserts.len()
-    let index = last
-    if args.get_view("index") is .Some(at) {
-        let .Some(i) = at.as_u64() else { fail .Invalid("Give index as a whole number from zero.") }
-        let pinned = if !inserts.is_empty() && inserts[0].id == "$owner-trim" { 1u64 } else { 0u64 }
-        index = pinned + std.num.min(i, last-pinned)
+    move device
+}
+
+priv fn update_device(desk: town.desk.Town, d: town.score.Device, args: std.json.Value, instrument: bool) -> town.score.Edit fails { ChainError } {
+    let edit = town.score.Edit { label: "Edit ${d.device_id}", operations: [] }
+    if args.get_view("params").is_some() || args.get_view("preset").is_some() {
+        let .Some(a) = desk.catalog.find(d.device_id) else { fail .Invalid("${d.device_id} is not in the catalog.") }
+        let why = silent(desk, a)
+        if why != "" { fail .Invalid(why) }
+        let patch = device_patch(a, args)?
+        if !patch.params.is_empty() || patch.preset.is_some() {
+            let values = std.json.object()
+            for k in a.knobs {
+                if patch.preset.is_some() || patch.params.contains(k.key) { values.push(k.key.clone(), std.json.Value.from_f64(reading(patch,k))) }
+            }
+            edit.operations.push(.SetParams { device: d.id.clone(), params: values.finish() })
+        }
     }
-    (move device, index)
+    if !instrument && args.get_view("bypass") is .Some(b) {
+        let .Some(bypass) = b.as_bool() else { fail .Invalid("Give bypass as true or false.") }
+        edit.operations.push(.Bypass { device: d.id.clone(), bypass })
+    }
+    if edit.operations.is_empty() { fail .Invalid(if instrument { "Give params, a preset, or both." } else { "Give params, a preset or bypass." }) }
+    move edit
+}
+
+priv fn knob_edit(desk: town.desk.Town, d: town.score.Device, args: std.json.Value, remove: bool) -> town.score.Edit fails { ChainError } {
+    let score = desk.piece.session.score
+    let key = args.get("param") ?? .Null
+    let param = key.as_str() ?? ""
+    if remove {
+        let edit = town.piece.remove_knob_lfo(score,d.id,param)
+        if edit.operations.is_empty() { fail .Invalid("There is no LFO on '$param' of that effect. get_channel lists each effect's lfos.") }
+        return move edit
+    }
+    let .Some(a) = desk.catalog.find(d.device_id) else { fail .Invalid("${d.device_id} is not in the catalog.") }
+    let .Some(i) = a.knobs.find_index({ k => k.key == param }) else { fail .Invalid("${a.name} has no knob named $param.") }
+    if d.device_id == "ambient-limiter" || d.device_id.starts_with("native:") || !a.knobs[i].choices.is_empty() || silent(desk,a) != "" { fail .Invalid("This knob cannot take an LFO.") }
+    let patch = town.piece.LfoPatch {}
+    if args.get_view("shape") is .Some(v) {
+        let .Some(shape) = v.as_str() else { fail .Invalid("Give an LFO shape by name.") }
+        patch.shape = .Some(shape.clone())
+    }
+    if args.get_view("rateHz") is .Some(v) {
+        let .Some(n) = v.as_f64() else { fail .Invalid("Give rateHz as a number.") }
+        if n < 0.01 || n > 20.0 { fail .Invalid("rateHz goes from 0.01 to 20.") }
+        patch.rate_hz = .Some(n)
+    }
+    if args.get_view("depth") is .Some(v) {
+        let .Some(n) = v.as_f64() else { fail .Invalid("Give depth as a number.") }
+        if n < 0.0 || n > 1.0 { fail .Invalid("depth goes from 0 to 1.") }
+        patch.depth = .Some(n)
+    }
+    town.piece.set_knob_lfo(score,d.id,param,patch) catch {
+        town.piece.Refused.DoesNotFit { why } => fail .Invalid(why)
+        _ => fail .Invalid("Cannot change this LFO.")
+    }
+}
+
+priv fn chain_edit(desk: town.desk.Town, mut job: EffectJob) -> town.score.Edit fails { ChainError } {
+    let score = desk.piece.session.score
+    let args = job.call.with
+    let tool = job.call.tool
+    let owner = job.owner
+    if tool == "set_instrument_params" {
+        for t in score.tracks {
+            if t is .Instrument { id, device, .. } {
+                job.owner = id.clone()
+                job.instance = device.id.clone()
+                return update_device(desk, device, args, true)?
+            }
+        }
+        fail .Invalid("This piece has no instrument.")
+    }
+    let inserts = owner_inserts(score,owner)
+    let pinned = if !inserts.is_empty() && inserts[0].id == "$owner-trim" { 1u64 } else { 0u64 }
+    let end = append_index(score,owner) ?? inserts.len()
+    let index = end-pinned
+    if tool != "add_effect" || args.get_view("index").is_some() {
+        let at = args.get("index") ?? .Null
+        let .Some(i) = at.as_u64() else { fail .Invalid("Give index as a whole number from zero.") }
+        index = i
+    }
+    if tool == "add_effect" {
+        let device = new_effect(desk,args)?
+        job.instance = device.id.clone()
+        let at = pinned + std.num.min(index,end-pinned)
+        return town.score.Edit { label: "Add ${device.device_id}", operations: [.AddDevice { owner: owner.clone(), device, index: .Some(at) }] }
+    }
+    if index >= inserts.len()-pinned { fail .Invalid("There is no effect at index $index on this channel.") }
+    let d = inserts[pinned+index]
+    if job.capturing && (job.instance != d.id || job.old != d.device_id || chain_owner(score,args)? != owner) { fail .Invalid("The channel changed while capturing plug-in state.") }
+    job.instance = d.id.clone()
+    job.old = d.device_id.clone()
+    if tool == "update_effect" { return update_device(desk,d,args,false)? }
+    if tool == "set_knob_lfo" || tool == "remove_knob_lfo" { return knob_edit(desk,d,args,tool == "remove_knob_lfo")? }
+    if tool == "move_effect" {
+        let dest = args.get("toIndex") ?? .Null
+        let .Some(i) = dest.as_u64() else { fail .Invalid("Give toIndex as a whole number from zero.") }
+        let edit = town.score.Edit { label: "Move ${d.device_id}", operations: [] }
+        if pinned+index < end {
+            let to = pinned + std.num.min(i,end-pinned-1)
+            if to != pinned+index { edit.operations.push(.MoveDevice { id: d.id.clone(), index: to }) }
+        }
+        return move edit
+    }
+    if tool == "replace_effect" && d.id.starts_with("desk:") { fail .Invalid("Use set_desk to change this channel's desk strip.") }
+    if !job.capturing && d.device_id.starts_with("native:") {
+        job.capturing = true
+        return town.score.Edit { label: "", operations: [] }
+    }
+    job.capturing = false
+    if tool == "remove_effect" { return town.score.Edit { label: "Remove ${d.device_id}", operations: [.RemoveDevice { id: d.id.clone() }] } }
+    let device = new_effect(desk,args)?
+    job.instance = device.id.clone()
+    town.score.Edit { label: "Swap ${d.device_id} for ${device.device_id}", operations: [.ReplaceDevice { id: d.id.clone(), device }] }
 }
 
 fn channel_tool(mut s: State, desk: town.desk.Town, errand: town.desk.Errand, mut out: town.desk.Asks) {
-    let to = errand.id
-    let owner = chain_owner(desk.piece.session.score, errand.with) catch {
-        ChainError.Invalid(why) => { let _ = out.ask(.Reply { to, outcome: .Refused { why } }); return }
-    }
-    if errand.tool == "get_channel" {
-        let _ = out.ask(.Reply { to, outcome: .Told(describe_chain(desk, owner, errand.with)) })
-        return
-    }
-    let (device, index) = effect_to_add(desk, errand.with, owner) catch {
-        ChainError.Invalid(why) => { let _ = out.ask(.Reply { to, outcome: .Refused { why } }); return }
-    }
-    let job = Adding { to, number: desk.piece.number, owner: owner.clone(), instance: device.id.clone(), args: errand.with.clone() }
-    let id = out.ask(.Edit(town.score.Edit { label: "Add ${device.device_id}", operations: [.AddDevice { owner, device, index: .Some(index) }] }))
-    s.adding.insert(id, move job)
+    let owner = if errand.tool == "set_instrument_params" { "" } else { chain_owner(desk.piece.session.score, errand.with) catch {
+        ChainError.Invalid(why) => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why } }); return }
+    } }
+    run_effect(mut s,desk,EffectJob { call: errand.clone(), number: desk.piece.number, owner },mut out)
 }
 
-fn answer_effect(desk: town.desk.Town, job: Adding, answer: town.desk.Answer, mut out: town.desk.Asks) {
+priv fn run_effect(mut s: State, desk: town.desk.Town, move job: EffectJob, mut out: town.desk.Asks) {
+    let to = job.call.id
+    if job.call.tool == "get_channel" {
+        let _ = out.ask(.Reply { to, outcome: .Told(describe_chain(desk,job,false)) })
+        return
+    }
+    let edit = chain_edit(desk,mut job) catch {
+        ChainError.Invalid(why) => { let _ = out.ask(.Reply { to, outcome: .Refused { why } }); return }
+    }
+    let id = if job.capturing { out.ask(.Have { part: .Plugins, tool: "capture_states", with: std.json.object().finish() }) }
+        else if edit.operations.is_empty() { let _ = out.ask(.Reply { to, outcome: .Told(describe_chain(desk,job,false)) }); return }
+        else { out.ask(.Edit(move edit)) }
+    s.effects.insert(id, move job)
+}
+
+fn answer_effect(mut s: State, desk: town.desk.Town, move job: EffectJob, answer: town.desk.Answer, mut out: town.desk.Asks) {
+    let to = job.call.id
     let outcome: town.desk.Outcome = if !(answer.outcome is .Done) { answer.outcome.clone() }
-        else if desk.piece.number != job.number || device_owner(desk.piece.session.score, job.instance) != job.owner {
-            .Refused { why: "The effect was undone or taken out while it was being made." }
-        } else { .Told(describe_chain(desk, job.owner, job.args)) }
-    let _ = out.ask(.Reply { to: job.to, outcome: move outcome })
+        else if desk.piece.number != job.number { .Refused { why: "The piece changed." } }
+        else if job.capturing { run_effect(mut s,desk,move job,mut out); return }
+        else if device_owner(desk.piece.session.score, job.instance) != (if job.call.tool == "remove_effect" { "" } else { job.owner.clone() }) {
+            .Refused { why: "The device changed before the edit finished." }
+        } else { .Told(describe_chain(desk,job,true)) }
+    let _ = out.ask(.Reply { to, outcome: move outcome })
 }
