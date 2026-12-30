@@ -246,6 +246,22 @@ test "kk.h header parsing reads floats, keyed, tempo, song, and latency" {
     assert mismatch
 }
 
+test "the player gets Zone Sampler in base units outside the menu" {
+    let info = KkfInfo { name: "zone_sampler", notes: true, floats: 5240, samples: [KkfSample { name: "tone.f32", channels: 2 }] }
+    for key in ["from", "to", "rate", "level", "side", "attack", "release", "loopFrom", "loopTo", "crossfade", "sustainLoop", "tune", "fine", "tone", "volume"] {
+        info.knobs.push(KkfKnob { name: key.clone(), min: 0.0, max: 8.0, def: 0.003, suffix: "ms", scale: 0.001 })
+    }
+    let compiled = CompiledKkf { info, header: KkfHeader { floats: 5240 }, plugin_dir: "" }
+    let zone = zone_about(compiled)?
+    assert zone.knobs[5].unit == "s" && zone.knobs[5].real(0.003) == 0.003
+    assert zone.knobs[7].key == "loopFrom" && zone.knobs[7].index == 7
+    assert zone.samples.is_empty() && zone.floats == 5240
+    let cat = town.sound.Catalog { sounds: [], zone_sampler: .Some(zone) }
+    assert std.json.decode<town.sound.Catalog>(std.json.encode_pretty(cat))? == cat
+    compiled.info.knobs[7].name = "end"
+    assert try { let _ = zone_about(compiled)?; false } catch { Problem { .. } => true }
+}
+
 test "catalog and sources JSON round-trip cleanly" {
     let spec = ts_device_spec("utility") ?? DeviceSpec { id: "", name: "", kind: "", category: "" }
     let entry = find_entry(sound_entries(), "utility") ?? SoundEntry { id: "" }
