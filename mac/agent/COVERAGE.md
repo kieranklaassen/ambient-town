@@ -37,7 +37,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Listen to the piece, to one sound in it, to the keys or to the live input, and hear what a change did | listen | no |  |
+| Listen to the piece, to one sound in it, to the keys or to the live input, and hear what a change did | listen | part | Agent passes the arguments to Takes. Checked routing on Linux, not audio analysis. |
 | Hear a stretch of the piece, of one sound's channel or of a sound's own recording, or the seam where the loop comes round, as audio | render_audio_preview | part | The master only. The door sends a WAV; the agent window gets measurements only. |
 
 ## Talking to the model
