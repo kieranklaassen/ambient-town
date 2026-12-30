@@ -1,0 +1,82 @@
+namespace town.ports
+
+test "non-finite samples write silent MPEG-1 frames with no tag or reservoir" {
+    provide { std.sys.MemFs } {
+        let sound = town.sound.Frames { rate: 48000.0, left: [std.f32.NAN], right: [std.f32.INFINITY] }
+        let fd = std.sys.Fs.open("/silent", .CreateNew)?
+        assert write_mp3(move fd, sound) == .Some(1920)
+        // Twenty zero bits, then four 59-bit parts with only region counts 7,7 set.
+        let frame = std.bytes.Bytes.new()
+        let _ = frame.push_hex_decoded("fffbe440000000000000000003f00000000000007e0000000000000fc0000000000001f8")?
+        frame.resize(960, 0)
+        let data = std.sys.Fs.read("/silent")?
+        assert data.len() == 1920 && std.bytes.starts_with(data, frame.view_of()) && std.bytes.ends_with(data, frame.view_of())
+    }
+}
+
+test "44.1 kHz pads 44 of every 49 frames and repeats the same bytes" {
+    provide { std.sys.MemFs } {
+        let sound = town.sound.Frames { rate: 44100.0, left: std.Vec.filled(48 * 1152, 0.0f32), right: std.Vec.filled(48 * 1152, 0.0f32) }
+        sound.left[900] = 1.0
+        sound.right[900] = 1.0
+        for path in ["/first", "/second"] {
+            let fd = std.sys.Fs.open(path, .CreateNew)?
+            assert write_mp3(move fd, sound) == .Some(51200)
+        }
+        let data = std.sys.Fs.read("/first")?
+        assert std.bytes.eq(data, std.sys.Fs.read("/second")?)
+        for i in 0..49u64 {
+            let pos = i * 51200 / 49
+            assert data[pos] == 255 && data[pos + 1] == 251
+            assert data[pos + 2] == if (i + 1) * 51200 / 49 - pos == 1045 { 226 } else { 224 }
+        }
+        assert data[3] == 0x60
+        // At bit 33 of each 59-bit part, switching flag and type: start, short, stop.
+        assert (data[25] >> 2) & 7 == 5
+        assert data[1044 + 10] & 7 == 6
+        assert (data[1044 + 25] >> 2) & 7 == 7
+    }
+}
+
+test "an existing MP3 moves both files to the same free name from one bounce" {
+    let session = provide { std.sys.Host } { town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)? }
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home")
+        std.sys.Env.Test.set("TMPDIR", "/tmp")
+        std.sys.Fs.make_dir_all("/tmp")?
+        std.sys.Fs.make_dir_all("/home/Downloads")?
+        session.score.transport.brace.length_sec = .Some(1.0)
+        let stem = ""
+        for format in ["mp3", "both"] {
+            let bench = Bench.new()
+            defer Bench.release(move bench)
+            let s = State {}
+            let out = town.desk.Asks.new(.Ports, 10)
+            let cmds = ui.Cmds.new<Msg>()
+            let args = std.json.Value.parse("{\"format\":\"$format\"}")?
+            s.errand(session.score, town.desk.Errand { id: 5, tool: "export_audio", with: args }, mut out)
+            let .Bounce { path, pass, .. } = out.all[0].ask.clone() else { assert false; return }
+            assert pass.ceiling == .Some(-1.0)
+            let sound = town.sound.Frames { rate: 32000.0, left: std.Vec.filled(32000, 0.0f32), right: std.Vec.filled(32000, 0.0f32) }
+            sound.left[0] = 1.0
+            assert write_float_wav(path, sound)
+            s.answer(town.desk.Answer { id: 10, outcome: .Done }, mut out, mut cmds, bench)
+            bench.jobs.close()
+            work(bench)
+            s.poll(mut out, mut cmds, bench)
+            assert out.all.len() == 2 && !std.sys.Fs.exists(path)?
+            let .Reply { to: 5, outcome: .Told(value) } = out.all[1].ask else { assert false; return }
+            let .Some(.Saved(render)) = s.result else { assert false; return }
+            assert value.get("format")?.as_str() == .Some(format.clone())
+            assert render.warning is .Some("Peaks reach 0.0 dB: the MP3 may clip. Lower the master a little.")
+            if format == "mp3" {
+                assert render.files.len() == 1
+                stem = std.text.strip_suffix(render.files[0].path, ".mp3")?
+            } else {
+                assert render.files[0].path == "$stem-2.wav" && render.files[1].path == "$stem-2.mp3"
+                assert value.get("files")?.at(1)?.get("bytes")?.as_u64() == .Some(std.sys.Fs.read("$stem-2.mp3")?.len())
+                assert std.sys.Fs.exists("$stem.mp3")? && !std.sys.Fs.exists("$stem.wav")?
+            }
+        }
+    }
+}
