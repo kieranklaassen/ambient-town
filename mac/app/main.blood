@@ -54,6 +54,7 @@ pub struct State {
     listening: bool = false
     // How many more looks come in quick turn after something was asked that sounds or opens a device.
     awake: u32 = 0
+    memory_due: u64 = 0
     /// Who waits for the end of an errand, by its number.
     waiting: Map<u64, town.desk.Part>
     began: bool = false
@@ -751,8 +752,14 @@ priv fn pass<Part>(mut cmds: ui.Cmds<Msg>, move from: ui.Cmds<Part>, own: |move 
     }
 }
 
-priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.ports.Bench, taking: town.takes.Bench, mixer: town.Mixer, reading: town.library.Bench, clouds: town.cloud.Bench, plugs: town.plugins.Bench) needs { ui.desktop.Host, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, town.agent.System, town.net.Net, town.net.Socket, town.sound.Library, town.sound.Dsp, town.ports.CoreMidi, town.ports.CoreAudio, std.os.Libc, std.Unsafe } {
+priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.ports.Bench, taking: town.takes.Bench, mixer: town.Mixer, reading: town.library.Bench, clouds: town.cloud.Bench, plugs: town.plugins.Bench) needs { Bundle, ui.desktop.Host, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, town.agent.System, town.net.Net, town.net.Socket, town.sound.Library, town.sound.Dsp, town.ports.CoreMidi, town.ports.CoreAudio, std.os.Libc, std.Unsafe } {
     s.town.now_ns = std.sys.Clock.now()
+    if s.town.now_ns >= s.memory_due {
+        s.memory_due = s.town.now_ns + 1000000000
+        let info = TaskInfo {}
+        let size = std.mem.size_of<TaskInfo>().to_i32()
+        s.town.resident_bytes = if Bundle.task(Bundle.pid(), 4, 0, mut info, size) == size { .Some(info.resident) } else { .None }
+    }
     let asks = town.desk.Asks.new(.App, s.asked)
     match move msg {
         .Space(shift) => {
@@ -976,8 +983,18 @@ priv fn sounds_in(folder: str) -> town.sound.Catalog needs { std.sys.Fs, std.sys
     town.sound.Catalog { sounds: [] }
 }
 
+// PROC_PIDTASKINFO (sys/proc_info.h): six 64-bit sizes/times, then twelve 32-bit counters.
+@repr(C) @derive(Copy)
+struct TaskInfo {
+    virtual_size: u64 = 0, resident: u64 = 0
+    times: [u64; 4] = [0, 0, 0, 0]
+    counters: [i32; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+}
+
 extern service Bundle {
     fn enter(path: std.ffi.CStr) -> i32 = "chdir"
+    fn pid() -> i32 = "getpid"
+    fn task(pid: i32, flavor: i32, arg: u64, mut info: TaskInfo, size: i32) -> i32 = "proc_pidinfo"
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
