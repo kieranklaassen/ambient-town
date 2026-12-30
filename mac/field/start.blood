@@ -1,0 +1,52 @@
+namespace town.field
+
+fn describe_start(score: town.score.Score) -> std.json.Value {
+    let .Some(c) = town.piece.start_of(score) else { return .Null }
+    let o = std.json.object()
+    o.push("space", .Str { value: c.space.clone() })
+    o.push("name", .Str { value: town.piece.start_name(c) })
+    o.push("size", number(c.size))
+    o.push("sizeWord", .Str { value: town.piece.size_word(c.size) })
+    o.push("key", .Str { value: town.piece.key_name(c.key) })
+    o.push("seed", number(c.seed.to_f64()))
+    o.push("text", .Str { value: town.piece.describe_start(c) })
+    o.finish()
+}
+
+fn start_reply(score: town.score.Score, after: After) -> town.desk.Outcome {
+    let key = town.piece.StartKey {}
+    if score.meta is .Some(m) && m.get_view("key") is .Some(k) {
+        key.root = argument(k, "root").as_u64() ?? 0
+        key.scale = argument(k, "scale").as_str() ?? "major"
+    }
+    let o = std.json.object()
+    o.push("start", describe_start(score))
+    if after.was is .Some(was) { o.push("was", was.clone()) }
+    o.push("key", .Str { value: town.piece.key_name(key) })
+    o.push("seed", number(score.transport.seed ?? 1.0))
+    .Told(o.finish())
+}
+
+fn start_edit(score: town.score.Score, a: std.json.Value, mut after: After) -> town.score.Edit fails { town.piece.Refused } {
+    only(a, ["another", "plain", "space", "size", "all"])?
+    let plain = argument(a, "plain").as_bool() ?? false
+    let space = argument(a, "space").as_str()
+    let size = argument(a, "size").as_f64()
+    let drawing = (argument(a, "another").as_bool() ?? false) || space.is_some() || size.is_some()
+    if plain && drawing { fail .DoesNotFit { why: "Give plain, or another with space and size: not both." } }
+    if !plain && !drawing { return town.score.Edit { operations: [], label: "Read start" } }
+    after.was = .Some(describe_start(score))
+    if plain { return town.piece.plain_start(score)? }
+    if size is .Some(n) && n > 1.0 { fail .DoesNotFit { why: "Give a size from 0 to 1." } }
+    if space is .Some(name) {
+        match name {
+            "plate" | "hall" | "wash" | "tides" | "expanse" | "shimmer" | "bloom" | "choir" | "cavern" | "spring" => {}
+            "plugin" => fail .DoesNotFit { why: "The field has no list of loaded reverbs to start in." }
+            _ => fail .DoesNotFit { why: "There is no such space." }
+        }
+    }
+    let rng = std.rand.seeded(after.id)
+    let draws: Vec<f64> = []
+    for _ in 0..6 { draws.push(rng.below(1000000).to_f64() / 1000000.0) }
+    town.piece.another_start(score, draws, town.piece.DrawOptions { space }, size, argument(a, "all").as_bool() ?? false)?
+}

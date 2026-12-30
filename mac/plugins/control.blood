@@ -31,6 +31,7 @@ pub fn lookup(knobs: Vec<Knob>, key: str) -> Option<(u32, u32)> {
 pub enum Request {
     Knobs, Set { index: u32, value: f64 }, Save, Restore { state: str }
     Capture, Apply { state: str, params: Vec<Knob> }
+    Show, Hide
 }
 
 /// The helper's reply or a change made by the plug-in.
@@ -42,6 +43,9 @@ pub enum Reply {
     Captured { state: str, params: Vec<Knob> }
     Changed { index: u32, value: f64 }
     Latency { frames: u64 }
+    Shown { title: str, generic: bool, width: u32, height: u32, number: i64 }
+    Hidden { user: bool, state: str }
+    NoWindow
     Done
     Error { why: str }
     Closed
@@ -59,6 +63,9 @@ pub struct Bench {
     results: std.sync.Channel<Event>
     helper: str
     folder: str
+    searches: std.sync.Channel<Search> = std.sync.Channel.new<Search>(1)
+    cancel: std.sync.Channel<bool> = std.sync.Channel.new<bool>(1)
+    news: std.sync.Channel<Progress> = std.sync.Channel.new<Progress>(0)
 }
 
 /// Makes an empty bench. Fork work once, before opening any devices.
@@ -87,7 +94,7 @@ pub fn events(b: Bench) -> Vec<Event> {
 pub fn close(b: Bench, device: str) -> bool { b.jobs.try_send(Job { device: device.clone(), action: .Close }).is_ok() }
 
 /// Stops every helper and lets the worker return.
-pub fn stop(b: Bench) { b.jobs.close() }
+pub fn stop(b: Bench) { b.jobs.close(); b.searches.close() }
 
 /// The worker creates the mapping before the helper starts. The engine may keep it forever.
 pub shareable extern service Files {
@@ -151,7 +158,7 @@ priv fn exchange(b: Bench, mut s: Session, mut incoming: std.bytes.Bytes, mut bu
         }
         let reply = std.json.decode_bytes<Reply>(s.line.view_of()) catch { _ => { return "invalid helper reply" } }
         s.line.clear()
-        if !(reply is .Changed { .. }) && !(reply is .Latency { .. }) { s.deadline = 0 }
+        if !(reply is .Changed { .. }) && !(reply is .Latency { .. }) && !(reply is .Hidden { user: true, .. }) { s.deadline = 0 }
         post(b, s.device, s.plugin, s.link, s.child.pid(), move reply)
     }
     let exit = s.child.try_wait() catch { _ => { return "cannot check helper" } }
@@ -190,7 +197,15 @@ priv fn finish(b: Bench, move s: Session, why: str) needs { Files, std.mem.Arena
 }
 
 /// Services every open helper off the window thread until stop closes the queue.
-pub fn work(b: Bench) needs { Files, std.Unsafe, std.mem.Arena, std.sys.Process, std.sys.Clock } {
+pub fn work(b: Bench) needs { Files, std.Unsafe, std.mem.Arena, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let scanner = fork { supervise(b) }
+        sessions(b)
+        scanner.join_ok()
+    }
+}
+
+priv fn sessions(b: Bench) needs { Files, std.Unsafe, std.mem.Arena, std.sys.Process, std.sys.Clock } {
     let all = Vec.new_linear<Session>()
     let incoming = std.bytes.Bytes.new()
     while !b.jobs.is_closed() {
@@ -227,9 +242,12 @@ pub fn work(b: Bench) needs { Files, std.Unsafe, std.mem.Arena, std.sys.Process,
     b.results.close()
 }
 
-/// Releases the two channels after the worker has returned, not the link.
+/// Releases the channels after the worker has returned, not the link.
 pub fn release(move b: Bench) {
-    let Bench { jobs, results, .. } = move b
+    let Bench { jobs, results, searches, cancel, news, .. } = move b
+    std.sync.Channel.release<Search>(move searches)
+    std.sync.Channel.release<bool>(move cancel)
+    std.sync.Channel.release<Progress>(move news)
     std.sync.Channel.release<Job>(move jobs)
     std.sync.Channel.release<Event>(move results)
 }

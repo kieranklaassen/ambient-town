@@ -1,0 +1,117 @@
+namespace town.plughost
+
+priv fn report(start: u64, e: town.plugins.Event) needs { std.sys.Clock, std.sys.Stdio } {
+    let ms = (std.sys.Clock.now() - start) / 1000000
+    if e.reply is .Hidden { user, state } {
+        std.sys.Stdio.eprintln("${ms}ms ${e.device} Hidden user=$user state_chars=${state.len}")
+    } else { std.sys.Stdio.eprintln("${ms}ms ${e.device} ${std.json.encode(e.reply)}") }
+}
+
+priv fn commands(b: town.plugins.Bench, start: u64) -> bool needs { Pipe, Files, std.sys.Clock, std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Commands: show, hide, quit (then Enter)")
+    if !town.plugins.ask(b, "live", .Show) { return false }
+    let line = std.bytes.Bytes.new()
+    let byte = [0u8; 1]
+    let poll = Poll {}
+    let waiting = true
+    let quitting = false
+    let ok = true
+    loop {
+        let events = town.plugins.events(b)
+        for e in events {
+            report(start, e)
+            if e.reply is .Error { .. } || e.reply is .Closed { return false }
+            if e.reply is .Hidden { state, .. } && state.len == 0 { ok = false }
+            if e.reply is .Shown { .. } || e.reply is .Hidden { user: false, .. } || e.reply is .NoWindow { waiting = false }
+        }
+        if waiting { let _ = Files.pause(2000); continue }
+        if quitting { return ok }
+        if Pipe.poll(mut poll, 1, 5) <= 0 { continue }
+        let eof = Pipe.read(0, mut byte) <= 0
+        if !eof && byte[0] != 10 {
+            if line.len() < 128 { line.push_byte(byte[0]) }
+            continue
+        }
+        let text = line.to_str() catch { _ => "" }
+        line.clear()
+        let cmd = text.trim()
+        quitting = eof || cmd == "quit"
+        if !quitting && cmd != "show" && cmd != "hide" { std.sys.Stdio.eprintln("Expected show, hide or quit"); continue }
+        if !town.plugins.ask(b, "live", if !quitting && cmd == "show" { .Show } else { .Hide }) { return false }
+        waiting = true
+    }
+}
+
+priv fn cycles(b: town.plugins.Bench, name: str) -> bool needs { Files, std.sys.Clock, std.sys.Stdio } {
+    let longest = 0u64
+    for i in 0..10 {
+        if !town.plugins.ask(b, "live", .Show) { return false }
+        let shown = next(b, mut longest)
+        let .Shown { title, width, height, number, .. } = shown.reply else {
+            std.sys.Stdio.eprintln("$name open $i: ${std.json.encode(shown.reply)}")
+            return false
+        }
+        if title.len == 0 || width == 0 || height == 0 || number <= 0 { return false }
+        if i == 0 { std.sys.Stdio.eprintln("$name ${std.json.encode(shown.reply)}") }
+        let _ = Files.pause(100000)
+        if !town.plugins.ask(b, "live", .Show) { return false }
+        let again = next(b, mut longest)
+        if !(again.reply is .Shown { number: same, .. } && same == number) { return false }
+        if !town.plugins.ask(b, "live", .Hide) { return false }
+        let closed = next(b, mut longest)
+        if !(closed.reply is .Hidden { user: false, state } && state.len > 0) { return false }
+        if !town.plugins.ask(b, "live", .Hide) { return false }
+        let absent = next(b, mut longest)
+        if !(absent.reply is .NoWindow) { return false }
+    }
+    std.sys.Stdio.eprintln("$name open_front_close=10 states=10 remaining=0")
+    true
+}
+
+priv fn play_window(b: town.plugins.Bench, name: str, manual: bool) -> bool needs { Files, Thread, Pipe, town.sound.Library, std.Unsafe, std.sys.Clock, std.sys.Stdio } {
+    let start = std.sys.Clock.now()
+    let longest = 0u64
+    let first = next(b, mut longest)
+    if manual || !(first.reply is .Ready { .. }) { report(start, first) }
+    if !(first.reply is .Ready { .. }) || first.link == 0 { return false }
+    let p = town.sound.Library.zeroed(1, 1600)
+    if p == 0 { return false }
+    put(p, first.link)
+    if name != "gain" && name != "reverb" && name != "au" { put(p + 40, 1) }
+    let thread = 0u64
+    if Thread.start(mut thread, 0, Thread.live().raw(), p) != 0 { Files.free(p); return false }
+    let ok = if manual { commands(b, start) } else { cycles(b, name) }
+    std.sync.fence(std.sync.Ordering.Release)
+    put(p + 8, 1)
+    if Thread.join(thread, 0) != 0 { return false }
+    let calls = word(p + 16)
+    let missed = word(p + 24)
+    let peak = value(p + 32)
+    Files.free(p)
+    if !town.plugins.close(b, "live") { return false }
+    let end = next(b, mut longest)
+    if manual { report(start, end) }
+    ok = ok && end.reply is .Closed && calls > 1 && missed == 0 && peak > 0.0
+    std.sys.Stdio.eprintln("$name window callbacks=$calls missed_blocks=$missed peak=$peak passed=$ok")
+    ok
+}
+
+fn window_proof(name: str, home: str, cid: str, manual: bool) -> bool needs { std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, town.plugins.Files, Files, std.Unsafe, town.sound.Library, Thread, Pipe } {
+    let plugin = match name {
+        "dexed" => "$home/vst3/Dexed.vst3"
+        "au" | "reverb" => "aufx:rvb2:appl"
+        "dls" => "aumu:dls :appl"
+        "gain" => "$home/today-host/test/plugins/LiveMixTestGain_artefacts/Release/VST3/LiveMix Test Gain.vst3"
+        _ => name.clone()
+    }
+    let b = town.plugins.Bench.new("./build/plughost", "build")
+    let ok = scope {
+        let worker = fork { provide { std.mem.Arena } { town.plugins.work(b) } }
+        let played = town.plugins.open(b, "live", plugin, cid, 512, false) && play_window(b, name, manual)
+        town.plugins.stop(b)
+        let joined = std.tasks.Task.join(move worker)
+        played && joined.is_ok()
+    }
+    town.plugins.release(move b)
+    ok
+}

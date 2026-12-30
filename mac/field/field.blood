@@ -2,9 +2,10 @@
 namespace town.field
 
 pub enum Msg {
+    Menu(town.pro.MenuEvent), Say(town.pro.Info)
     Begin, Answer(town.desk.Answer), Do(town.desk.Errand), Placed(ui.Rect), Carried(town.desk.Carried), Marker(bool)
     Timeline(Command), Rename(ui.Id), Type(ui.FieldChange), Submit, Step(i64), GridKey(u64)
-    Pointer(ui.InputEvent, ui.Id), Select, Paint, Erase, Toggle, Escape, Act(Action), Undo, Redo, Zoom(f32), Follow, Watch
+    Pointer(ui.InputEvent, ui.Id), Select, Paint, Erase, Automate, Toggle, Escape, Act(Action), Undo, Redo, Zoom(f32), Follow, Watch
 }
 
 /// What is the field's own and in no piece, such as the tool in hand and how far it is zoomed.
@@ -15,21 +16,22 @@ pub struct State {
     rows: u64 = 2
     grid: Grid = Grid {}
     erasing: bool = false, rub: Option<Rub> = .None
+    automating: bool = false
+    menu: town.pro.Menu = town.pro.Menu {}, menu_sec: f64 = 0.0
     more: bool = false, held: bool = false, watching: bool = false
     playing: bool = false, at: f64 = 0.0
     pub cursor: ui.PointerCursor = .Default
     ghost: Option<u64> = .None
     drag: Option<Drag> = .None
+    box_drag: Option<BoxDrag> = .None, part: Option<Span> = .None
     pending: Option<u64> = .None
     copied: Vec<town.piece.Stroke> = []
+    copied_part: Option<Span> = .None
     after: Option<After> = .None
     piece_row: bool = false
     mark: str = "", pull: Option<Pull> = .None
     entry: Option<Entry> = .None
 }
-
-/// Draws the menu that is open, over all of the window. The app calls it last.
-pub fn menus(_s: town.field.State, _desk: town.desk.Town, mut _v: ui.View<town.field.Msg>) {}
 
 pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field.Msg>) {
     let l = town.pro.Look.own()
@@ -49,7 +51,8 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
                 v.stack("room", placed(40.0, 40.0)) { mut v =>
                     v.stack("pane", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                         grid(mut v, p, l, desk.piece.session.score, s.mark, s.grid)
-                        strokes(mut v, p, l, desk)
+                        strokes(mut v, p, l, desk, s)
+                        if s.part.is_some() { v.stack("part", ui.Box { h: .Fill }) { mut v => show_span(mut v, p, s, desk, l) } }
                         ghosts(mut v, p, l, desk, s.ghost)
                         if desk.carried is .Some(d) && !d.dropped && landing(s, desk, area, d) is .Some(c) {
                             v.stack("carried", ui.Box { h: .Fill }) { mut v => preview(mut v, desk, p, l, d.source, c) }
@@ -66,12 +69,12 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
         }
         v.stack("tools", ui.Box { h: .Fill }) { mut v => tools(mut v, l, w, s, desk) }
         if s.entry is .Some(entry) {
-            v.stack("typing", placed(entry.x, entry.y)) { mut v =>
+            let box = entry_box(entry.label)
+            v.stack("typing", placed(entry.x + box.x, entry.y + box.y)) { mut v =>
                 let style = l.words(l.text, l.text_size)
                 style.bg = .Some(l.sunken)
-                let width: f32 = match entry.label { "Marker name" => 156.0, "Seed" => 47.0, _ => 56.0 }
                 v.text_field("input", entry.label, entry.text,
-                    ui.FieldSpec { w: .Fixed { pt: width }, h: .Fixed { pt: 22.0 }, style: v.style(style) }, { move change => Msg.Type(move change) })
+                    ui.FieldSpec { w: .Fixed { pt: box.w }, h: .Fixed { pt: box.h }, style: v.style(style) }, { move change => Msg.Type(move change) })
             }
         }
     }
@@ -83,6 +86,7 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
         }
     }
     let plain = ui.Mods {}
+    if s.menu.walk.open && desk.hand is .Clips { .. } { return }
     if s.entry.is_some() {
         v.key(.Escape, plain, .Escape)
         v.key(.Enter, plain, .Submit)
@@ -98,6 +102,7 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
     v.key(.Char { ch: '1' }, plain, .Select)
     v.key(.Char { ch: '2' }, plain, .Paint)
     v.key(.Char { ch: '3' }, plain, .Erase)
+    v.key(.Char { ch: '4' }, plain, .Automate)
     v.key(.Char { ch: 'b' }, plain, .Toggle)
     v.key(.Char { ch: 'w' }, plain, .Zoom(0.0))
     v.key(.Char { ch: '=' }, plain, .Zoom(2.0))
@@ -127,6 +132,7 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
         v.key(.Char { ch: 'x' }, mod, .Act(.Cut))
         v.key(.Char { ch: 'v' }, mod, .Act(.Paste))
         v.key(.Char { ch: 'e' }, mod, .Act(.Split))
+        v.key(.Char { ch: 'j' }, ui.Mods { cmd: primary, ctrl: !primary, shift: true }, .Act(.Crop))
         v.key(.Char { ch: 'u' }, mod, .Act(.Quantize))
         v.key(.Char { ch: 'f' }, ui.Mods { cmd: primary, ctrl: !primary, shift: true }, .Follow)
         v.key(.Char { ch: 'z' }, ui.Mods { cmd: primary, ctrl: !primary }, .Undo)
@@ -167,6 +173,8 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
     s.playing = playing
     s.at = desk.at
     match move msg {
+        .Menu(event) => menu_event(mut s, desk, move event, mut out)
+        .Say(i) => { let _ = out.ask(.Say { title: i.title, text: i.text }) }
         .Watch => {}
         .GridKey(n) => {
             if n == 1 && s.grid.index < 8 { s.grid.index += 1 }
@@ -196,17 +204,24 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
                 if s.entry.is_some() { submit(mut s, desk, mut out); return }
                 if e.y < town.pro.Look.own().bar || s.more {
                     let (title, dx) = tool_at(e.rect.w, s, desk, e.x, e.y)
+                    if title == "Level" || title == "Fade in" || title == "Fade out" {
+                        let held = chosen(desk)
+                        if held.is_empty() { return }
+                        let c = held[held.len() - 1]
+                        let value = match title { "Level" => c.gain_db, "Fade in" => c.fade_in_sec, _ => c.fade_out_sec }
+                        begin_entry(mut s, id, figure(value), e.x - dx, e.y - e.y % 40.0, title, mut cmds)
+                        return
+                    }
                     if title == "Seed" && dx >= 34.0 && dx < 82.0 {
                         let seed = (desk.piece.session.score.transport.seed ?? 1.0).to_u64()
-                        begin_entry(mut s, id, "$seed", e.x - dx + 35.0, e.y - e.y % 40.0 + 9.0, title, mut cmds)
+                        begin_entry(mut s, id, "$seed", e.x - dx, e.y - e.y % 40.0, title, mut cmds)
                         return
                     }
                     if title == "Length" || title == "Bars" {
                         let score = desk.piece.session.score
                         let sec = score.transport.brace.length_sec ?? 32.0
                         let value = if title == "Bars" { std.f64.round(sec / bar_sec(score)).to_u64() } else { std.f64.round(sec).to_u64() }
-                        let x = e.x - dx + (if title == "Bars" { 30.0f32 } else { 42.0f32 })
-                        begin_entry(mut s, id, "$value", x, e.y - e.y % 40.0 + 9.0, title, mut cmds)
+                        begin_entry(mut s, id, "$value", e.x - dx, e.y - e.y % 40.0, title, mut cmds)
                         return
                     }
                 }
@@ -215,7 +230,7 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
         }
         .Do(job) => {
             match job.tool {
-                "set_marker" | "remove_marker" | "set_loop_brace" | "set_time" | "erase_span" => {
+                "set_marker" | "remove_marker" | "set_loop_brace" | "set_time" | "erase_span" | "set_start" | "edit_span" => {
                     try {
                         request_timeline(mut s, desk, job, mut out)?
                     } catch { e => {
@@ -233,12 +248,15 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
         .Select => tool(mut s, "select")
         .Paint => tool(mut s, "paint")
         .Erase => tool(mut s, "erase")
+        .Automate => tool(mut s, "automate")
         .Toggle => tool(mut s, if s.painting { "select" } else { "paint" })
         .Zoom(by) => step_zoom(mut s, desk, by)
         .Escape => {
-            if s.entry.is_some() { s.entry = .None }
-            else if s.drag.is_some() || s.pull.is_some() || s.rub.is_some() { cancel(mut s, mut out) }
+            if s.menu.walk.open { s.menu.take(.Close) }
+            else if s.entry.is_some() { s.entry = .None }
+            else if s.drag.is_some() || s.pull.is_some() || s.rub.is_some() || s.box_drag.is_some() { cancel(mut s, mut out) }
             else if s.more { s.more = false }
+            else if s.part.is_some() { s.part = .None }
             else { s.mark = ""; let _ = out.ask(.Take(.Nothing)) }
         }
         .Undo => { cancel(mut s, mut out); let _ = out.ask(.Undo) }
@@ -259,6 +277,7 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
             }
             if s.after is .Some(waiting) && waiting.id == answer.id {
                 if answer.outcome is .Done {
+                    if waiting.part is .Some(part) { s.part = .Some(part.clone()) }
                     if waiting.hand is .Some(hand) { let _ = out.ask(.Take(hand.clone())) }
                     if waiting.seek is .Some(sec) { let _ = out.ask(.Seek { sec }) }
                 }

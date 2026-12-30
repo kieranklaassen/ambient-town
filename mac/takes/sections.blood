@@ -20,6 +20,8 @@ priv fn position(w: Window, first: u64, playhead: f64) -> f64 {
         let start = b.pin.at + elapsed * b.heard.speed
         let brace = b.pin.brace
         if brace.looping && brace.end > brace.start {
+            // Only a wrap has a previous pass for the delayed samples.
+            if !b.pin.wrapped { start = std.f64.max(brace.start, start) }
             start = brace.start + std.f64.rem_euclid(start - brace.start, brace.end - brace.start)
             if brace.end - start < 0.5 / w.rate { start = brace.start }
         }

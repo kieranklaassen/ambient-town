@@ -38,7 +38,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
 | Listen to the piece, to one sound in it, to the keys or to the live input, and hear what a change did | listen | no |  |
-| Hear a stretch of the piece, of one sound's channel or of a sound's own recording, or the seam where the loop comes round, as audio | render_audio_preview | no | The app does not answer Render with frames. |
+| Hear a stretch of the piece, of one sound's channel or of a sound's own recording, or the seam where the loop comes round, as audio | render_audio_preview | part | The master only. The door sends a WAV; the agent window gets measurements only. |
 
 ## Talking to the model
 
@@ -86,6 +86,16 @@ set_length (including duplicate), undo, redo, set_sound_mix and set_loop ran
 through the door in the Mac app. One undo restored the piece before an edit. Redo, unchanged
 calls and refusals were checked too.
 
+On 30 December 2026, propose_strokes, list_proposals and resolve_proposals
+also ran through the door in the Mac app, including keep, drop, a wait for
+an answer and a wait that ran out. So did set_depth, set_age, set_seed and
+undo and redo with several steps.
+
+The audio preview ran there on the same day with twelve KKF sounds of the
+town piece: ranges, a seam, a lower master, a stale revision, and 30 seconds
+while other calls were answered. The WAV was measured, not listened to.
+set_loop and its undo ran too, but its lane lengths were only checked on Linux.
+
 Linux tests use the site's
 sample piece and the same `town.piece.History` as the app. They apply edits,
 read the answer from the changed piece and compare the score after undo
@@ -99,7 +109,7 @@ unchanged depth, age and seed, and where a request for several undos stops.
 
 | Tools | Works | What ran and what is missing |
 |---|---|---|
-| get_state | part | The transport, piece name, sounds, stroke and proposal counts, unsaved changes and whether undo and redo are available. No account, engine status, settings or other panels. |
+| get_state | part | The transport, piece name, sounds, stroke and proposal counts, timeline revision, unsaved changes and whether undo and redo are available. No account, engine status, settings or other panels. |
 | list_sounds, get_sound | part | Numeric sources in the piece only. No catalog, tags, packs, recipes, source and family filters or fresh analysis. |
 | list_strokes | part | Piece's strokes in stacking order, filtered by time and sound, with selection, field settings and pass. No selected span, place, variants, chords, ways, passes left or chance forecasts. These omissions also apply to edit results. |
 | add_strokes | part | Paints sounds already in the score, choosing free rows where needed. No library lookup, new variants, selection, loop offer or audio status. |
@@ -117,7 +127,7 @@ unchanged depth, age and seed, and where a request for several undos stops.
 | get_mix, set_sound_mix, set_channel_mix, set_control | part | The strips already in the piece and master level. No merged routing, tool states, meters, effects, monitor, reverb or device settings. Town does not report whether audio is available. |
 | undo, redo | part | Several steps, one ask at a time. Reports the count taken and canUndo and canRedo from the next labels, not the sizes of the stacks. No wait for fresh audio renders after a tempo change. |
 | set_transport, seek | part | Play here, stop and seek. No pause, placed start, brace or pass count. The test answers a seek, not the engine. |
-| set_loop | yes | Changes loop on or off without changing length. |
+| set_loop | yes | Changes the switch and settles the lane lengths in one step. The Linux test switches off independently looping lanes and undoes the edit. |
 | set_outside_agent | yes | Reports the agents and both connection commands. Only the app can reopen a closed door. |
 | get_guide, get_notes, find_tools | yes | The local guide, two pages of notes, lookup by name, area or words. No remote station is connected. |
 | set_theme | part | Dress reaches the desk. The Mac window has not been checked for the new colours. |
@@ -126,9 +136,10 @@ unchanged depth, age and seed, and where a request for several undos stops.
 | set_agent_key | part | Reports the source and hint, changes automatic lookup or looks again. No login shell or account. |
 | set_agent_model | part | Reports the choices and saves a choice for the next request. Tested with a stand-in, not a live model. |
 | ask_app_permission, set_app_update, get_performance | no | The app has no permissions or updater interface and does not supply processor and memory readings. |
-| render_audio_preview, save_now | no | The app does not handle Render. Saving a file is not saving a recovery copy. |
+| render_audio_preview | part | Master ranges, wrap and seam on one pass, with revision checks. Up to 30 seconds, 15 each side of a seam. Render holds the whole lead-in in memory, so the cut must end within two minutes. No export-panel pass count, separate channel or original recording. Linux tests use supplied frames, not a running engine. |
+| save_now | no | Saving a file is not saving a recovery copy. |
 | set_tape_speed | no | The app accepts Tape but Engine.tape does nothing. |
-| set_start, set_vibe | no | Piece does not draw a start or set a vibe. The engine has no vibe processing. |
+| set_start, set_vibe | no | Starts are not connected to the agent yet. The engine has no vibe processing. |
 
 **Routed to other parts.** These 208 tools go to the parts in `routes.blood`.
 Field handles select_stroke, set_paint_tool and set_timeline_view in part;

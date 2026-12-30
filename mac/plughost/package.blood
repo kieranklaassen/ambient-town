@@ -4,16 +4,21 @@ Package {
     entry: "town.plughost.main"
     caps: [.Env, .Process, .Stdio, .Clock, .Fs, .Scheduler]
     test_caps: [.Process, .Clock, .Env, .Fs, .Scheduler]
-    deps: [Dep { name: "town.sound", allow_ffi: true }, Dep { name: "town.plugins", allow_ffi: true, caps: [.Env, .Fs] }]
+    deps: [Dep { name: "town.sound", allow_ffi: true }, Dep { name: "town.plugins", allow_ffi: true, caps: [.Env, .Fs, .Clock, .Process, .Scheduler] }]
     ffi: Ffi {
         symbols: [
             "@indirect", "town_plug_*", "AudioComponent*", "AudioUnit*", "MusicDeviceMIDIEvent", "CF*",
             "NSApplication", "sharedApplication", "objc_autoreleasePool*",
+            "NSWindow", "NSBundle", "AUGenericView", "alloc", "init", "release", "retain", "windowNumber",
+            "setActivationPolicy:", "finishLaunching", "activateIgnoringOtherApps:", "nextEventMatchingMask:untilDate:inMode:dequeue:", "sendEvent:", "updateWindows",
+            "initWithContentRect:styleMask:backing:defer:", "setReleasedWhenClosed:", "setLevel:", "setHidesOnDeactivate:", "setTitle:", "center",
+            "contentView", "setContentView:", "setContentSize:", "frame", "makeKeyAndOrderFront:", "orderFrontRegardless", "isVisible", "close",
+            "bundleWithURL:", "classNamed:", "respondsToSelector:", "sel_registerName", "uiViewForAudioUnit:withSize:", "initWithAudioUnit:",
             "pthread_create", "pthread_join", "pthread_self", "pthread_mach_thread_np", "thread_policy_set",
-            "mach_timebase_info", "mach_absolute_time", "mach_wait_until",
+            "mach_timebase_info", "mach_absolute_time", "mach_wait_until", "thread_info", "_exit", "dlerror", "dlopen", "windows", "count", "objectAtIndex:", "orderOut:",
             "fopen", "fileno", "fclose", "ftruncate", "lseek", "mmap", "unlink",
             "kill", "getpid", "getppid", "usleep", "fwrite", "free", "dup", "dup2", "read", "write", "poll", "setenv", "unsetenv"
         ]
-        macos: Link { frameworks: ["AudioToolbox", "CoreFoundation", "AppKit"], libs: ["objc"] }
+        macos: Link { frameworks: ["AudioToolbox", "CoreAudioKit", "CoreFoundation", "AppKit"], libs: ["objc"] }
     }
 }

@@ -17,7 +17,7 @@ struct KeptStroke {
 }
 
 @std.Json(rename_all: "camelCase") @derive(std.Json)
-struct Kept { sound_id: u64, name: str, duration_sec: f64, notes: u64 = 0, strokes: Vec<KeptStroke> = [] }
+struct Kept { sound_id: u64, name: str, duration_sec: f64, notes: u64, strokes: Vec<KeptStroke> = [] }
 
 @std.Json(rename_all: "camelCase") @derive(std.Json)
 struct Held {
@@ -56,7 +56,8 @@ fn recording_reply(s: State, desk: town.desk.Town, id: u64, mut out: town.desk.A
 }
 
 fn describe_take(take: SavedTake, edit: Option<town.score.Edit>) -> Kept {
-    let result = Kept { sound_id: take.sample_id, name: take.name.clone(), duration_sec: rounded(take.duration_sec, 100.0) }
+    let notes = if take.notes is .Some(saved) { saved.len() } else { 0 }
+    let result = Kept { sound_id: take.sample_id, name: take.name.clone(), duration_sec: rounded(take.duration_sec, 100.0), notes }
     let .Some(change) = edit else { return result }
     for op in change.operations {
         let .AddClip { clip, .. } = op else { continue }
