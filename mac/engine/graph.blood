@@ -43,6 +43,7 @@ fn frame(sec: f64) -> u64 { std.f64.round(std.f64.max(0.0, sec) * RATE).to_u64()
 struct Graph {
     length: u64, strips: u64, count: u64, scratch: u64, tempos: u64, changes: u64, head: u64
     held: u64 = 0, resting: bool = false, owners: u64 = 0, painted: u64 = 0
+    click: Click = Click {}
 }
 
 @derive(Copy)
@@ -434,6 +435,7 @@ fn mix(root: u64, start: Place, l: u64, r: u64, n: u64, motion: Motion) -> Place
         slice(mut g, mut here, l + done * 4, r + done * 4, count, motion, tempo, tap)
         if here.failed { return here }
         end_block(tap)
+        if g.click.state != 0 { g.click.sound(here, tempo, motion, l + done * 4, r + done * 4, count) }
         here.jump = false; here.seek = false
         if !(motion is .Hold) { here.advance(count) }
         if motion is .Play && g.length > 0 && here.at >= g.length { here.pass += here.at / g.length; here.at %= g.length }
