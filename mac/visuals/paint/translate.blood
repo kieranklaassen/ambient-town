@@ -1,0 +1,312 @@
+/// Only the WGSL written by convert/convert.blood. Metal does the type checking.
+namespace town.paint
+
+pub struct Unsupported { pub line: u64, pub text: str }
+
+struct Module {
+    structures: Map<str,bool> = Map.new(), functions: Map<str,bool> = Map.new()
+    types: str = "", fields: str = "", functions_text: str = ""
+    entry: bool = false, uniforms: bool = false
+}
+
+// The same scan reads a declaration's types and the constructors in an expression.
+struct Line { text: str, number: u64, at: u64 = 0 }
+
+priv fn bad(l: Line) -> Unsupported { Unsupported { line: l.number, text: l.text.clone() } }
+
+priv fn take(mut l: Line, s: str) -> bool {
+    let end = l.at+s.len()
+    if end > l.text.len() || l.text[l.at..end] != s { return false }
+    l.at = end
+    true
+}
+
+priv fn expect(mut l: Line, s: str) fails { Unsupported } {
+    if !take(mut l,s) { fail bad(l) }
+}
+
+priv fn identifier(mut l: Line) -> str from {} fails { Unsupported } {
+    let start = l.at
+    while l.at < l.text.len() {
+        let c = l.text.byte(l.at)
+        if c != '_' && !std.text.is_ascii_alnum(c) { break }
+        l.at += 1
+    }
+    if l.at == start { fail bad(l) }
+    l.text[start..l.at].clone()
+}
+
+priv fn safe_name(s: str) -> str {
+    match s {
+        "half" | "thread" | "long" | "metal" | "main" => "town_$s"
+        _ => s.clone()
+    }
+}
+
+priv fn type_of(m: Module, mut l: Line) -> str fails { Unsupported } {
+    let name = identifier(mut l)?
+    match name {
+        "f32" => "float", "i32" => "int", "u32" => "uint", "bool" => "bool"
+        "ptr" => {
+            expect(mut l,"<function, ")?
+            let inner = type_of(m,mut l)?
+            expect(mut l,">")?
+            "thread $inner*"
+        }
+        "array" => {
+            expect(mut l,"<")?
+            let inner = type_of(m,mut l)?
+            expect(mut l,", ")?
+            let size = identifier(mut l)?
+            expect(mut l,">")?
+            "metal::array<$inner, $size>"
+        }
+        "vec2" | "vec3" | "vec4" => {
+            expect(mut l,"<")?
+            let scalar = type_of(m,mut l)?
+            expect(mut l,">")?
+            "$scalar${name[3..4]}"
+        }
+        "mat2x2" | "mat3x3" | "mat4x3" => {
+            expect(mut l,"<f32>")?
+            "float${name[3..6]}"
+        }
+        _ => { if !m.structures.contains(name) { fail bad(l) }; name.clone() }
+    }
+}
+
+priv fn builtin(name: str) -> str {
+    match name {
+        "dpdx" => "dfdx", "dpdy" => "dfdy", "inverseSqrt" => "rsqrt"
+        "abs" | "acos" | "all" | "any" | "asin" | "atan" | "atan2" | "atanh" | "ceil" | "clamp" | "cos" | "cosh" | "cross" | "determinant" | "distance" | "dot" | "exp" | "exp2" | "floor" | "fract" | "fwidth" | "length" | "log" | "log2" | "max" | "min" | "mix" | "normalize" | "pow" | "reflect" | "refract" | "round" | "select" | "sign" | "sin" | "sinh" | "smoothstep" | "sqrt" | "step" | "tan" | "transpose" => name.clone()
+        _ => ""
+    }
+}
+
+priv fn literal(mut l: Line, mut out: str) fails { Unsupported } {
+    let start = l.at
+    while l.at < l.text.len() && std.text.is_ascii_digit(l.text.byte(l.at)) { l.at += 1 }
+    let decimal = take(mut l,".")
+    if decimal { while l.at < l.text.len() && std.text.is_ascii_digit(l.text.byte(l.at)) { l.at += 1 } }
+    out.push(l.text[start..l.at])
+    if take(mut l,"f") { out.push(if decimal { "f" } else { ".0f" }) }
+    else if decimal { fail bad(l) }
+    else if take(mut l,"u") { out.push("u") }
+    else { let _ = take(mut l,"i") }
+    if l.at < l.text.len() && std.text.is_ascii_alnum(l.text.byte(l.at)) { fail bad(l) }
+}
+
+// Most of an expression can pass through: multiplication has the same matrix
+// order and Metal's select also takes (false value, true value, condition).
+priv fn expression(m: Module, mut l: Line, mut out: str) fails { Unsupported } {
+    let ends: Vec<u8> = []
+    while l.at < l.text.len() {
+        let c = l.text.byte(l.at)
+        if std.text.is_ascii_digit(c) { literal(mut l,mut out)?; continue }
+        if std.text.is_ascii_alpha(c) || c == '_' {
+            let start = l.at
+            let name = identifier(mut l)?
+            if name == "given" { out.push("(*uniforms)"); continue }
+            if name == "bitcast" {
+                expect(mut l,"<")?
+                let ty = type_of(m,mut l)?
+                expect(mut l,">")?
+                out.push("as_type<$ty>"); continue
+            }
+            if name == "textureSample" {
+                expect(mut l,"(uMapT, uMapS, ")?
+                out.push("uMapT.sample(uMapS, "); ends.push(')'); continue
+            }
+            if name == "array" || m.structures.contains(name) {
+                l.at = start
+                let ty = type_of(m,mut l)?
+                expect(mut l,"(")?
+                out.push(ty); out.push("{"); ends.push('}'); continue
+            }
+            let next = if l.at < l.text.len() { l.text.byte(l.at) } else { 0u8 }
+            if name == "f32" || name == "u32" || name == "i32" || (next == '<' && (name.starts_with("vec") || name.starts_with("mat"))) {
+                l.at = start
+                out.push(type_of(m,mut l)?)
+                if take(mut l,"()") { out.push("{}") }
+            } else if next == '(' && !m.functions.contains(name) {
+                if name == "vec2" || name == "vec3" || name == "vec4" { out.push("splat${name[3..4]}") }
+                else {
+                    let fn_name = builtin(name)
+                    if fn_name == "" { fail bad(l) }
+                    out.push("metal::$fn_name")
+                }
+            } else { out.push(safe_name(name)) }
+            continue
+        }
+        l.at += 1
+        if c == '(' { ends.push(')') }
+        else if c == '[' { ends.push(']') }
+        else if c == ')' || c == ']' {
+            let end = ends.pop() catch { _ => fail bad(l) }
+            if (end == ']') != (c == ']') { fail bad(l) }
+            out.push_byte(end); continue
+        } else if c >= 128 || !" .,+-*/&|^!=<>".contains(l.text[l.at-1..l.at]) { fail bad(l) }
+        out.push_byte(c)
+    }
+    if !ends.is_empty() { fail bad(l) }
+}
+
+priv fn declaration(m: Module, mut l: Line) -> str fails { Unsupported } {
+    let name = safe_name(identifier(mut l)?)
+    expect(mut l,": ")?
+    let ty = type_of(m,mut l)?
+    "$ty $name"
+}
+
+priv fn signature(m: Module, mut l: Line) -> str fails { Unsupported } {
+    let name = safe_name(identifier(mut l)?)
+    expect(mut l,"(")?
+    let args: Vec<str> = []
+    while !take(mut l,")") {
+        if !args.is_empty() { expect(mut l,", ")? }
+        let _ = take(mut l,"@builtin(position) ")
+        args.push(declaration(m,mut l)?)
+    }
+    let result = "void"
+    if take(mut l," -> ") {
+        let _ = take(mut l,"@location(0) ")
+        result = type_of(m,mut l)?
+    }
+    expect(mut l," {")?
+    "$result $name(${std.text.join(args,", ")}) {\n"
+}
+
+priv fn statement(m: Module, mut l: Line, mut out: str) fails { Unsupported } {
+    if l.text == "} else {" { out.push("} else {\n"); return }
+    if take(mut l,"if ") {
+        l.text = l.text.strip_suffix(" {") catch { _ => fail bad(l) }
+        out.push("if ("); expression(m,mut l,mut out)?; out.push(") {\n"); return
+    }
+    l.text = l.text.strip_suffix(";") catch { _ => fail bad(l) }
+    if take(mut l,"var ") {
+        out.push(declaration(m,mut l)?)
+        if l.at != l.text.len() { fail bad(l) }
+        out.push("{};\n"); return
+    }
+    if take(mut l,"break if ") {
+        out.push("if ("); expression(m,mut l,mut out)?; out.push(") break;\n"); return
+    }
+    if take(mut l,"let ") {
+        let name = identifier(mut l)?
+        let _ = take(mut l,": f32")
+        expect(mut l," = ")?
+        out.push("auto ${safe_name(name)} = ")
+    } else if l.text != "return" && l.text != "break" && !l.text.starts_with("return ") && !l.text.contains(" = ") && !l.text.ends_with(")") { fail bad(l) }
+    expression(m,mut l,mut out)?; out.push(";\n")
+}
+
+// A continuing block can read lets from this iteration. Emit it in that
+// scope, at each continue and at the fall-through. Inner loops finish first.
+priv fn block(m: Module, lines: [str], mut i: u64, in_loop: bool, mut out: str) fails { Unsupported } {
+    let depth: u64 = 0
+    while i < lines.len() {
+        let l = Line { text: lines[i].clone(), number: i+1 }
+        i += 1
+        if l.text == "" { continue }
+        if l.text == "}" {
+            if depth == 0 { return }
+            depth -= 1; out.push("}\n"); continue
+        }
+        if l.text == "loop {" {
+            let body = ""
+            block(m,lines,mut i,true,mut body)?
+            out.push("while (true) {\n"); out.push(body.replace("@next","continue;")); out.push("}\n"); continue
+        }
+        if l.text == "continuing {" {
+            if !in_loop || depth != 0 { fail bad(l) }
+            let step = "{\n"
+            block(m,lines,mut i,false,mut step)?
+            step.push("}\n")
+            out = out.replace("@next","${step}continue;")
+            out.push(step)
+            if i >= lines.len() || lines[i] != "}" { fail bad(l) }
+            i += 1; return
+        }
+        if l.text == "continue;" {
+            if !in_loop { fail bad(l) }
+            out.push("@next\n"); continue
+        }
+        if l.text.starts_with("if ") { depth += 1 }
+        // Naga's inverse helper in Thousand cells wraps one determinant over three lines.
+        while l.text.starts_with("let ") && !l.text.ends_with(";") && i < lines.len() && lines[i].starts_with("\t") {
+            l.text.push(lines[i].trim()); i += 1
+        }
+        statement(m,mut l,mut out)?
+    }
+    fail Unsupported { line: i, text: "missing closing brace" }
+}
+
+const METAL_START: str = r#"#include <metal_stdlib>
+using namespace metal;
+template<typename T> vec<T, 2> splat2(T x) { return vec<T, 2>(x); }
+template<typename T> vec<T, 3> splat3(T x) { return vec<T, 3>(x); }
+template<typename T> vec<T, 4> splat4(T x) { return vec<T, 4>(x); }
+"#
+
+const METAL_END: str = r#"};
+fragment float4 picture(float4 position [[position]], constant U& u [[buffer(0)]], texture2d<float> map [[texture(0)]], sampler linearMap [[sampler(0)]]) {
+    Picture p{&u, map, linearMap};
+    return p.town_main(position);
+}
+"#
+
+pub fn translate(source: str) -> str fails { Unsupported } {
+    let lines = source.split("\n")
+    let m = Module {}
+    for n in 0..lines.len() {
+        let text: view str = lines[n]
+        if !text.is_ascii() { fail Unsupported { line: n+1, text: text.to_owned() } }
+        if text.starts_with("struct ") || text.starts_with("fn ") {
+            let l = Line { text: text.to_owned(), number: n+1 }
+            if take(mut l,"fn ") { m.functions.insert(identifier(mut l)?,true) }
+            else { l.at = 7; m.structures.insert(identifier(mut l)?,true) }
+        }
+    }
+    let i: u64 = 0
+    while i < lines.len() {
+        let l = Line { text: lines[i].clone(), number: i+1 }
+        i += 1
+        if l.text == "" || l.text == "@fragment" || l.text == "@group(0) @binding(0)" || l.text == "@group(0) @binding(1)" || l.text == "@group(0) @binding(2)" || l.text == "var uMapS: sampler;" || l.text == "var uMapT: texture_2d<f32>;" { continue }
+        if l.text == "var<storage> given: U;" { m.uniforms = true; continue }
+        if take(mut l,"struct ") {
+            let name = identifier(mut l)?
+            expect(mut l," {")?
+            m.types.push("struct $name {\n")
+            while i < lines.len() && lines[i] != "}" {
+                let field = Line { text: lines[i].clone(), number: i+1 }
+                m.types.push(declaration(m,mut field)?); m.types.push(";\n")
+                expect(mut field,",")?
+                if field.at != field.text.len() { fail bad(field) }
+                i += 1
+            }
+            if i == lines.len() { fail bad(l) }
+            m.types.push("};\n"); i += 1
+        } else if take(mut l,"const ") {
+            let decl = declaration(m,mut l)?
+            expect(mut l," = ")?
+            l.text = l.text.strip_suffix(";") catch { _ => fail bad(l) }
+            let value = ""
+            expression(m,mut l,mut value)?
+            m.types.push("constant $decl = $value;\n")
+        } else if take(mut l,"var<private> ") {
+            let decl = declaration(m,mut l)?
+            expect(mut l,";")?
+            m.fields.push("$decl;\n")
+        } else if take(mut l,"fn ") {
+            if l.text.starts_with("fn main(") { m.entry = true }
+            let body = signature(m,mut l)?
+            block(m,lines,mut i,false,mut body)?
+            m.functions_text.push(body); m.functions_text.push("}\n")
+        } else { fail bad(l) }
+        if l.at != l.text.len() { fail bad(l) }
+    }
+    if !m.entry || !m.uniforms { fail Unsupported { line: i, text: "missing main or U" } }
+    // Only U crosses the CPU boundary. Its single vec3 precedes an aligned
+    // array of vec3, so the spare fourth word is padding in both languages.
+    "$METAL_START${m.types}static_assert(sizeof(U) == 432, \"uniform layout\");\nstruct Picture {\nconstant U* uniforms;\ntexture2d<float> uMapT;\nsampler uMapS;\n${m.fields}${m.functions_text}$METAL_END"
+}

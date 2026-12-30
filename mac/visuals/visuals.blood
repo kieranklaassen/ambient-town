@@ -8,6 +8,7 @@ pub enum Msg {
     Tick
     Tab(str), Search(str), Group(str), Style(str), Pick(u64), Variation(u64)
     Menu(str), Add, Remove, Place(str), Change(str, str)
+    Title(str), Stars, Chance(str), Action(str,std.json.Value)
     Dial(str, town.pro.Turned)
     /// Comes once for each `out.ask(..)`, with the number that gave.
     Answer(town.desk.Answer)

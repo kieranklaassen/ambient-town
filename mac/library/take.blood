@@ -1,0 +1,86 @@
+namespace town.library
+
+/// Called only after checking both completed and outstanding jobs. The job owns
+/// one copy of the asset; all WAV parsing and sample conversion happen in work.
+fn take_asset(piece: town.score.Document, url: str) -> Vec<u8> fails { RenderError } {
+    let n = std.num.parse_u64(url[5..url.len()]) catch { _ => 0 }
+    if n == 0 || n >= 1_000_000_000 || url != "take:$n" { fail .NoSuchSound { url: url.clone() } }
+    if piece.session.takes is .List { items } {
+        for i in 0..items.len() {
+            let .Some(id) = items[i].get_view("sampleId") else { continue }
+            if id.as_u64() != .Some(3_000_000_000u64 + n) { continue }
+            let .Some(file) = items[i].get_view("file") else { break }
+            let .Some(path) = file.as_str() else { break }
+            let .Some(bytes) = piece.assets.get_view_str(path) else { fail .Unreadable { what: "take $n: $path is missing from the piece" } }
+            return bytes.to_owned()
+        }
+    }
+    fail .Unreadable { what: "take $n: the piece has no file entry for it" }
+}
+
+priv fn sample(b: [u8], at: u64, width: u64) -> f32 {
+    if width == 4 { return std.f32.from_bits(std.bytes.load_u32_le(b, at)) }
+    if width == 2 {
+        let signed = (std.bytes.load_u16_le(b, at) ^ 0x8000).to_i32() - 32768
+        return signed.to_f32() / 32768.0
+    }
+    let signed = (std.bytes.load_u24_le(b, at) ^ 0x800000).to_i32() - 8388608
+    signed.to_f32() / 8388608.0
+}
+
+fn read_take(b: [u8], url: str) -> town.sound.Frames fails { RenderError } {
+    let bad = RenderError.Unreadable { what: "$url: the WAV is incomplete or malformed" }
+    if b.len() < 12 || !std.bytes.starts_with(b, "RIFF") || !std.bytes.starts_with(b[8..], "WAVE")
+        || std.bytes.load_u32_le(b, 4).to_u64() + 8 != b.len() { fail bad }
+
+    // Chunk sizes exclude their pad byte. Validate even the chunks after data.
+    let at: u64 = 12
+    let fmt: u64 = 0
+    let start: u64 = 0
+    let size: u64 = 0
+    while at < b.len() {
+        if at + 8 > b.len() { fail bad }
+        let len = std.bytes.load_u32_le(b, at + 4).to_u64()
+        let body = at + 8
+        let next = body + len + len % 2
+        if next > b.len() { fail bad }
+        if std.bytes.starts_with(b[at..], "fmt ") {
+            if fmt != 0 || len < 16 { fail bad }
+            fmt = body
+            if len != 16 && (len < 18 || std.bytes.load_u16_le(b, fmt + 16).to_u64() + 18 > len) { fail bad }
+            if std.bytes.load_u16_le(b, fmt) == 0xfffe {
+                if len < 40 || std.bytes.load_u16_le(b, fmt + 16) != 22 || std.bytes.load_u16_le(b, fmt + 18) != 32
+                    || std.bytes.load_u32_le(b, fmt + 24) != 3
+                    || !std.bytes.starts_with(b[fmt + 28..], [0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113]) { fail bad }
+            }
+        } else if std.bytes.starts_with(b[at..], "data") {
+            if start != 0 { fail bad }
+            start = body
+            size = len
+        }
+        at = next
+    }
+    if fmt == 0 || size == 0 { fail bad }
+    let tag = std.bytes.load_u16_le(b, fmt)
+    let channels = std.bytes.load_u16_le(b, fmt + 2).to_u64()
+    let rate = std.bytes.load_u32_le(b, fmt + 4).to_u64()
+    let stride = std.bytes.load_u16_le(b, fmt + 12).to_u64()
+    let bits = std.bytes.load_u16_le(b, fmt + 14)
+    if !((tag == 1 && (bits == 16 || bits == 24)) || ((tag == 3 || tag == 0xfffe) && bits == 32))
+        || (channels != 1 && channels != 2) { fail .NotYet { why: "the WAV format of $url" } }
+    let width = bits.to_u64() / 8
+    if rate == 0 || stride != width * channels || size % stride != 0
+        || std.bytes.load_u32_le(b, fmt + 8).to_u64() != rate * stride { fail bad }
+    let count = size / stride
+    let left: Vec<f32> = Vec.with_capacity(count)
+    let right: Vec<f32> = Vec.with_capacity(count)
+    for i in 0..count {
+        let pos = start + i * stride
+        let l = sample(b, pos, width)
+        let r = if channels == 1 { l } else { sample(b, pos + width, width) }
+        if !std.f32.is_finite(l) || !std.f32.is_finite(r) { fail bad }
+        left.push(l)
+        right.push(r)
+    }
+    town.sound.Frames { rate: rate.to_f64(), left: move left, right: move right }
+}

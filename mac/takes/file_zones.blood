@@ -1,0 +1,162 @@
+namespace town.takes
+
+// One representation for the two file readers, the thinning plan and the writers.
+struct FileZone {
+    sample: str, root: f64 = 60.0, lo: f64 = 0.0, hi: f64 = 127.0, soft: f64 = 0.0, loud: f64 = 127.0
+    tune: f64 = 0.0, db: f64 = 0.0, pan: f64 = 0.0, track: f64 = 1.0
+    start: f64 = 0.0, end: f64 = 0.0, looping: bool = false, sustain: bool = false
+    a: f64 = 0.0, b: f64 = 0.0, fade: f64 = 0.0, seconds: f64 = 0.0
+    group: u64 = 0, position: u64 = 1, period: u64 = 1, track_set: bool = false
+}
+
+fn compact(z: FileZone, raw: bool) -> std.json.Value {
+    let f: Map<str, std.json.Value> = Map.new()
+    f.insert("sample", value(z.sample)); f.insert("rootKey", value(z.root))
+    if raw || z.lo != z.root || z.hi != z.root { f.insert("loKey", value(z.lo)); f.insert("hiKey", value(z.hi)) }
+    if z.soft != 0.0 || z.loud != 127.0 { f.insert("loVel", value(z.soft)); f.insert("hiVel", value(z.loud)) }
+    if z.tune != 0.0 { f.insert("tuneCents", value(z.tune)) }
+    if z.db != 0.0 { f.insert("gainDb", value(z.db)) }
+    if z.pan != 0.0 { f.insert("pan", value(z.pan)) }
+    if z.track != 1.0 || (raw && z.track_set) { f.insert("pitchTrack", value(z.track)) }
+    if z.start > 0.0 { f.insert("start", value(z.start)) }
+    if z.end > 0.0 { f.insert("end", value(z.end)) }
+    if z.looping {
+        let l: Map<str, std.json.Value> = Map.new()
+        if z.a > 0.0 { l.insert("start", value(z.a)) }
+        if z.b > 0.0 { l.insert("end", value(z.b)) }
+        if z.fade > 0.0 { l.insert("crossfade", value(z.fade)) }
+        if z.seconds > 0.0 { l.insert("crossfadeSec", value(z.seconds)) }
+        if z.sustain { l.insert("mode", value("sustain")) }
+        f.insert("loop", value(l))
+    }
+    if z.group > 0 {
+        let g: Map<str, u64> = Map.new()
+        g.insert("group", z.group); g.insert("position", z.position); g.insert("length", z.period)
+        f.insert("roundRobin", value(g))
+    }
+    value(f)
+}
+
+fn at_rate(mut z: FileZone, ratio: f64) {
+    if ratio == 1.0 { return }
+    z.start = count(z.start * ratio); z.end = count(z.end * ratio)
+    z.a = count(z.a * ratio); z.b = count(z.b * ratio); z.fade = count(z.fade * ratio)
+}
+
+fn normalize(mut zones: Vec<FileZone>, mut warnings: Vec<str>) {
+    let ids: Map<u64, u64> = Map.new()
+    let lengths: Vec<u64> = [1]
+    let i: u64 = 0
+    for z in mut zones {
+        let k = band(z.lo, z.hi); let v = band(z.soft, z.loud)
+        z.root = std.f64.min(127.0, count(z.root)); z.lo = k.low; z.hi = k.high; z.soft = v.low; z.loud = v.high
+        z.tune = std.num.clamp(z.tune, -4800.0, 4800.0); z.db = std.num.clamp(z.db, -96.0, 24.0)
+        z.pan = std.num.clamp(z.pan, -1.0, 1.0); z.track = std.num.clamp(z.track, 0.0, 1.0)
+        z.start = point(z.start); z.end = point(z.end); z.a = point(z.a); z.b = point(z.b); z.fade = point(z.fade)
+        if z.end != 0.0 && z.end <= z.start { z.end = 0.0; warnings.push("zone $i: its end is not after its start") }
+        if z.b != 0.0 && z.b <= z.a { z.b = 0.0; warnings.push("zone $i: its loop ends before it starts") }
+        z.seconds = if z.fade > 0.0 { 0.0 } else { std.num.clamp(z.seconds, 0.0, 60.0) }
+        if z.group > 0 {
+            if !ids.contains(z.group) { ids.insert(z.group, lengths.len()); lengths.push(1) }
+            z.group = ids.get(z.group) catch { _ => 0 }
+            z.position = std.num.clamp(z.position, 1, 1024)
+            lengths[z.group] = std.num.max(lengths[z.group], std.num.max(z.position, std.num.min(1024, z.period)))
+        }
+        i += 1
+    }
+    for z in mut zones { z.period = lengths[z.group] }
+}
+
+priv fn point(x: f64) -> f64 { std.f64.min(count(x), 16777216.0) }
+
+struct Size { frames: u64, channels: u64 }
+struct Fit {
+    zones: Vec<FileZone>, names: Vec<str> = [], mono: bool = false, floats: u64 = 0
+    steps: Vec<str> = [], reason: str = ""
+}
+
+priv fn measure(mut p: Fit, sizes: Map<str, Size>) {
+    p.names.clear(); p.floats = 0
+    let seen: Map<str, bool> = Map.new()
+    for z in p.zones {
+        if seen.contains(z.sample) { continue }
+        let .Some(s) = sizes.get_view(z.sample) else { continue }
+        seen.insert(z.sample.clone(), true); p.names.push(z.sample.clone())
+        p.floats += s.frames * (if p.mono { 1 } else { s.channels })
+    }
+    p.reason = if p.floats > 16000000 { "it needs ${memory(p.floats.to_f64())} of sample memory and the budget is 61.0 MB" }
+        else if p.zones.len() > 512 { "it has ${p.zones.len()} zones and the device holds 512" } else { "" }
+}
+
+fn signature(z: FileZone) -> str { "${z.lo}:${z.hi}:${z.soft}:${z.loud}" }
+
+priv fn reduce_zones(zones: [FileZone], step: str) -> Vec<FileZone> {
+    let chosen: Map<str, u64> = Map.new()
+    let ranges: Vec<str> = []
+    for i in 0..zones.len() {
+        let z = zones[i]
+        let key = if step == "round-robin" { "${z.group}:${signature(z)}" } else { "${z.lo}:${z.hi}" }
+        if chosen.get_view(key) is .Some(j) {
+            let old = zones[j]
+            if step == "round-robin" && z.position >= old.position { continue }
+            if step == "velocity" {
+                if old.soft <= 100.0 && old.loud >= 100.0 { continue }
+                if !(z.soft <= 100.0 && z.loud >= 100.0) && z.loud <= old.loud { continue }
+            }
+            if step == "keys" && z.root >= old.root { continue }
+        } else { ranges.push(key.clone()) }
+        chosen.insert(key, i)
+    }
+    // Stable by first appearance within a root.
+    let keep: Map<str, bool> = Map.new()
+    if step == "keys" {
+        for root in 0..128u64 {
+            for key in ranges {
+                let i = chosen.get(key) catch { _ => { continue } }
+                if zones[i].root == root.to_f64() { let even = keep.len() % 2 == 0; keep.insert(key.clone(), even) }
+            }
+        }
+    }
+    let out: Vec<FileZone> = []
+    for z in zones {
+        let key = if step == "round-robin" { "${z.group}:${signature(z)}" } else { "${z.lo}:${z.hi}" }
+        let i = chosen.get(key) catch { _ => { continue } }
+        let next = z.clone()
+        if step == "round-robin" {
+            if z.group > 0 && z.position != zones[i].position { continue }
+            next.group = 0
+        } else if step == "velocity" {
+            if z.soft != zones[i].soft || z.loud != zones[i].loud { continue }
+            next.soft = 0.0; next.loud = 127.0
+        } else if !(keep.get(key) catch { _ => false }) { continue }
+        out.push(move next)
+    }
+    out
+}
+
+fn fit(zones: [FileZone], sizes: Map<str, Size>, thin: bool) -> Fit {
+    let p = Fit { zones: [] }
+    for z in zones { if sizes.get_view(z.sample) is .Some(s) && s.frames >= 4 { p.zones.push(z.clone()) } }
+    measure(mut p, sizes)
+    if p.zones.is_empty() {
+        p.reason = if zones.len() == 0 { "the instrument has no zones" } else { "none of the sounds its zones name were provided" }
+        return p
+    }
+    for name in p.names {
+        if sizes.get_view(name) is .Some(s) && s.frames > 16777216 { p.reason = "\"$name\" is longer than a zone can address (16777216 frames)"; return p }
+    }
+    if !thin { return p }
+    let whole = p.floats
+    for step in ["mono", "round-robin", "velocity", "keys"] {
+        while p.reason != "" {
+            let before = p.floats; let n = p.zones.len()
+            if step == "mono" { p.mono = true } else { p.zones = reduce_zones(p.zones, step) }
+            measure(mut p, sizes)
+            if p.floats == before && n == p.zones.len() { if step == "mono" { p.mono = false }; break }
+            p.steps.push(step.clone())
+            if step != "keys" { break }
+        }
+    }
+    if p.reason != "" && !p.steps.is_empty() { p.floats = whole; p.reason = "${p.reason}, with everything that can be left out left out" }
+    p
+}

@@ -16,7 +16,7 @@ priv fn valid_mode(name: str) -> bool {
 
 priv fn valid_fade(db: f64) -> bool { db == 0.0 || db == 1.5 || db == 3.0 || db == 6.0 }
 
-priv fn folder() -> Option<str> needs { std.sys.Env } {
+fn folder() -> Option<str> needs { std.sys.Env } {
     let home = std.sys.Env.var("HOME")?
     .Some("$home/Library/Application Support/Ambient Town")
 }

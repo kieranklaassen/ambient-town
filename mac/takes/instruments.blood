@@ -1,0 +1,174 @@
+namespace town.takes
+
+fn playing(piece: town.score.Document) -> Option<Named> {
+    for t in piece.session.score.tracks {
+        if t is .Instrument { id: "synth", device, .. } && device.device_id == "zone-sampler" {
+            let .Some(meta) = piece.session.score.meta else { return .None }
+            return named(member(meta, "instrument"))
+        }
+    }
+    .None
+}
+
+// The window borrows the document. Pass only a bounded slice of the WAV
+// to the worker each turn, never a clone of the document or whole take.
+struct Transfer { raw: std.json.Value, file: str, rate: f64, offset: u64 = 0 }
+struct Part { bytes: Vec<u8>, last: Option<(std.json.Value, f64)> = .None }
+
+fn opening(piece: town.score.Document) -> Option<Transfer> {
+    let ref = playing(piece)?
+    for i in 0..piece.session.made.len() {
+        let raw = piece.session.made.at_view(i)?
+        if text(raw, "id") != ref.id || text(raw, "kind") != "instrument" { continue }
+        let take = number(raw, "take")?
+        for j in 0..piece.session.takes.len() {
+            let t = piece.session.takes.at_view(j)?
+            if number(t, "sampleId") != .Some(take) { continue }
+            let file = text(t, "file")
+            let rate = number(t, "sampleRate") ?? 0.0
+            if rate > 0.0 && piece.assets.contains(file) { return .Some(Transfer { raw: raw.to_owned(), file, rate }) }
+        }
+        return .Some(Transfer { raw: raw.to_owned(), file: "", rate: 0.0 })
+    }
+    .None
+}
+
+fn part(mut s: State, piece: town.score.Document) -> Option<Part> {
+    let .Some(t) = std.mem.replace(mut s.transfer, .None) else { return .None }
+    let .Some(bytes) = piece.assets.get_view(t.file) else { return .Some(Part { bytes: [], last: .Some((t.raw, 0.0)) }) }
+    let end = std.num.min(bytes.len(), t.offset + 1048576)
+    let p = Part { bytes: bytes.slice(t.offset, end) }
+    if end == bytes.len() { p.last = .Some((t.raw, t.rate)) }
+    else { t.offset = end; s.transfer = .Some(move t) }
+    .Some(move p)
+}
+
+@derive(std.Json)
+struct Book { version: u64, instruments: Vec<std.json.Value>, audio: Map<str, Recording> }
+@derive(std.Json)
+struct Recording { file: str, rate: f64 }
+
+fn recording_rate(dir: str, book: Book, id: str) -> Option<f64> needs { std.sys.Fs } {
+    let a = book.audio.get_view(id)?
+    if a.rate <= 0.0 || a.file.contains("/") || !a.file.ends_with(".wav") { return .None }
+    let stat = std.sys.Fs.stat("$dir/${a.file}") catch { _ => { return .None } }
+    if stat.kind is .File && stat.len > 0 { .Some(a.rate) } else { .None }
+}
+
+struct Request { e: town.desk.Errand, ref: Option<Named> }
+struct Response { answer: std.json.Value, edit: Option<town.score.Edit> = .None }
+struct Problem { why: str }
+
+priv fn read_book(dir: str) -> Book needs { std.sys.Fs } fails { Problem } {
+    let bad = Problem { why: "The instrument library could not be read. It was left untouched." }
+    let bytes = std.sys.Fs.read("$dir/instruments.json") catch {
+        std.sys.IoError { kind: .NotFound, .. } => { return Book { version: 1, instruments: [], audio: Map.new() } }
+        _ => { fail bad }
+    }
+    let book = std.json.decode_bytes<Book>(bytes) catch { _ => { fail bad } }
+    if book.version != 1 { fail bad }
+    for raw in book.instruments {
+        if recipe(raw).is_none() { fail bad }
+    }
+    book
+}
+
+priv fn write_book(dir: str, book: Book) needs { std.sys.Fs } fails { Problem } {
+    std.sys.Fs.write_atomic("$dir/instruments.json", std.bytes.of_str(std.json.encode(book))) catch { _ => {
+        fail Problem { why: "The instrument library could not be saved." }
+    } }
+}
+
+fn add_instrument(place: Option<str>, raw: std.json.Value, rate: f64, wav: [u8]) needs { std.sys.Fs, std.sys.Random } fails { Problem } {
+    let .Some(r) = recipe(raw) else { return }
+    let bad = Problem { why: "The instrument's recording could not be saved on this Mac." }
+    let .Some(dir) = place else { fail bad }
+    let book = read_book(dir)?
+    let known = for old in book.instruments { if text(old, "id") == r.id { break true } } else { false }
+    let missing = recording_rate(dir, book, r.id).is_none()
+    if known && (!missing || wav.is_empty()) { return }
+    std.sys.Fs.make_dir_all(dir) catch { _ => { fail bad } }
+    if !known { book.instruments.push(raw.clone()) }
+    if !missing || wav.is_empty() || rate <= 0.0 { write_book(dir, book)?; return }
+    let uid = std.Uuid.v4() catch { _ => { fail bad } }
+    let file = "${uid.text()}.wav"
+    std.sys.Fs.write_atomic("$dir/$file", wav) catch { _ => { fail bad } }
+    book.audio.insert(r.id, Recording { file: file.clone(), rate })
+    write_book(dir, book) catch { Problem { why } => {
+        std.sys.Fs.remove("$dir/$file") catch { _ => {} }
+        fail Problem { why }
+    } }
+}
+
+priv fn find(book: Book, wanted: str) -> u64 fails { Problem } {
+    let names: Vec<str> = []
+    for i in 0..book.instruments.len() { if text(book.instruments[i], "id") == wanted { return i } }
+    for i in 0..book.instruments.len() {
+        let name = text(book.instruments[i], "name")
+        if std.text.lower(name) == std.text.lower(std.text.trim(wanted)) { return i }
+        names.push("\"$name\"")
+    }
+    if names.is_empty() { fail Problem { why: "There are no made instruments yet: sample_instrument makes one from notes played into the live input, pull_instrument from a recording." } }
+    let list = std.text.join(names, ", ")
+    fail Problem { why: "No made instrument has the id or name \"$wanted\": there are $list." }
+}
+
+priv fn instrument_name(input: str) -> str {
+    let name = std.text.join(std.text.split_whitespace(input), " ")
+    let out = ""
+    let units: u64 = 0
+    for c in std.text.chars(name) {
+        units += if c >= 65536 { 2 } else { 1 }
+        if units > 48 { break }
+        std.text.push_char(mut out, c)
+    }
+    std.text.trim(out)
+}
+
+fn instrument_job(place: Option<str>, q: Request) -> Response needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+    let .Some(dir) = place else { fail Problem { why: "The instrument library could not be found on this Mac." } }
+    let book = read_book(dir)?
+    let extra: Map<str, std.json.Value> = Map.new()
+    let tool = q.e.tool
+    if tool != "list_instruments" {
+        let i = find(book, text(q.e.with, "instrument"))?
+        let .Some(r) = recipe(book.instruments[i]) else { fail Problem { why: "That instrument is not in the library." } }
+        let active = q.ref is .Some(ref) && ref.id == r.id
+        if tool == "delete_instrument" {
+            if active { fail Problem { why: "\"${r.name}\" was not deleted: This piece plays it: pick another instrument first, then delete it." } }
+            let _ = book.instruments.try_remove(i)
+            extra.insert("deleted", value(r.name))
+        } else if tool == "rename_instrument" {
+            let name = instrument_name(text(q.e.with, "name"))
+            if name == "" { fail Problem { why: "A name has at least one character that is not a space." } }
+            for other in book.instruments {
+                let taken = text(other, "name")
+                if text(other, "id") != r.id && std.text.lower(taken) == std.text.lower(name) {
+                    fail Problem { why: "Another instrument is called \"$taken\": give this one a name of its own." }
+                }
+            }
+            extra.insert("renamed", value(r.name))
+            extra.insert("to", value(name))
+            let raw = fields(r.raw)
+            raw.insert("name", value(name))
+            book.instruments[i] = value(raw)
+        } else {
+            let .Some(rate) = recording_rate(dir, book, r.id) else {
+                fail Problem { why: "The recording that holds the sounds of “${r.name}” is not on this Mac, so its sounds cannot be read." }
+            }
+            if tool != "edit_instrument_sounds" { fail Problem { why: "This app cannot play made instruments yet." } }
+            let kept = r.clone()
+            let result = edit_sounds(mut kept, q.ref, q.e.with, rate)?
+            let changed = for j in 0..r.sounds.len() { if kept.sounds[j].edit != r.sounds[j].edit { break true } } else { false }
+            if changed {
+                let raw = fields(kept.write())
+                raw.insert("editedAt", value(std.time.wall_ns().to_u64() / 1000000))
+                book.instruments[i] = value(raw)
+                write_book(dir, book)?
+            }
+            return result
+        }
+        write_book(dir, book)?
+    }
+    Response { answer: describe_book(dir, book, q.ref, move extra) }
+}

@@ -44,6 +44,191 @@ priv fn make_test_town(piece_num: u64, bpm: f64, meta_json: str, move sources: V
     }
 }
 
+priv fn show_tabs(desk: town.desk.Town, mut v: ui.View<Msg>) {
+    v.col("left", ui.Box { w: .Hug, h: .Fill }) { mut v => draw(State.new(), desk, mut v) }
+}
+
+test "the five tabs switch sides, remember the list and leave Visuals the space below them" {
+    provide { std.sys.Host } {
+        let desk = make_test_town(1, 120.0, "{}", move [])
+        let bench = Bench.new("", "")
+        let s = State.new()
+        let out = town.desk.Asks.new(.Library, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        let modes: Vec<Mode> = [.Presets, .Chains, .Effects, .Samples]
+        for mode in modes {
+            on(mut s, desk, bench, .PickMode(mode), mut out, mut cmds)
+            assert s.mode == mode && out.all.is_empty()
+            on(mut s, desk, bench, .PickVisuals, mut out, mut cmds)
+            assert out.all[0].ask is .Side(.Visuals)
+            assert s.mode == mode
+            desk.side = .Visuals
+            on(mut s, desk, bench, .PickMode(mode), mut out, mut cmds)
+            assert out.all.len() == 2 && out.all[1].ask is .Side(.Library)
+            out.all.clear()
+            desk.side = .Library
+        }
+        Bench.release(move bench)
+        let shell = ui.FakeShell {}
+        let list = ui.Scene.new<Msg>(280.0, 640.0)
+        let _ = list.step_with(desk, mut shell, ui.OutlineText {}, show_tabs)
+        let left = ui.key("left")
+        assert list.rect_of(left.child("list")).is_some()
+        desk.side = .Visuals
+        let tabs = ui.Scene.new<Msg>(280.0, 640.0)
+        let _ = tabs.step_with(desk, mut shell, ui.OutlineText {}, show_tabs)
+        assert tabs.rect_of(left.child("list")).is_none()
+        let row = left.child("tabs")
+        let .Some(area) = tabs.rect_of(row) else { assert false; return }
+        let l = town.pro.Look.of(desk.scheme)
+        let measure = ui.View.new<Msg>(1, 280.0, 640.0)
+        let words: Vec<str> = ["Samples", "Presets", "Chains", "Effects", "Visuals"]
+        let decl = tabs.slab.v.decl
+        for word in words {
+            let button = row.child(word).child("action")
+            let .Some(box) = tabs.rect_of(button) else { assert false; return }
+            let .Some(i) = decl.find(button) else { assert false; return }
+            let style = decl.styles[decl.style[i.to_u64()].to_u64()]
+            let inner = ui.engine.button_text_rect(box, style.pad)
+            let line = row.child(word).child("line")
+            let .Some(rule) = tabs.rect_of(line) else { assert false; return }
+            let .Some(j) = decl.find(line) else { assert false; return }
+            // A spacer has the same bounds but paints nothing.
+            assert !(decl.kind[j.to_u64()] is .Spacer)
+            assert rule.h == (if word == "Visuals" { 2.0f32 } else { 1.0f32 })
+            assert rule.y >= area.y && rule.y + rule.h == area.y + area.h
+            assert rule.x >= area.x && rule.x + rule.w <= area.x + area.w
+            assert measure.measure_text(word, l.font(l.text_size, .Medium, .Center)) <= inner.w
+        }
+        assert area.w == 280.0
+        let .Some(edge) = tabs.rect_of(row.child("right_rule")) else { assert false; return }
+        assert edge.w == 1.0 && edge.h == area.h && std.f32.abs(edge.x - 279.0) < 0.001
+        let .Some(below) = list.rect_of(left.child("list").child("right_rule")) else { assert false; return }
+        assert below.w == 1.0 && below.x == 279.0
+    }
+}
+
+priv fn test_wav(channels: u16, bits: u16, data: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(128)
+    let stride = channels * (bits / 8)
+    let floats = bits == 32
+    b.push_str("RIFF")
+    b.push_u32_le((data.len() + if floats { 82 } else { 46 }).to_u32())
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(if floats { 40 } else { 16 })
+    b.push_u16_le(if floats { 65534 } else { 1 })
+    b.push_u16_le(channels)
+    b.push_u32_le(44100)
+    b.push_u32_le(44100 * stride.to_u32())
+    b.push_u16_le(stride)
+    b.push_u16_le(bits)
+    if floats {
+        b.push_bytes([22, 0, 32, 0])
+        b.push_u32_le(if channels == 1 { 4 } else { 3 })
+        b.push_bytes([3, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113])
+        b.push_str("fact")
+        b.push_u32_le(4)
+        b.push_u32_le(2)
+    }
+    b.push_str("JUNK")
+    b.push_bytes([1, 0, 0, 0, 77, 0])
+    b.push_str("data")
+    b.push_u32_le(data.len().to_u32())
+    b.push_bytes(data)
+    b.into_vec()
+}
+
+priv fn open_recordings(desk: town.desk.Town, mut s: State, mut out: town.desk.Asks) needs { std.sys.Fs, std.sys.Env, town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    let bench = Bench.new("missing-catalog", "missing-bank")
+    let cmds = ui.Cmds.new<Msg>()
+    on(mut s, desk, bench, .Begin, mut out, mut cmds)
+    bench.jobs.close()
+    work(bench)
+    on(mut s, desk, bench, .Check, mut out, mut cmds)
+    Bench.release(move bench)
+}
+
+test "a factory failure does not prevent a saved take giving its frames and shape" {
+    provide { std.Unsafe } {
+        provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+            let desk = make_test_town(1, 120.0, "{}", move [
+                town.score.Source { id: "pad", url: .Some("factory:warm-pad-dm9") }
+                town.score.Source { id: "voice", url: .Some("take:7") }
+            ])
+            desk.piece.session.takes = std.json.Value.parse(r#"[{"sampleId":3000000007,"file":"audio/voice.wav"}]"#)?
+            let _ = desk.piece.assets.insert("audio/voice.wav", test_wav(2, 32, [0,0,128,191, 0,0,128,63, 0,0,0,63, 0,0,128,190]))
+            let s = State.new()
+            let out = town.desk.Asks.new(.Library, 1)
+            open_recordings(desk, mut s, mut out)
+            assert out.all.len() == 2
+            let .Give { source, frames } = out.all[0].ask else { assert false; return }
+            assert source == "voice" && frames.rate == 44100.0
+            assert frames.left == [-1.0f32, 0.5f32] && frames.right == [1.0f32, -0.25f32]
+            let .Shape { source: id, shape } = out.all[1].ask else { assert false; return }
+            assert id == "voice" && shape.low[0] == -1.0f32 && shape.high[0] == 1.0f32
+            desk.piece.session.score.tempo[0].bpm = 90.0
+            desk.piece.session.score.meta = .Some(std.json.Value.parse(r#"{"key":{"root":2,"scale":"minor"},"tuning":{"name":"well"}}"#)?)
+            let bench = Bench.new("", "")
+            let cmds = ui.Cmds.new<Msg>()
+            on(mut s, desk, bench, .Changed, mut out, mut cmds)
+            let jobs = drain_jobs(bench)
+            for j in jobs { assert j.source != "voice" }
+            Bench.release(move bench)
+        }
+    }
+}
+
+test "mono float plays at full level on both sides and signed PCM uses the whole range" {
+    provide { std.Unsafe } {
+        provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+            let desk = make_test_town(1, 120.0, "{}", move [
+                town.score.Source { id: "mono", url: .Some("take:1") }
+                town.score.Source { id: "short", url: .Some("take:2") }
+                town.score.Source { id: "long", url: .Some("take:3") }
+            ])
+            desk.piece.session.takes = std.json.Value.parse(r#"[{"sampleId":3000000003,"file":"c"},{"sampleId":3000000001,"file":"a"},{"sampleId":3000000002,"file":"b"}]"#)?
+            let _ = desk.piece.assets.insert("a", test_wav(1, 32, [0,0,0,191, 0,0,128,63]))
+            let _ = desk.piece.assets.insert("b", test_wav(2, 16, [0,128, 255,127, 0,64, 0,192]))
+            let _ = desk.piece.assets.insert("c", test_wav(2, 24, [0,0,128, 255,255,127, 0,0,64, 0,0,192]))
+            let s = State.new()
+            let out = town.desk.Asks.new(.Library, 1)
+            open_recordings(desk, mut s, mut out)
+            assert out.all.len() == 6
+            let .Give { frames: a, .. } = out.all[0].ask else { assert false; return }
+            let .Give { frames: b, .. } = out.all[2].ask else { assert false; return }
+            let .Give { frames: c, .. } = out.all[4].ask else { assert false; return }
+            assert a.left == [-0.5f32, 1.0f32] && a.right == a.left
+            assert b.left == [-1.0f32, 0.5f32] && b.right == [0.999969482421875f32, -0.5f32]
+            assert c.left == [-1.0f32, 0.5f32] && c.right == [0.99999988079071044921875f32, -0.5f32]
+        }
+    }
+}
+
+test "a truncated WAV, missing asset, missing entry and unknown URL each explain their failure" {
+    provide { std.Unsafe } {
+        provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+            let desk = make_test_town(1, 120.0, "{}", move [
+                town.score.Source { id: "cut", url: .Some("take:1") }
+                town.score.Source { id: "asset", url: .Some("take:2") }
+                town.score.Source { id: "entry", url: .Some("take:3") }
+                town.score.Source { id: "other", url: .Some("other:7") }
+            ])
+            desk.piece.session.takes = std.json.Value.parse(r#"[{"sampleId":3000000001,"file":"a"},{"sampleId":3000000002,"file":"lost.wav"}]"#)?
+            let cut = test_wav(1, 32, [0,0,0,191, 0,0,128,63])
+            let _ = cut.pop()?
+            let _ = desk.piece.assets.insert("a", move cut)
+            let s = State.new()
+            let out = town.desk.Asks.new(.Library, 1)
+            open_recordings(desk, mut s, mut out)
+            assert out.all.is_empty()
+            assert (s.failed.get("cut") ?? "").contains("WAV")
+            assert (s.failed.get("asset") ?? "").contains("lost.wav")
+            assert (s.failed.get("entry") ?? "").contains("entry")
+            assert (s.failed.get("other") ?? "").contains("other:7")
+        }
+    }
+}
+
 priv fn dummy_ready() -> town.library.Ready {
     let frames = town.sound.Frames { rate: 48000.0, left: [0.0f32, 0.0f32], right: [0.0f32, 0.0f32] }
     let shape = town.desk.Shape { low: [0.0f32], high: [0.0f32], onsets: [], kind: "texture", tempo: .None }

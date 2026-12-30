@@ -1,0 +1,196 @@
+namespace town.takes
+
+priv fn moved(frame: f64, c: Cut) -> f64 { std.num.clamp(frame - c.start, 0.0, c.end - c.start) }
+
+priv fn adjusted(z: std.json.Value, s: Sample) -> std.json.Value {
+    let c = effective(s.frames, s.edit)
+    let f = fields(z)
+    if c.gain_db != 0.0 { f.insert("gainDb", value((number(z, "gainDb") ?? 0.0) + c.gain_db)) }
+    if c.start == 0.0 && c.end >= s.frames { return value(f) }
+    let start = moved(number(z, "start") ?? 0.0, c)
+    let last = number(z, "end") ?? 0.0
+    if last == 0.0 { last = s.frames }
+    let end = moved(last, c)
+    let _ = f.remove("start")
+    let _ = f.remove("end")
+    if end > start {
+        if start > 0.0 { f.insert("start", value(start)) }
+        if end < c.end - c.start { f.insert("end", value(end)) }
+    }
+    if z.get_view("loop") is .Some(repeat) {
+        let a = moved(number(repeat, "start") ?? 0.0, c)
+        let b = number(repeat, "end") ?? 0.0
+        b = moved(if b == 0.0 { last } else { b }, c)
+        if b <= a { let _ = f.remove("loop") } else {
+            let l = fields(repeat)
+            l.insert("start", value(a))
+            l.insert("end", value(b))
+            f.insert("loop", value(l))
+        }
+    }
+    value(f)
+}
+
+pub fn Recipe.zones_played(r: Recipe) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let changed: Map<str, u64> = Map.new()
+    for i in 0..r.sounds.len() { if edited(r.sounds[i]) { changed.insert(r.sounds[i].name.clone(), i) } }
+    for z in r.zones {
+        if changed.get_view(text(z, "sample")) is .Some(i) { out.push(adjusted(z, r.sounds[i])) }
+        else { out.push(z.clone()) }
+    }
+    out
+}
+
+@derive(Copy, Eq)
+struct Band { low: f64, high: f64 }
+
+priv fn band(a: f64, b: f64) -> Band {
+    Band { low: std.f64.min(127.0, count(std.f64.min(a, b))), high: std.f64.min(127.0, count(std.f64.max(a, b))) }
+}
+
+priv fn away(x: f64, b: Band) -> f64 { std.f64.abs(x - std.num.clamp(x, b.low, b.high)) }
+
+struct Zone {
+    index: u64, keys: Band, velocities: Band, root: f64, tune: f64, track: f64
+    group: u64, position: u64, length: u64, start: f64, sec: f64, gain: f64, pan: f64, repeat: std.json.Value
+}
+
+pub struct Sheet { pub frames: town.sound.Frames, zones: Vec<Zone> }
+pub enum CannotLay { TooLarge, MissingSound, TooShort, InvalidRate }
+
+priv fn guard_band(mut audio: town.sound.Frames) {
+    for _ in 0..64 { audio.left.push(0.0); audio.right.push(0.0) }
+}
+
+priv fn safe(x: f32, factor: f64) -> f32 {
+    let sample = (x.to_f64() * factor).to_f32()
+    if sample >= -8.0 && sample <= 8.0 { sample } else { 0.0 }
+}
+
+/// The budget counts edited sample planes, not stereo expansion or guards.
+pub fn lay_instrument(r: Recipe, take: town.sound.Frames) -> Sheet fails { CannotLay } {
+    if r.floats() > 16000000.0 { fail .TooLarge }
+    let rate = take.rate
+    if !(rate > 1.0 && rate < 1000000.0) { fail .InvalidRate }
+    let audio = town.sound.Frames { rate, left: [], right: [] }
+    let offsets: Map<str, (u64, u64)> = Map.new()
+    guard_band(mut audio)
+    for s in r.sounds {
+        let c = effective(s.frames, s.edit)
+        if s.start + s.frames > take.left.len().to_f64() { fail .MissingSound }
+        let start = s.start.to_u64() + c.start.to_u64()
+        let n = (c.end - c.start).to_u64()
+        if n < 4 { fail .TooShort }
+        let stereo = s.channels == 2 && !take.right.is_empty()
+        if start + n > take.left.len() || (stereo && start + n > take.right.len()) { fail .MissingSound }
+        offsets.insert(s.name.clone(), (audio.left.len(), n))
+        for j in 0..n {
+            let tail = n - 1 - j
+            let factor = if j.to_f64() < c.fade_in { j.to_f64() / c.fade_in } else if tail.to_f64() < c.fade_out { tail.to_f64() / c.fade_out } else { 1.0 }
+            let left = safe(take.left[start + j], factor)
+            audio.left.push(left)
+            audio.right.push(if stereo { safe(take.right[start + j], factor) } else { left })
+        }
+        guard_band(mut audio)
+    }
+    let zones: Vec<Zone> = []
+    let groups: Vec<f64> = []
+    let lengths: Vec<u64> = [1]
+    for z in r.zones_played() {
+        let (offset, n) = offsets.get(text(z, "sample")) catch { _ => { fail .MissingSound } }
+        let root = std.f64.min(127.0, count(number(z, "rootKey") ?? 60.0))
+        let keys = band(number(z, "loKey") ?? root, number(z, "hiKey") ?? root)
+        let velocities = band(number(z, "loVel") ?? 0.0, number(z, "hiVel") ?? 127.0)
+        let robin = member(z, "roundRobin")
+        let given = number(robin, "group") ?? 0.0
+        let group: u64 = 0
+        if given >= 1.0 {
+            if !groups.contains(count(given)) { groups.push(count(given)); lengths.push(1) }
+            for i in 0..groups.len() { if groups[i] == count(given) { group = i + 1; break } }
+        }
+        let position = std.num.clamp(count(number(robin, "position") ?? 1.0), 1.0, 1024.0).to_u64()
+        let length = std.num.clamp(count(number(robin, "length") ?? 1.0), 1.0, 1024.0).to_u64()
+        lengths[group] = std.num.max(lengths[group], std.num.max(length, position))
+        let a = count(number(z, "start") ?? 0.0)
+        let b = count(number(z, "end") ?? 0.0)
+        if b <= a || b > n.to_f64() { b = n.to_f64() }
+        a = std.f64.min(a, n.to_f64() - 4.0)
+        b = std.f64.max(b, a + 4.0)
+        let db = std.num.clamp(number(z, "gainDb") ?? 0.0, -96.0, 24.0)
+        zones.push(Zone {
+            index: zones.len(), keys, velocities, root, group, position, length
+            tune: std.num.clamp(number(z, "tuneCents") ?? 0.0, -4800.0, 4800.0) / 100.0
+            track: std.num.clamp(number(z, "pitchTrack") ?? 1.0, 0.0, 1.0)
+            gain: std.f64.pow(10.0, db / 20.0), pan: std.num.clamp(number(z, "pan") ?? 0.0, -1.0, 1.0)
+            start: (offset.to_f64() + a) / rate, sec: (b - a) / rate, repeat: member(z, "loop")
+        })
+    }
+    // normalizeZoneMap sets the period across the whole map, even when
+    // a given key or velocity reaches only part of a group.
+    for z in mut zones { z.length = lengths[z.group] }
+    Sheet { frames: move audio, zones }
+}
+
+pub struct Turns { counts: Map<u64, u64> = Map.new() }
+pub struct Voice {
+    pub zone: u64, pub start_sec: f64, pub length_sec: f64, pub speed: f64, pub gain: f64, pub pan: f64
+    /// Edited loop in frames relative to the trimmed sample. Not played yet.
+    pub repeat: std.json.Value
+}
+
+// Keep the first sixteen ties, including only the earliest key band off
+// the map. A better match later on still supersedes all of those ties.
+priv fn candidates(zones: [Zone], key: f64, velocity: f64) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let best_key = 128.0
+    let best_vel = 128.0
+    let best_root = 128.0
+    for z in zones {
+        let k = away(key, z.keys)
+        let v = away(velocity, z.velocities)
+        let root = if k > 0.0 { std.f64.abs(key - z.root) } else { 0.0 }
+        if k < best_key || (k == best_key && (v < best_vel || (v == best_vel && root < best_root))) {
+            found.clear()
+            best_key = k; best_vel = v; best_root = root
+        }
+        if k != best_key || v != best_vel || root != best_root || found.len() >= 16 { continue }
+        if k > 0.0 && !found.is_empty() && z.keys != zones[found[0]].keys { continue }
+        found.push(z.index)
+    }
+    found
+}
+
+/// MIDI key (fractional for pitch), normalized strike and velocity knob.
+/// Speed is input frames per output frame; pan is a stereo balance.
+pub fn Sheet.pick(sheet: Sheet, mut turns: Turns, key: f64, strike: f64, velocity: f64, output_rate: f64) -> Vec<Voice> {
+    let gain = std.num.clamp(strike, 0.0, 1.0)
+    let found = candidates(sheet.zones, std.f64.min(127.0, count(key)), count(gain * 127.0))
+    let groups: Vec<u64> = []
+    let voices: Vec<Voice> = []
+    for i in found {
+        let z = sheet.zones[i]
+        if z.group > 0 {
+            if !groups.contains(z.group) { groups.push(z.group) }
+            let lowest: u64 = 1024
+            for j in found {
+                let other = sheet.zones[j]
+                if other.group != z.group { continue }
+                lowest = std.num.min(lowest, other.position)
+            }
+            let turn = (turns.counts.get(z.group % 256) catch { _ => 0 }) % z.length + 1
+            let there = for j in found { if sheet.zones[j].group == z.group && sheet.zones[j].position == turn { break true } } else { false }
+            if z.position != (if there { turn } else { lowest }) { continue }
+        }
+        if voices.len() >= 4 { continue }
+        let pitch = (key - z.root) * z.track + z.tune
+        let speed = std.num.clamp(std.f64.exp2(pitch / 12.0) * sheet.frames.rate / output_rate, 1.0 / 64.0, 16.0)
+        voices.push(Voice { zone: i, start_sec: z.start, length_sec: z.sec, speed, gain: z.gain * (1.0 - velocity + velocity * gain), pan: z.pan, repeat: z.repeat.clone() })
+    }
+    for group in groups {
+        let slot = group % 256
+        let times = turns.counts.get(slot) catch { _ => 0 }
+        turns.counts.insert(slot, (times + 1) % 4294967296)
+    }
+    voices
+}

@@ -8,6 +8,8 @@ struct Policy { period: u32, computation: u32, constraint: u32, preemptible: u32
 
 extern service Thread {
     @c_symbol("town_plug_worker") fn worker() -> std.ffi.CFn<fn(u64) -> u64>
+    @c_symbol("town_plug_live") fn live() -> std.ffi.CFn<fn(u64) -> u64>
+    fn join(thread: u64, out: u64) -> i32 = "pthread_join"
     @c_symbol("town_plug_watch") fn watch() -> std.ffi.CFn<fn(u64) -> u64>
     fn start(mut thread: u64, attr: u64, entry: u64, context: u64) -> i32 = "pthread_create"
     fn current() -> u64 = "pthread_self"
@@ -34,6 +36,7 @@ fn realtime(mut t: Timebase) -> i32 needs { Thread } {
 const CONTEXT: u64 = 2560
 const PRIORITY: u64 = CONTEXT + 16
 const ERROR: u64 = CONTEXT + 24
+const OFFLINE: u64 = 2672
 
 /// Watches the parent even while the main or render thread is stuck in the plug-in.
 @c_fn("town_plug_watch")
@@ -48,19 +51,40 @@ pub fn watch(parent: u64) -> u64 {
 /// Renders on one dedicated thread. Only this thread waits on the shared link.
 @c_fn("town_plug_worker")
 pub fn worker(p: u64) -> u64 {
-    provide { std.Unsafe } { provide { Thread, Audio, Vst, town.sound.Sleep } {
+    provide { std.Unsafe } { provide { Thread, Audio, Vst, town.sound.Sleep, town.sound.Wake } {
         let link = word(p + CONTEXT)
         let au = word(p + CONTEXT + 8) == 1
         let t = Timebase {}
-        let status = realtime(mut t)
+        let offline = word(p + OFFLINE) != 0
+        let status = if offline { -1i32 } else { realtime(mut t) }
         put(p + PRIORITY, status.to_u32().to_u64())
         std.sync.fence(std.sync.Ordering.Release)
         put(link + town.sound.LINK_BYTES, 1)
         loop {
+            // A controller change must reach the processor even if playback
+            // has not started. Only this thread ever calls process().
+            if word(p + SET) != word(p + APPLIED) && word(p + EVENTS + 24) == 0 && word(p + CHANGES + 24) == 0 {
+                std.sync.fence(std.sync.Ordering.Acquire)
+                let serial = word(p + SET)
+                let index = uint(p + SET + 8)
+                let x = value(p + SET + 12)
+                let status = dispatch(p, au, .Knob { knob: index, value: x })
+                if !au && status == 0 { status = process(p, 0) }
+                int(p + APPLIED + 8, status.to_u32())
+                std.sync.fence(std.sync.Ordering.Release)
+                put(p + APPLIED, serial)
+            }
             let (start, n, change) = town.sound.link_take(link, p, p + 512)
             let code = 0i32
             if change is .Some(event) {
                 code = dispatch(p, au, event)
+                // Mirror automation to the controller on its own thread. A
+                // sequence distinguishes two moves back to the same value.
+                if !au && event is .Knob { knob, value: x } && knob.to_u64() < word(p + KNOB_COUNT) {
+                    let dest = p + KNOBS + knob.to_u64() * 16 + 8
+                    let serial = ((word(dest) >> 32) + 1) & 0xFFFFFFFF
+                    put(dest, (serial << 32) | std.f32.to_bits(x).to_u64())
+                }
             } else if n > 0 {
                 if word(p + INPUTS) == 1 {
                     for i in 0..n { sample(p + i * 4, (value(p + i * 4) + value(p + 512 + i * 4)) * 0.5) }
@@ -69,7 +93,10 @@ pub fn worker(p: u64) -> u64 {
                 if word(p + OUTPUTS) == 1 {
                     for i in 0..n { sample(p + 1536 + i * 4, value(p + 1024 + i * 4)) }
                 }
-                if code == 0 { town.sound.link_finish(link, start, n, p + 1024, p + 1536) }
+                if code == 0 {
+                    town.sound.link_finish(link, start, n, p + 1024, p + 1536)
+                    if offline { town.sound.link_answer(link) }
+                }
             } else { town.sound.link_sleep(link) }
             if code != 0 {
                 put(p + ERROR + 8, start)
