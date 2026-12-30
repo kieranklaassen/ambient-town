@@ -1,0 +1,434 @@
+namespace town.library
+
+priv fn near(a: f64, b: f64, eps: f64) -> bool {
+    std.f64.abs(a - b) <= eps
+}
+
+priv fn make_knob(key: str, index: u32, least: f64, most: f64, start: f64) -> town.sound.Knob {
+    town.sound.Knob { key: key.clone(), index, name: key.clone(), least, most, start, choices: [] }
+}
+
+priv fn make_about(id: str, knobs: Vec<town.sound.Knob>, presets: Vec<town.sound.Preset>) -> town.sound.About {
+    town.sound.About {
+        id: id.clone()
+        name: id.clone()
+        kind: "wasm"
+        category: "instrument"
+        notes: true
+        floats: 16
+        library: "$id.so"
+        knobs: knobs.clone()
+        presets: presets.clone()
+        samples: []
+    }
+}
+
+priv fn doc_with_meta(meta_json: str) -> town.score.Document {
+    let raw = r#"{"format":"ambient-town-session","version":1,"name":"Test","savedAt":0,"score":{"format":3,"id":"t","name":"Test","transport":{"loop":{"enabled":false,"lengthSec":null},"quantize":"off"},"tempo":[{"atSec":0,"bpm":120}],"master":{"level":1,"inserts":[]},"sources":[],"tracks":[],"elementTracks":[],"groups":[],"returns":[],"lanes":[],"modulators":[],"routes":[],"scenes":[],"slots":[],"meta":"#.clone()
+    raw.push(meta_json)
+    raw.push(r#"},"made":{},"takes":{}}"#)
+    let session = std.json.decode<town.score.Session>(raw) catch { _ => {
+        town.score.Session {
+            format: "ambient-town-session"
+            version: 1
+            name: "Test"
+            saved_at: std.json.Value.Null
+            score: town.score.Score {
+                id: "t"
+                name: "Test"
+                transport: town.score.Transport { brace: town.score.Loop { enabled: false, length_sec: .None }, quantize: "off" }
+                tempo: []
+                master: town.score.Master { level: 1.0, inserts: [] }
+                sources: []
+                tracks: []
+                element_tracks: []
+                groups: []
+                returns: []
+                lanes: []
+                modulators: []
+                routes: []
+                scenes: []
+                slots: []
+            }
+            made: std.json.Value.Null
+            takes: std.json.Value.Null
+        }
+    } }
+    town.score.Document { session, assets: Map.new() }
+}
+
+priv fn empty_doc() -> town.score.Document {
+    doc_with_meta("null")
+}
+
+priv fn simple_recipe(id: str, number: u64, device_id: str, kit: Option<bool>) -> town.library.FactorySound {
+    town.library.FactorySound {
+        id: id.clone()
+        number
+        name: id.clone()
+        kind: "drone"
+        kit
+        phrase: town.library.Phrase { notes: [town.library.PhraseNote { at_sec: 0.0, dur_sec: 1.0, note: 60.0 }] }
+        duration_sec: 1.0
+        patch: town.library.Patch {
+            id: id.clone()
+            name: id.clone()
+            category: "drone"
+            instrument: .Some(town.library.PatchDevice { device_id: device_id.clone() })
+            effects: []
+        }
+    }
+}
+
+test "loop fold matches hand-derived values at first, middle and last frame for both kinds" {
+    // 2 skipped prefix frames, 6 kept frames (1.0), 5 crossfade tail frames (4.0).
+    let raw: Vec<f32> = [99.0f32, 99.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32, 4.0f32, 4.0f32, 4.0f32, 4.0f32, 4.0f32]
+
+    // Linear fold, span = 5: along = (i + 0.5) / 5 -> 0.1, 0.5, 0.9.
+    // i=0: 1*0.1 + 4*0.9 = 3.7; i=2: 1*0.5 + 4*0.5 = 2.5; i=4: 1*0.9 + 4*0.1 = 1.3; i=5: untouched 1.0.
+    let lin = town.library.fold_loop(raw, 2, 6, 5, true)
+    assert lin.len() == 6
+    assert near(lin[0].to_f64(), 3.7, 1e-5)
+    assert near(lin[2].to_f64(), 2.5, 1e-5)
+    assert near(lin[4].to_f64(), 1.3, 1e-5)
+    assert near(lin[5].to_f64(), 1.0, 1e-6)
+
+    // Equal-power fold, span = 5: pos = along * pi/2.
+    // i=0: sin(pi/20) + 4*cos(pi/20) = 4.1071878...
+    // i=2: 5 * sqrt(2)/2 = 3.5355339...
+    // i=4: sin(9*pi/20) + 4*cos(9*pi/20) = 1.6134262...
+    let pow = town.library.fold_loop(raw, 2, 6, 5, false)
+    assert pow.len() == 6
+    assert near(pow[0].to_f64(), 4.107187827420782, 1e-5)
+    assert near(pow[2].to_f64(), 3.5355339059327378, 1e-5)
+    assert near(pow[4].to_f64(), 1.6134262007560613, 1e-5)
+    assert near(pow[5].to_f64(), 1.0, 1e-6)
+}
+
+test "parameter overlay applies defaults, preset, own params, clamps ranges and drops unknown keys" {
+    let preset_params: Map<str, f64> = Map.new()
+    preset_params.insert("a", 0.7)
+    preset_params.insert("b", 20.0)
+    preset_params.insert("ghostPreset", 99.0)
+
+    let about = make_about(
+        "test-inst"
+        [
+            make_knob("a", 0, 0.0, 1.0, 0.25)
+            make_knob("b", 1, -12.0, 12.0, 0.0)
+            make_knob("c", 2, 20.0, 20000.0, 1000.0)
+            make_knob("d", 3, 0.0, 10.0, 5.0)
+        ]
+        [town.sound.Preset { id: "Warm", name: "Warm", params: move preset_params }]
+    )
+
+    let own: Map<str, f64> = Map.new()
+    own.insert("a", -0.5)
+    own.insert("c", 4000.0)
+    own.insert("d", std.f64.NAN)
+    own.insert("ghostOwn", 42.0)
+
+    let dev = town.library.PatchDevice {
+        device_id: "test-inst"
+        preset: .Some("Warm")
+        params: .Some(move own)
+    }
+
+    let got = town.library.device_params(about, dev)?
+    assert got.len() == 4
+    assert got.lookup_str("a") == .Some(0.0)
+    assert got.lookup_str("b") == .Some(12.0)
+    assert got.lookup_str("c") == .Some(4000.0)
+    assert got.lookup_str("d") == .Some(5.0)
+    assert got.lookup_str("ghostPreset").is_none()
+    assert got.lookup_str("ghostOwn").is_none()
+}
+
+test "unknown preset fails with MissingPreset carrying device and preset name" {
+    let about = make_about("ember", [make_knob("cutoff", 0, 20.0, 20000.0, 1000.0)], [])
+    let dev = town.library.PatchDevice { device_id: "ember", preset: .Some("No such preset") }
+    let r = try town.library.device_params(about, dev)
+    assert r == .Err(.MissingPreset { device: "ember", preset: "No such preset" })
+}
+
+test "non-equal piece or own sound tuning fails with NotYet except on kits or unknown names" {
+    let drone = simple_recipe("low-drone-d", 101, "drone", .None)
+    let kit_sound = simple_recipe("kick-loop", 201, "drum-kit", .Some(true))
+
+    // Equal and unknown tuning names are allowed.
+    let doc_equal = doc_with_meta(r#"{"tuning":{"name":"equal"}}"#)
+    town.library.validate_recipe(drone, doc_equal)?
+
+    let doc_unknown = doc_with_meta(r#"{"tuning":{"name":"made-up-tuning"}}"#)
+    town.library.validate_recipe(drone, doc_unknown)?
+
+    // Non-equal piece tuning rejects pitched sounds, allows kits.
+    let doc_just = doc_with_meta(r#"{"tuning":{"name":"just","root":2}}"#)
+    let r_piece = try town.library.validate_recipe(drone, doc_just)
+    assert r_piece is .Err(.NotYet { .. })
+    town.library.validate_recipe(kit_sound, doc_just)?
+
+    // Own per-sound tuning (brush-1000000101) rejects when non-equal, overrides piece tuning when equal.
+    let doc_own_pyth = doc_with_meta(r#"{"tunings":{"brush-1000000101":{"name":"pythagorean"}}}"#)
+    let r_own = try town.library.validate_recipe(drone, doc_own_pyth)
+    assert r_own is .Err(.NotYet { .. })
+
+    let doc_own_equal = doc_with_meta(r#"{"tuning":{"name":"just"},"tunings":{"brush-1000000101":{"name":"equal"}}}"#)
+    town.library.validate_recipe(drone, doc_own_equal)?
+}
+
+test "key transposition matches live-mix for A minor, D minor, G major and pitched parameters" {
+    assert town.library.factory_transpose(9, "minor") == 0
+    assert town.library.factory_transpose(2, "minor") == 5
+    assert town.library.factory_transpose(7, "major") == -5
+    assert town.library.factory_transpose(0, "major") == 0
+    assert town.library.factory_transpose(2, "dorian") == 0
+    assert town.library.factory_transpose(6, "major") == 6
+
+    // Pitched param: root + octave wraps past B (11) into next octave.
+    let singer = make_about(
+        "overtone-singer"
+        [make_knob("root", 0, 0.0, 11.0, 10.0), make_knob("octave", 1, 1.0, 5.0, 3.0)]
+        []
+    )
+    let moved_singer = town.library.transpose_device(singer, town.library.PatchDevice { device_id: "overtone-singer" }, 4.0)?
+    let sp = town.library.device_params(singer, moved_singer)?
+    assert sp.lookup_str("root") == .Some(2.0)
+    assert sp.lookup_str("octave") == .Some(4.0)
+
+    // Pitched param: silent-keys leaves key at min (off) untouched and wraps active notes.
+    let sk_params: Map<str, f64> = Map.new()
+    sk_params.insert("key1", 23.0)
+    sk_params.insert("key2", 60.0)
+    let sk = make_about(
+        "silent-keys"
+        [make_knob("key1", 0, 23.0, 84.0, 23.0), make_knob("key2", 1, 23.0, 84.0, 23.0)]
+        []
+    )
+    let moved_sk = town.library.transpose_device(sk, town.library.PatchDevice { device_id: "silent-keys", params: .Some(move sk_params) }, 5.0)?
+    let skp = town.library.device_params(sk, moved_sk)?
+    assert skp.lookup_str("key1") == .Some(23.0)
+    assert skp.lookup_str("key2") == .Some(65.0)
+
+    // Tempo ratio and whole-cycles frequency.
+    assert near(town.library.tempo_ratio(.Some(120.0), .Some(80.0)), 1.5, 1e-12)
+    assert town.library.tempo_ratio(.None, .Some(80.0)) == 1.0
+    let wc = town.library.whole_cycles(50.0, 8.0)
+    let cycles = town.library.note_frequency(wc) * 8.0
+    assert near(cycles, std.f64.round(cycles), 1e-9)
+}
+
+test "event order is stable when one note ends on the frame another starts" {
+    let phrase = town.library.Phrase {
+        notes: [
+            town.library.PhraseNote { at_sec: 0.0, dur_sec: 1.0, note: 69.0 }
+            town.library.PhraseNote { at_sec: 1.0, dur_sec: 1.0, note: 57.0, gain: .Some(0.5) }
+        ]
+    }
+    let evs = town.library.phrase_events(phrase, 48000.0, 0.0, 0, false)
+    assert evs.len() == 4
+    // Frame 0: note 0 on at A4 = 440 Hz, default gain 0.8.
+    assert evs[0].frame == 0 && evs[0].on && evs[0].id == 0
+    assert near(evs[0].frequency, 440.0, 1e-9)
+    assert near(evs[0].gain, 0.8, 1e-9)
+    // Frame 48000: note 0 off came before note 1 on, so off sorts first.
+    assert evs[1].frame == 48000 && !evs[1].on && evs[1].id == 0
+    assert evs[2].frame == 48000 && evs[2].on && evs[2].id == 1
+    assert near(evs[2].frequency, 220.0, 1e-9)
+    assert near(evs[2].gain, 0.5, 1e-9)
+    // Frame 96000: note 1 off.
+    assert evs[3].frame == 96000 && !evs[3].on && evs[3].id == 1
+
+    // Reverse input order: note starting at 1.0 added first sorts before the note ending at 1.0.
+    let rev = town.library.Phrase {
+        notes: [
+            town.library.PhraseNote { at_sec: 1.0, dur_sec: 1.0, note: 64.0 }
+            town.library.PhraseNote { at_sec: 0.0, dur_sec: 1.0, note: 60.0 }
+        ]
+    }
+    let revs = town.library.phrase_events(rev, 48000.0, 0.0, 0, false)
+    assert revs[1].frame == 48000 && revs[1].on && revs[1].id == 0
+    assert revs[2].frame == 48000 && !revs[2].on && revs[2].id == 1
+}
+
+test "unknown url, unsupported recipes and missing device each fail with their own case" {
+    provide { std.Unsafe } {
+        provide { std.sys.Host } {
+            let doc = empty_doc()
+            let r_scheme = try town.library.parse_factory_url("bogus:x")
+            assert r_scheme == .Err(.NoSuchSound { url: "bogus:x" })
+
+            provide { town.sound.Library, town.sound.Dsp } {
+                let r_missing_sound = try town.library.sound("factory:no-such-sound-ever", doc)
+                assert r_missing_sound == .Err(.NoSuchSound { url: "factory:no-such-sound-ever" })
+
+                let r_variant = try town.library.sound("factory:low-drone-d~7~0-0-0-25", doc)
+                assert r_variant is .Err(.NotYet { .. })
+
+                let r_take = try town.library.sound("take:1", doc)
+                assert r_take is .Err(.NotYet { .. })
+
+                let r_made = try town.library.sound("made:1", doc)
+                assert r_made is .Err(.NotYet { .. })
+
+                // Missing device from catalog fails with MissingDevice carrying its id, without touching disk.
+                let recipe = simple_recipe("dummy", 1, "unbuilt-synth", .None)
+                let empty_cat = town.sound.Catalog { rate: 48000.0, sounds: [] }
+                let r_dev = try town.library.render_recipe(recipe, doc, empty_cat, "/no/such/dir", "factory:dummy")
+                assert r_dev == .Err(.MissingDevice { id: "unbuilt-synth" })
+
+                // Recipes with source, kitLevel, maker or fingers fail with NotYet.
+                let with_source = town.library.FactorySound {
+                    id: "s"
+                    name: "S"
+                    kind: "pad"
+                    source: .Some("low-drone-d")
+                    phrase: town.library.Phrase { notes: [] }
+                    duration_sec: 1.0
+                    patch: town.library.Patch {
+                        id: "s"
+                        name: "S"
+                        category: "pad"
+                        instrument: .Some(town.library.PatchDevice { device_id: "grain-synth" })
+                        effects: []
+                    }
+                }
+                let r_src = try town.library.validate_recipe(with_source, doc)
+                assert r_src is .Err(.NotYet { .. })
+
+                let with_kit_level = town.library.FactorySound {
+                    id: "k"
+                    name: "K"
+                    kind: "beat"
+                    kit_level: .Some(true)
+                    phrase: town.library.Phrase { notes: [] }
+                    duration_sec: 1.0
+                    patch: town.library.Patch {
+                        id: "k"
+                        name: "K"
+                        category: "beat"
+                        instrument: .Some(town.library.PatchDevice { device_id: "club-kit" })
+                        effects: []
+                    }
+                }
+                let r_kit = try town.library.validate_recipe(with_kit_level, doc)
+                assert r_kit is .Err(.NotYet { .. })
+
+                let with_fingers = town.library.FactorySound {
+                    id: "f"
+                    name: "F"
+                    kind: "pad"
+                    phrase: town.library.Phrase {
+                        notes: [town.library.PhraseNote { at_sec: 0.0, dur_sec: 1.0, note: 60.0, fingers: .Some(std.json.Value.Null) }]
+                    }
+                    duration_sec: 1.0
+                    patch: town.library.Patch {
+                        id: "f"
+                        name: "F"
+                        category: "pad"
+                        instrument: .Some(town.library.PatchDevice { device_id: "drone" })
+                        effects: []
+                    }
+                }
+                let r_fin = try town.library.validate_recipe(with_fingers, doc)
+                assert r_fin is .Err(.NotYet { .. })
+            }
+        }
+    }
+}
+
+test "bank.zip decodes sounds, presets, chains and packs and holds the four sounds of town.ambient" {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Fs.read(town.library.bank_path())?
+        let sounds = town.library.read_sounds(bytes)?
+        let presets = town.library.read_presets(bytes)?
+        let chains = town.library.read_chains(bytes)?
+        let packs = town.library.read_packs(bytes)?
+        assert sounds.len() == 2825
+        assert presets.len() == 28419
+        assert chains.len() == 2939
+        assert packs.len() == 155
+        let piece = town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
+        assert town.library.piece_transpose(piece) == 0
+        assert town.library.piece_bpm(piece) == .Some(120.0)
+    }
+}
+
+priv fn write_wav_f32(path: str, frames: town.sound.Frames) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n = frames.left.len()
+    let data_bytes = (n * 8).to_u32()
+    let out: Vec<u8> = Vec.with_capacity(44 + n * 8)
+    out.push_str("RIFF")
+    out.push_u32_le(36u32 + data_bytes)
+    out.push_str("WAVEfmt ")
+    out.push_u32_le(16u32)
+    out.push_u16_le(3u16)
+    out.push_u16_le(2u16)
+    let sr = std.f64.round(frames.rate).to_u32()
+    out.push_u32_le(sr)
+    out.push_u32_le(sr * 8u32)
+    out.push_u16_le(8u16)
+    out.push_u16_le(32u16)
+    out.push_str("data")
+    out.push_u32_le(data_bytes)
+    for i in 0..n {
+        out.push_u32_le(std.f32.to_bits(frames.left[i]))
+        out.push_u32_le(std.f32.to_bits(frames.right[i]))
+    }
+    std.sys.Fs.write(path, out)?
+}
+
+test "renders the four sounds of town.ambient when TOWN_SOUNDS is set" {
+    provide { std.Unsafe } {
+        provide { std.sys.Host } {
+            let has_sounds = match std.sys.Env.var("TOWN_SOUNDS") {
+                .Some(d) => !d.is_empty()
+                .None => false
+            }
+            if !has_sounds {
+                std.sys.Stdio.eprintln("skip: set TOWN_SOUNDS to render the four sounds of town.ambient")
+                return
+            }
+            let piece = town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
+            let out_dir: Option<str> = match std.sys.Env.var("TOWN_RENDER_OUT") {
+                .Some(d) => if d.is_empty() { Option<str>.None } else { Option<str>.Some(move d) }
+                .None => Option<str>.None
+            }
+            match out_dir {
+                .Some(dir) => std.sys.Fs.make_dir_all(dir)?
+                .None => {}
+            }
+            let ids: Vec<str> = ["low-drone-d", "warm-pad-dm9", "hill-wind", "felt-piano-phrase-am"]
+            provide { town.sound.Library, town.sound.Dsp } {
+                for i in 0..ids.len() {
+                    let id = ids[i]
+                    let url = "factory:$id"
+                    let audio = town.library.sound(url, piece)?
+                    assert audio.rate == 48000.0
+                    assert audio.left.len() == 768000
+                    assert audio.right.len() == 768000
+                    let peak: f64 = 0.0
+                    let sq: f64 = 0.0
+                    for k in 0..audio.left.len() {
+                        let l = audio.left[k].to_f64()
+                        let r = audio.right[k].to_f64()
+                        assert std.f64.is_finite(l) && std.f64.is_finite(r)
+                        let al = std.f64.abs(l)
+                        let ar = std.f64.abs(r)
+                        if al > peak { peak = al }
+                        if ar > peak { peak = ar }
+                        sq += l * l + r * r
+                    }
+                    let rms = std.f64.sqrt(sq / (audio.left.len() * 2).to_f64())
+                    assert near(peak, std.f64.pow(10.0, -6.0 / 20.0), 1e-4)
+                    assert rms > 0.001
+                    std.sys.Stdio.eprintln("rendered $id: frames=${audio.left.len()} peak=$peak rms=$rms")
+                    match out_dir {
+                        .Some(dir) => write_wav_f32(std.path.join(dir, "$id.wav"), audio)?
+                        .None => {}
+                    }
+                }
+            }
+        }
+    }
+}
