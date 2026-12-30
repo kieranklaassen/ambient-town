@@ -847,11 +847,12 @@ test "adding latency on another track does not put a hole in the dry path" {
 }
 
 test "a room drains its last overlap and wakes on the same sample as one that never slept" {
-    provide { std.Unsafe } { provide { town.sound.Library } {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
         let old = Heap.new()
         let h = Heap.new()
-        let a = room(mut h, mut old, "sleep", 3)
-        let b = room(mut h, mut old, "reference", 3)
+        let catalog = town.sound.Catalog { sounds: [] }
+        let a = room(mut h, mut old, "sleep", 3, "", catalog)
+        let b = room(mut h, mut old, "reference", 3, "", catalog)
         let input = h.space(BLOCK, 8)
         let out = h.space(BLOCK, 8)
         let reference = h.space(BLOCK, 8)
