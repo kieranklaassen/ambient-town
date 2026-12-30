@@ -1,0 +1,127 @@
+namespace town.piece
+
+/// The root runs from C at zero to B at eleven.
+@derive(Eq, std.Json)
+pub struct StartKey { pub root: u64 = 0, pub scale: str = "major" }
+
+/// A reverb the host has loaded and found a Mix control on.
+@derive(Eq, std.Json)
+pub struct StartPlugin { pub id: str, pub name: str, @std.Json(rename: "mixParam") pub mix_param: str }
+
+/// What the piece started on, not necessarily where the knobs stand now.
+@derive(Eq, std.Json)
+pub struct PieceStart {
+    pub space: str, pub size: f64, pub key: StartKey, pub seed: u32
+    @std.Json(omit_empty) pub plugin: Option<StartPlugin> = .None
+}
+
+/// Name a space to land on it, or give the previous start to avoid repeating its space.
+pub struct DrawOptions {
+    pub plugins: Vec<StartPlugin> = [], pub space: Option<str> = .None, pub after: Option<PieceStart> = .None
+}
+
+priv fn scales() -> Vec<str> {
+    ["major", "minor", "dorian", "lydian", "mixolydian", "major-pentatonic", "minor-pentatonic", "hirajoshi", "in-sen", "whole-tone"]
+}
+
+priv fn start_key(x: std.json.Value) -> StartKey {
+    let root = figure(x, "root", -1.0)
+    let scale = text(x, "scale")
+    if root < 0.0 || root > 11.0 || root != root.floor() || !scales().contains(scale) { return StartKey {} }
+    StartKey { root: root.to_u64(), scale }
+}
+
+priv fn start_seed(n: f64) -> u32 { nearest(std.num.clamp(n, 1.0, 9999.0)).to_u32() }
+
+/// Read the start saved in the piece. A plain piece has none.
+pub fn start_of(score: town.score.Score) -> Option<PieceStart> {
+    let x = entry(score.meta, "start")
+    let space = text(x, "space")
+    let plugin: Option<StartPlugin> = .None
+    if space == "plugin" {
+        let host = read<StartPlugin>(field_of(x, "plugin")) catch { _ => return .None }
+        plugin = .Some(host)
+    } else if space_kind(space) == "" { return .None }
+    .Some(PieceStart { space, size: clamp_size(figure(x, "size", 0.5)), key: start_key(field_of(x, "key")),
+        seed: start_seed(figure(x, "seed", 1.0)), plugin })
+}
+
+priv fn pick_index(n: u64, random: f64) -> u64 {
+    if !random.is_finite() || random <= 0.0 { return 0 }
+    if random >= 1.0 { return n - 1 }
+    (random * n.to_f64()).floor().to_u64()
+}
+
+/// Substitute a hosted space, keeping the size, key and seed. No plug-ins means no change to offer.
+pub fn hosted_start(start: PieceStart, plugins: [StartPlugin], random: f64) -> Option<PieceStart> {
+    if plugins.len == 0 { return .None }
+    let next = start.clone()
+    next.space = "plugin"
+    next.plugin = .Some(plugins[pick_index(plugins.len, random)].clone())
+    .Some(next)
+}
+
+priv fn weighted(names: Vec<str>, weights: Vec<u64>, avoid: str, random: f64) -> str {
+    let total = 0u64
+    for i in 0..weights.len() { if names[i] != avoid { total += weights[i] } }
+    let at = pick_index(total, random)
+    for i in 0..weights.len() {
+        if names[i] == avoid { continue }
+        if at < weights[i] { return names[i].clone() }
+        at -= weights[i]
+    }
+    names[0].clone()
+}
+
+/// Give six draws from zero to one: size, root, scale, seed, hosted or not, and which space. A named built-in needs only four.
+pub fn draw_start(random: [f64], options: DrawOptions) -> PieceStart fails { Refused } {
+    let asked = options.space ?? ""
+    let named = space_kind(asked) != ""
+    if random.len < 4 || (!named && random.len < 6) { fail refused("Give six random numbers to draw a start.") }
+    let key = StartKey { root: pick_index(12, random[1]), scale: weighted(scales(), [3, 3, 2, 2, 1, 1, 1], "", random[2]) }
+    let start = PieceStart { space: asked.clone(), size: clamp_size(random[0]), key, seed: (1 + pick_index(9999, random[3])).to_u32() }
+    if named { return start }
+    let before = ""
+    let last: Option<str> = .None
+    if options.after is .Some(old) {
+        before = old.space.clone()
+        if old.plugin is .Some(p) { last = .Some(p.id.clone()) }
+    }
+    if random[4] < 0.25 || asked == "plugin" {
+        let others: Vec<StartPlugin> = []
+        for p in options.plugins { if last is .Some(id) && id == p.id { continue }; others.push(p.clone()) }
+        if others.is_empty() && asked == "plugin" { others = options.plugins.clone() }
+        if hosted_start(start, others, random[5]) is .Some(hosted) { return hosted.clone() }
+    }
+    let spaces: Vec<str> = ["plate", "hall", "wash", "tides", "expanse", "shimmer", "bloom", "choir", "cavern", "spring"]
+    start.space = weighted(spaces, [3, 3, 2, 2, 2, 1, 1, 1, 1, 1], before, random[5])
+    start
+}
+
+/// The key as set_start reports it, for example E♭ minor.
+pub fn key_name(key: StartKey) -> str {
+    let notes: Vec<str> = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
+    let root = notes[std.num.clamp(key.root, 0, 11)].clone()
+    let scale = if scales().contains(key.scale) { std.text.replace(key.scale, "-", " ") } else { "major" }
+    "$root $scale"
+}
+
+/// The name alone, without the size or the plug-in's mix.
+pub fn start_name(start: PieceStart) -> str {
+    if start.plugin is .Some(p) { return p.name.clone() }
+    match start.space {
+        "hall" => "Hall", "wash" => "Wash", "tides" => "Tides", "expanse" => "Expanse", "shimmer" => "Shimmer",
+        "bloom" => "Bloom", "choir" => "Choir", "cavern" => "Cavern", "spring" => "Spring", _ => "Plate"
+    }
+}
+
+/// The line shown under the empty field and returned by set_start.
+pub fn describe_start(start: PieceStart) -> str {
+    let room = if start.plugin is .Some(p) {
+        let mix = nearest(between(0.2, 0.36, clamp_size(start.size)) * 100.0).to_u64()
+        "${p.name}, mixed in at $mix%"
+    } else {
+        "a ${size_word(start.size)} ${start_name(start)}"
+    }
+    "${key_name(start.key)}, $room, seed ${start.seed}"
+}
