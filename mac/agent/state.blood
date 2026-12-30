@@ -1,0 +1,87 @@
+/// Only the door and the command read the key. The window never sees it.
+namespace town.agent
+
+pub extern service System {
+    fn wait(mut watches: Watches, count: std.ffi.CNfds, ms: i32) -> i32 = "poll"
+    fn finish(raw: i32, how: i32) -> i32 = "shutdown"
+    fn mode(path: std.ffi.CStr, bits: u32) -> i32 = "chmod"
+    fn pair(domain: i32, kind: i32, protocol: i32, mut ends: Ends) -> i32 = "socketpair"
+    fn start(mut thread: u64, attrs: u64, run: u64, context: u64) -> i32 = "pthread_create"
+    fn detach(thread: u64) -> i32 = "pthread_detach"
+    @c_symbol("town_door") fn door() -> std.ffi.CFn<fn(u64) -> u64>
+}
+
+@repr(C) @derive(Copy)
+pub struct Ends { window: i32 = -1, worker: i32 = -1 }
+
+/// Sixteen clients, the listener and the window, all in one wait.
+@repr(C) @derive(Copy)
+pub struct Watches { items: [Watch; 18] }
+
+@repr(C) @derive(Copy)
+struct Watch { fd: i32, events: i16 = std.os.POLLIN, revents: i16 = 0 }
+
+fn command(path: str) -> str {
+    let plain = true
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if !(b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 45 || b == 46 || b == 47 || b == 95) { plain = false; break }
+    }
+    if plain { return path.clone() }
+    let line = path.clone()
+    for ch in ["\\", "\"", "$", "`"] { line = std.text.replace(line, ch, "\\$ch") }
+    "\"$line\""
+}
+
+fn connections() -> str needs { std.os.Libc } {
+    let binary = std.os.self_path() catch { _ => return "" }
+    let folder = std.path.parent(binary) catch { _ => return "" }
+    let line = command("$folder/town-stdio")
+    let claude = quote("claude mcp add --scope user ambient-live -- $line")
+    let codex = quote("codex mcp add ambient-live -- $line")
+    ",\"connect\":{\"claudeCode\":$claude,\"codex\":$codex}"
+}
+
+fn directory() -> str needs { std.sys.Env } {
+    let folder = std.sys.Env.var("AMBIENT_LIVE_HOME") ?? ""
+    if !folder.is_empty() { return folder }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.is_empty() { return "" }
+    "$home/.ambient-live"
+}
+
+fn kept(dir: str) -> std.json.Value needs { std.sys.Fs } {
+    if dir.is_empty() { return .Null }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/bridge.json", 8_388_608) catch { _ => return .Null }
+    std.json.Value.parse_bytes(bytes.view_of()) ?? .Null
+}
+
+fn secret() -> str needs { std.sys.Random } {
+    let bytes = std.sys.Random.bytes(32) catch { _ => return "" }
+    let hex = std.bytes.Bytes.new()
+    for byte in bytes { hex.push_hex(byte.to_u64(), 2, .Lower) }
+    hex.into_str() ?? ""
+}
+
+fn private_folder(dir: str) -> bool needs { std.sys.Fs, System, std.mem.Arena } {
+    if dir.is_empty() { return false }
+    std.sys.Fs.make_dir_all(dir) catch { _ => return false }
+    let folder = std.sys.Fs.lstat(dir) catch { _ => return false }
+    let folder_name = std.ffi.CStr.from_str(dir) catch { _ => return false }
+    if !(folder.kind is .Dir) || System.mode(folder_name, 448) != 0 { return false }
+    let path = "$dir/bridge.json"
+    if std.sys.Fs.exists(path) ?? true {
+        let file = std.sys.Fs.lstat(path) catch { _ => return false }
+        let file_name = std.ffi.CStr.from_str(path) catch { _ => return false }
+        if !(file.kind is .File) || System.mode(file_name, 384) != 0 { return false }
+    }
+    true
+}
+
+fn keep(dir: str, port: u16, token: str, on: bool) -> bool needs { std.sys.Fs } {
+    let file = std.sys.AtomicFile.create("$dir/bridge.json", 384) catch { _ => return false }
+    let data = "{\"version\":1,\"port\":$port,\"token\":${quote(token)},\"on\":$on,\"tools\":$TOOLS}\n"
+    file.write_all(data) catch { _ => { file.abort(); return false } }
+    file.commit() catch { _ => return false }
+    true
+}
