@@ -1,0 +1,245 @@
+namespace town.takes
+
+/// The caller supplies a fresh uid, the clock in milliseconds and the brush
+/// colour. No clock, random generator, file or live document is needed here.
+pub struct Ready { pub phrase: Phrase, pub uid: str, pub created_at: u64, pub colour: u64 }
+
+/// Store these takes and assets, apply prepare without history, then edit once.
+/// A fold of Sounds or Mix only becomes a brush: it has no edit.
+pub struct Landing {
+    pub takes: Vec<SavedTake>
+    pub assets: Map<str, Vec<u8>>
+    pub prepare: Vec<town.score.Operation>
+    pub edit: Option<town.score.Edit>
+}
+
+@derive(Copy)
+pub enum Refused { NoNumbers, BadUid, InvalidMeta }
+
+priv const BASE: u64 = 3000000000
+
+priv fn next_id(score: town.score.Score, reserved: [u64]) -> u64 {
+    let high = BASE
+    for id in reserved { if id > high && id < 4000000000 { high = id } }
+    for source in score.sources {
+        let id = std.num.parse_u64(source.id) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+        if id > high && id < 4000000000 { high = id }
+    }
+    high + 1
+}
+
+@derive(std.Json)
+priv struct SoundMeta { name: str, colour: u64 }
+
+priv fn json<T: std.Json>(x: T) -> std.json.Value fails { Refused } {
+    std.json.Value.parse(std.json.encode(x)) catch { _ => { fail .InvalidMeta } }
+}
+
+priv fn prepare(mut ops: Vec<town.score.Operation>, take: SavedTake, colour: u64) fails { Refused } {
+    let id = take.sample_id
+    let track = "brush-$id"
+    let trim = "$track-trim"
+    let meta = json(SoundMeta { name: take.name.clone(), colour })?
+    ops.push(.AddSource { source: town.score.Source {
+        id: "$id", url: .Some("take:${id - BASE}"), duration_sec: .Some(take.duration_sec), meta: .Some(move meta)
+    }, index: .None })
+    let device = town.score.Device { id: trim.clone(), device_id: "utility", params: Map.new() }
+    ops.push(.AddTrack { track: .Audio {
+        id: track.clone(), name: take.name.clone(), destination: .Group { id: "clips" }
+        strip: town.score.Strip { inserts: [device], sends: [] }
+        lookahead_sec: .Some(0.2), preload_sec: .None, stretch: .None, loop_length_sec: .None, clips: []
+    }, index: .None })
+    ops.push(.AddLane { lane: town.score.Lane {
+        id: "$track-level", target: .Device { device: trim, param: "gainDb" }, default_value: .Some(0.0), breakpoints: []
+    }, index: .None })
+}
+
+priv struct Stroke { track: str, clip: town.score.Clip, row: u64, rows: u64, changed: bool = false }
+
+priv fn member(value: std.json.Value, key: str) -> std.json.Value {
+    value.get(key) catch { std.NotFound { .. } => .Null }
+}
+
+priv fn field(score: town.score.Score, mut top: u64, beat: f64, mut beats: Map<str, f64>) -> Vec<Stroke> {
+    let out: Vec<Stroke> = []
+    let previous = member(score.meta ?? std.json.Value.Null, "beats")
+    for track in score.tracks {
+        let .Audio { id, clips, .. } = track else { continue }
+        if !id.starts_with("brush-") { continue }
+        for clip in clips {
+            let paint = member(clip.meta ?? std.json.Value.Null, "paint")
+            let z = member(paint, "z").as_u64() ?? 0
+            top = std.num.max(top, z)
+            let at = rounded(clip.start_sec / beat, 1000000000.0)
+            if member(paint, "gone").as_bool() ?? false {
+                beats.insert(clip.id.clone(), member(previous, clip.id).as_f64() ?? at)
+                continue
+            }
+            beats.insert(clip.id.clone(), at)
+            let rows = std.num.clamp(member(paint, "rows").as_u64() ?? 2, 1, 4)
+            let row = std.num.min(member(paint, "row").as_u64() ?? 0, 24 - rows)
+            out.push(Stroke { track: id.clone(), clip: clip.clone(), row, rows })
+        }
+    }
+    out
+}
+
+/// take-rows.ts: count all overlaps in seconds, separately for each side of a wrap.
+priv fn line(strokes: [Stroke], spans: [Span], meet: f64) -> u64 {
+    let best: u64 = 0
+    let least = std.f64.MAX
+    for band in 0..12 {
+        let row = band * 2
+        let total: f64 = 0.0
+        for span in spans {
+            let met: f64 = 0.0
+            for s in strokes {
+                if s.row >= row + 2 || s.row + s.rows <= row { continue }
+                let begin = std.f64.max(span.at, s.clip.start_sec)
+                let end = std.f64.min(span.at + span.duration, s.clip.start_sec + s.clip.duration_sec)
+                if end > begin { met += end - begin }
+            }
+            if met > meet { total += met }
+        }
+        if total == 0.0 { return row }
+        if total < least { least = total; best = row }
+    }
+    best
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json, Copy)
+priv struct Paint {
+    row: u64, rows: u64 = 2, z: u64, fixed: bool = true
+    @std.Json(omit_empty) fade_in: Option<f64> = .None
+    @std.Json(omit_empty) fade_out: Option<f64> = .None
+}
+
+@derive(std.Json, Copy)
+priv struct ClipMeta { paint: Paint }
+
+priv fn stroke(id: str, sample: u64, span: Span, row: u64, z: u64, amount: f64) -> Stroke fails { Refused } {
+    let paint = Paint { row, z }
+    if span.fade_in > 0.0 { paint.fade_in = .Some(span.fade_in) }
+    if span.fade_out > 0.0 { paint.fade_out = .Some(span.fade_out) }
+    let clip = town.score.Clip {
+        id: id.clone(), source_id: "$sample", start_sec: span.at, duration_sec: span.duration, offset_sec: span.offset
+        fade_curve: "linear", fade_in_sec: span.fade_in, fade_out_sec: span.fade_out, gain_db: 0.0
+        meta: .Some(json(ClipMeta { paint })?)
+    }
+    // paint-depth.ts, for the two rows of a take. The pan weave repeats every eight rows.
+    if amount > 0.0 { clip.pan = .Some(0.0) }
+    if amount > 0.0 && row > 0 {
+        let depth = row.to_f64() / 22.0 * amount
+        let weave: f64 = match row % 8 { 2 => 1.0, 6 => -1.0, _ => 0.0 }
+        clip.gain_db = rounded(-12.0 * depth, 100.0)
+        clip.pan = .Some(rounded(0.7 * depth.sqrt() * weave, 1000.0))
+        clip.lowpass_hz = .Some((24000.0 * std.f64.pow(0.1, depth)).round())
+        let space = -6.0 + 30.0 * depth.log10() + 12.0 * depth
+        if space > -60.0 { clip.space_db = .Some(rounded(space, 100.0)) }
+    }
+    Stroke { track: "brush-$sample", clip, row, rows: 2 }
+}
+
+/// Only a new neighbour can increase a fade; leave the hand-drawn fades in paint alone.
+priv fn meet(mut others: Vec<Stroke>, mut added: Stroke) {
+    let end = added.clip.start_sec + added.clip.duration_sec
+    for s in mut others {
+        if s.row >= added.row + 2 || s.row + s.rows <= added.row { continue }
+        let other_end = s.clip.start_sec + s.clip.duration_sec
+        if s.clip.start_sec <= added.clip.start_sec && other_end < end {
+            let cross = other_end - added.clip.start_sec
+            if cross > s.clip.fade_out_sec { s.clip.fade_out_sec = cross; s.changed = true }
+            added.clip.fade_in_sec = std.f64.max(added.clip.fade_in_sec, cross)
+        } else if added.clip.start_sec < s.clip.start_sec && end < other_end {
+            let cross = end - s.clip.start_sec
+            if cross > s.clip.fade_in_sec { s.clip.fade_in_sec = cross; s.changed = true }
+            added.clip.fade_out_sec = std.f64.max(added.clip.fade_out_sec, cross)
+        }
+    }
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json, Copy)
+priv struct Fades { fade_in_sec: f64, fade_out_sec: f64 }
+
+@derive(std.Json)
+priv struct Beats { beats: Map<str, f64> }
+
+/// `reserved` includes the shelf and pending takes, not just sounds in the score.
+/// `earlier` contains only sample ids landed since this Record press.
+pub fn record(score: town.score.Score, reserved: [u64], move item: Ready, earlier: [u64], drop_db: f64) -> Landing fails { Refused } {
+    let result = land(score, reserved, [move item], false)?
+    if drop_db <= 0.0 { return result }
+    let .Some(edit) = std.mem.replace(mut result.edit, .None) else { return result }
+    for sample in earlier {
+        for track in score.tracks {
+            let .Audio { id, strip, .. } = track else { continue }
+            if id != "brush-$sample" || strip.level == 0.0 { continue }
+            let level = strip.level * std.f64.pow(10.0, -drop_db / 20.0)
+            edit.operations.push(.SetStrip { owner: id.clone(), param: "level", value: if level < 0.001 { 0.0 } else { level } })
+        }
+    }
+    result.edit = .Some(move edit)
+    result
+}
+
+/// Pass the Keys sections first and then the Input sections, once for the whole press.
+pub fn keep(score: town.score.Score, reserved: [u64], move items: Vec<Ready>) -> Landing fails { Refused } {
+    land(score, reserved, move items, true)?
+}
+
+priv fn land(score: town.score.Score, reserved: [u64], move items: Vec<Ready>, keeping: bool) -> Landing fails { Refused } {
+    let result = Landing { takes: [], assets: Map.new(), prepare: [], edit: .None }
+    let top: u64 = 0
+    let depth = member(score.meta ?? std.json.Value.Null, "depth")
+    let amount = std.num.clamp(member(depth, "amount").as_f64() ?? 1.0, 0.0, 1.0)
+    let beats: Map<str, f64> = Map.new()
+    let bpm = if score.tempo.is_empty() { 120.0 } else { rounded(std.num.clamp(score.tempo[0].bpm, 40.0, 240.0), 100.0) }
+    let strokes = field(score, mut top, 60.0 / bpm, mut beats)
+    let old = strokes.len()
+    let sample = next_id(score, reserved)
+    for item in move items {
+        if sample >= 4000000000 { fail .NoNumbers }
+        let file = "audio/${item.uid}.wav"
+        if item.uid.is_empty() || item.uid.contains("/") || item.uid.contains("\\") || result.assets.contains(file) { fail .BadUid }
+        let phrase = item.phrase
+        let audio = phrase.audio
+        let channels: u64 = if audio.right.is_empty() || audio.left == audio.right { 1 } else { 2 }
+        let take = SavedTake {
+            sample_id: sample, name: "${phrase.label} ${sample - BASE}", uid: item.uid, file: file.clone()
+            duration_sec: audio.left.len().to_f64() / audio.rate, sample_rate: audio.rate, channel_count: channels
+            created_at: item.created_at, notes: if phrase.notes.is_empty() { .None } else { .Some(phrase.notes) }
+        }
+        result.assets.insert(move file, wav(audio, channels))
+        if !phrase.spans.is_empty() {
+            prepare(mut result.prepare, take, item.colour)?
+            let row = match phrase.reserve {
+                .Some(span) => line(strokes, [span], 0.0)
+                .None => line(strokes, phrase.spans, if keeping { 0.25 } else { 0.0 })
+            }
+            for span in phrase.spans {
+                top += 1
+                let id = "take-${take.uid}-$top"
+                beats.insert(id.clone(), rounded(span.at / (60.0 / bpm), 1000000000.0))
+                let added = stroke(id, sample, span, row, top, amount)?
+                meet(mut strokes, mut added)
+                strokes.push(move added)
+            }
+        }
+        result.takes.push(move take)
+        sample += 1
+    }
+    if strokes.len() == old { return result }
+    let ops: Vec<town.score.Operation> = []
+    let i: u64 = 0
+    for s in move strokes {
+        if i >= old { ops.push(.AddClip { track: s.track, clip: s.clip }) }
+        else if s.changed {
+            let patch = json(Fades { fade_in_sec: s.clip.fade_in_sec, fade_out_sec: s.clip.fade_out_sec })?
+            ops.push(.UpdateClip { track: s.track, id: s.clip.id, patch })
+        }
+        i += 1
+    }
+    ops.push(.SetMeta { patch: json(Beats { beats })? })
+    result.edit = .Some(town.score.Edit { operations: ops, label: if keeping { "Keep what was played" } else { "Record take" } })
+    result
+}
