@@ -200,6 +200,29 @@ pub fn compile_cpp_original(
     let _ = run_cmd(live_mix_dir, "clang++", args)?
 }
 
+/// Check the manifests even for a partial build, so a new original cannot silently disappear.
+priv fn check_manifests(root: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let all = sound_entries()
+    for folder in ["devices", "faust"] {
+        let dir = "$root/cpp/$folder"
+        for file in std.sys.Fs.list(dir)? {
+            let path = "$dir/${file.name}"
+            if folder == "devices" {
+                path = "$path/device.json"
+                if !std.sys.Fs.exists(path)? { continue }
+            } else if !file.name.ends_with(".device.json") { continue }
+            let text = read_utf8(path)?
+            let cursor = std.json.Cursor.new(std.bytes.of_str(text))
+            let id = try { cursor.field("id")?.as_str()? } catch {
+                _ => fail Problem { message: "$path: missing or invalid device id" }
+            }
+            if id != "zone-sampler" && find_entry(all, id).is_none() {
+                fail Problem { message: "$path: no sound or missing reason for $id" }
+            }
+        }
+    }
+}
+
 /// Selects the requested ids (or all mapped entries if `ids` is empty).
 pub fn select_entries(ids: [str]) -> Vec<SoundEntry> fails { Problem } {
     let all = sound_entries()
@@ -257,6 +280,7 @@ pub fn build_sounds(
     let plugins_abs = std.path.resolve(plugins_dir)?
     let live_abs = std.path.resolve(live_mix_dir)?
     let lang_abs = resolve_lang_dir(plugins_abs, lang_dir_opt)?
+    check_manifests(live_abs)?
 
     std.sys.Fs.make_dir_all(out_abs)?
     std.sys.Fs.make_dir_all(scratch_abs)?
@@ -264,13 +288,14 @@ pub fn build_sounds(
     let entries = select_entries(ids)?
     let sounds: Vec<town.sound.About> = []
     for entry in entries {
-        let spec = load_device_spec(live_abs, entry.id)?
         if entry.kkf_path.is_empty() {
+            let spec = load_device_spec(live_abs, entry.id)?
             sounds.push(build_missing_about(spec, entry))
             std.sys.Stdio.eprintln("skip  ${entry.id} (${entry.missing})")
             continue
         }
         let compiled = run_kkf_compile(plugins_abs, entry.kkf_path, scratch_abs, entry.id)?
+        let spec = if entry.kkf_only { wind_spec(entry, compiled.info) } else { load_device_spec(live_abs, entry.id)? }
         let lib_name = "${entry.id}${lib_suffix()}"
         let lib_path = std.path.join(out_abs, lib_name)
         compile_kkf_library(compiled.plugin_dir, lib_path)?
