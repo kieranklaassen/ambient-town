@@ -163,6 +163,8 @@ pub struct Heard {
     pub first: u64
     /// Where in the piece it sounded, with the latency taken off. None while the piece stands still.
     pub at: Option<f64>
+    /// Frames already subtracted from `at`. Record waits this long at Stop.
+    pub lag_frames: u64 = 0
     /// Seconds of the piece for each second of sound. A block is cut where this changes.
     pub speed: f64 = 1.0
     /// Whether this is the first block after a seek, also a seek to where the piece already was.
