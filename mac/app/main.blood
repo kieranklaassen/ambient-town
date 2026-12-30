@@ -91,7 +91,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
 }
 
 // Does what was asked, and says what became of it. Edits, files and recording follow with the parts they need.
-priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> town.desk.Outcome needs { std.sys.Fs, ui.desktop.Host, town.sound.Library, town.sound.Dsp, std.Unsafe } {
+priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> town.desk.Outcome needs { std.sys.Fs, std.sys.Clock, ui.desktop.Host, town.sound.Library, town.sound.Dsp, std.Unsafe } {
     match move ask {
         .Play => {
             s.engine.play(s.town.at)
@@ -118,6 +118,12 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
         .Brush(source) => s.town.brush = move source
         .Carry(carried) => s.town.carried = move carried
         .Open { path } => return open(mut s, move path)
+        .Save => { let file = s.town.file.clone(); return save(mut s, move file) }
+        .SaveAs { path } => return save(mut s, move path)
+        .SaveFile { name, bytes } => {
+            let .Some(file) = place(mut s, name, []) else { return .Refused { why: "" } }
+            std.sys.Fs.write(file, bytes) catch { _ => { return .Refused { why: "The file could not be written." } } }
+        }
         .Replace(piece) => put(mut s, move piece, .None)
         .Give { source, frames } => s.engine.give(source, move frames)
         .Listen { from } => {
@@ -159,6 +165,25 @@ priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs
                 s.town.piece.session.takes = .List { items: takes }
                 s.town.piece.assets.insert(move file, move wav)
                 s.engine.give(source, move frames)
+            }
+            .Forget { source, remove } => {
+                let .List { items } = s.town.piece.session.takes else { return .Refused { why: "This piece keeps its takes in a way this app does not know." } }
+                if plays(s.town.piece.session.score, source) { return .Refused { why: "A stroke still plays this take." } }
+                s.history.amends(mut s.town.piece.session.score, remove)?
+                let takes = std.buf.new<std.json.Value>()
+                for i in 0..items.len() {
+                    let take = items[i].clone()
+                    let id = take.get("sampleId") catch { _ => .Null }
+                    if id.as_u64() is .Some(n) { if "$n" == source {
+                        let file = take.get("file") catch { _ => .Null }
+                        if file.as_str() is .Some(path) { let _ = s.town.piece.assets.remove(path) }
+                        continue
+                    } }
+                    takes.push(move take)
+                }
+                s.town.piece.session.takes = .List { items: move takes }
+                let _ = s.town.shapes.remove(source)
+                s.engine.forget(source)
             }
             _ => return .Refused { why: "That does not change the piece." }
         }
@@ -210,6 +235,38 @@ priv fn open(mut s: State, move path: Option<str>) -> town.desk.Outcome needs { 
         town.score.Unreadable.NotASession => .Refused { why: "That file holds no piece of Ambient Town." }
         town.score.Unreadable.TooNew { .. } => .Refused { why: "That piece was made with a newer Ambient Town." }
     }
+}
+
+// Whether a stroke on the field plays a source.
+priv fn plays(score: town.score.Score, source: str) -> bool {
+    for track in score.tracks {
+        let .Audio { clips, .. } = track else { continue }
+        for c in clips { if c.source_id == source { return true } }
+    }
+    false
+}
+
+// Asks the person where a file goes.
+priv fn place(mut s: State, name: str, move extensions: Vec<str>) -> Option<str> needs { ui.desktop.Host } {
+    s.away = true
+    ui.desktop.save_file(ui.desktop.SaveFileOptions { default_name: .Some(name.clone()), allowed_extensions: extensions }) catch { _ => .None }
+}
+
+// Writes the piece to a file, and stays on that file. The file is replaced only once the new one is whole.
+priv fn save(mut s: State, move path: Option<str>) -> town.desk.Outcome needs { std.sys.Fs, std.sys.Clock, ui.desktop.Host } {
+    let file = match move path {
+        .Some(path) => path
+        .None => {
+            let .Some(picked) = place(mut s, "${s.town.piece.session.name}.ambient", ["ambient"]) else { return .Refused { why: "" } }
+            picked
+        }
+    }
+    s.town.piece.session.saved_at = .Str { value: std.time.format_rfc3339(std.sys.Clock.wall()) }
+    let bytes = s.town.piece.write() catch { _ => { return .Refused { why: "The piece could not be put into a file." } } }
+    std.sys.Fs.write(file, bytes) catch { _ => { return .Refused { why: "The file could not be written." } } }
+    s.town.file = .Some(move file)
+    s.town.unsaved = false
+    .Done
 }
 
 // Keeps `Look` coming while the piece plays or something is listened to.
@@ -318,7 +375,9 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
             for heard in move blocks { cmds.send(Msg.Takes(.Heard(move heard))) }
             s.town.at = s.engine.at()
             s.engine.levels(mut s.town.levels)
-            cmds.after(std.time.millis(33), .Look)
+            // Each look draws the window. While only the ears of Keep are open, four a second will do.
+            let still = s.town.playing is .Stopped && quiet && s.town.bounce is .None
+            cmds.after(std.time.millis(if still { 250 } else { 33 }), .Look)
         }
     }
     s.asked = asks.next
@@ -328,7 +387,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
     for request in move turn {
         let (id, by) = (request.id, request.by)
         // While a hand moves, what others ask of the piece waits. Undo does not: it ends the move and takes it back.
-        let edits = request.ask is .Edit(_) || request.ask is .Moving(_) || request.ask is .Cancel || request.ask is .Redo
+        let edits = request.ask is .Edit(_) || request.ask is .Moving(_) || request.ask is .Cancel || request.ask is .Redo || request.ask is .Forget { .. }
         if edits && s.history.is_moving() && s.mover != .Some(by) {
             s.held.push(move request)
             continue
@@ -350,6 +409,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
             .Undo => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Undo) })
             .Redo => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Redo) })
             .Store { take, file, wav, source, frames, prepare } => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Store { take: move take, file: move file, wav: move wav, source: move source, frames: move frames, prepare: move prepare }) })
+            .Forget { source, remove } => tell(mut cmds, by, town.desk.Answer { id, outcome: change(mut s, .Forget { source: move source, remove: move remove }) })
             .Bounce { path, from, to, pass } => {
                 if mixer.busy() { tell(mut cmds, by, town.desk.Answer { id, outcome: .Refused { why: "Another file is still being made." } }) } else {
                     mixer.start(s.engine.job(s.town.piece.session.score, [], from, to, pass, Map.new()), path, id, by)

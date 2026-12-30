@@ -2,7 +2,7 @@
 namespace town.panels
 
 @derive(Eq)
-pub enum Msg { Begin, Answer(town.desk.Answer), Do(town.desk.Errand), Play, Stop, Open, Undo, Redo }
+pub enum Msg { Begin, Answer(town.desk.Answer), Do(town.desk.Errand), Play, Stop, Open, Save, SaveAs, Undo, Redo }
 
 pub struct State { pub bottom: bool = true }
 
@@ -16,6 +16,8 @@ pub fn top(_s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
             color: .Some(if on { l.on_accent } else { l.text }), bg: .Some(if on { l.accent } else { l.raised })
         }), if on { .Stop } else { .Play })
         v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .Open)
+        v.key(ui.KeyIn.Char { ch: 's' }, ui.Mods { cmd: true }, .Save)
+        v.key(ui.KeyIn.Char { ch: 's' }, ui.Mods { cmd: true, shift: true }, .SaveAs)
         v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
         v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Redo)
         v.key(ui.KeyIn.Space, ui.Mods {}, if on { .Stop } else { .Play })
@@ -49,6 +51,8 @@ pub fn on(mut _s: town.panels.State, _desk: town.desk.Town, move msg: town.panel
         .Undo => { let _ = out.ask(.Undo) }
         .Redo => { let _ = out.ask(.Redo) }
         .Open => { let _ = out.ask(.Open { path: .None }) }
+        .Save => { let _ = out.ask(.Save) }
+        .SaveAs => { let _ = out.ask(.SaveAs { path: .None }) }
         .Begin | .Answer(_) => {}
         .Do(errand) => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } }) }
     }
