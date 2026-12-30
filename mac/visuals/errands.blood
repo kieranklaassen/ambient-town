@@ -1,0 +1,219 @@
+namespace town.visuals
+
+struct Pending { to: u64, reply: town.desk.Outcome }
+struct Result { why: str = "", edit: std.json.Value = .Null, tell: std.json.Value = .Null }
+
+fn answered(mut b: Browser, move a: town.desk.Answer, mut out: town.desk.Asks) {
+    if a.outcome is .Refused { why } { b.why = why.clone() }
+    if b.waiting.remove(a.id) is .Some(p) {
+        let outcome = if a.outcome is .Refused { .. } { move a.outcome } else { move p.reply }
+        let _ = out.ask(.Reply { to: p.to, outcome: move outcome })
+    }
+}
+
+fn act(mut b: Browser, desk: town.desk.Town, set: std.json.Value, tool: str, args: std.json.Value, to: Option<u64>, mut out: town.desk.Asks) needs { std.sys.Fs } {
+    let r = run(mut b,desk,set,tool,args)
+    let reply: town.desk.Outcome = .Done
+    if r.why != "" { b.why = r.why.clone(); reply = .Refused { why: r.why.clone() } }
+    else if !r.tell.is_null() { reply = .Told(r.tell.clone()) }
+    if !r.edit.is_null() {
+        let id = save(r.edit,mut out)
+        if to is .Some(who) { b.waiting.insert(id,Pending { to: who, reply: move reply }) }
+    } else if to is .Some(who) { let _ = out.ask(.Reply { to: who, outcome: move reply }) }
+}
+
+fn flag(args: std.json.Value, key: str) -> bool { town.paint.member(args,key).as_bool() ?? false }
+
+fn describe(b: Browser, set: std.json.Value, strength: f32) -> std.json.Value {
+    let list = town.paint.member(set,"list")
+    let items = std.buf.new<std.json.Value>()
+    for i in 0..list.len() {
+        let .Some(v) = list.at_view(i) else { continue }
+        let kind = town.paint.text(v,"kind")
+        let row = std.json.object()
+        row.push("visual",.from_u64(i+1)); row.push("kind",word(kind)); row.push("name",word(style_name(b.book,kind)))
+        if i == b.picked { row.push("selected",.Bool { value: true }) }
+        if paints(b.book,kind) { row.push("variation",word(if town.paint.number(v,"variation",0.0) == 1.0 { "b" } else { "a" })) }
+        if v.get_view("world") is .Some(_) { row.push("look",town.paint.put(.Null,"name",town.paint.member(v,"called"))) }
+        else if v.get_view("preset") is .Some(p) { row.push("preset",p) }
+        let place = std.json.object()
+        let stroke = town.paint.text(v,"stroke")
+        if stroke != "" { place.push("stroke",word(stroke)) } else {
+            place.push("row",.from_u64(town.paint.number(v,"lane",0.0).to_u64()+1))
+            if town.paint.number(v,"beats",0.0) > 0.0 {
+                place.push("startBeat",.from_f64(town.paint.number(v,"beat",0.0)))
+                place.push("lengthBeats",town.paint.member(v,"beats"))
+            } else { place.push("wholePiece",.Bool { value: true }) }
+        }
+        row.push("where",place.finish()); row.push("knobs",town.paint.member(v,"knobs"))
+        items.push(row.finish())
+    }
+    let result = town.paint.put(set,"list",.Null)
+    result = town.paint.put(result,"visuals",.List { items: move items })
+    town.paint.put(result,"shown",town.paint.put(.Null,"behindStrength",.from_f64(strength.to_f64())))
+}
+
+fn look_words(look: std.json.Value) -> str {
+    let parts: Vec<str> = []
+    for key in ["size","glow","colour"] {
+        let k = town.paint.member(look,key)
+        let n = if k.at_view(0) is .Some(x) { x.as_f64() } else { k.as_f64() }
+        if n is .Some(value) { parts.push("$key ${std.f64.round(value*100.0).to_u64()}%") }
+    }
+    std.text.join(parts," · ")
+}
+
+priv fn line(x: Made, on: bool) -> std.json.Value {
+    let o = std.json.object()
+    o.push("look",word(x.id)); o.push("kind",word(x.kind)); o.push("name",word(x.name))
+    o.push("what",word(look_words(x.look)))
+    o.push("variation",word(if town.paint.number(x.look,"variation",0.0) == 1.0 { "b" } else { "a" }))
+    if on { o.push("starred",.Bool { value: true }) }
+    o.finish()
+}
+
+priv fn list_presets(b: Browser, kind: str, query: str) -> Result {
+    if kind == "" && query == "" { return Result { why: "Give kind or query." } }
+    if kind != "" && !paints(b.book,kind) { return Result { why: "Only a style has presets." } }
+    let words = query.lower().split(" ")
+    let items = std.buf.new<std.json.Value>()
+    let found: u64 = 0
+    for names in [true,false] {
+        for p in b.presets {
+            if kind != "" && p.kind != kind { continue }
+            if !contains_all(p.search,words) || contains_all(p.name.lower(),words) != names { continue }
+            found += 1
+            if found > 40 { continue }
+            let o = std.json.object()
+            o.push("kind",word(p.kind)); o.push("preset",word(p.id)); o.push("name",word(p.name)); o.push("what",word(p.what))
+            o.push("variation",word(if p.data.contains(r#""variation":1"#) { "b" } else { "a" }))
+            o.push("drawn",.Bool { value: false })
+            items.push(o.finish())
+        }
+    }
+    let o = std.json.object()
+    o.push("found",.from_u64(found)); o.push("presets",.List { items: move items })
+    Result { tell: o.finish() }
+}
+
+fn paints(book: Book, kind: str) -> bool {
+    for s in book.styles { if s.id == kind { return s.group != "bends" } }
+    false
+}
+
+priv fn picks_now(b: Browser) -> Result {
+    let items = std.buf.new<std.json.Value>()
+    for key in b.shelf.picks.stars { items.push(word(key)) }
+    let o = std.json.object()
+    o.push("starred",.List { items: move items }); o.push("recent",.List { items: std.buf.new<std.json.Value>() })
+    Result { tell: o.finish() }
+}
+
+fn run(mut b: Browser, desk: town.desk.Town, set: std.json.Value, tool: str, args: std.json.Value) -> Result needs { std.sys.Fs } {
+    let kind = town.paint.text(args,"kind")
+    let id = town.paint.text(args,"look")
+    let list = town.paint.member(set,"list")
+    let n = town.paint.member(args,"visual").as_u64() ?? 0
+    let ix = n.saturating_sub(1)
+    let v = list.at(ix) catch { _ => std.json.Value.Null }
+    if tool == "list_visual_presets" { return list_presets(b,kind,town.paint.text(args,"query").trim()) }
+    if tool == "get_picks" { return picks_now(b) }
+    if tool == "list_visual_looks" {
+        if kind != "" && style_name(b.book,kind) == "" { return Result { why: "No such style." } }
+        let saved = std.buf.new<std.json.Value>()
+        let fresh = std.buf.new<std.json.Value>()
+        for x in b.shelf.picks.library.looks { if kind == "" || x.kind == kind { saved.push(line(x,starred(b,"visual-look:${x.id}"))) } }
+        for x in b.fresh { if kind == "" || x.kind == kind { fresh.push(line(x,false)) } }
+        let o = std.json.object()
+        o.push("saved",.List { items: move saved }); o.push("justMade",.List { items: move fresh })
+        return Result { tell: o.finish() }
+    }
+    if tool == "set_starred" || tool == "delete_visual_look" || tool == "save_visual_look" {
+        let picks = b.shelf.picks.clone()
+        let result = Result {}
+        if tool == "set_starred" {
+            let key = town.paint.text(args,"key")
+            let .Some(on) = town.paint.member(args,"on").as_bool() else { return Result { why: "Give on." } }
+            if !known_star(b,key) && (on || !starred(b,key)) { return Result { why: "No such visual, preset or look." } }
+            star(mut picks,key,on)
+        } else if tool == "delete_visual_look" {
+            let found = false
+            for i in 0..picks.library.looks.len() {
+                if picks.library.looks[i].id == id {
+                    let _ = picks.library.looks.remove(i) catch { _ => break }
+                    found = true; break
+                }
+            }
+            if !found { return Result { why: "No such saved look." } }
+            star(mut picks,"visual-look:$id",false)
+        } else {
+            if (id == "") == (n == 0) { return Result { why: "Give visual or look, not both." } }
+            let look = std.json.Value.Null
+            let style = town.paint.text(v,"kind")
+            let own = town.paint.text(v,"called")
+            if id != "" {
+                for x in b.fresh { if x.id == id { look = x.look.clone(); style = x.kind.clone(); own = x.name.clone() } }
+            } else if paints(b.book,style) { look = as_look(b,v) }
+            if look.is_null() { return Result { why: "No such style or look to save." } }
+            let name = look_name(town.paint.text(args,"name"),40)
+            if name == "" {
+                if own == "" {
+                    let preset_id = town.paint.text(v,"preset")
+                    for p in b.presets { if p.kind == style && p.id == preset_id { own = p.name.clone(); break } }
+                }
+                if own == "" { own = "My ${style_name(b.book,style)}" }
+                name = look_name(own,40)
+                let stem = look_name(own,36)
+                for i in 0..(picks.library.looks.len()+1) {
+                    let taken = false
+                    for x in picks.library.looks { if x.kind == style && x.name.lower() == name.lower() { taken = true } }
+                    if !taken { break }; name = "$stem ${i+2}"
+                }
+            }
+            let x = remember(mut picks,style,name,look,flag(args,"star"))
+            result.tell = line(x,flag(args,"star"))
+            if id == "" {
+                let named = town.paint.put(town.paint.put(v,"called",word(name)),"world",town.paint.member(look,"world"))
+                result.edit = town.paint.replace(set,ix,named)
+            }
+        }
+        if !keep(mut b.shelf,move picks) { return Result { why: "Could not write the saved looks and stars. The file was left alone." } }
+        if tool == "set_starred" { return picks_now(b) }
+        b.title = ""
+        return result
+    }
+    if tool == "set_visual_look" {
+        let palette = town.paint.text(args,"palette")
+        let next = set.clone()
+        if palette != "" {
+            let known = false
+            for p in b.book.palettes { if p.id == palette { known = true } }
+            if !known { return Result { why: "No such palette." } }
+            next = town.paint.put(next,"palette",word(palette))
+        }
+        if args.get_view("grain") is .Some(g) {
+            let grain = g.as_f64() ?? -1.0
+            if grain < 0.0 || grain > 1.0 { return Result { why: "Grain goes from 0 to 1." } }
+            next = town.paint.put(next,"grain",g)
+        } else if palette == "" { return Result { why: "Give palette or grain." } }
+        return Result { edit: move next }
+    }
+    if tool == "add_visual" {
+        if list.len() >= 24 || !draws(kind) { return Result { why: "The piece is full or this style cannot be drawn yet." } }
+        return changed(b,desk,set,list.len(),fresh_visual(list),args)
+    }
+    if tool == "remove_visual" && flag(args,"all") {
+        if n != 0 { return Result { why: "Give visual or all, not both." } }
+        return Result { edit: town.paint.put(set,"list",.List { items: std.buf.new<std.json.Value>() }) }
+    }
+    if n == 0 || v.is_null() { return Result { why: "No such visual." } }
+    if tool == "remove_visual" { return Result { edit: town.paint.replace(set,ix,.Null) } }
+    if tool == "update_visual" { return changed(b,desk,set,ix,v,args) }
+    if tool == "randomize_visual" {
+        let style = town.paint.text(v,"kind")
+        if !paints(b.book,style) { return Result { why: "Only a style has looks." } }
+        let x = chance(mut b,style,town.paint.number(v,"variation",0.0).to_u64())
+        return Result { edit: town.paint.replace(set,ix,randomized(b,v,x.look)), tell: town.paint.put(line(x,false),"visual",.from_u64(n)) }
+    }
+    Result { why: "The Mac app cannot do this yet." }
+}

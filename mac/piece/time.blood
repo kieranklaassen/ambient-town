@@ -56,12 +56,8 @@ priv fn cut_field(all: Vec<Stroke>, end: f64) -> Vec<Stroke> {
 priv fn timed_sound(sound: town.score.Source) -> bool {
     let n = sample_number(sound.id)
     if "$n" != sound.id { return false }
-    if n >= VARIANT {
-        let code = (n - VARIANT) % SOUND_SPAN
-        let level = code % SEED_SPAN / CHORD
-        if level > 7 || (code % CHORD == 0 && (level == 0 || level == 4 || code >= SEED_SPAN)) { return false }
-        return keeps_time("${FACTORY + (n - VARIANT) / SOUND_SPAN}")
-    }
+    if town.score.variant_sound(sound.id) is .Some(base) { return keeps_time(base) }
+    if n >= 1000000000000000 { return false }
     // A way pass names its listed sound in the source, not in its hashed id.
     if n >= 4 * FACTORY && entry(sound.meta, "of").as_f64() is .Some(id) && id >= 0.0 && id < 2e9 && id.floor() == id { return keeps_time("${id.to_u64()}") }
     keeps_time(sound.id)

@@ -48,10 +48,13 @@ fn mix_result(c: Call, score: town.score.Score) -> str {
     let rows: Vec<str> = []
     let fixed: Vec<str> = []
     let controls: Vec<str> = [control_row("master.gain", "Master Gain", score.master.level)]
+    let all = town.piece.strokes(score)
     for track in score.tracks {
-        if track is .Audio { id, name, strip, clips, .. } && id.starts_with("brush-") {
+        if track is .Audio { id, name, strip, .. } && id.starts_with("brush-") {
             let sound = std.text.parse_i64(id[6..id.len()]) catch { _ => continue }
-            let row = "{\"soundId\":$sound,\"name\":${quote(name)},\"strokes\":${clips.len()},\"level\":${strip.level},\"pan\":${strip.pan},\"mute\":${strip.mute},\"solo\":${strip.solo}}"
+            let strokes: u64 = 0
+            for x in all { if x.source == id[6..id.len()] { strokes += 1 } }
+            let row = "{\"soundId\":$sound,\"name\":${quote(name)},\"strokes\":$strokes,\"level\":${strip.level},\"pan\":${strip.pan},\"mute\":${strip.mute},\"solo\":${strip.solo}}"
             if field(c.args, "soundId").as_i64() == .Some(sound) { return row }
             rows.push(move row)
         }
