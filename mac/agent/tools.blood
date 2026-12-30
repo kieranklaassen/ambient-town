@@ -60,7 +60,7 @@ fn prepare(mut c: Call, desk: town.desk.Town, serial: u64, mut offers: Offers) -
     let ops: Vec<town.score.Operation> = []
     let label = match c.name {
         "get_state" => return .Some(.Have { part: .Field, tool: "get_loop_offer", with: json("{}") })
-        "get_mix" | "list_strokes" | "list_sounds" | "get_sound" => return .None
+        "get_mix" | "list_strokes" => return .None
         "set_agent_key" | "set_agent_model" | "set_outside_agent" => return .Some(.Have { part: .Agent, tool: c.name.clone(), with: c.args.clone() })
         "set_theme" => return .Some(.Dress(scheme(text(c.args, "theme"))?))
         "new_session" => return .Some(.New)
@@ -139,6 +139,13 @@ const LOOP_OFFER_HINT: str = "A sound dropped on the field is longer than the lo
 
 /// Both agents wait for Field to choose the last whole sound that needs a longer loop.
 fn Call.complete(mut c: Call, answer: town.desk.Outcome, desk: town.desk.Town, mut out: town.desk.Asks) -> Option<str> {
+    // A file can carry a source missing from Library. Never mask other refusals.
+    if c.name == "get_sound" && answer is .Refused { why } && why.starts_with("There is no sound ") && !flag(c.args, "analyze") {
+        if field(c.args, "soundId").as_i64() is .Some(id) {
+            let rows = sounds(desk.piece.session.score, .Some(id))
+            if !rows.is_empty() { return .Some(outcome(rows[0], false)) }
+        }
+    }
     if c.name == "get_state" {
         if c.body.is_empty() {
             c.body = if answer is .Told(offer) && offer is .Object { .. } { offer.encode() } else { "null" }
@@ -177,7 +184,7 @@ fn Call.complete(mut c: Call, answer: town.desk.Outcome, desk: town.desk.Town, m
 
 fn snapshot(desk: town.desk.Town, waiting: u64, loop_offer: std.json.Value, cloud: std.json.Value) -> str {
     let score = desk.piece.session.score
-    let rows = sounds(score, .Null, false)
+    let rows = sounds(score, .None)
     let offer = if loop_offer.is_null() { "" } else { ",\"loopOffer\":${loop_offer.encode()}" }
     let hints = if loop_offer.is_null() { "" } else { ",\"hints\":[${quote(LOOP_OFFER_HINT)}]" }
     let session = field(cloud, "session")
@@ -213,20 +220,6 @@ fn snapshot(desk: town.desk.Town, waiting: u64, loop_offer: std.json.Value, clou
 fn result(c: Call, desk: town.desk.Town) -> str {
     let score = desk.piece.session.score
     let body = match c.name {
-        "list_sounds" | "get_sound" => {
-            if flag(c.args, "analyze") { return outcome(MISSING, true) }
-            for key in ["source", "family", "pack", "tag"] { if !field(c.args, key).is_null() { return outcome(MISSING, true) } }
-            let rows = sounds(score, c.args, true)
-            if c.name == "get_sound" {
-                if rows.is_empty() { return outcome("That sound is not in the piece.", true) }
-                return outcome(rows[0], false)
-            }
-            let offset = field(c.args, "offset").as_u64() ?? 0
-            let limit = field(c.args, "limit").as_u64() ?? 60
-            let page: Vec<str> = []
-            for i in offset..rows.len() { if page.len() >= limit { break }; page.push(rows[i].clone()) }
-            "{\"total\":${rows.len()},\"offset\":$offset,\"sounds\":${array(page)}}"
-        }
         "undo" | "redo" => {
             let bpm = tempo(score)
             let changed = if bpm == c.before { "" } else { ",\"bpm\":$bpm,\"loopLengthSec\":${(length(score)*10000.0).round()/10000.0},\"beatSec\":${(600000.0/bpm).round()/10000.0}" }
@@ -234,7 +227,7 @@ fn result(c: Call, desk: town.desk.Town) -> str {
         }
         "save_now" => r#"{"save":"saved"}"#
         "open_session_file" | "save_session_file" => {
-            let more = if c.name == "open_session_file" { ",\"strokes\":${count(score)},\"sounds\":${sounds(score, .Null, false).len()}" } else { "" }
+            let more = if c.name == "open_session_file" { ",\"strokes\":${count(score)},\"sounds\":${sounds(score, .None).len()}" } else { "" }
             "{\"name\":${quote(desk.piece.session.name)},\"file\":${std.json.encode(desk.file)}$more}"
         }
         "list_proposals" | "propose_strokes" => c.body.clone()
@@ -251,20 +244,17 @@ fn result(c: Call, desk: town.desk.Town) -> str {
     outcome(body, false)
 }
 
-fn sounds(score: town.score.Score, args: std.json.Value, detail: bool) -> Vec<str> {
+fn sounds(score: town.score.Score, only: Option<i64>) -> Vec<str> {
     let rows: Vec<str> = []
     let all = town.piece.strokes(score)
     for source in score.sources {
         let id = std.text.parse_i64(source.id) catch { _ => continue }
-        if (field(args, "soundId").as_i64() ?? id) != id { continue }
+        if only is .Some(wanted) && wanted != id { continue }
         let name = text(source.meta ?? .Null, "name")
         let kind = field(source.analysis ?? .Null, "kind")
-        if !std.text.lower(name).contains(std.text.lower(text(args, "query"))) { continue }
-        if !field(args, "kind").is_null() && field(args, "kind") != kind { continue }
         let strokes: u64 = 0
         for stroke in all { if stroke.source == source.id { strokes += 1 } }
-        if field(args, "onTimeline").as_bool() is .Some(on) && on != (strokes > 0) { continue }
-        let more = if detail { ",\"kind\":${kind.encode()},\"durationSec\":${std.json.encode(source.duration_sec)}" } else { "" }
+        let more = if only.is_some() { ",\"kind\":${kind.encode()},\"durationSec\":${std.json.encode(source.duration_sec)}" } else { "" }
         rows.push("{\"soundId\":$id,\"name\":${quote(name)},\"strokes\":$strokes$more}")
     }
     rows
