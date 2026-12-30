@@ -10,7 +10,7 @@ fn only(v: std.json.Value, allowed: [str]) fails { town.piece.Refused } {
         if !known { fail .DoesNotFit { why: "The field does not support ${keys[i]} here yet." } }
         let value = argument(v, keys[i])
         let valid = match keys[i] {
-            "snap" | "triplets" | "click" | "all" | "whole" | "another" | "plain" => value.as_bool().is_some()
+            "snap" | "triplets" | "click" | "all" | "whole" | "another" | "plain" | "extend" => value.as_bool().is_some()
             "marker" => value.as_u64() is .Some(n) && n > 0
             "soundId" | "shiftRows" => value.as_i64().is_some()
             "shiftSec" => value.as_f64().is_some()

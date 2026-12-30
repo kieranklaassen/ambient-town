@@ -95,7 +95,7 @@ fn timeline_edit(mut s: State, desk: town.desk.Town, command: Command, serial: u
                 let a = end
                 let b = 0.0f64
                 for c in group { a = std.f64.min(a, c.start_sec); b = std.f64.max(b, c.start_sec + c.duration_sec) }
-                if s.part is .Some(range) && range.ids == stroke_ids(group) { a = range.a; b = range.b }
+                if s.part is .Some(range) { a = range.a; b = range.b }
                 let change = town.piece.loop_around(score, a, b)?
                 if !change.operations.is_empty() { return settled_loop(score, move change)? }
             }
