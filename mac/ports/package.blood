@@ -2,7 +2,7 @@
 Package {
     name: "town.ports"
     caps: [.Env, .Fs, .Clock]
-    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "town.desk" }, Dep { name: "town.pro" }, Dep { name: "town.score" }, Dep { name: "town.sound", allow_ffi: true }]
+    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }, Dep { name: "town.desk" }, Dep { name: "town.pro" }, Dep { name: "town.score" }, Dep { name: "town.sound", allow_ffi: true }]
     ffi: Ffi {
         symbols: ["MIDI*", "CFString*", "CFRelease", "town_midi_read", "town_midi_changed", "AudioObject*", "town_devices_changed", "town_mic_answer", "AVCaptureDevice", "authorizationStatusForMediaType:", "requestAccessForMediaType:completionHandler:"]
         macos: Link { frameworks: ["CoreMIDI", "CoreFoundation", "CoreAudio", "AVFoundation"] }

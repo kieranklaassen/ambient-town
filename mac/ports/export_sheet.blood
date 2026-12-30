@@ -1,0 +1,141 @@
+namespace town.ports
+
+priv fn stepper(mut v: ui.View<Msg>, l: town.pro.Look, title: str, words: str, value: str,
+                move less: Msg, move more: Msg, low: bool, high: bool) {
+    line(mut v, l, title) { mut v =>
+        cell(mut v, l, "less", "−", "$title: less, $value", words, less.clone(), false, low)
+        v.text_box("value", value, .Fixed { pt: 58.0 }, .Fixed { pt: l.row }, v.style(ui.Style {
+            font: l.font(l.text_size, .Regular, .Center), color: .Some(l.text)
+        }))
+        cell(mut v, l, "more", "+", "$title: more, $value", words, more.clone(), false, high)
+    }
+}
+
+priv fn seconds(mut v: ui.View<Msg>, l: town.pro.Look, settings: Settings, rise: bool, busy: bool) {
+    let n = if rise { settings.fade_in_sec } else { settings.fade_sec }
+    let shorter = settings.clone()
+    let longer = settings.clone()
+    let down = clamp_fade_sec(((n - 1.0) / 5.0).floor() * 5.0)
+    let up = clamp_fade_sec(((n / 5.0).floor() + 1.0) * 5.0)
+    if rise { shorter.fade_in_sec = down; longer.fade_in_sec = up }
+    else { shorter.fade_sec = down; longer.fade_sec = up }
+    stepper(mut v, l, if rise { "Comes in over" } else { "Fades out over" },
+        if rise { "How many seconds the piece takes to come in, 1 to 120. It is never longer than the passes of the file, and adds nothing to the file’s length." }
+        else { "How many seconds the fade takes, 1 to 120. It starts where the last pass ends: the piece plays on under it, and the file ends in silence." },
+        "${n.to_u64()} s", .Configure(move shorter), .Configure(move longer), busy || n <= 1.0, busy || n >= 120.0)
+}
+
+// A tail has no fixed length. Give it (or the next turn of a loop) the last 12 percent.
+priv fn outline(mut v: ui.View<Msg>, l: town.pro.Look, p: Settings, length: f64, words: str, progress: f64) {
+    let rise = p.rise(length)
+    let fade = if p.shape == "fade-out" { p.fade_sec } else { 0.0 }
+    let end = if fade > 0.0 { length / (length + fade) } else { 0.88 }
+    v.canvas("outline", ui.Size { w: 412.0, h: 24.0 }) { mut c, _ =>
+        // Leave room for the pass marks in the canvas's 256 strokes.
+        for i in 0..206u64 {
+            let x = (i.to_f64() + 0.5) / 206.0
+            let t = x * length / end
+            let h = 1.0
+            if t < rise { h = 0.5 * (1.0 - std.f64.cos(std.f64.PI * t / rise)) }
+            if x > end {
+                let a = (1.0 - x) / (1.0 - end)
+                if fade > 0.0 { h = 0.5 * (1.0 - std.f64.cos(std.f64.PI * a)) }
+                else if p.shape != "loop" { h = a * a }
+            }
+            let ink = if x <= progress { l.accent } else if fade == 0.0 && x > end { l.accent_soft } else { ui.Color.mix_srgb(l.raised, l.accent, 0.65) }
+            let half = h.to_f32() * 12.0
+            let at = i.to_f32() * 2.0 + 1.0
+            c.line(ui.canvas.Pt.new(at, 12.0 - half), ui.canvas.Pt.new(at, 12.0 + half), ui.canvas.StrokeStyle { width: 2.0, ink })
+        }
+        for i in 1..p.passes {
+            let x = (end * 412.0 * i.to_f64() / p.passes.to_f64()).to_f32()
+            c.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, 24.0), ui.canvas.StrokeStyle { width: 1.0, ink: l.raised })
+        }
+    }
+    explain(mut v, "The file", words)
+}
+
+fn export_rows(mut v: ui.View<Msg>, l: town.pro.Look, s: State, desk: town.desk.Town) {
+    let sec = desk.piece.session.score.transport.brace.length_sec ?? 32.0
+    let most = max_export_passes(sec)
+    let p = s.settings.clone()
+    p.passes = std.num.min(p.passes, most)
+    let busy = s.phase is .Some(_)
+    line(mut v, l, "Format") { mut v =>
+        for (key, label, words) in [
+            ("wav", "WAV", "The render as it is: every sample, at the rate the engine runs. The file to keep, to master from and to upload."),
+            ("mp3", "MP3", "A small file to pass on, at the highest quality an MP3 has. It cannot start and stop on the sample, so a loop that must close exactly is a WAV."),
+            ("both", "Both", "The WAV and the MP3 from one render, so they are the same sound, saved side by side under one name.")
+        ] {
+            let next = p.clone(); next.format = key.clone()
+            cell(mut v, l, key, label, label, words, .Configure(move next), p.format == key, busy)
+        }
+    }
+    line(mut v, l, "Shape") { mut v =>
+        for (key, label, words) in [
+            ("one-shot", "One shot", "A file to play once. It starts on the first pass and the reverb and delays ring out after the last, for up to 30 seconds, so it ends where the sound does."),
+            ("loop", "Loop", "A file to play round and round. What rings on from the end lies under the start, and the file stops dead on the loop’s edge."),
+            ("fade-out", "Fade out", "A file to play once, with an ending. Every pass is heard whole, then the piece plays on while the file is turned down slowly to silence, and ends there.")
+        ] {
+            let next = p.clone(); next.shape = key.clone()
+            cell(mut v, l, key, label, label, words, .Configure(move next), p.shape == key, busy)
+        }
+    }
+    if p.shape == "fade-out" { seconds(mut v, l, p, false, busy) }
+    let looped = p.shape == "loop"
+    line(mut v, l, "Fade in") { mut v =>
+        for (key, label, words) in [("off", "Off", "The piece comes in at once."), ("whole", "Whole piece", "The file starts in silence and the whole piece comes up slowly, as one turn of the fader, over the seconds set below.")] {
+            let next = p.clone(); next.fade_in = key.clone()
+            cell(mut v, l, key, label, "Fade in: $label", if looped { "A loop has no fade in: its start follows its end." } else { words.clone() }, .Configure(move next), p.fade_in == key, busy || looped)
+        }
+        cell(mut v, l, "layers", "By layer", "By layer", "The Mac app cannot fade in by layer yet.", .Close, false, true)
+    }
+    if p.fade_in == "whole" {
+        if looped { note(mut v, l, "loop", "Not in a loop") } else { seconds(mut v, l, p, true, busy) }
+    }
+    let fewer = p.clone(); fewer.passes -= 1
+    let more = p.clone(); more.passes += 1
+    stepper(mut v, l, "Passes", "How many times the piece plays through, from 1 to $most at this length and tempo.", "${p.passes}", .Configure(move fewer), .Configure(move more), busy || p.passes == 1, busy || p.passes == most)
+    let length = sec * p.passes.to_f64()
+    let after = match p.shape { "one-shot" => " + tail", "fade-out" => " + ${format_duration(p.fade_sec)} fade", _ => "" }
+    let words = "${format_duration(length)}$after"
+    v.spacer("gap", .Fill, .Fixed { pt: 4.0 })
+    outline(mut v, l, p, length, "${p.passes} passes: $words.", if s.phase == .Some(.Rendering) { desk.bounce ?? 0.0 } else { 0.0 })
+    if s.phase is .Some(phase) {
+        if phase == .Measuring { note(mut v, l, "writing", "Measuring loudness and writing the files…") }
+        else {
+            let progress = if desk.bounce is .Some(f) { "Rendering ${(100.0 * f).round().to_u64()}%" } else { "Rendering…" }
+            v.row("render", ui.Box { align: .Center }) { mut v =>
+                v.text_box("progress", if s.cancelling { "Calling off…" } else { progress.clone() }, .Fill, .Hug, v.style(l.words(l.text, l.text_size)))
+                cell(mut v, l, "cancel", "Call off", "Call off", "Stops this render without saving a file.", .CallOff, false, s.cancelling)
+            }
+        }
+        return
+    }
+    let (label, format) = match p.format {
+        "wav" => ("Export WAV", "24-bit, 48 kHz")
+        "mp3" => ("Export MP3", "320 kbps, 48 kHz")
+        _ => ("Export WAV and MP3", "24-bit and 320 kbps, 48 kHz")
+    }
+    v.row("foot", ui.Box { align: .Center }) { mut v =>
+        v.col("makes", ui.Box { gap: 2.0 }) { mut v =>
+            v.text("length", words, v.style(l.words(l.text, l.text_size)))
+            note(mut v, l, "format", format)
+        }
+        town.pro.main_button(mut v, "run", label, town.pro.Press {}, info(label, "Renders $words of the piece through the same mix and effects, with held notes and playing chords, and saves to your downloads."), l, { move i => Msg.Say(move i) }, .Export(p.clone()))
+    }
+    match s.result {
+        .None => {}
+        .Some(.Failed(why)) => note(mut v, l, "reason", why, true)
+        .Some(.Saved(file)) => {
+            v.text("saved", "Exported", v.style(l.words(l.text, l.text_size)))
+            for item in file.files {
+                line(mut v, l, item.name) { mut v =>
+                    cell(mut v, l, "show", "Show in Finder", "Show ${item.name} in Finder", "Selects the saved file in Downloads.", .Reveal(item.path.clone()))
+                }
+            }
+            note(mut v, l, "figures", "${format_duration(file.length)} · ${format_lufs(file.level.integrated_lufs)} · peak ${format_db(level_db(file.level.true_peak))} · took ${format_took(file.took_ms)}")
+            if file.warning is .Some(warning) { note(mut v, l, "warning", warning, true) }
+        }
+    }
+}
