@@ -21,32 +21,32 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 |---|---|---|---|
 | See the instruments of your own making, and which one the piece plays | list_instruments | no | The errand lists local recipes and reads the score's choice. Blood tests open a piece, keep its recording and list the instrument after changing pieces, using an in-memory file system. No list on screen. |
 | Hear a made instrument before loading it | audition_instrument, stop_audition | no | A Blood test checks lookup and refusal. There is no preview to play or stop. |
-| Play a made instrument under the keys | load_instrument | no | The errand checks the instrument and refuses in tests. A comparison with the Zone Sampler picked the same zones for 14,400 notes. No sound is loaded under the keys. |
+| Play a made instrument under the keys | load_instrument | no | The errand checks the instrument and refuses in tests. A comparison with the Zone Sampler picked the same zones for 33,600 random notes. No sound is loaded under the keys. |
 | Rename a made instrument | rename_instrument | no | In a Blood test the new name survives reopening a piece with the old name. No control yet. |
 | Open an instrument file as an instrument of your own: an .sfz or a .dspreset with its samples |  | no |  |
 | Load less of an instrument file that did not fit the sample memory, or put its note away | import_instrument | no |  |
 | Export a made instrument as an SFZ or a .dspreset file with its samples | export_instrument | no |  |
 | Delete a made instrument | delete_instrument | no | Blood tests check refusal while the piece plays it and deletion afterwards. No control yet. |
 | Open the sounds of a made instrument: see where each starts and stops, its fades and its level | edit_instrument_sounds | no | The errand reports seconds and dB in Blood tests. There is no editor on screen. |
-| Trim a sound of a made instrument: set where the sample starts and where it stops | edit_instrument_sounds | no | The cuts and adjusted zones matched the page on 600 random recipes. No editor or playback yet. |
+| Trim a sound of a made instrument: set where the sample starts and where it stops | edit_instrument_sounds | no | The cuts and adjusted zones matched the page on 1,400 random recipes. No editor or playback yet. |
 | Fade a sound of a made instrument in and out | edit_instrument_sounds | no | Blood tests check overlapping fades and the samples in both channels. No editor or playback yet. |
-| Set the level of one sound of a made instrument beside the others | edit_instrument_sounds | no | The edited levels and zone maps matched the page on 600 random recipes. No editor or playback yet. |
+| Set the level of one sound of a made instrument beside the others | edit_instrument_sounds | no | The edited levels and zone maps matched the page on 1,400 random recipes. No editor or playback yet. |
 | Give every sound of a made instrument the same fades | edit_instrument_sounds | no | The errand accepts a fade without a sound name. Tested on a one-sound instrument only. No editor yet. |
 | Hear one sound of a made instrument as it is edited | edit_instrument_sounds, stop_audition | no | A Blood test checks refusal of hear. No playback yet. |
-| Put a sound of a made instrument, or every sound, back as it was made | edit_instrument_sounds | no | A Blood test checks that Reset asks for an empty edits list. The app still refuses Edit. |
+| Put a sound of a made instrument, or every sound, back as it was made | edit_instrument_sounds | no | A Blood test checks that Reset asks for an empty edits list. Not tried in the app, and no control yet. |
 | See where an edit of a made instrument's sounds goes: to this piece, or to the instrument in the library | edit_instrument_sounds, list_instruments | no | Blood tests answer Edit in place of the app and check that the two sets of edits stay separate. No editor yet. |
 | Save this piece's edits of a made instrument's sounds to the instrument in the library | edit_instrument_sounds | no | The errand saves to the local library in a Blood test. No control yet, and saving a session cannot refresh its recipe yet. |
 | Save a made instrument as this piece plays it as a new instrument of the library | edit_instrument_sounds | no | A Blood test checks refusal. There is no way to add the new recipe to the session with the edit. |
-| Let go of this piece's own edits of a made instrument's sounds | edit_instrument_sounds | no | A Blood test checks that Revert removes the edits field and follows the library again. The app still refuses Edit. |
+| Let go of this piece's own edits of a made instrument's sounds | edit_instrument_sounds | no | A Blood test checks that Revert removes the edits field and follows the library again. Not tried in the app, and no control yet. |
 
 ## Input, MIDI and export
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
 | Record takes with or without the input's effects; let earlier layers fade each pass | set_input_source | no | Tests switch taps mid-pass and remember the device, channels, effects and layer fade. The engine has no input or device list yet. |
-| Record the live input onto the field, in time with the loop; on and off while the loop plays | set_recording | no | `set_recording` opens the input, records and lays each pass, in tests with made-up sound. The engine has no input yet, and the app still refuses `Store` and `Edit`. |
+| Record the live input onto the field, in time with the loop; on and off while the loop plays | set_recording | no | `set_recording` opens the input, records and lays each pass, in tests with made-up sound. The app now takes `Store` and `Edit`, but the engine has no input yet, so no real take was made. |
 | Read why Record did not start, and go to the Mic tab from there | set_recording, get_live_input, show_channel | no | `set_recording` says why. The Mic tab is not drawn yet. |
-| Keep everything that was just played as strokes, with nothing armed | keep_played | no | `keep_played` keeps each section, in tests with made-up sound. The engine hands over no sound yet, and the app still refuses `Store` and `Edit`. The notes that were played are not kept yet. |
+| Keep everything that was just played as strokes, with nothing armed | keep_played | no | `keep_played` keeps each section, in tests with made-up sound. The app now takes `Store` and `Edit`, but the engine hands over no sound yet, so nothing real was kept. The notes that were played are not kept yet. |
 | See what is being played on the field, notes and sound, and press a section to keep it | set_keep_source, keep_played | no | The ghosts are published for the field to draw, without notes. No sound comes to make them from yet. |
 | Keep what was just played into the live input, with nothing recording | keep_played, set_keep_source | no | Tests keep the dry input in place of the wet one. The engine hands over no sound yet. |
 | Choose what Keep listens to: everything played, the keys, the mic, all painted sound, or the mix | set_keep_source | no | `set_keep_source` changes it and answers in the app on a Mac. Tests restore the choice from `takes.json` in memory on Linux. The engine hands over no sound yet. |
