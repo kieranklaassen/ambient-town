@@ -5,7 +5,7 @@ namespace town.desk
 @derive(Eq)
 pub enum Hand { Nothing, Strip { owner: str }, Clips { track: str, ids: Vec<str> }, Device { id: str } }
 
-pub enum Playing { Stopped, Playing, Recording }
+pub enum Playing { Stopped, Playing }
 
 /// How loud each strip is just now, from 0 to 1 and over.
 @derive(Copy)
@@ -34,6 +34,7 @@ pub struct Town {
     /// The first input and the second.
     pub inputs: [town.desk.Input; 2] = [.Off, .Off]
     pub output: town.desk.Output = town.desk.Output {}
+    pub takes: town.desk.Takes = town.desk.Takes {}
     pub perform: town.desk.Perform
     /// The file the piece is on, if it is on one.
     pub file: Option<str> = .None
@@ -90,10 +91,34 @@ pub struct Heard {
     pub first: u64
     /// Where in the piece it sounded, with the latency taken off. None while the piece stands still.
     pub at: Option<f64>
+    /// Seconds of the piece for each second of sound. A block is cut where this changes.
+    pub speed: f64 = 1.0
+    /// Whether this is the first block after a seek, also a seek to where the piece already was.
+    pub seek: bool = false
     /// Rises when the piece stops, jumps, or changes its tempo or its loop.
     pub turn: u64
     pub frames: town.sound.Frames
 }
+
+/// How far a recording is.
+@derive(Copy, Eq)
+pub enum Taking { Off, Opening, On, Finishing }
+
+/// What Keep holds on to with nothing armed.
+@derive(Copy, Eq)
+pub enum Kept { Played, Keys, Input, Strokes, Mix }
+
+/// A note as it was played, in seconds of the piece. `key` counts semitones as MIDI does and may lie between two.
+@derive(Copy, Eq)
+pub struct Struck { pub at: f64, pub sec: f64, pub key: f64 }
+
+/// A stretch that could be kept, drawn faintly on the field. A press on one is the errand `keep_played`. `open` is one that still grows.
+@derive(Eq)
+pub struct Ghost { pub from: town.desk.Kept, pub at: f64, pub sec: f64, pub row: f64, pub low: Vec<f32>, pub high: Vec<f32>, pub notes: Vec<town.desk.Struck>, pub open: bool }
+
+/// What `takes` shows the other parts.
+@derive(Eq)
+pub struct Takes { pub recording: town.desk.Taking = .Off, pub keep_from: town.desk.Kept = .Played, pub ghosts: Vec<town.desk.Ghost> = [] }
 
 /// A live input. `level` is its peak from 0 to 1, and `dropped` counts the frames that came too late. macOS may refuse the microphone, and `why` says so in words for the person.
 @derive(Eq)
@@ -160,6 +185,8 @@ pub enum Ask {
     /// `library` works these out, for every source of the piece.
     Shape { source: str, shape: town.desk.Shape }
     Brush(Option<town.score.Source>), Carry(Option<town.desk.Carried>)
+    /// `takes` says what the others may see of it.
+    Takes(town.desk.Takes)
     /// Has another part do something that only its own state knows, such as `record` of `takes`. The answer comes when that part is done.
     Have { part: town.desk.Part, tool: str, with: std.json.Value }
     /// What became of an `Errand`.
