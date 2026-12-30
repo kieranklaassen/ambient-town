@@ -609,9 +609,16 @@ test "vibe edits keep omitted settings and report a missing medium" {
         a.desk.silent = []
         let ready = ask_field(mut w, mut a, "set_vibe", std.json.Value.parse(r#"{"id":"tape"}"#)?)
         assert ready.get("heard")?.as_bool() == .Some(true)
+        a.desk.silent = ["room-drive"]
+        let dry = ask_field(mut w, mut a, "set_vibe", std.json.Value.parse(r#"{"id":"tape"}"#)?)
+        assert dry.get("heard")?.as_bool() == .Some(false)
         a.desk.silent = ["patina"]
         let fog = ask_field(mut w, mut a, "set_vibe", std.json.Value.parse(r#"{"id":"fog"}"#)?)
         assert fog.get("amount")?.as_f64() == .Some(0.38) && fog.get("heard")?.as_bool() == .Some(true)
+        a.desk.silent = ["room-drift"]
+        let still = ask_field(mut w, mut a, "set_vibe", std.json.Value.parse(r#"{"id":"fog"}"#)?)
+        assert still.get("heard")?.as_bool() == .Some(false)
+        a.desk.silent = []
         let off = ask_field(mut w, mut a, "set_vibe", std.json.Value.parse(r#"{"amount":0}"#)?)
         assert off.get("heard")?.as_bool() == .Some(false)
     }
