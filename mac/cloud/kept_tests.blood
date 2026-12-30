@@ -35,9 +35,14 @@ test "get_cloud_state is cached and following hides this Mac's session and expor
         assert count_at(field(field(v, "session"), "saved"), "sessionId") == 42
         assert text_at(field(v, "kept"), "state") == "ready"
         assert !contains_str(v.encode(), "test-token") && !contains_str(v.encode(), "https:")
-        s.line.following = true
+        assert field(v, "session").get_view("silentSounds") is .None
+        s.silent = [SilentSound { name: "Waves", why: "missing" }]
         turn(mut s, desk, ask_export(2, "get_cloud_state", .Null), b, mut a)
-        let .Reply { outcome: .Told(remote), .. } = a.all[1].ask else { assert false; return }
+        let .Reply { outcome: .Told(local), .. } = a.all[1].ask else { assert false; return }
+        assert text_at(field(local, "session"), "silentSounds") == "“Waves” is silent here: missing."
+        s.line.following = true
+        turn(mut s, desk, ask_export(3, "get_cloud_state", .Null), b, mut a)
+        let .Reply { outcome: .Told(remote), .. } = a.all[2].ask else { assert false; return }
         assert remote == wire([("following", flag(true)), ("station", field(remote, "station"))])
         assert text_at(field(remote, "station"), "mode") == "control"
         assert town.net.TestControl.sent().is_empty()

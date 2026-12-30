@@ -102,6 +102,7 @@ fn cloud_state(s: State) -> std.json.Value {
     if !s.kept.limits.is_null() { kept.push("files", num(count_at(s.kept.used, "files"))) }
     b.push("kept", kept.finish())
     let session = std.json.object()
+    if unread_sounds_note(s.silent) is .Some(note) { session.push("silentSounds", word(note)) }
     if s.account is .Some(a) {
         session.push("account", word(a.email))
         let sharing = !s.shared.is_empty()
