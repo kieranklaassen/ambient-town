@@ -1,0 +1,76 @@
+namespace town.engine
+
+/// The reference sources are interleaved stereo floats, 48 kHz, named by score source id.
+priv fn stereo(bytes: [u8]) -> town.sound.Frames {
+    let reader = std.bytes.Reader.new(bytes)
+    let out = town.sound.Frames { rate: RATE, left: [], right: [] }
+    while reader.remaining() >= 8 {
+        out.left.push(std.f32.from_bits(reader.u32_le() ?? 0))
+        out.right.push(std.f32.from_bits(reader.u32_le() ?? 0))
+    }
+    move out
+}
+
+priv fn wave(out: town.sound.Frames) -> Vec<u8> {
+    let w = std.bytes.Writer.new()
+    let size = out.left.len().to_u32() * 8
+    w.push_u32_le(0x46464952); w.push_u32_le(size + 36); w.push_u32_le(0x45564157)
+    w.push_u32_le(0x20746D66); w.push_u32_le(16)
+    w.push_u16_le(3); w.push_u16_le(2); w.push_u32_le(48000); w.push_u32_le(384000)
+    w.push_u16_le(8); w.push_u16_le(32); w.push_u32_le(0x61746164); w.push_u32_le(size)
+    for i in 0..out.left.len() {
+        w.push_u32_le(std.f32.to_bits(out.left[i]))
+        w.push_u32_le(std.f32.to_bits(out.right[i]))
+    }
+    w.into_vec()
+}
+
+test "the town piece plays through its group with a missing insert or a compiled catalog" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+        let file = std.sys.Env.var("TOWN_WAV") ?? ""
+        let folder = std.sys.Env.var("TOWN_SOUNDS") ?? "sounds"
+        let path = if file == "" { "../standalone/public/town.ambient" } else { std.sys.Env.var("TOWN_PIECE") ?? "../standalone/public/town.ambient" }
+        let session = town.score.Session.read(std.sys.Fs.read(path)?)?
+        let catalog = town.sound.Catalog { sounds: [] }
+        if file != "" { catalog = std.json.decode_bytes<town.sound.Catalog>(std.sys.Fs.read("$folder/catalog.json")?)? }
+        let e = Engine.offline(folder, catalog)
+        for source in session.score.sources {
+            if file == "" {
+                e.give(source.id, town.sound.Frames { rate: RATE, left: [0.25, 0.25], right: [0.25, 0.25] })
+            } else {
+                e.give(source.id, stereo(std.sys.Fs.read("$folder/${source.id}.f32")?))
+            }
+        }
+        let seconds = if file == "" { 0.01 } else { 39.6 }
+        session.score.transport.brace.enabled = false
+        e.show(session.score, catalog)
+        e.play(0.0)
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        let start = std.sys.Clock.now()
+        let out = e.bounce(session.score, [], 0.0, seconds, town.desk.Pass {}, Map.new())
+        let elapsed = (std.sys.Clock.now() - start).to_f64() / 1000000000.0
+        assert out.left.len() == frame(seconds)
+        let peak: f32 = 0.0
+        for i in 0..out.left.len() {
+            assert std.f32.is_finite(out.left[i]) && std.f32.is_finite(out.right[i])
+            peak = std.f32.max(peak, std.f32.abs(out.left[i]))
+        }
+        assert peak > 0.0
+        // The bounce discarded device latency. The next live block must still be where we left it.
+        assert e.at() == BLOCK.to_f64() / RATE
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        if e.graph.delay <= BLOCK {
+            for i in 0..BLOCK {
+                let j = BLOCK + i - e.graph.delay
+                assert read(p, i) == out.left[j] && read(p, BLOCK + i) == out.right[j]
+            }
+        }
+        town.sound.Library.free(p)
+        if file != "" {
+            std.sys.Stdio.eprintln("$seconds seconds in $elapsed seconds")
+            std.sys.Fs.write(file, wave(out))?
+        }
+        e.finish()
+    } }
+}

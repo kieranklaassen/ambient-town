@@ -2,7 +2,7 @@ namespace town.agent
 
 priv fn sample() -> town.desk.Town needs { std.sys.Fs } fails { std.sys.IoError, town.score.Unreadable } {
     let document = town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
-    town.desk.Town { piece: document, catalog: town.sound.Catalog { sounds: [] }, levels: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
+    town.desk.Town { piece: document, catalog: town.sound.Catalog { sounds: [] }, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
 }
 
 priv fn message(id: u64, name: str, args: str) -> std.json.Value {

@@ -8,6 +8,8 @@ pub enum Msg {
     Check
     /// Comes once for each `out.ask(..)`, with the number that gave.
     Answer(town.desk.Answer)
+    /// Something another part or an agent has this part do. It asks a `Reply`.
+    Do(town.desk.Errand)
 }
 
 pub struct State {
@@ -57,6 +59,7 @@ fn State.answered(mut s: State, desk: town.desk.Town, answer: town.desk.Answer) 
         let call = s.pending.remove(i) catch { _ => return }
         match answer.outcome {
             .Done => s.reply(call.id, result(call, desk))
+            .Told(what) => s.reply(call.id, outcome(what.encode(), false))
             .Refused { why } => s.reply(call.id, outcome(why, true))
         }
         return
@@ -81,6 +84,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         .Begin => s.wire.raw = start()
         .Answer(answer) => { s.answered(desk, answer); return }
         .Check => {}
+        .Do(errand) => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } }); return }
     }
     if s.wire.raw < 0 || !s.wire.read() || !s.wire.flush() {
         stop(mut s)
