@@ -2,13 +2,13 @@ namespace town.engine
 
 /// One writer on the window, one reader on the audio thread. Every down reserves a place for its up.
 const EVENTS: u64 = 1024
-struct Keys { queue: u64, held: Map<u32, f32> }
+struct Keys { queue: u64, held: Map<u32, f32>, slide: Option<town.sound.Knob> = .None }
 
 @derive(Copy)
 enum Touch { Down, Bend, Up }
 
 @derive(Copy)
-struct Event { touch: Touch, id: u32, value: f32, force: f32 }
+struct Event { touch: Touch, id: u32, value: f32, force: f32, knob: i32 = -1, slide: f32 = 0.0 }
 
 fn keys(mut h: Heap, mut old: Heap, track: str, device: str) -> u64 needs { town.sound.Library } {
     let queue = h.keep(mut old, "keys:$track:$device", 16 + EVENTS * std.mem.size_of<Event>())
@@ -20,7 +20,7 @@ fn keys(mut h: Heap, mut old: Heap, track: str, device: str) -> u64 needs { town
     queue
 }
 
-fn Keys.post(mut keys: Keys, touch: Touch, id: u32, hz: f32, force: f32) needs { std.Unsafe } {
+fn Keys.post(mut keys: Keys, touch: Touch, id: u32, hz: f32, force: f32, slide: f32) needs { std.Unsafe } {
     let q = keys.queue
     let end = word(q, 0)
     let used = end - heard(q, 1)
@@ -41,7 +41,13 @@ fn Keys.post(mut keys: Keys, touch: Touch, id: u32, hz: f32, force: f32) needs {
             value = base
         }
     }
-    std.ffi.MutPtr.from_raw<Event>(q + 16).write_at(end % EVENTS, Event { touch, id, value, force })
+    let event = Event { touch, id, value, force }
+    if touch is .Bend && keys.slide is .Some(k) {
+        event.knob = k.index.to_i32()
+        let travel = std.f64.max(0.0, std.f64.min(1.0, slide.to_f64()))
+        event.slide = k.real(k.least + travel * (k.most - k.least)).to_f32()
+    }
+    std.ffi.MutPtr.from_raw<Event>(q + 16).write_at(end % EVENTS, event)
     tell(q, 0, end + 1)
 }
 
@@ -60,6 +66,7 @@ fn play_keys(q: u64, sound: Option<town.sound.Sound>, tap: u64) needs { std.Unsa
             .Bend => {
                 if s.note_bend != 0 { town.sound.Dsp.note_bend(s.note_bend, s.state, id, event.value) }
                 if s.note_set != 0 { town.sound.Dsp.note_set(s.note_set, s.state, id, -1, event.force) }
+                if s.note_set != 0 && event.knob >= 0 { town.sound.Dsp.note_set(s.note_set, s.state, id, event.knob, event.slide) }
             }
         }
     }
