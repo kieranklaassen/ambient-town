@@ -61,7 +61,7 @@ fn act(mut s: State, desk: town.desk.Town, action: Action, mut out: town.desk.As
     let group = if action == .Paste { s.copied.clone() } else { chosen(desk) }
     if action == .Paste {
         if s.copied_part is .Some(range) { part_action(mut s, desk, range.clone(), action, mut out)?; return }
-    } else if s.part is .Some(range) && range.ids == stroke_ids(group) {
+    } else if action != .Quantize && s.part is .Some(range) {
         part_action(mut s, desk, range.clone(), action, mut out)?
         return
     }
@@ -108,10 +108,7 @@ fn act(mut s: State, desk: town.desk.Town, action: Action, mut out: town.desk.As
             town.piece.arrange(score, next, [], "Split strokes")?
         }
         .Nudge(x, y) => {
-            let delta = if x == 0 { 0.0 } else if grid.restart == 0.0 { grid.nearest(from + x.to_f64() * grid.step) - from } else {
-                let (a, b) = grid.around(from - (if x < 0 { 0.000001 } else { 0.0 }))
-                (if x < 0 { a } else { b }) - from
-            }
+            let delta = if x == 0 { 0.0 } else { grid.stepped(from, x) - from }
             town.piece.change(score, together(group, delta, y, length), [], "Move strokes")?
         }
         _ => {
