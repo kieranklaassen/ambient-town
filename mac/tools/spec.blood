@@ -97,6 +97,7 @@ pub struct KkfInfo {
 
 pub struct KkfHeader {
     pub floats: u64 = 0
+    pub shown: Vec<str> = []
     pub tempo: bool = false
     pub song: bool = false
     pub keyed: bool = false
@@ -350,8 +351,8 @@ pub fn parse_kkf_info(json_text: str) -> KkfInfo fails { Problem } {
     }
 }
 
-/// Parses `kk.h` beside `kkout.c`: reads `KK_FLOATS`, `KK_TEMPO`, `KK_SONG`, `KK_KEY`, and `KK_LATENCY(rate)`.
-pub fn parse_kk_header(header: str, rate: f64) -> KkfHeader fails { Problem } {
+/// KK_SHOWN counts the displays. Their names are in the effect's `show` statements, in order.
+pub fn parse_kk_header(header: str, rate: f64, source: str) -> KkfHeader fails { Problem } {
     let floats_part = header.split_once("#define KK_FLOATS ") catch {
         _ => fail Problem { message: "missing #define KK_FLOATS in kk.h" }
     }
@@ -365,6 +366,16 @@ pub fn parse_kk_header(header: str, rate: f64) -> KkfHeader fails { Problem } {
     let tempo = header.contains("#define KK_TEMPO 1")
     let song = header.contains("#define KK_SONG 1")
     let keyed = header.contains("#define KK_KEY 1")
+    let shown: Vec<str> = []
+    if header.contains("#define KK_SHOWN ") {
+        let rest = header.split_once("#define KK_SHOWN ") catch { _ => fail Problem { message: "bad KK_SHOWN" } }
+        let count = std.num.parse_u64(rest.after.split("\n")[0].trim()) catch { _ => fail Problem { message: "invalid KK_SHOWN" } }
+        for line in source.replace("\t", " ").split("\n") {
+            let display = line.trim().strip_prefix("show ") catch { _ => continue }
+            shown.push(display.trim().split(" ")[0].clone())
+        }
+        if shown.len() != count { fail Problem { message: "KK_SHOWN=$count but found ${shown.len()} display names in the effect" } }
+    }
     let latency: u32 = 0
     if header.contains("#define KK_LATENCY(rate) ") {
         let rest = header.split_once("#define KK_LATENCY(rate) ") catch { _ => fail Problem { message: "bad KK_LATENCY" } }
@@ -378,7 +389,7 @@ pub fn parse_kk_header(header: str, rate: f64) -> KkfHeader fails { Problem } {
         let clamped_rate = std.f64.min(rate, 192000.0)
         latency = std.f64.floor(sec * clamped_rate + 0.5).to_u32() + extra.to_u32()
     }
-    KkfHeader { floats, tempo, song, keyed, latency }
+    KkfHeader { floats, shown, tempo, song, keyed, latency }
 }
 
 /// Builds a `town.sound.About` entry from live-mix's spec and KKF's compiled metadata.
@@ -408,6 +419,7 @@ pub fn build_about(
         floats: hdr.floats
         library: library.clone()
         knobs
+        shown: hdr.shown.clone()
         presets: spec.presets.clone()
         samples: samples.clone()
         tempo: hdr.tempo

@@ -33,6 +33,9 @@ small. `sources.json` says which commits the folder came from.
 In `catalog.json` the ranges, defaults and presets are live-mix's own numbers.
 `Knob.real` turns one into what `kk_set` takes. For a sound with a library,
 `build` fails if any knob on either side has no match.
+`About.shown` lists numeric displays in `kk_shown` order, starting at zero.
+The compiler reports only their count. Keep one `show` per line in the
+effect file so the builder can read the names and check that count.
 
 The menu lists the live-mix instruments and effects. The player gets Zone
 Sampler separately in `catalog.zone_sampler` (`zoneSampler` in JSON). A full
