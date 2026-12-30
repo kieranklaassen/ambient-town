@@ -1,5 +1,63 @@
 namespace town.engine
 
+test "a shared callback gap leaves exactly 984 silent frames in DryInput and does not bend the later sound" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let e = tone(); e.show(monitor(true), town.sound.Catalog { sounds: [] })
+        let mic = port(e.clock, 0); ready(mic, RATE)
+        let data = town.sound.Library.zeroed(BLOCK, 4)
+        let out = town.sound.Library.zeroed(BLOCK, 8)
+        e.listen([.DryInput])
+        let gap: u64 = 984
+        let cut = 260 * BLOCK
+        for block in 0..600u64 {
+            let start = block * BLOCK
+            let time = 1000000000.0 + (start + (if start >= cut { gap } else { 0 })).to_f64()
+            for i in 0..BLOCK { write(data, i, (start + i + 1).to_f32() / 131072.0) }
+            supply_at(mic, data, BLOCK, 1, time)
+            put(e.clock, PLAY_TIME, std.f64.to_bits(time + 256.0)); put(e.clock, BURST, BLOCK); put(e.clock, WITHIN, 0)
+            live(e.clock, out, out + BLOCK * 4, BLOCK)
+        }
+        let blocks = e.heard()
+        assert blocks.len() == 600
+        for b in blocks {
+            if b.first < 3 * BLOCK + JOIN { continue }
+            for i in 0..BLOCK {
+                let j = b.first - 3 * BLOCK + i
+                let expected = if j < cut { j + 1 } else if j < cut + gap { 0 } else { j - gap + 1 }
+                assert b.frames.left[i] == expected.to_f32() / 131072.0
+                assert b.frames.right[i] == b.frames.left[i]
+            }
+        }
+        assert e.input_state(0) is .On { dropped, .. } && dropped == 0
+        assert e.input_missing(0) == gap
+        assert word(mic, LAG) == 48 + 256 + 3 * BLOCK + gap
+        town.sound.Library.free(data); town.sound.Library.free(out); e.finish()
+    } }
+}
+
+test "long or repeated callback gaps are counted in full but cannot grow the live delay without bound" {
+    provide { std.Unsafe } { provide { town.sound.Library } {
+        let e = Engine.offline("", town.sound.Catalog { sounds: [] })
+        let p = port(e.clock, 0); ready(p, RATE)
+        let data = town.sound.Library.zeroed(BLOCK, 4)
+        for i in 0..BLOCK { write(data, i, 0.25) }
+        let time: f64 = 1000.0
+        for i in 0..100 {
+            if i == 8 || i == 16 { time += 48000000.0 }
+            supply_at(p, data, BLOCK, 1, time)
+            put(e.clock, PLAY_TIME, std.f64.to_bits(time + 256.0))
+            let mix = microphones(e.clock, BLOCK, 0, 0, .None)
+            time += 128.0
+            assert word(p, LAG) < RING
+            if i == 99 { assert read(mix, 0) == 0.25 }
+        }
+        assert e.input_missing(0) == 96000000
+        assert word(p, WRITTEN) - word(p, USED) <= 512 + 4800
+        assert word(p, LOST) == 0 && word(p, STARVED) == 0
+        town.sound.Library.free(data); e.finish()
+    } }
+}
+
 // The master plays a ramp: its value in units of 1/262144 is the frame
 // number. Return that ramp at the microphone's own clock, delayed by both
 // devices and the 77-frame master insert.

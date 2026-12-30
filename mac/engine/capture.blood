@@ -96,7 +96,8 @@ pub fn record(p: u64, flags: u64, time: u64, _bus: u32, frames: u32, _io: u64) -
                 return 0
             }
         }
-        tell(p, LOST, word(p, LOST) + n)
+        // This callback arrived even though it yielded no samples.
+        supply_at(p, 0, n, 0, host_frame(time, word(p, IN_TICK)))
     }
     0
 }
