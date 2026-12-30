@@ -1,0 +1,250 @@
+namespace town.piece
+
+/// Which channel's effects to keep when both have a chain.
+@derive(Eq)
+pub enum KeptChain { From, Into }
+
+/// A channel is named after its own sound, even when another member was picked.
+@derive(Eq)
+pub struct MergeSide { pub sample_id: str, pub name: str, pub effects: Vec<town.score.Device> }
+
+/// Ask only when both chains have effects. The channel dropped onto stays.
+@derive(Eq)
+pub struct ChannelChoice { pub from: MergeSide, pub into: MergeSide, pub keep: KeptChain, pub ask: bool }
+
+priv fn audio_track(score: town.score.Score, id: str) -> Option<u64> {
+    let name = "brush-$id"
+    score.tracks.find_index({ t => t is .Audio { id: track, .. } && track == name })
+}
+
+priv fn fed_channel(score: town.score.Score, id: str) -> Option<str> {
+    let .Some(i) = audio_track(score, id) else { return .None }
+    let .Audio { destination: .Group { id: bus, .. }, .. } = score.tracks[i] else { return .None }
+    let sound = std.text.strip_prefix(bus, "channel-") catch { _ => return .None }
+    let number = std.num.parse_i64(sound) catch { _ => return .None }
+    if "$number" == sound { .Some(move sound) } else { .None }
+}
+
+/// A sound plays through another's channel only while that sound feeds its own bus.
+pub fn channel_of(score: town.score.Score, id: str) -> str {
+    if fed_channel(score, id) is .Some(owner) && owner != id && fed_channel(score, owner) == .Some(owner.clone()) { return owner.clone() }
+    id.clone()
+}
+
+priv fn channel_bus(score: town.score.Score, channel: str) -> Option<u64> {
+    if fed_channel(score, channel) != .Some(channel.clone()) { return .None }
+    let bus = "channel-$channel"
+    score.groups.find_index({ g => g.id == bus })
+}
+
+/// The track or group that owns the sound's mixer controls.
+pub fn sound_strip_owner(score: town.score.Score, id: str) -> str {
+    if channel_bus(score, channel_of(score, id)) is .Some(i) { return score.groups[i].id.clone() }
+    "brush-$id"
+}
+
+/// The sounds sharing the channel, apart from its namesake, in track order.
+pub fn merged_into(score: town.score.Score, id: str) -> Vec<str> {
+    let channel = channel_of(score, id)
+    let members: Vec<str> = []
+    if fed_channel(score, channel) != .Some(channel.clone()) { return members }
+    let bus = "channel-$channel"
+    for t in score.tracks {
+        if t is .Audio { id: track, destination: .Group { id: group, .. }, .. } && group == bus && desk_sound(track, false) is .Some(sound) && sound != channel {
+            members.push(sound.clone())
+        }
+    }
+    members
+}
+
+/// Effects in signal order, including bypassed devices but not the level trim or desk.
+pub fn channel_effects(score: town.score.Score, id: str) -> Vec<town.score.Device> {
+    let channel = channel_of(score, id)
+    if channel_bus(score, channel) is .Some(i) {
+        let effects = score.groups[i].strip.inserts.clone()
+        effects.retain { d => !d.id.starts_with("desk:") }
+        return effects
+    }
+    let .Some(i) = audio_track(score, channel) else { return [] }
+    let effects = strip_of(score.tracks[i]).inserts
+    let trim = "brush-$channel-trim"
+    effects.retain { d => d.id != trim && !d.id.starts_with("desk:") }
+    effects
+}
+
+priv fn channel_name(score: town.score.Score, id: str, track_name: bool) -> str {
+    for source in score.sources {
+        if source.id == id && entry(source.meta, "name").as_str() is .Some(name) { return name.clone() }
+    }
+    if track_name && audio_track(score, id) is .Some(i) && score.tracks[i] is .Audio { name, .. } { return name.clone() }
+    "Sample $id"
+}
+
+priv fn merge_side(score: town.score.Score, id: str) -> MergeSide {
+    MergeSide { sample_id: id.clone(), name: channel_name(score, id, true), effects: channel_effects(score, id) }
+}
+
+/// No choice means a missing sound or two sounds already on one channel.
+pub fn channel_choice(score: town.score.Score, from: str, into: str) -> Option<ChannelChoice> {
+    if audio_track(score, from).is_none() || audio_track(score, into).is_none() { return .None }
+    let going = channel_of(score, from)
+    let staying = channel_of(score, into)
+    if going == staying { return .None }
+    let a = merge_side(score, going)
+    let b = merge_side(score, staying)
+    let keep: KeptChain = if !a.effects.is_empty() && b.effects.is_empty() { .From } else { .Into }
+    let ask = !a.effects.is_empty() && !b.effects.is_empty()
+    .Some(ChannelChoice { from: move a, into: move b, keep, ask })
+}
+
+/// Under a bus a track is neutral. Leaving it combines the two strips, including any take fade.
+priv fn channel_levels(mut ops: Vec<town.score.Operation>, owner: str, track: town.score.Strip, bus: Option<town.score.Strip>) {
+    let level = 1.0
+    let pan = 0.0
+    let mute = false
+    let solo = false
+    if bus is .Some(b) {
+        level = std.num.clamp(track.level * b.level, 0.0, 2.0)
+        pan = std.num.clamp(track.pan + b.pan, -1.0, 1.0)
+        mute = track.mute || b.mute
+        solo = track.solo || b.solo
+    }
+    if level != track.level { ops.push(.SetStrip { owner: owner.clone(), param: "level", value: level }) }
+    if pan != track.pan { ops.push(.SetStrip { owner: owner.clone(), param: "pan", value: pan }) }
+    if mute != track.mute { ops.push(.Mute { owner: owner.clone(), mute }) }
+    if solo != track.solo { ops.push(.Solo { owner: owner.clone(), solo }) }
+}
+
+/// A pedal still names its device after the effect has gone.
+priv fn pedal_ids(score: town.score.Score) -> Set<str> {
+    let taken: Set<str> = Set.new()
+    if field_of(entry(score.meta, "visuals"), "pedals") is .List { items } {
+        for i in 0..items.len() {
+            let id = text(items.get(i), "device")
+            let units = 0u64
+            for c in std.text.chars(id) { units += if c >= 65536 { 2 } else { 1 } }
+            if units > 0 && units <= 120 { taken.insert(move id) }
+            if taken.len() == 8 { break }
+        }
+    }
+    taken
+}
+
+priv fn kept_settings(raw: std.json.Value) -> bool {
+    if raw.get_view("deviceId") is .Some(.Str { .. }) && raw.get_view("params") is .Some(.Object { values, .. }) {
+        for i in 0..values.len() { if values.get(i).as_f64().is_some() { return true } }
+    }
+    false
+}
+
+/// Moving a chain creates new instances. Reattach each lane and route after the inserts exist.
+priv fn moved_chain(score: town.score.Score, effects: Vec<town.score.Device>, mut after: Vec<town.score.Operation>) -> Vec<town.score.Device> {
+    let out: Vec<town.score.Device> = []
+    if effects.is_empty() { return out }
+    let taken = pedal_ids(score)
+    let kept = fields(field_of(entry(score.meta, "kept"), "params"))
+    let changed = false
+    for d in effects {
+        let n = 1u64
+        let id = "${d.device_id}-$n"
+        while taken.contains(id) || kept.contains(id) || locate(score, id).is_some() {
+            n += 1
+            id = "${d.device_id}-$n"
+        }
+        taken.insert(id.clone())
+        let next = d.clone()
+        next.id = id.clone()
+        out.push(move next)
+        for lane in score.lanes {
+            if lane.target is .Device { device, param, extra } && device == d.id {
+                let moved = lane.clone()
+                moved.target = .Device { device: id.clone(), param: param.clone(), extra: extra.clone() }
+                after.push(.AddLane { lane: move moved, index: .None })
+            }
+        }
+        for route in score.routes {
+            if route.target is .Device { device, param, extra } && device == d.id {
+                let moved = route.clone()
+                moved.target = .Device { device: id.clone(), param: param.clone(), extra: extra.clone() }
+                after.push(.AddRoute { route: move moved, index: .None })
+            }
+        }
+        if kept.get_cloned(d.id) is .Some(raw) && kept_settings(raw) {
+            let _ = kept.shift_remove(d.id)
+            kept.insert(move id, raw.clone())
+            changed = true
+        }
+    }
+    if changed { after.push(setting(score, "kept", "params", value(move kept))) }
+    out
+}
+
+/// Merge whole channels. Only a choice between two nonempty chains overrides the default.
+pub fn merge_channels(score: town.score.Score, from: str, into: str, keep: Option<KeptChain>) -> town.score.Edit fails { Refused } {
+    let .Some(choice) = channel_choice(score, from, into) else { return idle() }
+    let going = choice.from.sample_id
+    let staying = choice.into.sample_id
+    let take_from = (if choice.ask { keep ?? choice.keep } else { choice.keep }) == .From
+    let ops: Vec<town.score.Operation> = []
+    let after: Vec<town.score.Operation> = []
+    if channel_bus(score, going).is_some() { ops.push(.RemoveGroup { id: "channel-$going" }) }
+    else {
+        for d in choice.from.effects { ops.push(.RemoveDevice { id: d.id.clone() }) }
+        let track = "brush-$going"
+        channel_levels(mut ops, track, strip(score, track)?, .None)
+    }
+    let bus = "channel-$staying"
+    let existing = channel_bus(score, staying)
+    if existing.is_none() || take_from {
+        for d in choice.into.effects { ops.push(.RemoveDevice { id: d.id.clone() }) }
+        let chain = if take_from { moved_chain(score, choice.from.effects, mut after) } else { moved_chain(score, choice.into.effects, mut after) }
+        if existing is .Some(i) {
+            let inserts = score.groups[i].strip.inserts
+            let desk = !inserts.is_empty() && inserts[inserts.len()-1].id.starts_with("desk:")
+            for j in 0..chain.len() {
+                ops.push(.AddDevice { owner: bus.clone(), device: chain[j].clone(), index: if desk { .Some(j) } else { .None } })
+            }
+        } else {
+            let at = track_index(score, "brush-$staying")?
+            let .Audio { id, name, destination, strip, .. } = score.tracks[at] else { return idle() }
+            let mix = town.score.Strip { level: strip.level, pan: strip.pan, mute: strip.mute, solo: strip.solo, inserts: move chain, sends: [] }
+            ops.push(.AddGroup { group: town.score.Group { id: bus.clone(), name: name.clone(), destination: destination.clone(), strip: mix }, index: .None })
+            channel_levels(mut ops, id, strip, .None)
+            ops.push(.RouteStrip { id: id.clone(), destination: .Group { id: bus.clone() } })
+        }
+    }
+    ops.push(.RouteStrip { id: "brush-$going", destination: .Group { id: bus.clone() } })
+    for member in merged_into(score, going) { ops.push(.RouteStrip { id: "brush-$member", destination: .Group { id: bus.clone() } }) }
+    ops.append_move(move after)
+    town.score.Edit { label: "Merge ${choice.from.name} into ${choice.into.name}", operations: move ops }
+}
+
+/// Split one member, or every member when given the channel's own sound.
+pub fn split_channel(score: town.score.Score, id: str) -> town.score.Edit fails { Refused } {
+    let channel = channel_of(score, id)
+    let .Some(i) = channel_bus(score, channel) else { return idle() }
+    let bus = score.groups[i]
+    let members = merged_into(score, channel)
+    let sounds: Vec<str> = if channel == id { members.clone() } else { [id.clone()] }
+    if sounds.is_empty() { return idle() }
+    let dissolve = sounds.len() == members.len()
+    let ops: Vec<town.score.Operation> = []
+    let levels: Option<town.score.Strip> = .Some(bus.strip.clone())
+    if dissolve { ops.push(.RemoveGroup { id: bus.id.clone() }) }
+    for sound in sounds {
+        let track = "brush-$sound"
+        if !dissolve { ops.push(.RouteStrip { id: track.clone(), destination: bus.destination.clone() }) }
+        channel_levels(mut ops, track, strip(score, track)?, levels)
+    }
+    if dissolve {
+        let track = "brush-$channel"
+        let after: Vec<town.score.Operation> = []
+        let chain = moved_chain(score, channel_effects(score, channel), mut after)
+        channel_levels(mut ops, track, strip(score, track)?, levels)
+        for d in move chain { ops.push(.AddDevice { owner: track.clone(), device: move d, index: .None }) }
+        ops.append_move(move after)
+    }
+    let name = channel_name(score, channel, false)
+    let label = if sounds.len() == 1 { "Split ${channel_name(score, sounds[0], false)} from $name" } else { "Split the sounds of $name" }
+    town.score.Edit { label, operations: move ops }
+}
