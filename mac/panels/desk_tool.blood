@@ -1,0 +1,108 @@
+namespace town.panels
+
+priv fn desk_value(args: std.json.Value, key: str, top: f64) -> Option<f64> fails { ChainError } {
+    let .Some(v) = args.get_view(key) else { return .None }
+    let .Some(n) = v.as_f64() else { fail .Invalid("Give $key as a number.") }
+    if n < 0.0 || n > top { fail .Invalid("$key goes from 0 to $top.") }
+    .Some(n)
+}
+
+fn desk_tool_edit(score: town.score.Score, args: std.json.Value) -> town.score.Edit fails { ChainError, town.piece.Refused } {
+    let now = town.piece.mix_desk(score)
+    let amount = desk_value(args,"amount",2.0)?
+    let hiss = desk_value(args,"hiss",1.0)?
+    let picks = args.get_view("desk").is_some() || amount.is_some() || hiss.is_some()
+    let compare = false
+    if args.get_view("compare") is .Some(v) {
+        let .Some(b) = v.as_bool() else { fail .Invalid("Give compare as true or false.") }
+        compare = b
+    }
+    let seat = args.get_view("onDesk")
+    if (picks && compare) || ((picks || compare) && seat.is_some()) { fail .Invalid("Give one at a time: a desk with its amount and hiss, compare, or onDesk.") }
+    let channel = args.get("channel") ?? .Null
+    if seat is .Some(v) {
+        let .Some(on) = v.as_bool() else { fail .Invalid("Give onDesk as true or false.") }
+        if now.desk.is_none() { fail .Invalid("The mix is on no desk: give desk first.") }
+        if on && !now.here { fail .Invalid("This build does not have the current desk.") }
+        if channel.as_str() != .Some("sound") && args.get_view("soundId").is_some() { fail .Invalid("soundId goes with channel 'sound'.") }
+        if args.get_view("channel").is_none() {
+            if !on { fail .Invalid("Give the channel to take off the desk.") }
+            return town.piece.put_back_on_desk(score,.None)
+        }
+        let owner = chain_owner(score,args)?
+        if on { return town.piece.put_back_on_desk(score,.Some([owner])) }
+        return town.piece.take_off_desk(score,owner)
+    }
+    if args.get_view("channel").is_some() || args.get_view("soundId").is_some() { fail .Invalid("channel and soundId go with onDesk.") }
+    if compare {
+        if now.last is .Missing { fail .Invalid("There is no desk before this one to compare with: put the mix on another first.") }
+        let edit = town.piece.compare_desks(score)
+        if edit.operations.is_empty() { fail .Invalid("This build does not have the previous desk.") }
+        return move edit
+    }
+    if !picks { fail .Invalid("Give desk, amount or hiss; or compare: true; or onDesk.") }
+    let desk = now.desk.clone()
+    if args.get_view("desk") is .Some(v) {
+        let .Some(id) = v.as_str() else { fail .Invalid("Give a desk by name.") }
+        desk = if id == "none" { .None } else { .Some(id.clone()) }
+    } else if !now.here { fail .Invalid("This build does not have the current desk.") }
+    if desk.is_none() && (amount.is_some() || hiss.is_some()) { fail .Invalid("The mix is on no desk: give desk as well.") }
+    town.piece.put_on_desk(score,desk,amount,hiss)?
+}
+
+priv fn desk_row(desk: town.desk.Town, id: str, list: bool, now: Option<town.piece.MixDesk>) -> std.json.Value {
+    let row = std.json.object()
+    row.push("desk", .Str { value: id.clone() })
+    if id == "none" { return row.finish() }
+    row.push("name", .Str { value: desk_name(id) })
+    for item in town.piece.desks() {
+        if id != item.id { continue }
+        row.push("word", .Str { value: item.word.clone() })
+        if list { row.push("does", .Str { value: item.line.clone() }) }
+    }
+    let .Some(mix) = now else { return row.finish() }
+    if !mix.here {
+        row.push("unavailable", .Bool { value: true })
+        row.push("note", .Str { value: "This build does not have that desk: the piece keeps it, and the sound passes through it as it is." })
+    }
+    row.push("amount",rounded(mix.amount,10000.0))
+    row.push("hiss",rounded(mix.hiss,10000.0))
+    row.push("channelsOnIt",std.json.Value.from_u64(mix.strips))
+    if !mix.off.is_empty() {
+        let off = std.buf.new<std.json.Value>()
+        let rows = channels(desk)
+        for owner in mix.off {
+            let seat = std.json.object()
+            let channel = match owner { "master" => "master", "input" => "input", "synth" => "instrument", _ => "sound" }
+            seat.push("channel", .Str { value: channel })
+            if owner == "master" { seat.push("name", .Str { value: "Master" }) }
+            for c in rows {
+                if c.owner != owner { continue }
+                seat.push("name", .Str { value: c.name.clone() })
+                if c.channel is .Sound { seat.push("soundId",sample_json(c.sample)) }
+            }
+            off.push(seat.finish())
+        }
+        row.push("offTheDesk", .List { items: move off })
+    }
+    row.finish()
+}
+
+fn desk_report(desk: town.desk.Town, changed: bool) -> town.desk.Outcome {
+    let mix = town.piece.mix_desk(desk.piece.session.score)
+    let result = std.json.object()
+    let id = mix.desk ?? "none"
+    if changed && mix.here && desk.silent.contains(id) {
+        return .Refused { why: "${desk_name(id)} could not be loaded here, so it makes no sound. Undo takes it out of the piece." }
+    }
+    if !changed { result.push("note", .Str { value: "The mix stood like that already: nothing was changed." }) }
+    result.push("desk",desk_row(desk,id,false,.Some(mix.clone())))
+    if !(mix.last is .Missing) {
+        let last = if mix.last is .On(other) { other.clone() } else { "none" }
+        result.push("compareGoesTo",desk_row(desk,last,false,.None))
+    }
+    let list = std.buf.new<std.json.Value>()
+    for item in town.piece.desks() { list.push(desk_row(desk,item.id,true,.None)) }
+    result.push("desks", .List { items: move list })
+    .Told(result.finish())
+}

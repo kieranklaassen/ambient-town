@@ -27,8 +27,7 @@ priv fn pass_report(desk: town.desk.Town) -> std.json.Value {
     let elapsed = desk.pass.to_f64()*length + desk.at
     for t in score.tracks {
         if t is .Audio { id, loop_length_sec: .Some(sec), .. } && sec > 0.0 && sec != length {
-            let pass = (elapsed/sec).floor()
-            lanes.insert(id.clone(), (pass + if (pass+1.0)*sec - elapsed <= 1e-9 { 1.0 } else { 0.0 }).to_u64())
+            lanes.insert(id.clone(),lane_pass(sec,elapsed))
         }
     }
     let sitting = std.buf.new<std.json.Value>()

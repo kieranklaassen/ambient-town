@@ -1,0 +1,107 @@
+namespace town.panels
+
+fn start_audio(mut s: State, desk: town.desk.Town, to: u64, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    // A working output can carry a warning about a fallback or buffer size.
+    if desk.output.frames > 0 || desk.remote { audio_reply(desk,to,mut out); return }
+    if desk.output_error.is_some() {
+        let id = out.ask(.Output { device: .None, frames: .None })
+        s.retries.insert(id,to)
+    } else { cmds.after(std.time.millis(300), .CheckOutput(to)) }
+}
+
+fn audio_reply(desk: town.desk.Town, to: u64, mut out: town.desk.Asks) {
+    if desk.remote || desk.output.frames == 0 {
+        let why = if desk.remote { "This station has no local audio output in control mode." }
+            else if desk.output_error is .Some(error) { "Audio did not start: $error" }
+            else { "The audio engine is still starting. Try again in a moment." }
+        let _ = out.ask(.Reply { to, outcome: .Refused { why } })
+        return
+    }
+    let result = std.json.object()
+    result.push("audio", .Str { value: "live" })
+    // The engine runs at 48 kHz independently of the output device.
+    result.push("sampleRate",std.json.Value.from_u64(48000))
+    if desk.output_error is .Some(warning) { result.push("note", .Str { value: warning.clone() }) }
+    let _ = out.ask(.Reply { to, outcome: .Told(result.finish()) })
+}
+
+fn realign_edit(score: town.score.Score, args: std.json.Value) -> town.score.Edit fails { ChainError, town.piece.Refused } {
+    let value = args.get("every") ?? .Null
+    let every: town.piece.Realign = match value.as_str() ?? "" {
+        "off" => .Off, "10m" => .TenMinutes, "1h" => .OneHour, "8h" => .EightHours, "never" => .Never
+        _ => fail .Invalid("Give every as off, 10m, 1h, 8h or never.")
+    }
+    if !(every is .Off) {
+        if !score.transport.brace.enabled { fail .Invalid("The loop is off. Turn it on with set_loop first.") }
+        let whole = town.piece.loop_whole(score)?
+        if !whole.operations.is_empty() { fail .Invalid("Loop the whole piece with set_loop_brace { whole: true } first.") }
+    }
+    town.piece.realign(score,every)?
+}
+
+priv fn time_span(sec: f64) -> str {
+    if !sec.is_finite() { return "never" }
+    if sec < 3600.0 { return clock_length(sec.floor()) }
+    if sec < 86400.0 {
+        let n = sec.to_u64()
+        return "${n/3600}:${two_digits(n/60%60)}:${two_digits(n%60)}"
+    }
+    let years = sec/31557600.0
+    if years >= 1e9 { return "over a billion years" }
+    if years >= 1e6 { return "${(years/1e6).round().to_u64()} million years" }
+    let n = if years < 1.0 { (sec/86400.0).round().to_u64() } else { years.round().to_u64() }
+    let unit = if years < 1.0 { "day" } else { "year" }
+    if n == 1 { "1 $unit" } else { "$n ${unit}s" }
+}
+
+fn lane_pass(length: f64, elapsed: f64) -> u64 {
+    let pass = (elapsed/length).floor()
+    (pass + if (pass+1.0)*length - elapsed <= 1e-9 { 1.0 } else { 0.0 }).to_u64()
+}
+
+fn realign_report(desk: town.desk.Town, args: std.json.Value) -> town.desk.Outcome {
+    let score = desk.piece.session.score
+    let choice = args.get("every") ?? .Null
+    let every = choice.as_str() ?? "off"
+    let (bpm,_,_,_,written) = timing(score)
+    let length = score.transport.brace.length_sec ?? (written*240.0/bpm)
+    let elapsed = desk.pass.to_f64()*length + desk.at
+    let target = match every { "10m" => 600.0f64, "1h" => 3600.0, "8h" => 28800.0, _ => 0.0 }
+    let horizon = std.f64.max(2.0,(target/length).round())*length
+    let shared = 0u64
+    let product = 1.0f64
+    let lanes = std.buf.new<std.json.Value>()
+    for t in score.tracks {
+        let .Audio { id, name, clips, loop_length_sec, .. } = t else { continue }
+        if clips.is_empty() || !id.starts_with("brush-") { continue }
+        let sample = std.text.strip_prefix(id,"brush-") ?? ""
+        let n = std.num.parse_i64(sample) ?? 0
+        let sec = loop_length_sec ?? length
+        if sec <= 0.0 { continue }
+        // Takes stay on the field loop. Other lanes meet when their counts share a divisor.
+        if n <= 3000000000 || n >= 4000000000 {
+            let count = (horizon/sec).round().to_u64()
+            while count != 0 { let rest = shared%count; shared = count; count = rest }
+            if every == "never" { product *= (sec*1000.0).round() }
+        }
+        let lane = std.json.object()
+        let pass = lane_pass(sec,elapsed)
+        lane.push("soundId",std.json.Value.from_i64(n))
+        lane.push("name",.Str { value: name.clone() })
+        lane.push("lengthSec",rounded(sec,1000.0))
+        lane.push("positionSec",rounded(std.f64.max(0.0,elapsed-pass.to_f64()*sec),100.0))
+        lane.push("pass",std.json.Value.from_u64(pass+1))
+        lanes.push(lane.finish())
+    }
+    let cycle = if every == "never" && product > 1.0 { product/1000.0 } else if shared == 0 || target == 0.0 { length } else { horizon/shared.to_f64() }
+    let until = if cycle.is_finite() { cycle-(elapsed-(elapsed/cycle).floor()*cycle) } else { cycle }
+    let result = std.json.object()
+    result.push("every", .Str { value: every.clone() })
+    result.push("inForce", .Bool { value: every != "off" && score.transport.brace.enabled })
+    result.push("ranSec",rounded(elapsed,100.0))
+    result.push("meetsEverySec",if cycle.is_finite() { rounded(cycle,100.0) } else { .Null })
+    result.push("meetsInSec",if until.is_finite() { rounded(until,100.0) } else { .Null })
+    result.push("meetsIn", .Str { value: time_span(until) })
+    result.push("lanes", .List { items: move lanes })
+    .Told(result.finish())
+}

@@ -65,7 +65,7 @@ pub fn amp_to_db(amp: f32) -> f64 {
 }
 
 /// Formats a non-negative integer with at least two digits ("00", "05", "32").
-priv fn two_digits(n: u64) -> str {
+fn two_digits(n: u64) -> str {
     if n < 10 { "0$n" } else { "$n" }
 }
 

@@ -1,12 +1,12 @@
 namespace town.panels
 
-priv enum ChainError { Invalid(str) }
+enum ChainError { Invalid(str) }
 
 pub struct EffectJob {
     call: town.desk.Errand, number: u64, owner: str, instance: str = "", old: str = "", capturing: bool = false
 }
 
-priv fn chain_owner(score: town.score.Score, args: std.json.Value) -> str fails { ChainError } {
+fn chain_owner(score: town.score.Score, args: std.json.Value) -> str fails { ChainError } {
     let channel = args.get("channel") ?? .Null
     match channel.as_str() ?? "" {
         "master" => return "master"

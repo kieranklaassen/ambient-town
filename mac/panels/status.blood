@@ -249,9 +249,10 @@ pub fn status(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pa
                     let figure = if desk.load is .None { "n/a" } else { "${std.f64.round(load * 100.0).to_i64()}%" }
                     v.text("figure", figure, v.style(l.words(if load >= 0.8 { l.danger } else { l.muted }, l.label_size)))
                 }
+                let memory = if desk.resident_bytes is .Some(bytes) { "${std.f64.round(bytes.to_f64() / 1048576.0).to_i64()} MiB" } else { "unavailable" }
                 attach_info(mut v, s.hovered_info, Info {
                     key: "status:cpu", title: "CPU"
-                    text: "CPU is the load of the audio engine: the share of real time it needs to make the sound. At 100% the sound drops out.\nA figure that cannot be measured here is shown as missing; none is estimated."
+                    text: "CPU is the load of the audio engine: the share of real time it needs to make the sound. At 100% the sound drops out.\nProcess memory: ${memory}."
                 })
 
                 let settings_open = desk.sheet is .Settings

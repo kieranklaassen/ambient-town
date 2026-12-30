@@ -22,13 +22,13 @@ pub struct Joining {
     pub waiting: Option<u64> = .None
 }
 
-priv fn side(score: town.score.Score, sample: str) -> Side {
+fn side(score: town.score.Score, sample: str) -> Side {
     let a = Side { sample: sample.clone(), owner: town.piece.sound_strip_owner(score, sample), members: town.piece.merged_into(score, sample) }
     for d in town.piece.channel_effects(score, sample) { a.chain.push((d.id.clone(), d.device_id.clone())) }
     a
 }
 
-priv fn current(desk: town.desk.Town, job: Joining) -> bool {
+fn current(desk: town.desk.Town, job: Joining) -> bool {
     if job.number != desk.piece.number { return false }
     let score = desk.piece.session.score
     if side(score, job.from.sample) != job.from { return false }
@@ -38,12 +38,12 @@ priv fn current(desk: town.desk.Town, job: Joining) -> bool {
     !job.from.members.is_empty()
 }
 
-priv fn has_native(a: Side) -> bool {
+fn has_native(a: Side) -> bool {
     for (_, id) in a.chain { if id.starts_with("native:") { return true } }
     false
 }
 
-priv fn channel_edit(score: town.score.Score, job: Joining) -> town.score.Edit fails { town.piece.Refused } {
+fn channel_edit(score: town.score.Score, job: Joining) -> town.score.Edit fails { town.piece.Refused } {
     if job.into is .Some(to) {
         let keep: Option<town.piece.KeptChain> = match job.choice { "from" => .Some(.From), "into" => .Some(.Into), _ => .None }
         return town.piece.merge_channels(score, job.from.sample, to.sample, keep)?
@@ -110,7 +110,7 @@ fn channel_on(mut s: State, desk: town.desk.Town, move event: ChannelMsg, mut ou
             drag.moved = drag.moved || (x-drag.x).abs() >= 4.0 || (y-drag.y).abs() >= 4.0
             if drag.moved { drag.x = x; drag.y = y }
             let rows = channels(desk)
-            let left = if desk.browser { 280.0f32 } else { 0.0f32 }
+            let left = if desk.browser && !desk.focus { 280.0f32 } else { 0.0f32 }
             drag.over = if over && x >= left && index < rows.len() && rows[index].sample != drag.sample { rows[index].sample.clone() } else { "" }
             if !up { s.name_drag = .Some(move drag); return }
             if !drag.moved {
@@ -144,7 +144,7 @@ fn channel_on(mut s: State, desk: town.desk.Town, move event: ChannelMsg, mut ou
     }
 }
 
-priv fn sound_label(score: town.score.Score, sample: str) -> str {
+fn sound_label(score: town.score.Score, sample: str) -> str {
     for t in score.tracks { if t is .Audio { id, name, .. } && id == "brush-$sample" { return name.clone() } }
     sample.clone()
 }

@@ -636,6 +636,50 @@ test "a missing library explains silence, as does one that failed to load" {
     }
 }
 
+test "the focus bar keeps its tabs until Escape, then restores the ordinary bar" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        desk.focus = true
+        desk.tab = .Sound
+        let s = State { bottom: false, scroll: 120.0 }
+        assert !focus_mix_open(s,desk) && bar_width(desk,1280.0) == 1280.0
+        assert press_key(mut s,desk,'m').all[0].ask is .Turn(.Mix)
+        desk.tab = .Mix
+        assert focus_mix_open(s,desk) && s.bottom && s.scroll == 0.0
+        let _ = send(mut s,desk,.Channels(.Press(NameDrag { sample: "1000000108", x: 160.0, y: 420.0 })))
+        let _ = send(mut s,desk,.Channels(.Point { index: 0, x: 40.0, y: 420.0, over: true, up: false }))
+        assert s.name_drag is .Some(drag) && drag.over == "1000000101"
+        let _ = send(mut s,desk,.Channels(.Cancel))
+        assert send(mut s,desk,.TurnTab(.Keys)).all[0].ask is .Turn(.Keys)
+        desk.tab = .Keys
+        assert focus_mix_open(s,desk)
+        let .Send(fold) = hears(s,desk,input(.Key { key: .Escape, repeat: false })) else { assert false; return }
+        assert send(mut s,desk,move fold).all[0].ask is .Turn(.Sound)
+        assert !focus_mix_open(s,desk) && !s.bottom && s.scroll == 120.0
+        let .Send(leave) = hears(s,desk,input(.Key { key: .Escape, repeat: false })) else { assert false; return }
+        assert send(mut s,desk,move leave).all[0].ask is .Focus(false)
+    }
+}
+
+test "set_layout reports only the visible mixer and M preserves an ordinary open Mix" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        desk.tab = .Mix
+        let open = send(mut s,desk,tool_call("set_layout",r#"{"focus":true,"mixer":true}"#))
+        assert open.all[0].ask is .Focus(true) && open.all[1].ask is .Reply { outcome: .Told(v), .. } && v.get("mixer")?.as_bool() == .Some(true)
+        desk.focus = true
+        let _ = press_key(mut s,desk,'m')
+        assert !focus_mix_open(s,desk) && s.bottom
+        let read = send(mut s,desk,tool_call("set_layout","{}"))
+        assert read.all[0].ask is .Reply { outcome: .Told(v), .. } && v.get("mixer")?.as_bool() == .Some(false) && v.get("barOpen")?.as_bool() == .Some(false)
+        let _ = press_key(mut s,desk,'m')
+        let leave = send(mut s,desk,tool_call("set_layout",r#"{"focus":false}"#))
+        assert leave.all[1].ask is .Reply { outcome: .Told(v), .. } && v.get("mixer")?.as_bool() == .Some(true)
+        assert !focus_mix_open(s,desk)
+    }
+}
+
 test "layout switches follow the window and Escape leaves focus mode" {
     provide { std.sys.Host } {
         let desk = test_town()?
@@ -838,6 +882,8 @@ test "native inserts start empty and open and close the editor by instance" {
             assert tool == "open_device_window" && with.get("device")?.as_str() == .Some(device.id.clone())
             if open { assert with.get_view("open") is .None } else { assert with.get("open")?.as_bool() == .Some(false) }
         }
+        desk.silent = [fx.id.clone()]
+        assert silent(desk,fx) == "Verb is not connected yet."
         fx.missing = "Could not load Verb."
         desk.catalog.sounds = [fx.clone()]
         assert silent(desk, fx) == fx.missing && pick_row(mut s, desk, .Add, "master", fx.id).all.is_empty()
@@ -929,6 +975,121 @@ test "Settings uses the piece's edits for time, length, alignment and clearing t
 
 priv fn tool_call(tool: str, raw: str) -> Msg {
     .Do(town.desk.Errand { id: 37, tool: tool.clone(), with: std.json.Value.parse(raw) ?? .Null })
+}
+
+test "merge_channels and split_channel report the new mixer rows after capture and edit" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        let h = town.piece.History.new()
+        for id in ["1000000101","1000000108"] {
+            let device = town.score.Device { id: "plug$id", device_id: "native:test", params: Map.new() }
+            h.does(mut desk.piece.session.score,town.score.Edit { label: "Add", operations: [.AddDevice { owner: "brush-$id", device, index: .None }] })?
+        }
+        let missing = send(mut s,desk,tool_call("merge_channels",r#"{"soundId":1000000108,"intoSoundId":1000000101}"#))
+        assert missing.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("keep")
+        for (tool,args) in [("merge_channels",r#"{"soundId":1000000108,"intoSoundId":1000000101,"keep":"from"}"#),("split_channel",r#"{"soundId":1000000108}"#)] {
+            let capture = send(mut s,desk,tool_call(tool,args))
+            assert capture.all.len() == 1 && capture.all[0].ask is .Have { part: .Plugins, tool: "capture_states", .. }
+            let ask = send(mut s,desk,.Answer(town.desk.Answer { id: capture.all[0].id, outcome: .Done }))
+            assert ask.all.len() == 1
+            let .Edit(e) = ask.all[0].ask else { assert false; return }
+            h.does(mut desk.piece.session.score,e.clone())?
+            let reply = send(mut s,desk,.Answer(town.desk.Answer { id: ask.all[0].id, outcome: .Done }))
+            let .Reply { to: 37, outcome: .Told(r) } = reply.all[0].ask else { assert false; return }
+            if tool == "merge_channels" {
+                assert r.get("keptEffectsOf")?.as_str() == .Some("Warm pad Dm9")
+                assert r.get("into")?.get("carries")? is .List { items } && items[0].get("soundId")?.as_i64() == .Some(1000000108)
+            } else { assert r.get("split")? is .List { items } && items.len() == 1 && items[0].get("soundId")?.as_i64() == .Some(1000000108) }
+        }
+    }
+}
+
+test "set_strip_tools adds both tools before Limit in one undo and refuses invalid batches" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        let s = State {}
+        let h = town.piece.History.new()
+        for id in ["ambient-eq","ambient-comp","ambient-limiter"] {
+            desk.catalog.sounds.push(town.sound.About { id: id.clone(), name: id.clone(), library: "test", kind: "node", category: "effect", notes: false, floats: 0, knobs: [], presets: [], samples: [] })
+        }
+        let bad = send(mut s,desk,tool_call("set_strip_tools",r#"{"channel":"input","eq":true,"limit":false}"#))
+        assert bad.all.len() == 1 && bad.all[0].ask is .Reply { outcome: .Refused { .. }, .. }
+        let args = r#"{"channel":"master","eq":true,"comp":true,"limit":false}"#
+        let ask = send(mut s,desk,tool_call("set_strip_tools",args))
+        let .Edit(e) = ask.all[0].ask else { assert false; return }
+        assert e.operations.len() == 3
+        h.does(mut desk.piece.session.score,e.clone())?
+        let reply = send(mut s,desk,.Answer(town.desk.Answer { id: ask.all[0].id, outcome: .Done }))
+        let .Reply { outcome: .Told(r), .. } = reply.all[0].ask else { assert false; return }
+        assert r.get("tools")?.get("limit")?.as_str() == .Some("off") && r.get("startsFrom")?.get("comp")?.as_str() == .Some("Glue")
+        let list = desk.piece.session.score.master.inserts
+        assert list[list.len()-3].device_id == "ambient-eq" && list[list.len()-2].device_id == "ambient-comp" && list[list.len()-1].bypass
+        assert send(mut s,desk,tool_call("set_strip_tools",args)).all[0].ask is .Reply { outcome: .Told(_), .. }
+        h.undo(mut desk.piece.session.score)?
+        assert find_tool_device(desk.piece.session.score.master.inserts,.Eq).is_none()
+    }
+}
+
+test "set_desk reports its knobs, exemptions and compare after each edit" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        let h = town.piece.History.new()
+        assert send(mut s,desk,tool_call("set_desk",r#"{"compare":true,"amount":1}"#)).all[0].ask is .Reply { outcome: .Refused { .. }, .. }
+        for args in [r#"{"desk":"iron-desk","amount":0.7,"hiss":0.2}"#,r#"{"channel":"input","onDesk":false}"#,r#"{"compare":true}"#] {
+            let ask = send(mut s,desk,tool_call("set_desk",args))
+            let .Edit(e) = ask.all[0].ask else { assert false; return }
+            h.does(mut desk.piece.session.score,e.clone())?
+            let reply = send(mut s,desk,.Answer(town.desk.Answer { id: ask.all[0].id, outcome: .Done }))
+            let .Reply { outcome: .Told(r), .. } = reply.all[0].ask else { assert false; return }
+            let mix = r.get("desk")?
+            if args.contains("compare") { assert mix.get("desk")?.as_str() == .Some("none") && r.get("compareGoesTo")?.get("desk")?.as_str() == .Some("iron-desk") }
+            else if args.contains("input") { assert mix.get("offTheDesk")? is .List { items } && items[0].get("name")?.as_str() == .Some("Mic") }
+            else { assert mix.get("amount")?.as_f64() == .Some(0.7) && mix.get("hiss")?.as_f64() == .Some(0.2) }
+        }
+    }
+}
+
+test "set_realign reports the next meeting after 40 seconds of a 32 second loop" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        let h = town.piece.History.new()
+        desk.piece.session.score.meta = .None
+        desk.piece.session.score.tempo[0].bpm = 120.0
+        desk.piece.session.score.transport.brace.length_sec = .Some(32.0)
+        let args = r#"{"every":"10m"}"#
+        desk.piece.session.score.transport.brace.enabled = false
+        assert send(mut s,desk,tool_call("set_realign",args)).all[0].ask is .Reply { outcome: .Refused { .. }, .. }
+        desk.piece.session.score.transport.brace.enabled = true
+        let ask = send(mut s,desk,tool_call("set_realign",args))
+        let .Edit(e) = ask.all[0].ask else { assert false; return }
+        h.does(mut desk.piece.session.score,e.clone())?
+        desk.pass = 1
+        desk.at = 8.0
+        let reply = send(mut s,desk,.Answer(town.desk.Answer { id: ask.all[0].id, outcome: .Done }))
+        let .Reply { outcome: .Told(r), .. } = reply.all[0].ask else { assert false; return }
+        assert r.get("meetsEverySec")?.as_f64() == .Some(608.0) && r.get("meetsIn")?.as_str() == .Some("9:28")
+        assert r.get("lanes")? is .List { items } && items[0].get("pass")?.as_u64() == .Some(2)
+    }
+}
+
+test "start_audio leaves working outputs alone and waits for the retry measurement" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        desk.output_error = .Some("No device")
+        let retry = send(mut s,desk,tool_call("start_audio","{}"))
+        assert retry.all.len() == 1 && retry.all[0].ask is .Output { device: .None, frames: .None }
+        assert send(mut s,desk,.Answer(town.desk.Answer { id: retry.all[0].id, outcome: .Done })).all.is_empty()
+        desk.output.frames = 256
+        desk.output_error = .None
+        assert send(mut s,desk,.CheckOutput(37)).all[0].ask is .Reply { to: 37, outcome: .Told(r) } && r.get("audio")?.as_str() == .Some("live")
+        desk.output_error = .Some("Using previous device")
+        let working = send(mut s,desk,tool_call("start_audio","{}"))
+        assert working.all.len() == 1 && working.all[0].ask is .Reply { outcome: .Told(v), .. } && v.get("note")?.as_str() == desk.output_error
+    }
 }
 
 test "add_effect waits for the edit and get_channel reads Chorus back on input" {

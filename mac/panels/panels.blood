@@ -44,6 +44,7 @@ pub enum EditTarget { StripLevel { owner: str }, MasterGain, Parameter { id: str
 
 pub enum Msg {
     Begin
+    CheckOutput(u64)
     Answer(town.desk.Answer)
     Do(town.desk.Errand)
     Play
@@ -111,8 +112,13 @@ pub enum Msg {
     LeaveInfo(str)
 }
 
+pub struct SavedBar {
+    tab: town.desk.Tab, bottom: bool, prev: town.desk.Tab, before_mix: Option<(town.desk.Tab, bool)>, scroll: f32
+}
+
 pub struct State {
     pub bottom: bool = true
+    pub saved_bar: Option<SavedBar> = .None
     pub info_open: bool = true
     pub prev_tab: town.desk.Tab = .Sound
     pub before_mix: Option<(town.desk.Tab, bool)> = .None
@@ -136,6 +142,8 @@ pub struct State {
     pub pending: Vec<PendingAsk> = []
     pub rounds: Map<u64, u64> = Map.new()
     pub effects: Map<u64, EffectJob> = Map.new()
+    pub mixes: Map<u64, MixJob> = Map.new()
+    pub retries: Map<u64, u64> = Map.new()
 }
 
 /// Human label for `desk.takes.keep_from`.
@@ -374,7 +382,7 @@ fn owner_inserts(score: town.score.Score, owner: str) -> Vec<town.score.Device> 
     []
 }
 
-priv fn preset_params(catalog: town.sound.Catalog, device_id: str, preset_name: str) -> Map<str, f64> {
+fn preset_params(catalog: town.sound.Catalog, device_id: str, preset_name: str) -> Map<str, f64> {
     let out: Map<str, f64> = Map.new()
     let .Some(about) = catalog.find(device_id) else { return out }
     for k in about.knobs { out.insert(k.key.clone(), k.start) }
@@ -450,6 +458,41 @@ priv fn parse_json_or_null(raw: str) -> std.json.Value {
     std.json.Value.parse(raw) catch { std.json.Bad { .. } => std.json.Value.Null }
 }
 
+/// In focus the window mounts the usual tabs and rack together, or neither.
+pub fn focus_mix_open(s: State, desk: town.desk.Town) -> bool { desk.focus && s.saved_bar.is_some() }
+
+priv fn put_away(mut s: State, tab: town.desk.Tab, mut out: town.desk.Asks) -> town.desk.Tab {
+    let .Some(saved) = std.mem.take(mut s.saved_bar) else { return tab }
+    s.bottom = saved.bottom
+    s.prev_tab = saved.prev
+    s.before_mix = saved.before_mix
+    s.scroll = saved.scroll
+    s.menu = .None
+    if saved.tab != tab { ask_named(mut s,mut out,"Mix",.Turn(saved.tab)) }
+    saved.tab
+}
+
+priv fn show_mix(mut s: State, tab: town.desk.Tab, focus: bool, want: bool, mut out: town.desk.Asks) -> town.desk.Tab {
+    let up = if focus { s.saved_bar.is_some() } else { s.bottom }
+    if want == (up && tab is .Mix) { return tab }
+    if !want && focus { return put_away(mut s,tab,mut out) }
+    let next = town.desk.Tab.Mix
+    if want {
+        if focus && !up {
+            s.saved_bar = .Some(SavedBar { tab, bottom: s.bottom, prev: s.prev_tab, before_mix: s.before_mix, scroll: s.scroll })
+            s.scroll = 0.0
+        } else if !focus { s.before_mix = .Some((tab,s.bottom)) }
+        s.bottom = true
+    } else {
+        let (previous,open) = s.before_mix ?? (town.desk.Tab.Mix,false)
+        s.before_mix = .None
+        s.bottom = open
+        next = previous
+    }
+    if tab != next { ask_named(mut s,mut out,"Mix",.Turn(next)) }
+    next
+}
+
 priv fn layout_json(s: State, tab: town.desk.Tab, shortcuts_open: bool, browser: bool, talk: bool, focus: bool) -> std.json.Value {
     let strip_view = match tab {
         .Mix => "mix"
@@ -458,8 +501,9 @@ priv fn layout_json(s: State, tab: town.desk.Tab, shortcuts_open: bool, browser:
     }
     let obj = std.json.object()
     obj.push("stripView", std.json.Value.Str { value: strip_view })
-    obj.push("mixer", std.json.Value.Bool { value: tab is .Mix && s.bottom })
-    obj.push("barOpen", std.json.Value.Bool { value: s.bottom })
+    let open = if focus { s.saved_bar.is_some() } else { s.bottom }
+    obj.push("mixer", std.json.Value.Bool { value: tab is .Mix && open })
+    obj.push("barOpen", std.json.Value.Bool { value: open })
     obj.push("infoView", std.json.Value.Bool { value: s.info_open })
     obj.push("browserShown", std.json.Value.Bool { value: browser })
     obj.push("agentOpen", std.json.Value.Bool { value: talk })
@@ -556,6 +600,7 @@ priv fn handle_set_layout(mut s: State, desk: town.desk.Town, errand: town.desk.
 
     // All arguments validated; now apply in today's order (`session.ts`).
     let next_tab = desk.tab
+    if desk.focus && !focus { next_tab = put_away(mut s,next_tab,mut out) }
     if strip_view_arg is .Some(sv) {
         if sv == "mix" {
             next_tab = .Mix
@@ -572,25 +617,18 @@ priv fn handle_set_layout(mut s: State, desk: town.desk.Town, errand: town.desk.
     if info_view_arg is .Some(open) { s.info_open = open }
     if browser != desk.browser { ask_named(mut s, mut out, "Browser", .Browser(browser)) }
     if bar_open_arg is .Some(open) {
-        s.bottom = open
+        if s.saved_bar is .Some(saved) {
+            let bar = saved.clone()
+            bar.bottom = open
+            s.saved_bar = .Some(move bar)
+        }
+        else { s.bottom = open }
     } else if strip_view_arg is .Some(sv) && sv == "perform" {
         s.bottom = true
     }
     if focus != desk.focus { ask_named(mut s, mut out, "Focus mode", .Focus(focus)) }
     if mixer_arg is .Some(want) {
-        if want {
-            if !(next_tab is .Mix) { s.prev_tab = next_tab }
-            s.bottom = true
-            next_tab = .Mix
-            let _ = out.ask(.Turn(.Mix))
-        } else if next_tab is .Mix {
-            if s.prev_tab is .Mix {
-                s.bottom = false
-            } else {
-                next_tab = s.prev_tab
-                let _ = out.ask(.Turn(s.prev_tab))
-            }
-        }
+        next_tab = show_mix(mut s,next_tab,focus,want,mut out)
     }
     let next_shortcuts = desk.sheet is .Shortcuts
     if shortcuts_arg is .Some(open) {
@@ -808,9 +846,11 @@ priv fn handle_show_channel(mut s: State, desk: town.desk.Town, errand: town.des
     let _ = out.ask(.Reply { to: errand.id, outcome: .Told(res.finish()) })
 }
 
-priv fn handle_errand(mut s: State, desk: town.desk.Town, errand: town.desk.Errand, mut out: town.desk.Asks) {
+priv fn handle_errand(mut s: State, desk: town.desk.Town, errand: town.desk.Errand, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
     if errand.tool == "set_pass" { set_pass(mut s, errand, mut out); return }
     match errand.tool {
+        "start_audio" => { start_audio(mut s, desk, errand.id, mut out, mut cmds); return }
+        "merge_channels" | "split_channel" | "set_desk" | "set_strip_tools" | "set_realign" => { mix_tool(mut s, desk, errand, mut out); return }
         "get_channel" | "add_effect" | "update_effect" | "move_effect" | "remove_effect" | "replace_effect" |
         "set_instrument_params" | "set_knob_lfo" | "remove_knob_lfo" => { channel_tool(mut s, desk, errand, mut out); return }
         _ => {}
@@ -849,7 +889,10 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
         .CarriedEffect { effect, width, height, keys_x } => carry_effect(mut s, desk, move effect, width, height, keys_x, mut out)
         .Browser => ask_named(mut s, mut out, "Browser", .Browser(!desk.browser))
         .Agent => ask_named(mut s, mut out, "Agent", .Talk(!desk.talk))
-        .Focus => ask_named(mut s, mut out, "Focus mode", .Focus(!desk.focus))
+        .Focus => {
+            let _ = put_away(mut s,desk.tab,mut out)
+            ask_named(mut s, mut out, "Focus mode", .Focus(!desk.focus))
+        }
         .ScrollMix(x) => s.scroll = x
         .ComputerKeys => {
             let with = parse_json_or_null(if desk.keys.computer { r#"{"on":false}"# } else { r#"{"on":true}"# })
@@ -861,6 +904,12 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
             ask_named(mut s, mut out, if map is .Key { "Key Map" } else { "MIDI Map" }, .Have { part: .Play, tool: "set_map_mode", with })
         }
         .Answer(ans) => {
+            if s.retries.remove(ans.id) is .Some(to) {
+                if ans.outcome is .Done { cmds.after(std.time.millis(300), .CheckOutput(to)) }
+                else { let _ = out.ask(.Reply { to, outcome: ans.outcome.clone() }) }
+                return
+            }
+            if s.mixes.remove(ans.id) is .Some(job) { answer_mix(mut s, desk, move job, ans, mut out); return }
             if s.rounds.remove(ans.id) is .Some(to) { answer_pass(desk, to, ans, mut out); return }
             if s.effects.remove(ans.id) is .Some(job) { answer_effect(mut s, desk, move job, ans, mut out); return }
             if s.joining is .Some(j) && j.waiting == .Some(ans.id) {
@@ -885,7 +934,8 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
                 }
             }
         }
-        .Do(errand) => handle_errand(mut s, desk, errand, mut out)
+        .CheckOutput(to) => audio_reply(desk, to, mut out)
+        .Do(errand) => handle_errand(mut s, desk, errand, mut out, mut cmds)
         .Play => if desk.playing is .Playing { ask_named(mut s, mut out, "Pause", .Pause) } else { ask_named(mut s, mut out, "Play", .Play) }
         .PlayPlaced => ask_named(mut s, mut out, "Play", .PlayPlaced)
         .GoPass(pass) => {
@@ -993,7 +1043,10 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
             }
             ask_named(mut s, mut out, tab_title(tab), .Turn(tab))
         }
-        .ToggleFold => { s.bottom = !s.bottom; s.before_mix = .None }
+        .ToggleFold => {
+            if desk.focus { let _ = put_away(mut s,desk.tab,mut out) }
+            else { s.bottom = !s.bottom; s.before_mix = .None }
+        }
         .ToggleInfo => { s.info_open = !s.info_open }
         .OpenSheet { sheet, title } => {
             s.menu = .None
@@ -1019,16 +1072,8 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
             on(mut s, desk, move action, mut out, mut cmds)
         }
         .ToggleMix => {
-            if desk.tab is .Mix && s.bottom {
-                let (tab, open) = s.before_mix ?? (town.desk.Tab.Mix, false)
-                s.before_mix = .None
-                s.bottom = open
-                if tab != desk.tab { ask_named(mut s, mut out, "Mix", .Turn(tab)) }
-            } else {
-                s.before_mix = .Some((desk.tab, s.bottom))
-                s.bottom = true
-                ask_named(mut s, mut out, "Mix", .Turn(.Mix))
-            }
+            let up = if desk.focus { focus_mix_open(s,desk) } else { s.bottom }
+            let _ = show_mix(mut s,desk.tab,desk.focus,!(up && desk.tab is .Mix),mut out)
         }
         .TogglePerform => {
             s.before_mix = .None
@@ -1081,36 +1126,11 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
         }
         .ToggleTool { owner, channel, tool, kind } => {
             let inserts = owner_inserts(desk.piece.session.score, owner)
-            let (device_id, tool_name, preset_name) = tool_spec(tool, channel, kind)
-            match find_tool_device(inserts, tool) {
-                .Some((dev_id, was_bypassed)) => {
-                    let next_bypass = !was_bypassed
-                    let label = if next_bypass { "$tool_name off" } else { "$tool_name on" }
-                    ask_named(mut s, mut out, tool_name, .Edit(town.score.Edit {
-                        operations: [.Bypass { device: dev_id, bypass: next_bypass }]
-                        label
-                    }))
-                }
-                .None => {
-                    let id = fresh_device_id(desk.piece.session.score, device_id)
-                    let params = preset_params(desk.catalog, device_id, preset_name)
-                    // EQ before Comp before Limit. A desk's channel strip always goes last.
-                    let before_idx: Option<u64> = .None
-                    for i in 0u64..inserts.len() {
-                        let later = inserts[i].device_id
-                        if (tool is .Eq && later == "ambient-comp") || later == "ambient-limiter"
-                            || (owner != "master" && i + 1 == inserts.len() && inserts[i].id.starts_with("desk:")) {
-                            before_idx = .Some(i)
-                            break
-                        }
-                    }
-                    let dev = town.score.Device { id, device_id, params }
-                    ask_named(mut s, mut out, tool_name, .Edit(town.score.Edit {
-                        operations: [.AddDevice { owner, device: dev, index: before_idx }]
-                        label: "$tool_name on"
-                    }))
-                }
-            }
+            let (_, name, _) = tool_spec(tool, channel, kind)
+            let on = !(find_tool_device(inserts, tool) is .Some((_,false)))
+            let edit = town.score.Edit { label: "", operations: [] }
+            switch_tool(mut edit, desk, owner, channel, kind, tool, on)
+            ask_named(mut s, mut out, name, .Edit(move edit))
         }
         .DragStart { kind, owner, initial, start_x, start_y, rect_h } => {
             s.drag = .Some(Drag { kind, owner, start_val: initial, last_val: initial, start_x, start_y, rect_h, moved: false })
