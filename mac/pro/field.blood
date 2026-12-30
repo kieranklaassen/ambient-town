@@ -1,0 +1,115 @@
+namespace town.pro
+
+@derive(Copy)
+pub struct Field {
+    pub width: ui.Sizing = .Fill
+    pub height: f32 = 24.0
+    pub off: bool = false
+    pub invalid: bool = false
+}
+
+/// Focus the key itself. Apply each change to the same TextField, including selection changes.
+/// Attach the entry's own Return, Escape or step keys with v.on_key after this call.
+pub fn text_field<Msg>(mut v: ui.View<Msg>, key: str, placeholder: str, text: ui.TextField, how: town.pro.Field,
+    info: town.pro.Info, l: town.pro.Look, say: |move town.pro.Info| -> Msg, change: |move ui.FieldChange| -> Msg) {
+    let ink = if how.off { l.off } else if how.invalid { l.danger } else if text.value == "" { l.muted } else { l.text }
+    let edge = if how.off { l.line } else if how.invalid { l.danger } else { l.edge }
+    let style = v.style(ui.Style {
+        bg: .Some(l.field), color: .Some(ink), font: l.font(l.text_size), radius: l.radius
+        border_w: 1.0, border: .Some(edge), hover_border: .Some(if how.invalid { edge } else { l.text })
+        pressed_border: .Some(if how.invalid { edge } else { l.accent })
+        pad: ui.Insets.xy(if how.height < l.row { l.gap } else { l.space }, 0.0)
+    })
+    let h = ui.Sizing.Fixed { pt: how.height }
+    if how.off {
+        v.row(key, ui.Box { w: how.width, h, style, align: .Center }) { mut v =>
+            v.text_box("value", if text.value == "" { placeholder } else { text.value }, .Fill, .Hug, v.style(l.words(ink, l.text_size)))
+        }
+        v.describe(ui.DISABLED, info.title)
+        return
+    }
+    let over = v.is_hovered(v.scope_id().child(key))
+    v.text_field(key, placeholder, text, ui.FieldSpec { w: how.width, h, style }, change)
+    press_info(mut v, over, info, say)
+}
+
+pub struct Search {
+    pub width: ui.Sizing = .Fill
+    pub off: bool = false
+    pub found: str = ""
+    pub find: bool = false
+}
+
+@derive(Eq)
+pub enum SearchEvent {
+    Edit(str)
+    Clear(ui.Id)
+    Key(ui.KeyIn)
+}
+
+/// Focus key.child("input"). Clear gives that id back so a click can return the keys there.
+/// Find leaves Escape to its panel. The list owns Return and Down, and in Find also Up.
+pub fn search_field<Msg>(mut v: ui.View<Msg>, key: str, placeholder: str, value: str, how: town.pro.Search,
+    info: town.pro.Info, l: town.pro.Look, say: |move town.pro.Info| -> Msg, send: |move town.pro.SearchEvent| -> Msg) {
+    let typed = value != ""
+    let clear = typed && !how.find && !how.off
+    let tally = typed && !how.find && how.found != "" && !(how.width is .Fixed { pt } && pt < 160.0)
+    let size = if how.find { 16.0 } else { 12.0 }
+    let left = if how.find { 16.0 } else { 9.0 }
+    let right = if how.find { 14.0 } else { 6.0 }
+    let gap = if how.find { 12.0 } else { l.space }
+    let ink = if how.off { l.off } else if typed { l.text } else { l.muted }
+    let glass = if how.find { l.muted } else { ink }
+    let font = l.font(if how.find { 16.0 / 13.0 } else { l.text_size })
+    let vertical = if how.find { l.space } else { 0.0 }
+    let end = right + (if clear { 16.0 + gap } else { 0.0 }) + (if tally { v.measure_text(how.found, l.font(l.hint_size)) + gap } else { 0.0 })
+    let style = v.style(ui.Style {
+        font, color: .Some(ink), bg: .Some(if how.find { l.raised } else { l.field }), radius: l.radius
+        border_w: if how.find { 0.0 } else { 1.0 }, border: .Some(l.line), hover_border: .Some(l.edge), pressed_border: .Some(l.accent)
+        pad: ui.Insets { left: left + size + gap, right: end, top: vertical, bottom: vertical }
+    })
+    v.stack(key, ui.Box { w: how.width, h: .Fixed { pt: if how.find { l.bar } else { l.main_row } } }) { mut v =>
+        let id = v.scope_id().child("input")
+        if how.off {
+            v.row("input", ui.Box { h: .Fill, style, align: .Center }) { mut v =>
+                v.text_box("value", if typed { value } else { placeholder }, .Fill, .Hug, v.style(ui.Style { font, color: .Some(ink) }))
+            }
+            v.describe(ui.DISABLED, info.title)
+        } else {
+            let over = v.is_hovered(id)
+            v.field("input", placeholder, value, ui.FieldSpec { h: .Fill, style }, { move next => send(.Edit(move next)) })
+            press_info(mut v, over, info, say)
+            for k in [ui.KeyIn.Enter, ui.KeyIn.Down, ui.KeyIn.Up, ui.KeyIn.Escape] {
+                if k is .Escape && !how.find {
+                    if typed { v.on_key(k, ui.Mods {}, send(.Clear(id))) }
+                } else if how.find || !(k is .Up) { v.on_key(k, ui.Mods {}, send(.Key(k))) }
+            }
+        }
+        v.row("signs", ui.Box { h: .Fill, align: .Center, gap, pad: ui.Insets { left, right } }) { mut v =>
+            v.canvas("glass", ui.Size { w: size, h: size }) { mut c, _ =>
+                let pen = ui.canvas.StrokeStyle { width: if how.find { 1.6 } else { 1.25 }, ink: glass }
+                let mid = if how.find { 6.72 } else { 5.0 }
+                c.arc(ui.canvas.Pt.new(mid, mid), if how.find { 4.64 } else { 3.2 }, 0.0, 6.2831853, pen)
+                let a = if how.find { 10.24 } else { 7.4 }
+                let b = if how.find { 14.4 } else { 10.4 }
+                c.line(ui.canvas.Pt.new(a, a), ui.canvas.Pt.new(b, b), pen)
+            }
+            v.rect("space", ui.Box { w: .Fill })
+            if tally { v.text("found", how.found, v.style(l.words(l.muted, l.hint_size))) }
+            if clear {
+                let over = v.is_hovered(v.scope_id().child("clear"))
+                let rim = v.style(ui.Style { radius: l.radius, border_w: 1.0, border: .Some(ui.Color.clear()), pressed_border: .Some(l.accent) })
+                v.stack("clear", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, style: rim }) { mut v =>
+                    v.canvas("cross", ui.Size { w: 16.0, h: 16.0 }) { mut c, _ =>
+                        let pen = ui.canvas.StrokeStyle { width: 1.25, ink: if over { l.text } else { l.muted } }
+                        c.line(ui.canvas.Pt.new(5.5, 5.5), ui.canvas.Pt.new(10.5, 10.5), pen)
+                        c.line(ui.canvas.Pt.new(5.5, 10.5), ui.canvas.Pt.new(10.5, 5.5), pen)
+                    }
+                }
+                v.on_click(send(.Clear(id)))
+                v.describe(0u8, "Clear search")
+                press_info(mut v, over, town.pro.Info { title: "Clear search", text: "Empty the search to show the whole list again." }, say)
+            }
+        }
+    }
+}

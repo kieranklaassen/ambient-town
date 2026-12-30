@@ -102,12 +102,12 @@ test "knob scaling: ms, %, and Hz-vs-kHz base units match live-mix endpoints" {
         KkfKnob { name: "high_cut", min: 1000.0, max: 20000.0, def: 20000.0, scale: 1000.0, suffix: "kHz" }
         KkfKnob { name: "clear", min: 0.0, max: 1.0, def: 0.4, scale: 1.0, suffix: "%" }
     ]
-    let eq_matched = match_knobs("ambient-eq", eq_params, eq_kkf, [], [])?
-    assert eq_matched.knobs.len() == 3
-    assert eq_matched.knobs[1].key == "highCut"
-    assert eq_matched.knobs[1].scale == 1.0
-    assert eq_near(eq_matched.knobs[1].least * eq_matched.knobs[1].scale, 1000.0, 1e-6)
-    assert eq_near(eq_matched.knobs[1].most * eq_matched.knobs[1].scale, 20000.0, 1e-6)
+    let eq_matched = match_knobs("ambient-eq", eq_params, eq_kkf, [])?
+    assert eq_matched.len() == 3
+    assert eq_matched[1].key == "highCut"
+    assert eq_matched[1].scale == 1.0
+    assert eq_near(eq_matched[1].least * eq_matched[1].scale, 1000.0, 1e-6)
+    assert eq_near(eq_matched[1].most * eq_matched[1].scale, 20000.0, 1e-6)
 
     // chorus: depth/spread/feedback 0..100 / -95..95 (%) -> 0..1 / -0.95..0.95 (scale 0.01); delayMs -> 0.001.
     let ch_params: Vec<DeviceParam> = [
@@ -129,17 +129,17 @@ test "knob scaling: ms, %, and Hz-vs-kHz base units match live-mix endpoints" {
         KnobMap { key: "delayMs", kkf: "time" }
         KnobMap { key: "mix", kkf: "amount" }
     ]
-    let ch_matched = match_knobs("chorus", ch_params, ch_kkf, ch_maps, [])?
-    assert ch_matched.knobs[1].scale == 0.01
-    assert eq_near(ch_matched.knobs[1].least * ch_matched.knobs[1].scale, 0.0, 1e-6)
-    assert eq_near(ch_matched.knobs[1].most * ch_matched.knobs[1].scale, 1.0, 1e-6)
-    assert ch_matched.knobs[2].scale == 0.001
-    assert eq_near(ch_matched.knobs[2].least * ch_matched.knobs[2].scale, 0.005, 1e-6)
-    assert eq_near(ch_matched.knobs[2].most * ch_matched.knobs[2].scale, 0.03, 1e-6)
-    assert ch_matched.knobs[3].scale == 0.01
-    assert eq_near(ch_matched.knobs[3].least * ch_matched.knobs[3].scale, -0.95, 1e-6)
-    assert eq_near(ch_matched.knobs[3].most * ch_matched.knobs[3].scale, 0.95, 1e-6)
-    assert ch_matched.knobs[4].scale == 1.0
+    let ch_matched = match_knobs("chorus", ch_params, ch_kkf, ch_maps)?
+    assert ch_matched[1].scale == 0.01
+    assert eq_near(ch_matched[1].least * ch_matched[1].scale, 0.0, 1e-6)
+    assert eq_near(ch_matched[1].most * ch_matched[1].scale, 1.0, 1e-6)
+    assert ch_matched[2].scale == 0.001
+    assert eq_near(ch_matched[2].least * ch_matched[2].scale, 0.005, 1e-6)
+    assert eq_near(ch_matched[2].most * ch_matched[2].scale, 0.03, 1e-6)
+    assert ch_matched[3].scale == 0.01
+    assert eq_near(ch_matched[3].least * ch_matched[3].scale, -0.95, 1e-6)
+    assert eq_near(ch_matched[3].most * ch_matched[3].scale, 0.95, 1e-6)
+    assert ch_matched[4].scale == 1.0
 }
 
 test "reordered knobs preserve live-mix order with KKF indices, and duplicate mapping fails" {
@@ -158,17 +158,17 @@ test "reordered knobs preserve live-mix order with KKF indices, and duplicate ma
         KnobMap { key: "preDelay", kkf: "predelay" }
         KnobMap { key: "damping", kkf: "dull_above" }
     ]
-    let matched = match_knobs("hall-reverb", spec.params, hall_kkf, hall_maps, [])?
-    assert matched.knobs[0].key == "preDelay" && matched.knobs[0].index == 1 && matched.knobs[0].scale == 0.001
-    assert matched.knobs[4].key == "damping" && matched.knobs[4].index == 5 && matched.knobs[4].scale == 1.0
-    assert matched.knobs[5].key == "mix" && matched.knobs[5].index == 0 && matched.knobs[5].scale == 1.0
+    let matched = match_knobs("hall-reverb", spec.params, hall_kkf, hall_maps)?
+    assert matched[0].key == "preDelay" && matched[0].index == 1 && matched[0].scale == 0.001
+    assert matched[4].key == "damping" && matched[4].index == 5 && matched[4].scale == 1.0
+    assert matched[5].key == "mix" && matched[5].index == 0 && matched[5].scale == 1.0
 
     // Two live-mix params mapped to the same KKF knob must fail.
     let dup_maps: Vec<KnobMap> = [
         KnobMap { key: "preDelay", kkf: "predelay" }
         KnobMap { key: "damping", kkf: "predelay" }
     ]
-    let dup_failed = try { let _ = match_knobs("hall-reverb", spec.params, hall_kkf, dup_maps, [])?; false } catch { Problem { .. } => true }
+    let dup_failed = try { let _ = match_knobs("hall-reverb", spec.params, hall_kkf, dup_maps)?; false } catch { Problem { .. } => true }
     assert dup_failed
 }
 
@@ -177,11 +177,11 @@ test "missing knob, extra KKF knob, and range mismatch all fail loudly" {
         DeviceParam { key: "attack", name: "Attack", least: 10.0, most: 3000.0, start: 300.0, unit: "ms" }
         DeviceParam { key: "release", name: "Release", least: 0.1, most: 20.0, start: 2.0, unit: "s" }
     ]
-    // Missing knob in KKF (not declared unmapped).
+    // Missing knob in KKF.
     let missing_kkf: Vec<KkfKnob> = [
         KkfKnob { name: "attack", min: 0.01, max: 3.0, def: 0.3, scale: 0.001, suffix: "ms" }
     ]
-    let missing_err = try { let _ = match_knobs("comp", params, missing_kkf, [], [])?; false } catch { Problem { .. } => true }
+    let missing_err = try { let _ = match_knobs("comp", params, missing_kkf, [])?; false } catch { Problem { .. } => true }
     assert missing_err
 
     // Extra unmatched knob in KKF.
@@ -190,7 +190,7 @@ test "missing knob, extra KKF knob, and range mismatch all fail loudly" {
         KkfKnob { name: "release", min: 0.1, max: 20.0, def: 2.0, scale: 1.0, suffix: "s" }
         KkfKnob { name: "ghost", min: 0.0, max: 1.0, def: 0.0, scale: 1.0, suffix: "" }
     ]
-    let extra_err = try { let _ = match_knobs("comp", params, extra_kkf, [], [])?; false } catch { Problem { .. } => true }
+    let extra_err = try { let _ = match_knobs("comp", params, extra_kkf, [])?; false } catch { Problem { .. } => true }
     assert extra_err
 
     // Range mismatch after scaling (max 2.0 instead of 3.0).
@@ -198,7 +198,7 @@ test "missing knob, extra KKF knob, and range mismatch all fail loudly" {
         KkfKnob { name: "attack", min: 0.01, max: 2.0, def: 0.3, scale: 0.001, suffix: "ms" }
         KkfKnob { name: "release", min: 0.1, max: 20.0, def: 2.0, scale: 1.0, suffix: "s" }
     ]
-    let range_err = try { let _ = match_knobs("comp", params, bad_range_kkf, [], [])?; false } catch { Problem { .. } => true }
+    let range_err = try { let _ = match_knobs("comp", params, bad_range_kkf, [])?; false } catch { Problem { .. } => true }
     assert range_err
 
     // Swapped knobs with incompatible ranges fail.
@@ -210,30 +210,10 @@ test "missing knob, extra KKF knob, and range mismatch all fail loudly" {
         KkfKnob { name: "attack", min: 0.01, max: 3.0, def: 0.3, scale: 0.001, suffix: "ms" }
         KkfKnob { name: "release", min: 0.1, max: 20.0, def: 2.0, scale: 1.0, suffix: "s" }
     ]
-    let swap_err = try { let _ = match_knobs("comp", params, ok_kkf, swap_maps, [])?; false } catch { Problem { .. } => true }
+    let swap_err = try { let _ = match_knobs("comp", params, ok_kkf, swap_maps)?; false } catch { Problem { .. } => true }
     assert swap_err
 }
 
-test "declared unmapped knobs are omitted from catalog knobs and reported" {
-    let params: Vec<DeviceParam> = [
-        DeviceParam { key: "cutoff", name: "Cutoff", least: 20.0, most: 20000.0, start: 20000.0, unit: "Hz", taper: "log" }
-        DeviceParam { key: "voiceMode", name: "Voice Mode", least: 0.0, most: 2.0, start: 0.0, choices: ["Poly", "Mono", "Legato"] }
-        DeviceParam { key: "glide", name: "Glide", least: 0.0, most: 2.0, start: 0.0, unit: "s" }
-    ]
-    let kkf: Vec<KkfKnob> = [
-        KkfKnob { name: "cutoff", min: 20.0, max: 20000.0, def: 20000.0, scale: 1.0, suffix: "Hz" }
-    ]
-    let unmapped: Vec<UnmappedKnob> = [
-        UnmappedKnob { key: "voiceMode", reason: "polyphonic only" }
-        UnmappedKnob { key: "glide", reason: "no glide" }
-    ]
-    let matched = match_knobs("ember", params, kkf, [], unmapped)?
-    assert matched.knobs.len() == 1
-    assert matched.knobs[0].key == "cutoff"
-    assert matched.dropped.len() == 2
-    assert matched.dropped[0].key == "voiceMode"
-    assert matched.dropped[1].key == "glide"
-}
 
 test "kk.h header parsing reads floats, keyed, tempo, song, and latency" {
     let h = """
@@ -266,6 +246,22 @@ test "kk.h header parsing reads floats, keyed, tempo, song, and latency" {
     assert mismatch
 }
 
+test "the player gets Zone Sampler in base units outside the menu" {
+    let info = KkfInfo { name: "zone_sampler", notes: true, floats: 5240, samples: [KkfSample { name: "tone.f32", channels: 2 }] }
+    for key in ["from", "to", "rate", "level", "side", "attack", "release", "loopFrom", "loopTo", "crossfade", "sustainLoop", "tune", "fine", "tone", "volume"] {
+        info.knobs.push(KkfKnob { name: key.clone(), min: 0.0, max: 8.0, def: 0.003, suffix: "ms", scale: 0.001 })
+    }
+    let compiled = CompiledKkf { info, header: KkfHeader { floats: 5240 }, plugin_dir: "" }
+    let zone = zone_about(compiled)?
+    assert zone.knobs[5].unit == "s" && zone.knobs[5].real(0.003) == 0.003
+    assert zone.knobs[7].key == "loopFrom" && zone.knobs[7].index == 7
+    assert zone.samples.is_empty() && zone.floats == 5240
+    let cat = town.sound.Catalog { sounds: [], zone_sampler: .Some(zone) }
+    assert std.json.decode<town.sound.Catalog>(std.json.encode_pretty(cat))? == cat
+    compiled.info.knobs[7].name = "end"
+    assert try { let _ = zone_about(compiled)?; false } catch { Problem { .. } => true }
+}
+
 test "catalog and sources JSON round-trip cleanly" {
     let spec = ts_device_spec("utility") ?? DeviceSpec { id: "", name: "", kind: "", category: "" }
     let entry = find_entry(sound_entries(), "utility") ?? SoundEntry { id: "" }
@@ -281,7 +277,7 @@ test "catalog and sources JSON round-trip cleanly" {
         ]
     }
     let hdr = KkfHeader { floats: 28, keyed: true, latency: 0 }
-    let (about, _) = build_about(spec, entry, info, hdr, "utility.dylib", [])?
+    let about = build_about(spec, entry, info, hdr, "utility.dylib", [])?
     let cat = town.sound.Catalog { rate: 48000.0, sounds: [about] }
     let encoded = std.json.encode_pretty(cat)
     let decoded = std.json.decode<town.sound.Catalog>(encoded)?

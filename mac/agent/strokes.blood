@@ -137,6 +137,7 @@ fn arrangement(mut c: Call, score: town.score.Score, serial: u64, mut offers: Of
             if items[i].get_view("row") is .None { x.row = town.piece.free_row(occupied.view_of(), x.start_sec, x.start_sec + x.duration_sec, x.rows, 24 - x.rows) }
             occupied.push(x.clone())
             c.ids.push(x.id.clone())
+            if c.name == "add_strokes" && items[i].get_view("durationSec") is .None { c.loop_ids.push(x.id.clone()) }
             if c.name == "propose_strokes" {
                 let note = field(items[i], "note").as_str() ?? text(c.args, "note")
                 proposed.push(Proposal { stroke: move x, source: score.sources[j].clone(), note: std.text.trim(note), by: c.by.clone() })

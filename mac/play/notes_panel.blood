@@ -1,0 +1,121 @@
+namespace town.play
+
+priv fn heading(mut v: ui.View<Msg>, label: str, about: str, l: town.pro.Look) {
+    v.text("heading", label, v.style(ui.Style { font: l.font(l.text_size, .Medium), color: .Some(l.text) }))
+    hover_info(mut v, .None, label, about)
+}
+
+fn draw_notes(s: State, desk: town.desk.Town, entry: MakerEntry, spec: Option<MakerSpec>, l: town.pro.Look, mut v: ui.View<Msg>) {
+    let panel = v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(8.0) })
+    v.scroll("notes", ui.Box { w: .Fixed(NOTES_WIDTH), h: .Fixed(300.0), gap: 6.0, style: panel }) { mut v =>
+        heading(mut v, "Notes", "Stands between everything that plays the Keys (the keys, MIDI, the chords, a sung note) and the instrument. A note maker picked here writes notes of its own from the ones played: a second voice, a mirror, a chord over a bass, a melody. Off, the notes go to the instrument as they are played. A drum kit takes its keys as drums, so a maker leaves a kit alone.", l)
+        let name = match spec { .Some(d) => d.name.clone(), .None => if entry.maker_id == "" { "As played" } else { "${entry.maker_id} (not in this build)" } }
+        let info = match spec { .Some(d) => "${d.name}. ${d.description} $MAKER_INFO", .None => MAKER_INFO }
+        dropdown_cell(mut v, "maker", name, s.keys.menu, l, "Note maker", info)
+        if spec is .Some(d) {
+            let instruments = voice_instruments(desk)
+            for p in d.parts {
+                let id = entry.instrument(p.id)
+                let label = if id == "keys" { "The Keys" } else if !instruments.contains(id.clone()) || device_silent(desk, id) { "$id (on Keys)" } else { instruments.get_cloned(id.clone()) ?? id.clone() }
+                v.row(p.id, ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+                    v.text("part", p.name, v.style(l.words(l.muted, l.label_size)))
+                    hover_info(mut v, desk.info, p.name, voice_info(p))
+                    dropdown_cell(mut v, "voice-${p.id}", label, s.keys.menu, l, p.name, voice_info(p))
+                }
+            }
+        } else if entry.maker_id != "" {
+            v.text("unknown", "Not here. Notes play as they are.", v.style(l.words(l.muted, l.label_size)))
+            hover_info(mut v, desk.info, "Not here", "The piece was saved by a build that has this note maker and this one does not. It is kept in the piece, and the notes go to the instrument as they are played.")
+        }
+        if entry.maker_id != "" && is_kit_instrument(instrument_id_of(desk.piece.session.score)) {
+            v.text("kit", "A kit plays the keys as they are.", v.style(l.words(l.muted, l.label_size)))
+            hover_info(mut v, desk.info, "Drum kit", "The instrument is a kit, whose keys are drums and not pitches: what is played goes to it as it is, and the maker waits for another instrument.")
+        }
+    }
+    let .Some(d) = spec else { return }
+    let values = d.values(entry)
+    v.scroll("maker-controls", ui.Box { w: .Fixed(CONTROLS_WIDTH), h: .Fixed(300.0), gap: 5.0, style: panel }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            heading(mut v, d.name, d.description, l)
+            dropdown_cell(mut v, "preset", entry.preset.clone() ?? "Default", s.keys.menu, l, "Preset", preset_info(d))
+            v.spacer("space", .Fill, .Hug)
+            let on = !(entry.bypass ?? false)
+            town.pro.switch(mut v, "power", if on { "On" } else { "Off" }, town.pro.Press { on }, info_of("${d.name} power", "Turns ${d.name} off and on. Off, the notes go to the instrument as they are played and the settings are kept. One undo step."), l, say, .Notes(.Power))
+            small_button(mut v, "remove", "×", l, "Remove", "Takes ${d.name} out, with its settings: the notes go to the instrument as they are played. One undo step.", .Notes(.Choose("")))
+        }
+        let columns: Vec<ui.GridTrack> = []
+        for i in 0u64..4u64 { columns.push(ui.GridTrack.fr(1.0)) }
+        v.grid("choices", ui.Box { gap: 4.0 }, columns) { mut v =>
+            for name in d.params.keys() {
+                let .Some(p) = d.params.get_cloned(name.clone()) else { continue }
+                let .Some(labels) = p.choices else { continue }
+                let index = (p.settle(values.get_cloned(name.clone()) ?? p.plain) - p.min).to_u64()
+                v.col(name, ui.Box { gap: 2.0 }) { mut v =>
+                    v.text("label", p.name, v.style(l.words(l.muted, l.label_size)))
+                    hover_info(mut v, desk.info, p.name, p.description)
+                    dropdown_cell(mut v, name, labels[index], s.keys.menu, l, p.name, p.description)
+                }
+            }
+        }
+        let dials: Vec<ui.GridTrack> = []
+        for i in 0u64..7u64 { dials.push(ui.GridTrack.fr(1.0)) }
+        v.grid("dials", ui.Box { gap: 4.0 }, dials) { mut v =>
+            for name in d.params.keys() {
+                let .Some(p) = d.params.get_cloned(name.clone()) else { continue }
+                if p.choices is .Some(_) { continue }
+                let value = values.get_cloned(name.clone()) ?? p.plain
+                let knob = town.pro.Knob { label: p.name.clone(), unit: p.unit.clone(), value: value.to_f32(), range: p.range() }
+                town.pro.knob(mut v, name, knob, s.grip, info_of(p.name, p.description), l, say, { event => Msg.Notes(.Turn { name: name.clone(), event }) })
+            }
+        }
+        v.text("hint", "It makes no sound: it writes notes for the instrument after it.", v.style(l.words(l.muted, l.hint_size)))
+    }
+    v.col("writes", ui.Box { w: .Fixed(WRITES_WIDTH), h: .Fixed(300.0), gap: 8.0, style: panel }) { mut v =>
+        let source = if d.kind == "walks" { "a chord held for twelve seconds" } else { "a line of eight notes" }
+        heading(mut v, "Writes", "An example of what ${d.name} writes in this key with the controls as they are: $source goes in as the outlined bars, and the filled bars are what comes out. Nothing sounds.", l)
+        let key = maker_key(desk.piece.session.score)
+        let played = example(key, d.kind == "walks")
+        let player = Maker.new(d.id, key, values, entry.voice_ids())
+        let written = make_phrase(mut player, played, 12.0)
+        v.canvas("example", ui.Size { w: 200.0, h: 150.0 }) { mut c, _ => bars(mut c, played, written, l) }
+        hover_info(mut v, desk.info, "Example", "The outlined bars are played, the filled ones are written by the maker. Time goes to the right, pitch up.")
+    }
+}
+
+priv fn example(key: MakerKey, walks: bool) -> Vec<PhraseNote> {
+    let notes: Vec<PhraseNote> = []
+    if walks {
+        for step in [0i32, 2, 4] { notes.push(PhraseNote { at_sec: 0.0, dur_sec: 10.5, note: 60.0 + key.note(step).to_f64() }) }
+    } else {
+        for step in [0i32, 1, 2, 4, 3, 2, 1, 0] {
+            let at = notes.len().to_f64() * 1.3
+            notes.push(PhraseNote { at_sec: at, dur_sec: 1.2, note: 60.0 + key.note(step).to_f64() })
+        }
+    }
+    notes
+}
+
+priv fn bars(mut c: ui.canvas.Ctx, played: Vec<PhraseNote>, written: Vec<PhraseNote>, l: town.pro.Look) {
+    let low = played[0].note
+    let high = low
+    for notes in [written.clone(), played.clone()] {
+        for n in notes { low = std.f64.min(low, n.note - 1.0); high = std.f64.max(high, n.note + 1.0) }
+    }
+    let row = 142.0 / (high - low)
+    let h = std.f64.clamp(row, 2.0, 7.0).to_f32()
+    for n in written {
+        let y = (4.0 + (high - n.note) * row).to_f32()
+        let x = (4.0 + n.at_sec * 16.0).to_f32()
+        let w = std.f32.max(1.5, n.dur_sec.to_f32() * 16.0 - 0.5)
+        let ink = ui.Color.over_srgb(l.panel, if n.part is .Some(_) { l.accent } else { l.note }, (0.4 + 0.6 * n.gain).to_f32())
+        c.line(ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(x + w, y), ui.canvas.StrokeStyle { width: h, ink })
+    }
+    let pen = ui.canvas.StrokeStyle { width: 1.0, ink: l.text }
+    for n in played {
+        let y = (4.0 + (high - n.note) * row).to_f32() - h * 0.5
+        let x = (4.0 + n.at_sec * 16.0).to_f32()
+        let right = x + n.dur_sec.to_f32() * 16.0 - 0.5
+        for at in [y, y + h] { c.line(ui.canvas.Pt.new(x, at), ui.canvas.Pt.new(right, at), pen) }
+        for at in [x, right] { c.line(ui.canvas.Pt.new(at, y), ui.canvas.Pt.new(at, y + h), pen) }
+    }
+}

@@ -1,0 +1,279 @@
+namespace town.play
+
+enum OctaveWork { Decide, Bass(u64, Bass), Lift(u64), Begin(u64), Finish(u64) }
+@derive(Copy)
+struct Bass { note: i32 = 0, gain: f64 = 0.0, direction: i32 = 0 }
+@derive(Copy)
+struct Upper {
+    note: i32, due: f64, by: f64, gain: f64, linger: f64
+    made: u64 = 0, begin: u64 = 0, ends: u64 = 0, before: u64 = 0
+}
+struct Octave {
+    own: Map<u64, u64> = Map.new(), covered: Set<u64> = Set.new()
+    key: Option<u64> = .None, last: Option<f64> = .None, rested: bool = true, up: f64 = 0.0, direction: i32 = 0
+    pending: u64 = 0, at: f64 = 0.0, asked: u64 = 0, done: u64 = 0
+    bass: Bass = Bass {}, down: bool = false
+    voices: Map<u64, Upper> = Map.new(), upper: Vec<u64> = [], tails: Set<u64> = Set.new()
+    from: Vec<i32> = [], previous: i32 = 0, under: i32 = 1000, home: i32 = 0, need: Vec<i32> = []
+    stale: bool = false, leading: i32 = -1
+}
+
+fn Maker.lowest(m: Maker) -> Option<Held> {
+    let lowest: Option<Held> = .None
+    for h in m.held.values() {
+        if lowest is .Some(other) && other.note <= h.note { continue }
+        lowest = .Some(h)
+    }
+    lowest
+}
+
+priv fn Maker.top_note(m: Maker) -> f64 {
+    let top: f64 = -1e30
+    for h in m.held.values() { top = std.f64.max(top, h.note) }
+    top
+}
+
+priv fn Maker.tune_limit(m: Maker) -> i32 {
+    let top = m.top_note()
+    if m.int("keys") == 1 && top - m.octave.bass.note.to_f64() >= 12.0 { std.f64.ceil(top).to_i32() } else { 1000 }
+}
+
+priv fn Maker.is_tune(m: Maker, h: Held) -> bool {
+    let .Some(last) = m.octave.last else { return false }
+    m.int("keys") == 1 && m.octave.key == .None && !m.octave.rested && h.note - last >= 12.0 && (h.at <= m.octave.up || m.top_note() - h.note < 12.0)
+}
+
+priv fn Maker.octave_own(mut m: Maker, h: Held) {
+    if m.octave.own.get_cloned(h.id) is .Some(_) { return }
+    let made = m.start(h.note.to_i32(), h.gain)
+    let _ = m.octave.own.insert(h.id, made)
+}
+
+priv fn Maker.take_bass(mut m: Maker, h: Held) {
+    if m.int("keys") == 2 && m.octave.key is .Some(id) && id != h.id { m.end(m.octave.own.shift_remove(id) ?? 0) }
+    m.octave.key = .Some(h.id)
+    m.octave.rested = false
+    m.octave_own(h)
+    if m.octave.last is .Some(last) && h.note != last { m.octave.direction = if h.note > last { 1 } else { -1 } }
+    m.octave.last = .Some(h.note)
+    let bass = Bass { note: folded(js_round(h.note).to_i32()), gain: h.gain, direction: m.octave.direction }
+    m.octave.asked += 1
+    let _ = m.at(std.f64.max(h.at, m.now - 0.05) + m.p("delay"), .Octave(.Bass(m.octave.asked, bass)))
+}
+
+priv fn Maker.decide(mut m: Maker, at: f64) {
+    if m.octave.pending != 0 && m.octave.at <= at { return }
+    m.cancel(m.octave.pending)
+    m.octave.at = at
+    m.octave.pending = m.at(at, .Octave(.Decide))
+}
+
+fn Maker.octave_down(mut m: Maker, h: Held) {
+    for other in m.held.values() {
+        if other.note < h.note { let _ = m.octave.covered.insert(h.id) }
+        if other.note > h.note { let _ = m.octave.covered.insert(other.id) }
+    }
+    if m.int("keys") != 2 { m.octave_own(h) }
+    if m.lowest() is .Some(low) && (low.id == h.id || m.int("keys") == 1) { m.decide(m.now + 0.03) }
+}
+
+fn Maker.octave_up(mut m: Maker, h: Held) {
+    let covered = m.octave.covered.remove(h.id)
+    if m.octave.pending != 0 && m.now - h.at < 0.03 && m.octave.key != .Some(h.id) && !covered && !m.is_tune(h) { m.take_bass(h) }
+    m.end(m.octave.own.shift_remove(h.id) ?? 0)
+    let bass = m.octave.key == .Some(h.id)
+    if bass { m.octave.key = .None; m.octave.up = m.now }
+    if m.held.is_empty() {
+        m.cancel(m.octave.pending)
+        m.octave.pending = 0
+        m.octave.rested = true
+        m.octave.asked += 1
+        let _ = m.at(m.now + m.p("delay"), .Octave(.Lift(m.octave.asked)))
+    } else if bass || m.int("keys") == 1 { m.decide(m.now + 0.05) }
+}
+
+fn Maker.octave_change(mut m: Maker, name: str) {
+    if name == "keys" {
+        for h in m.held.values() {
+            if m.int("keys") != 2 || m.octave.key == .Some(h.id) { m.octave_own(h) }
+            else { m.end(m.octave.own.shift_remove(h.id) ?? 0) }
+        }
+    }
+    match name {
+        "rule" | "turn" | "voices" | "spacing" | "height" | "keys" | "key" => { m.octave.stale = true; m.octave_lead(true) }
+        _ => {}
+    }
+}
+
+priv const HALF_SPAN: [i32; 4] = [5,8,11,13]
+
+priv fn Maker.octave_lead(mut m: Maker, again: bool) {
+    if !m.octave.down { return }
+    let bass = m.octave.bass
+    let direction = match m.int("turn") { 0 => bass.direction, 1 => 1, _ => -1 }
+    let chord = m.key.figure(bass.note, m.int("rule"), direction)
+    let root = near_class(m.key.root, 60, true)
+    let under = m.tune_limit()
+    let spacing = m.int("spacing").to_u64()
+    let half = HALF_SPAN[spacing]
+    let home = smaller(larger(root + m.int("height"), bass.note + 4 + half), under - half)
+    let taken: Vec<i32> = []
+    if m.int("keys") != 2 { for h in m.held.values() { taken.push(h.note.to_i32()) } }
+    let freed = under > m.octave.under && home - m.octave.home > 4
+    let fresh = again || m.octave.stale || freed
+    let count = m.int("voices")
+    let notes = m.octave.from.clone()
+    let stays = !fresh && bass.note == m.octave.previous && chord.need == m.octave.need && notes.len() == count.to_u64()
+    for n in notes { if n >= under { stays = false } }
+    if !stays {
+        let how = Leading { bass: bass.note, spacing, home, thick: root - 5, under, taken, from: notes,
+            previous: m.octave.previous, still: if fresh { 0.3 } else { 1.0 }, leading: m.octave.leading }
+        notes = how.notes(chord, count)
+    }
+    m.octave.stale = false
+    m.octave_move(notes, bass.gain * m.p("level"), again)
+    if notes.is_empty() { return }
+    m.octave.from = notes
+    m.octave.previous = bass.note
+    m.octave.home = home
+    m.octave.under = under
+    let leading = wrap_step(m.key.root + 11, 12)
+    m.octave.leading = if chord.need.contains(leading) { leading } else { -1 }
+    m.octave.need = move chord.need
+}
+
+priv fn Maker.upper_leave(mut m: Maker, id: u64, seconds: f64) {
+    let .Some(v) = m.octave.voices.get_cloned(id) else { return }
+    m.cancel(v.begin)
+    m.cancel(v.ends)
+    if v.before != 0 { m.upper_leave(v.before, seconds) }
+    if v.made == 0 || seconds <= 0.0 {
+        let _ = m.octave.tails.remove(id)
+        let _ = m.octave.voices.shift_remove(id)
+        m.end(v.made)
+    } else {
+        let _ = m.octave.tails.insert(id)
+        v.ends = m.at(m.now + seconds, .Octave(.Finish(id)))
+        let _ = m.octave.voices.insert(id, v)
+    }
+}
+
+priv fn Maker.upper_same(mut m: Maker, n: i32) -> u64 {
+    for id in m.octave.upper { if m.octave.voices.get_cloned(id) is .Some(v) && v.note == n { return id } }
+    for id in m.octave.tails.items() { if m.octave.voices.get_cloned(id) is .Some(v) && v.note == n { return id } }
+    for id in m.octave.upper {
+        if m.octave.voices.get_cloned(id) is .Some(v) && m.octave.voices.get_cloned(v.before) is .Some(old) && old.note == n {
+            let _ = m.octave.voices.insert(id, Upper { before: 0, ..v })
+            return v.before
+        }
+    }
+    0
+}
+
+priv fn Maker.octave_move(mut m: Maker, notes: Vec<i32>, gain: f64, again: bool) {
+    let keep = m.int("hold") == 0 || again
+    let strum = m.p("strum")
+    let linger = m.p("linger")
+    let next: Vec<u64> = []
+    let free: Vec<u64> = []
+    let leaving: Vec<u64> = []
+    for i in 0u64..notes.len() {
+        let same = if keep { m.upper_same(notes[i]) } else { 0u64 }
+        if m.octave.voices.get_cloned(same) is .Some(v) {
+            m.cancel(v.ends)
+            let _ = m.octave.tails.remove(same)
+            let _ = m.octave.voices.insert(same, Upper { ends: 0, ..v })
+            next.push(same)
+        } else {
+            let due = m.now + strum * i.to_f64() / std.f64.max(1.0, notes.len().to_f64() - 1.0)
+            let by = m.now + (if keep { strum } else { 2.0 * strum })
+            m.serial += 1
+            next.push(m.serial)
+            free.push(m.serial)
+            let _ = m.octave.voices.insert(m.serial, Upper { note: notes[i], due, by, gain, linger })
+        }
+    }
+    for id in m.octave.upper { if !next.contains(id) { leaving.push(id) } }
+    let left: Vec<u64> = []
+    let extra = leaving.len().to_i32() - free.len().to_i32()
+    for id in leaving {
+        if extra > 0 && m.octave.voices.get_cloned(id) is .Some(v) && v.begin != 0 && v.before == 0 {
+            extra -= 1
+            m.upper_leave(id, 0.0)
+        } else { left.push(id) }
+    }
+    for i in 0u64..free.len() {
+        let id = free[i]
+        let .Some(v) = m.octave.voices.get_cloned(id) else { continue }
+        if i < left.len() && m.octave.voices.get_cloned(left[i]) is .Some(old) {
+            m.cancel(old.ends)
+            if old.begin != 0 {
+                v.by = std.f64.min(v.by, old.by)
+                v.due = std.f64.min(v.due, v.by)
+                m.cancel(old.begin)
+                v.before = old.before
+                let _ = m.octave.voices.shift_remove(left[i])
+            } else { v.before = left[i] }
+        }
+        if v.due > m.now { v.begin = m.at(v.due, .Octave(.Begin(id))) }
+        let _ = m.octave.voices.insert(id, v)
+        if v.due <= m.now { m.octave_work(.Begin(id)) }
+    }
+    for i in free.len()..left.len() {
+        let id = left[i]
+        let heir = false
+        if m.octave.voices.get_cloned(id) is .Some(old) && old.made != 0 {
+            for key in next {
+                if m.octave.voices.get_cloned(key) is .Some(v) && v.begin != 0 && v.before == 0 {
+                    m.cancel(old.ends)
+                    let _ = m.octave.voices.insert(key, Upper { before: id, ..v })
+                    heir = true
+                    break
+                }
+            }
+        }
+        if !heir { m.upper_leave(id, linger) }
+    }
+    m.octave.upper = next
+}
+
+fn Maker.octave_work(mut m: Maker, work: OctaveWork) {
+    match work {
+        .Decide => {
+            m.octave.pending = 0
+            let .Some(low) = m.lowest() else { return }
+            if m.octave.key != .Some(low.id) && !m.is_tune(low) { m.take_bass(low) }
+            else if m.int("keys") == 1 && m.octave.down {
+                let limit = m.tune_limit()
+                for id in m.octave.upper.clone() {
+                    if m.octave.voices.get_cloned(id) is .Some(v) && v.note >= limit { m.octave_lead(true); break }
+                }
+            }
+        }
+        .Bass(order, bass) => if order >= m.octave.done {
+            m.octave.done = order
+            m.octave.bass = bass
+            m.octave.down = true
+            m.octave_lead(false)
+        }
+        .Lift(order) => if order >= m.octave.done {
+            m.octave.done = order
+            m.octave.down = false
+            for id in m.octave.upper.clone() {
+                let .Some(v) = m.octave.voices.get_cloned(id) else { continue }
+                m.cancel(v.ends)
+                v.ends = m.at(m.now + m.p("sustain"), .Octave(.Finish(id)))
+                let _ = m.octave.voices.insert(id, v)
+            }
+        }
+        .Begin(id) => {
+            let .Some(v) = m.octave.voices.get_cloned(id) else { return }
+            m.upper_leave(v.before, v.linger)
+            v.before = 0
+            v.begin = 0
+            v.made = m.start(v.note, v.gain, "upper")
+            let _ = m.octave.voices.insert(id, v)
+        }
+        .Finish(id) => m.upper_leave(id, 0.0)
+    }
+}

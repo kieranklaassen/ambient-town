@@ -1,0 +1,166 @@
+namespace town.play
+
+priv fn rounded(value: f64) -> std.json.Value { std.json.Value.from_f64(js_round(value * 1000.0) / 1000.0) }
+
+priv fn describe_maker(s: State, desk: town.desk.Town, entry: MakerEntry) -> std.json.Value {
+    let now = std.json.object()
+    if entry.maker_id == "" {
+        now.push("maker", .Null)
+        now.push("note", maker_json("The notes go to the instrument as they are played."))
+        return now.finish()
+    }
+    now.push("maker", maker_json(entry.maker_id))
+    let params = std.json.object()
+    if s.makers.get_cloned(entry.maker_id.clone()) is .Some(d) {
+        now.push("name", maker_json(d.name))
+        let values = d.values(entry)
+        for name in values.keys() { params.push(name, rounded(values.get_cloned(name.clone()) ?? 0.0)) }
+    } else { now.push("note", maker_json("This build does not have it: it is kept, and the notes go to the instrument as they are played.")) }
+    if entry.preset is .Some(p) { now.push("preset", maker_json(p)) }
+    now.push("params", params.finish())
+    if entry.parts is .Some(parts) && !parts.is_empty() {
+        let voices = std.json.object()
+        for part in parts.keys() {
+            if parts.get_cloned(part.clone()) is .Some(device) { voices.push(part, maker_json(device.device_id)) }
+        }
+        now.push("parts", voices.finish())
+    }
+    now.push("on", .Bool { value: !(entry.bypass ?? false) })
+    if is_kit_instrument(instrument_id_of(desk.piece.session.score)) {
+        now.push("kit", maker_json("The instrument is a kit, whose keys are drums: it is played as the keys are, and the maker waits for another instrument."))
+    }
+    now.finish()
+}
+
+priv fn describe_param(name: str, p: MakerParam, value: Option<f64>) -> std.json.Value {
+    let row = std.json.object()
+    row.push("param", maker_json(name))
+    row.push("name", maker_json(p.name))
+    if p.description != "" { row.push("description", maker_json(p.description)) }
+    if p.choices is .Some(choices) {
+        let labels = std.json.object()
+        for i in 0u64..choices.len() { labels.push(choices[i], std.json.Value.from_f64(p.min + i.to_f64())) }
+        row.push("values", labels.finish())
+    } else {
+        row.push("min", std.json.Value.from_f64(p.min))
+        row.push("max", std.json.Value.from_f64(p.max))
+        if p.unit != "" { row.push("unit", maker_json(p.unit)) }
+        if p.step is .Some(step) { row.push("step", std.json.Value.from_f64(step)) }
+    }
+    row.push("default", rounded(p.plain))
+    if value is .Some(n) { row.push("value", rounded(n)) }
+    row.finish()
+}
+
+priv fn list_makers(s: State, desk: town.desk.Town, entry: MakerEntry, id: Option<str>) -> town.desk.Outcome {
+    let result = std.json.object()
+    result.push("now", describe_maker(s, desk, entry))
+    let list = std.buf.new<std.json.Value>()
+    for d in s.makers.values() {
+        let row = std.json.object()
+        if id is .Some(name) && name != d.id { continue }
+        row.push("maker", maker_json(d.id))
+        row.push("name", maker_json(d.name))
+        row.push("description", maker_json(d.description))
+        row.push("kind", maker_json(d.kind))
+        if id is .None {
+            let parts: Vec<str> = []
+            for p in d.parts { parts.push(p.id.clone()) }
+            if !parts.is_empty() { row.push("parts", maker_json(parts)) }
+            list.push(row.finish())
+            continue
+        }
+        let values: Map<str, f64> = if entry.maker_id == d.id { d.values(entry) } else { Map.new() }
+        let params = std.buf.new<std.json.Value>()
+        for name in d.params.keys() {
+            if d.params.get_cloned(name.clone()) is .Some(p) { params.push(describe_param(name, p, values.get_cloned(name.clone()))) }
+        }
+        row.push("params", .List { items: move params })
+        row.push("presets", maker_json(d.presets.keys()))
+        let parts = std.buf.new<std.json.Value>()
+        for part in d.parts {
+            let voice = std.json.object()
+            voice.push("part", maker_json(part.id))
+            voice.push("name", maker_json(part.name))
+            voice.push("description", maker_json(part.description))
+            parts.push(voice.finish())
+        }
+        row.push("parts", .List { items: move parts })
+        if !d.parts.is_empty() { row.push("partInstruments", maker_json(voice_instruments(desk).keys())) }
+        row.push("now", describe_maker(s, desk, entry))
+        return .Told(row.finish())
+    }
+    if id is .Some(name) { return .Refused { why: "There is no note maker named $name." } }
+    result.push("noteMakers", .List { items: move list })
+    .Told(result.finish())
+}
+
+fn maker_errand(s: State, desk: town.desk.Town, errand: town.desk.Errand, mut out: town.desk.Asks) -> town.desk.Outcome {
+    let args = errand.with
+    let .Object { keys, .. } = args else { return .Refused { why: "Give the settings as an object." } }
+    let kept = maker_of(desk.piece.session.score)
+    let id: Option<str> = .None
+    if args.get_view("maker") is .Some(v) {
+        let .Some(name) = v.as_str() else { return .Refused { why: "Give the maker id as text." } }
+        if name.len > 60 { return .Refused { why: "A maker id is at most 60 characters." } }
+        id = .Some(name.clone())
+    }
+    if errand.tool == "list_note_makers" {
+        for i in 0u64..keys.len() { if keys[i] != "maker" { return .Refused { why: "Give only maker, or nothing." } } }
+        return list_makers(s, desk, kept, id)
+    }
+    if keys.len() == 0 { return .Refused { why: "Give maker, preset, params, parts or on." } }
+    let name = id ?? kept.maker_id.clone()
+    if name == "none" {
+        if keys.len() != 1 { return .Refused { why: "With maker none there is nothing else to set." } }
+        let none = MakerEntry { maker_id: "" }
+        write_maker(kept, none, "Notes as they are played", mut out)
+        return .Told(describe_maker(s, desk, none))
+    }
+    if name == "" { return .Refused { why: "Give the id of a note maker." } }
+    let .Some(d) = s.makers.get_cloned(name.clone()) else { return .Refused { why: "There is no note maker named $name in this build." } }
+    let same = name == kept.maker_id
+    let next = if same { kept.clone() } else { MakerEntry { maker_id: name.clone() } }
+    if args.get_view("preset") is .Some(v) {
+        let preset = v.as_str() ?? ""
+        if !d.presets.contains(preset.clone()) { return .Refused { why: "Give a preset of ${d.name}." } }
+        next.preset_on(preset)
+    }
+    for j in 0u64..keys.len() {
+        let key = keys[j]
+        let .Some(arg) = args.get_view(key) else { continue }
+        match key {
+            "maker" | "preset" => {}
+            "on" => {
+                let .Some(on) = arg.as_bool() else { return .Refused { why: "Give on as true or false." } }
+                next.bypass = if on { .None } else { .Some(true) }
+            }
+            "params" => {
+                let .Object { keys: names, values } = arg else { return .Refused { why: "Give params as an object." } }
+                for i in 0u64..names.len() {
+                    let param = names[i]
+                    let .Some(p) = d.params.get_cloned(param.clone()) else { return .Refused { why: "${d.name} has no control $param." } }
+                    let .Some(n) = values[i].as_f64() else { return .Refused { why: "Give $param as a number." } }
+                    if n < p.min || n > p.max { return .Refused { why: "$param goes from ${p.min} to ${p.max}." } }
+                    next.turn(d, param.clone(), p.settle(n))
+                }
+            }
+            "parts" => {
+                let .Object { keys: names, values } = arg else { return .Refused { why: "Give parts as an object." } }
+                let allowed = voice_instruments(desk)
+                for i in 0u64..names.len() {
+                    let part = names[i]
+                    let known = false
+                    for voice in d.parts { if voice.id == part { known = true } }
+                    if !known { return .Refused { why: "${d.name} has no voice $part." } }
+                    let device = values[i].as_str() ?? ""
+                    if device != "keys" && !allowed.contains(device.clone()) { return .Refused { why: "Give keys or an instrument this voice can play." } }
+                    next.voice(part.clone(), device.clone())
+                }
+            }
+            _ => return .Refused { why: "There is no note maker setting called $key." }
+        }
+    }
+    write_maker(kept, next, if same { "Set ${d.name}" } else { "Notes by ${d.name}" }, mut out)
+    .Told(describe_maker(s, desk, next))
+}

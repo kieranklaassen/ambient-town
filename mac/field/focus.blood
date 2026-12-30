@@ -1,0 +1,90 @@
+namespace town.field
+
+// Each kind has its own ring. Putting a different sound in a slot does not
+// change the point from which its next deal starts.
+struct Slot {
+    kind: str, label: str, pool: Vec<town.score.Source> = []
+    sound: Option<town.score.Source> = .None, cursor: u64 = 0, held: bool = false
+}
+
+struct Deck {
+    slots: Vec<Slot> = [], pick: str = "any", turns: u64 = 0, seed: u64 = 0
+}
+
+fn Slot.deal(mut slot: Slot) {
+    if slot.held || slot.pool.is_empty() { return }
+    let n = slot.pool.len()
+    if n > 1 && slot.sound is .Some(s) && s.id == slot.pool[slot.cursor].id { slot.cursor = (slot.cursor + 1) % n }
+    slot.sound = .Some(slot.pool[slot.cursor].clone())
+    slot.cursor = (slot.cursor + 1) % n
+}
+
+fn deck(pool: std.json.Value, seed: u64) -> Deck fails { town.piece.Refused } {
+    let d = Deck { seed }
+    let rng = std.rand.seeded(seed)
+    for (kind, label) in [("drone", "Drone"), ("pad", "Pad"), ("texture", "Texture"), ("oneshot", "Hit"), ("melodic", "Phrase")] {
+        let sounds = std.json.decode<Vec<town.score.Source>>(argument(pool, kind).encode()) catch { _ => fail .DoesNotFit { why: "Could not read the $kind sounds." } }
+        for i in 1..sounds.len() {
+            let j = rng.below(i+1)
+            let old = sounds[i].clone()
+            sounds[i] = sounds[j].clone(); sounds[j] = move old
+        }
+        let slot = Slot { kind: kind.clone(), label: label.clone(), pool: move sounds }
+        slot.deal()
+        d.slots.push(move slot)
+    }
+    d
+}
+
+fn Deck.round(d: Deck, turn: u64) -> Vec<u64> {
+    let order: Vec<u64> = []
+    let rng = std.rand.seeded(d.seed + turn)
+    for i in 0..d.slots.len() {
+        if d.slots[i].sound.is_none() { continue }
+        let last = order.len()
+        let j = rng.below(last + 1)
+        order.push(i)
+        order[last] = order[j]; order[j] = i
+    }
+    order
+}
+
+fn Deck.next(d: Deck, by: u64) -> Option<u64> {
+    if d.pick != "any" { return d.slots.find_index({ slot => slot.kind == d.pick && slot.sound.is_some() }) }
+    let n = 0u64
+    for slot in d.slots { if slot.sound.is_some() { n += 1 } }
+    if n == 0 { return .None }
+    // With two sounds only alternation works. With three or more, swapping
+    // the first pair leaves the end of the preceding round predictable.
+    let turn = if n <= 2 { 0u64 } else { (d.turns + by) / n }
+    let order = d.round(turn)
+    let index = (d.turns + by) % n
+    if turn > 0 && index < 2 && d.round(turn-1)[n-1] == order[0] { index = 1 - index }
+    .Some(order[index])
+}
+
+fn Deck.brush(d: Deck) -> Option<town.score.Source> {
+    let .Some(i) = d.next(0) else { return .None }
+    d.slots[i].sound.clone()
+}
+
+test "Any visits all filled slots each round and never repeats at the boundary" {
+    let d = Deck { seed: 4321 }
+    assert d.next(0).is_none()
+    for k in 0u64..5 {
+        d.slots.push(Slot { kind: "$k", label: "" })
+        if k == 1 { continue }
+        d.slots[k].sound = .Some(town.score.Source { id: "$k" })
+        if k == 0 { continue }
+        for _ in 0..50 {
+            let seen: Vec<u64> = []
+            for _ in 0..k {
+                let i = d.next(0) ?? 99
+                assert i != 1 && i <= k && seen.find_index({ old => old == i }).is_none()
+                assert i != (d.next(1) ?? 99)
+                seen.push(i); d.turns += 1
+            }
+        }
+        d.turns = 0
+    }
+}

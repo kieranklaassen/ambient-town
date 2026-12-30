@@ -48,8 +48,8 @@ Linux tests run three minutes of sound at 44.1 and 48 kHz, each clock both
 
 `hear` plays through the master even while stopped, outside `Painted` and
 the bounce. It comes up over 5 ms. `hush` and replacement let the old sound
-leave over 30 ms. Callback tests passed on Linux and macOS 27. The app still has to send `Hear`
-and poll `heard_at` on the window thread.
+leave over 30 ms. Callback tests passed on Linux and macOS 27. The app sends
+`Hear` and polls `heard_at` on the window thread.
 
 On Linux, `listen` and `heard` carry ten seconds per source. When full,
 the ring keeps the oldest unread sound. The next `first` shows the gap.
@@ -66,7 +66,7 @@ device. No take has been recorded in the app yet.
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Read the mixer and the output meter | get_mix | part | The last block's stereo peaks, after each gate and after the master inserts. Peak hold belongs to the desk. |
+| Read the mixer and the output meter | get_mix | part | The last block's stereo peaks after each gate, plus linear stereo RMS and total limiter reduction in dB after master inserts. The macOS 27 callback tests cover RMS and an idle or bypassed limiter. Older libraries without `kk_shown` give no reduction reading. Peak hold belongs to the desk. |
 | Level, pan, mute and solo a sound | set_sound_mix | part | Audio strips, nested groups and returns work in the Linux tests. Sends leave after mute. Delay compensation includes sends on acyclic routes. No feedback routing. |
 | Take solo off every strip | set_sound_mix, set_channel_mix | part | The engine follows the score's solo and solo-safe flags. The live input has not been checked with solo on hardware. |
 
@@ -100,7 +100,7 @@ sound libraries and about 2 % with its effects, against 13 % for both before
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Export the piece to a file, of one pass of the loop or many | export_audio | part | A worker renders frames, including the requested lead and tail. On macOS 27 its file had the same bits as a bounce alone while the piece played and was edited. The last limiter can take a lower ceiling. KKF does not expose the lift meter for whole-file auto gain. The app and Ports still have to run the job and write the file. |
+| Export the piece to a file, of one pass of the loop or many | export_audio | part | A worker renders frames, including the requested lead and tail. On macOS 27 its file had the same bits as a bounce alone while the piece played and was edited. The last limiter can take a lower ceiling. Whole-file auto gain still needs to use the new lift meter. |
 | See how far an export is, and how loud the file came out | get_state, export_audio | part | Progress and cancellation were checked with a worker on Linux and macOS 27. Not loudness. |
 
 ## Painting
@@ -110,3 +110,22 @@ sound libraries and about 2 % with its effects, against 13 % for both before
 | Set how much a stroke's height on the field changes its sound | set_depth | no |  |
 | Pick the vibe of the piece and how much of it there is | set_vibe | no |  |
 | Set how fast strokes left alone sink through the room and fade | set_age | no |  |
+
+## Plug-in links
+
+`plug` attaches a live helper by the device's instance id. A `native:` device
+gets its delay from that link even in bypass. An effect without an answer
+passes delayed dry sound; an instrument without one is silent. The callback
+keeps sending blocks while stopped or muted and queues one wake per link per
+device request. Notes, bends and explicit knob changes precede the block.
+The instance's catalog entry takes precedence over the plug-in's. A knob not
+set in the piece keeps the helper's saved value.
+
+A bounce uses only the offline links handed to `job`, also by instance id.
+Only the worker waits. A failed exchange discards the render and sets
+`Job.failed()`; cancellation alone leaves it false. A device with no link
+in the map passes through or stays silent, without borrowing the live one.
+
+Checked on Linux and macOS 27 with shared memory and a stand-in helper,
+including moving an effect between strips, bypass, loss and a separate
+offline render. Not checked here with a third-party plug-in.

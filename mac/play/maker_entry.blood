@@ -1,0 +1,61 @@
+namespace town.play
+
+fn maker_key(score: town.score.Score) -> MakerKey {
+    let key = key_of(score)
+    MakerKey { root: key.root, steps: key.scale.steps() }
+}
+
+fn maker_of(score: town.score.Score) -> MakerEntry {
+    let none = MakerEntry { maker_id: "" }
+    let .Some(meta) = score.meta else { return none }
+    let .Some(value) = meta.get_view("maker") else { return none }
+    let .Ok(entry) = try std.json.decode<MakerEntry>(value.encode()) else { return none }
+    entry
+}
+
+fn MakerEntry.voice_ids(entry: MakerEntry) -> Vec<str> {
+    if entry.parts is .Some(parts) { return parts.keys() }
+    []
+}
+
+fn MakerEntry.preset_on(mut entry: MakerEntry, name: str) {
+    entry.preset = .Some(name.clone())
+    entry.params = .None
+}
+
+fn MakerEntry.turn(mut entry: MakerEntry, d: MakerSpec, name: str, value: f64) {
+    let params = entry.params.clone() ?? Map.new()
+    let _ = params.shift_remove(name.clone())
+    entry.params = .None
+    if d.values(entry).get_cloned(name.clone()) != .Some(value) { let _ = params.insert(name.clone(), value) }
+    if !params.is_empty() { entry.params = .Some(move params) }
+}
+
+fn MakerEntry.voice(mut entry: MakerEntry, part: str, device: str) {
+    let parts = entry.parts.clone() ?? Map.new()
+    if device == "keys" { let _ = parts.shift_remove(part.clone()) }
+    else { let _ = parts.insert(part.clone(), MakerDevice { device_id: device.clone() }) }
+    entry.parts = if parts.is_empty() { .None } else { .Some(move parts) }
+}
+
+fn voice_instruments(desk: town.desk.Town) -> Map<str, str> {
+    let result: Map<str, str> = Map.new()
+    for sound in desk.catalog.sounds {
+        if sound.notes && sound.samples.is_empty() && sound.id != "zone-sampler" && !is_kit_instrument(sound.id) && !sound.id.starts_with("native:") {
+            let _ = result.insert(sound.id.clone(), sound.name.clone())
+        }
+    }
+    result
+}
+
+fn maker_json<T: std.Json>(value: T) -> std.json.Value {
+    std.json.Value.parse(std.json.encode(value)) catch { _ => .Null }
+}
+
+fn write_maker(before: MakerEntry, next: MakerEntry, label: str, mut out: town.desk.Asks, moving: bool = false, finish: bool = false) {
+    if before == next && !finish { return }
+    let patch = std.json.object()
+    patch.push("maker", if next.maker_id == "" { .Null } else { maker_json(next) })
+    let edit = town.score.Edit { operations: [.SetMeta { patch: patch.finish() }], label: label.clone() }
+    if moving { let _ = out.ask(.Moving(move edit)) } else { let _ = out.ask(.Edit(move edit)) }
+}

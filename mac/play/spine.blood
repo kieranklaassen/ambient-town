@@ -1,0 +1,203 @@
+namespace town.play
+
+enum SpineWork { Lift, Bell, Slot, Chord }
+struct Standing { role: str, part: str, note: i32, level: f64, made: u64 = 0 }
+struct Spine {
+    running: bool = false, origin: f64 = 0.0, index: u64 = 0, gap: f64 = -1e30, length: f64 = 0.0
+    slot: u64 = 0, octaves: i32 = 0, shift: i32 = 0, voiced: Vec<SpinePad> = []
+    standing: Map<str, Vec<Standing>> = Map.new(), arp: Option<Standing> = .None
+    chord_task: u64 = 0, arp_task: u64 = 0, lift_task: u64 = 0, bell_task: u64 = 0
+}
+
+priv const ROLES: [str; 5] = ["pad", "bass", "arp", "bell", "drone"]
+priv const HOMES: [i32; 5] = [-6,-20,6,12,-12]
+priv const SUSTAINED: [str; 4] = ["drone", "bass", "pad", "bell"]
+
+priv fn Spine.begins(s: Spine) -> f64 { s.origin + s.index.to_f64() * s.length }
+priv fn Spine.next_chord(s: Spine) -> f64 { s.origin + (s.index + 1).to_f64() * s.length }
+priv fn Spine.bell_end(s: Spine) -> f64 { s.begins() + 0.75 * s.length }
+
+priv fn Maker.spine_listen(mut m: Maker) -> bool {
+    let .Some(low) = m.lowest() else { return false }
+    let octaves: i32 = 0
+    let shift: i32 = 0
+    if m.int("keys") == 1 {
+        let home = near_class(m.key.root, 60, true) + HOMES[m.int("role").to_u64()]
+        octaves = smaller(2, larger(-2, js_round((low.note - home.to_f64()) / 12.0).to_i32()))
+    } else if m.int("keys") == 2 { shift = wrap_step(m.key.index(low.note), m.key.size()) }
+    let changed = m.spine.shift != shift || m.spine.octaves != octaves
+    if m.spine.shift != shift { m.spine.voiced.clear() }
+    m.spine.octaves = octaves
+    m.spine.shift = shift
+    if m.spine.voiced.is_empty() { m.spine.voiced = m.key.voiced_spine(m.int("spine").to_u64(), shift) }
+    changed
+}
+
+priv fn Maker.spine_wants(m: Maker, role: str) -> Vec<Standing> {
+    let main = ROLES[m.int("role").to_u64()] == role
+    let level = if main { 1.0 } else { m.p(role) }
+    if level <= 0.0 { return [] }
+    let chord = m.spine.voiced[m.spine.index % 8]
+    let notes: Vec<i32> = match role {
+        "bass" => [chord.bass]
+        "bell" => [chord.notes[chord.notes.len() - 1] + 12]
+        "drone" => [near_class(m.key.root, 60, true) - 12]
+        _ => chord.layout(m.int("voicing"))
+    }
+    let up: i32 = (if main { 12 * m.spine.octaves } else { 0 }) + (if role == "arp" { 12 } else { 0 })
+    let out: Vec<Standing> = []
+    for n in notes { out.push(Standing { role: role.clone(), part: if main { "" } else { role.clone() }, note: n + up, level }) }
+    out
+}
+
+priv fn Maker.spine_start(mut m: Maker, want: Standing) -> Standing {
+    let loud: f64 = 0.0
+    for h in m.held.values() { loud = std.f64.max(loud, h.gain) }
+    Standing { made: m.start(want.note, loud * want.level, want.part), ..want.clone() }
+}
+
+priv fn Maker.spine_keep(m: Maker, had: Standing) -> bool {
+    for w in m.spine_wants(had.role) { if w.note == had.note && w.part == had.part { return true } }
+    false
+}
+
+priv fn Maker.spine_bell_end(mut m: Maker) {
+    let bells = m.spine.standing.shift_remove("bell") ?? []
+    for b in bells { m.end(b.made) }
+}
+
+priv fn Maker.spine_bell_plan(mut m: Maker) {
+    m.cancel(m.spine.bell_task)
+    m.spine.bell_task = 0
+    if m.spine.standing.get_cloned("bell") is .Some(bells) && !bells.is_empty() {
+        let due = m.spine.bell_end()
+        m.spine.bell_task = m.at(if due > m.now + 0.05 { due } else { m.spine.next_chord() }, .Spine(.Bell))
+    }
+}
+
+priv fn Maker.spine_settle(mut m: Maker, revoice: bool) {
+    let rung = revoice && m.now >= m.spine.bell_end() - 1e-6
+    let fresh: Vec<Standing> = []
+    for role in SUSTAINED {
+        if role == "bell" && rung { continue }
+        let before = m.spine.standing.get_cloned(role) ?? []
+        let kept: Vec<Standing> = []
+        let ids: Vec<u64> = []
+        for w in m.spine_wants(role) {
+            let same = false
+            for had in before {
+                if w.note != had.note || w.part != had.part { continue }
+                if revoice || (m.int("common") == 1 && role != "bell" && w.level == had.level) {
+                    kept.push(had.clone())
+                    ids.push(had.made)
+                    same = true
+                    break
+                }
+            }
+            if !same { fresh.push(w.clone()) }
+        }
+        for had in before { if !ids.contains(had.made) { m.end(had.made) } }
+        let _ = m.spine.standing.insert(role.clone(), kept)
+    }
+    for w in fresh {
+        let notes = m.spine.standing.get_cloned(w.role.clone()) ?? []
+        notes.push(m.spine_start(w))
+        let _ = m.spine.standing.insert(w.role.clone(), notes)
+    }
+    if rung {
+        let bells = m.spine.standing.get_cloned("bell") ?? []
+        if !bells.is_empty() && !m.spine_keep(bells[0]) { m.spine_bell_end() }
+    } else { m.spine_bell_plan() }
+    if revoice && m.spine.arp is .Some(had) && m.spine_keep(had) { return }
+    m.spine_arp_end()
+    if m.spine_wants("arp").is_empty() { return }
+    m.spine.slot = m.spine_slot()
+    let length = m.spine.length / m.p("steps")
+    let began = m.spine.begins() + m.spine.slot.to_f64() * length
+    if m.now - began < 1e-6 || began + length - m.now >= 0.05 { m.spine_play_slot() }
+    m.spine_plan_slot()
+}
+
+priv fn Maker.spine_slot(m: Maker) -> u64 {
+    std.f64.max(0.0, std.f64.floor((m.now - m.spine.begins()) / (m.spine.length / m.p("steps")) + 1e-6)).to_u64()
+}
+
+priv fn Maker.spine_arp_end(mut m: Maker) {
+    m.cancel(m.spine.arp_task)
+    m.spine.arp_task = 0
+    if m.spine.arp is .Some(had) { m.end(had.made) }
+    m.spine.arp = .None
+}
+
+priv fn Maker.spine_play_slot(mut m: Maker) {
+    let notes = m.spine_wants("arp")
+    if notes.is_empty() { return }
+    let round = 2u64 * (notes.len() - 1)
+    let i = if round == 0 { 0u64 } else { m.spine.slot % round }
+    if i >= notes.len() { i = round - i }
+    m.spine.arp = .Some(m.spine_start(notes[i]))
+}
+
+priv fn Maker.spine_plan_slot(mut m: Maker) {
+    m.cancel(m.spine.arp_task)
+    m.spine.arp_task = 0
+    let next = m.spine.slot + 1
+    if next >= m.int("steps").to_u64() || m.spine_wants("arp").is_empty() { return }
+    m.spine.arp_task = m.at(m.spine.begins() + next.to_f64() * (m.spine.length / m.p("steps")), .Spine(.Slot))
+}
+
+priv fn Maker.spine_plan(mut m: Maker) {
+    m.cancel(m.spine.chord_task)
+    m.spine.chord_task = m.at(m.spine.next_chord(), .Spine(.Chord))
+}
+
+fn Maker.spine_down(mut m: Maker) {
+    if m.spine.running { if m.spine_listen() { m.spine_settle(true) }; return }
+    m.spine.running = true
+    if m.now - m.spine.gap >= m.spine.length { m.spine.origin = m.now }
+    m.spine.index = std.f64.floor((m.now - m.spine.origin) / m.spine.length + 1e-6).to_u64()
+    let _ = m.spine_listen()
+    m.spine_settle(false)
+    m.spine_plan()
+}
+
+fn Maker.spine_up(mut m: Maker) {
+    m.cancel(m.spine.lift_task)
+    if !m.held.is_empty() { m.spine.lift_task = m.at(m.now + 0.08, .Spine(.Lift)); return }
+    m.spine.running = false
+    m.spine.gap = m.now
+    m.cancel(m.spine.chord_task)
+    m.cancel(m.spine.bell_task)
+    m.spine_arp_end()
+    for notes in m.spine.standing.values() { for n in notes { m.end(n.made) } }
+    m.spine.standing.clear()
+}
+
+fn Maker.spine_change(mut m: Maker, name: str) {
+    if name == "spine" || name == "key" { m.spine.voiced.clear() }
+    if name == "chord" {
+        m.spine.origin = m.now - ((m.now - m.spine.origin) / m.spine.length) * m.p("chord")
+        m.spine.length = m.p("chord")
+        if m.spine.running { m.spine_plan(); m.spine_bell_plan(); m.spine_plan_slot() }
+        return
+    }
+    if !m.spine.running { return }
+    if name == "steps" { m.spine.slot = m.spine_slot(); m.spine_plan_slot(); return }
+    let _ = m.spine_listen()
+    m.spine_settle(true)
+}
+
+fn Maker.spine_work(mut m: Maker, work: SpineWork) {
+    match work {
+        .Lift => if m.spine_listen() { m.spine_settle(true) }
+        .Bell => m.spine_bell_end()
+        .Slot => { m.spine_arp_end(); m.spine.slot += 1; m.spine_play_slot(); m.spine_plan_slot() }
+        .Chord => {
+            m.spine.index += 1
+            m.spine_arp_end()
+            let _ = m.spine_listen()
+            m.spine_settle(false)
+            m.spine_plan()
+        }
+    }
+}

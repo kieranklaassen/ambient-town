@@ -212,8 +212,8 @@ priv fn attach_say(mut v: ui.View<town.library.Msg>, node_id: ui.Id, info: town.
 
 priv fn draw_search_row(mut v: ui.View<town.library.Msg>, b: town.library.BrowserState, l: town.pro.Look, list_id: ui.Id) {
     let typed = !b.query.is_empty()
-    let count = count_of(b.active_total, "sample", "samples")
-    let placeholder = if b.active_total == 0 { "Search samples" } else { "Search $count" }
+    let noun = match b.mode { .Samples => "samples", .Presets => "presets", .Chains => "chains", .Effects => "effects and presets" }
+    let placeholder = if b.active_total == 0 || b.mode is .Effects { "Search $noun" } else { "Search ${b.active_total} $noun" }
     let box_st = v.style(ui.Style {
         bg: .Some(l.field)
         border_w: 1.0
@@ -238,7 +238,7 @@ priv fn draw_search_row(mut v: ui.View<town.library.Msg>, b: town.library.Browse
                 .Key { key: .Escape, .. } => if typed { .Send(.ClearQuery) } else { .Pass }
                 .Key { key: .Enter, .. } | .Key { key: .Down, .. } => .Send(.IntoList { list_id })
                 .Focus | .Move => if e.kind is .Focus || !was_hovered {
-                    .Send(.Say(info_of("Search", "Finds samples in this list by a word of their name, their kind or what they are made of; a factory bass, drum loop or glitch loop by Bass, Drums or Glitch too. Folded groups open while something is typed.")))
+                    .Send(.Say(info_of("Search", "Finds $noun by name, kind, what they are made of or how they sound. Folded groups open while something is typed.")))
                 } else { .Pass }
                 _ => .Pass
             }
@@ -324,10 +324,10 @@ priv fn draw_pack_option(mut v: ui.View<town.library.Msg>, id: str, name: str, c
         v.text("ct", count_s, v.style(ui.Style { font: ui.Font.aligned(l.hint_size * 13.0, town.pro.MONO, .Right), color: .Some(if selected { l.on_soft } else { l.muted }) }))
     }
     v.on_click(.PickPack(id.clone()))
-    attach_say(mut v, v.scope_id().child("opt-$id"), info_of(name, "Shows the $count_s sounds of $name."))
+    attach_say(mut v, v.scope_id().child("opt-$id"), info_of(name, "Shows the $count_s rows of $name."))
 }
 
-priv fn draw_kind_chip(mut v: ui.View<town.library.Msg>, chip: town.library.KindChip, on: bool, scheme: town.desk.Scheme, l: town.pro.Look) {
+priv fn draw_kind_chip(mut v: ui.View<town.library.Msg>, chip: town.library.KindChip, on: bool, sample: bool, scheme: town.desk.Scheme, l: town.pro.Look) {
     let dead = !on && chip.count == 0
     let hue = kind_color(chip.key, scheme, l)
     let bg = if on { l.accent_fill } else { l.press }
@@ -341,7 +341,7 @@ priv fn draw_kind_chip(mut v: ui.View<town.library.Msg>, chip: town.library.Kind
         pad: ui.Insets { left: 7.0, top: 0.0, right: 8.0, bottom: 0.0 }
     })
     v.row("chip-${chip.key}", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, gap: 5.0, align: .Center, style: chip_st }) { mut v =>
-        draw_dot(mut v, "dot", hue, ring)
+        if sample { draw_dot(mut v, "dot", hue, ring) }
         v.text("lbl", chip.label, v.style(ui.Style { font: l.font(l.label_size, if on { .Medium } else { .Regular }), color: .Some(fg) }))
     }
     if !dead || on {
@@ -397,22 +397,23 @@ priv fn draw_matched_name(
     }
 }
 
-priv fn draw_sample_row(
+priv fn draw_row(
     mut v: ui.View<town.library.Msg>,
     row_key: str,
     entry_ix: u64,
     entry: town.library.SoundEntry,
-    s: town.library.State,
+    b: BrowserState,
     desk: town.desk.Town,
     l: town.pro.Look,
 ) {
-    let is_brush = match desk.brush {
+    let sample = b.mode is .Samples
+    let is_brush = if !sample { b.picked == .Some(entry_ix) } else { match desk.brush {
         .Some(br) => br.id == entry.sample_id || (br.url is .Some(url) && url == entry.url)
         .None => false
-    }
-    let in_piece = s.browser.in_piece.contains(entry.url)
-    let starred = s.browser.starred.contains(entry.sample_id)
-    let playing = s.browser.preview == .Some(entry_ix) && s.browser.playing && desk.heard_at.is_some()
+    } }
+    let in_piece = b.in_piece.contains(entry.url)
+    let starred = b.starred.contains(entry.sample_id)
+    let playing = b.preview == .Some(entry_ix) && b.playing && desk.heard_at.is_some()
     let fault = entry.why_silent
     let is_silent = fault.is_some()
 
@@ -445,16 +446,23 @@ priv fn draw_sample_row(
             .None
         }
         v.row("play", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center }) { mut v =>
-            if PREVIEW { draw_play_mark(mut v, "pm", playing, badge, play_ink) }
-            else { draw_dot(mut v, "kind", hue, if in_piece { l.accent } else { l.muted }) }
+            if entry.children > 0 && b.query.is_empty() && !(b.scope is .Starred || b.scope is .Recent) {
+                draw_chevron(mut v, "fold", b.expanded.contains(entry.id), quiet_ink)
+            } else if sample && PREVIEW { draw_play_mark(mut v, "pm", playing, badge, play_ink) }
+            else if sample { draw_dot(mut v, "kind", hue, if in_piece { l.accent } else { l.muted }) }
+            else if entry.under.is_none() {
+                let n = if b.mode is .Chains { std.num.min(3u64, entry.effects.len()) } else { 1u64 }
+                for i in 0..n { v.rect("plate-$i", ui.Box { w: .Fixed { pt: 5.0 }, h: .Fixed { pt: 10.0 }, style: v.style(ui.Style { bg: .Some(l.clip[(entry_ix + i) % 8]), radius: 1.0 }) }) }
+            }
         }
-        v.on_click(if PREVIEW { .HearRow(entry_ix) } else { .PickRow(entry_ix) })
+        if entry.children > 0 && b.query.is_empty() && !(b.scope is .Starred || b.scope is .Recent) { v.on_click(.Expand(entry.id.clone())) }
+        else { v.on_click(if sample && PREVIEW { .HearRow(entry_ix) } else { .PickRow(entry_ix) }) }
 
         // 2. Main row body: name (with matched highlights), silent mark, length. Click picks brush; drag carries.
         v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             let normal_st = v.style(ui.Style { font: l.font(l.text_size), color: .Some(name_ink) })
             let match_st = v.style(ui.Style { font: l.font(l.text_size, .Medium), color: .Some(match_ink) })
-            draw_matched_name(mut v, entry.name, s.browser.query, normal_st, match_st)
+            draw_matched_name(mut v, entry.name, b.query, normal_st, match_st)
             if is_silent {
                 let mark_ink = if is_brush { l.on_accent } else { l.danger }
                 v.text("silent", "silent", v.style(ui.Style { font: l.font(l.hint_size), color: .Some(mark_ink) }))
@@ -463,10 +471,14 @@ priv fn draw_sample_row(
                 font: ui.Font.aligned(l.hint_size * 13.0, town.pro.MONO, .Right)
                 color: .Some(quiet_ink)
             })
-            v.text("len", town.library.format_length(entry.duration_sec), len_st)
+            if sample { v.text("len", town.library.format_length(entry.duration_sec), len_st) }
+            else if !entry.detail.is_empty() {
+                let detail = if b.pack != "all" && entry.direction.is_some() { entry.group } else { entry.detail }
+                v.text_box("detail", detail, .Fixed { pt: if is_silent { 58.0 } else { 84.0 } }, .Fill, v.style(ui.Style { font: l.font(l.hint_size, .Regular, .Right), color: .Some(quiet_ink) }))
+            }
         }
         v.on_click(.PickRow(entry_ix))
-        v.on_drag { ev => .Some(.DragRow { entry_ix, ev }) }
+        if sample { v.on_drag { ev => .Some(.DragRow { entry_ix, ev }) } }
 
         // 3. Star cell (right).
         let star_ink = if is_brush { l.on_accent } else if starred { l.accent } else { l.muted }
@@ -494,6 +506,10 @@ priv fn list_info(b: BrowserState, desk: town.desk.Town, at: ui.ListAt, e: ui.In
         if b.starred.contains(entry.sample_id) { return .Some(info_of("Starred", "${entry.name} is starred: it is listed under Starred. A press takes the star off. The star neither picks the row nor plays it.")) }
         return .Some(info_of("Star", "Stars ${entry.name}, to find it again under Starred. The star neither picks the row nor plays it."))
     }
+    if !(b.mode is .Samples) {
+        if entry.children > 0 && e.x < 28.0 && b.query.is_empty() { return .Some(info_of("Presets", "Opens or folds the presets of ${entry.name}.")) }
+        return .Some(info_of(entry.name, entry.why_silent.clone() ?? entry.description.clone()))
+    }
     if entry.why_silent is .Some(why) { return .Some(info_of("Cannot be read", "$why It stays listed so you can see why it is silent.")) }
     if PREVIEW && e.x < 28.0 {
         if b.preview == .Some(entry_ix) && b.playing && desk.heard_at.is_some() { return .Some(info_of("Stop", "Stops this sound. The field plays on as it was.")) }
@@ -504,14 +520,53 @@ priv fn list_info(b: BrowserState, desk: town.desk.Town, at: ui.ListAt, e: ui.In
     .Some(info_of("Factory sound", "$click Drag it onto the field for one stroke.$painted"))
 }
 
-fn draw_samples(mut v: ui.View<town.library.Msg>, s: town.library.State, desk: town.desk.Town, l: town.pro.Look) {
-    let b = s.browser
+priv fn channel_dot(mut v: ui.View<Msg>, channel: Channel, l: town.pro.Look) {
+    let ink = match channel {
+        .Keys => l.note
+        .Sound => l.muted
+        .Mic => ui.Color.mix_srgb(l.clip[1], l.text, 0.38)
+        .Master => ui.Color.mix_srgb(l.panel, l.text, 0.78)
+    }
+    v.canvas_static("dot", ui.Size { w: 6.0, h: 6.0 }) { mut c =>
+        let center = ui.canvas.Pt.new(3.0, 3.0)
+        if channel is .Sound {
+            let colors = [l.clip[0], l.clip[1], l.clip[4], l.clip[3]]
+            for i in 0..4 {
+                let angle = (i.to_f32() - 1.0) * 1.5707963
+                c.arc(center, 1.5, angle, angle + 1.5707963, ui.canvas.StrokeStyle { width: 3.0, ink: colors[i] })
+            }
+        } else { c.arc(center, 1.5, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 3.0, ink }) }
+        c.arc(center, 2.5, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.mix_srgb(l.text, ink, 0.45) })
+    }
+}
+
+fn draw_list(mut v: ui.View<town.library.Msg>, b: BrowserState, desk: town.desk.Town, l: town.pro.Look) {
     let list_id = v.scope_id().child("list-wrap")
 
     // Head: search, sources, packs + scopes, kind chips.
     v.col("head", ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets.xy(12.0, 5.5), style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
         if b.source is .Factory { draw_search_row(mut v, b, l, list_id) }
-        draw_source_row(mut v, b, l)
+        if b.mode is .Samples { draw_source_row(mut v, b, l) }
+        if b.mode is .Chains || b.mode is .Effects {
+            v.row("onto", ui.Box { h: .Fixed { pt: l.row }, align: .Center, gap: 8.0 }) { mut v =>
+                v.text("label", "Onto", v.style(l.words(l.muted, l.label_size)))
+                let ground = v.style(ui.Style { bg: .Some(l.press), radius: l.radius })
+                v.row("channels", ui.Box { h: .Fill, pad: ui.Insets.all(1.0), style: ground }) { mut v =>
+                    for c in [Channel.Keys, Channel.Sound, Channel.Mic, Channel.Master] {
+                        let name = channel_label(c)
+                        let active = b.onto == c
+                        let st = v.style(ui.Style { bg: .Some(if active { l.accent_soft } else { ui.Color.clear() }), hover_bg: .Some(l.press_over), radius: 2.0 })
+                        let width = match c { .Keys => 51.0f32, .Sound => 61.0f32, .Mic => 46.0f32, .Master => 62.0f32 }
+                        v.row(name, ui.Box { w: .Fixed { pt: width }, h: .Fill, gap: 5.0, align: .Center, justify: .Center, style: st }) { mut v =>
+                            channel_dot(mut v, c, l)
+                            v.text("word", name, v.style(ui.Style { font: l.font(l.text_size, if active { .Medium } else { .Regular }), color: .Some(if active { l.on_soft } else { l.text }) }))
+                        }
+                        v.on_click(.Onto(c))
+                        attach_say(mut v, v.scope_id().child(name), info_of("Onto $name", "A chain replaces the effects on $name. An effect goes after them, before the final limiter on Master."))
+                    }
+                }
+            }
+        }
         if b.source is .Factory {
             if b.index is .Some(idx) {
                 if !idx.packs.is_empty() || b.active_total > 0 {
@@ -544,7 +599,7 @@ fn draw_samples(mut v: ui.View<town.library.Msg>, s: town.library.State, desk: t
         v.col("loading", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
             match b.load_error {
                 .Some(why) => v.text_box("err", why, .Fill, .Hug, v.style(l.words(l.danger, l.label_size)))
-                .None => v.text_box("wait", "Reading the sounds", .Fill, .Hug, v.style(l.words(l.muted, l.label_size)))
+                .None => v.text_box("wait", if b.mode is .Samples { "Reading the sounds" } else { "Reading presets and effects" }, .Fill, .Hug, v.style(l.words(l.muted, l.label_size)))
             }
         }
         return
@@ -590,7 +645,7 @@ fn draw_samples(mut v: ui.View<town.library.Msg>, s: town.library.State, desk: t
                 for r in at.first..at.end {
                     match b.flat[r] {
                         .Group { key, label, count, open } => draw_group_row(mut v, "grp-$key", key, label, count, open, l)
-                        .Sample { entry_ix } => draw_sample_row(mut v, "row-$entry_ix", entry_ix, idx.sounds[entry_ix], s, desk, l)
+                        .Sample { entry_ix } => draw_row(mut v, "row-$entry_ix", entry_ix, idx.sounds[entry_ix], b, desk, l)
                     }
                 }
                 if at.sticky is .Some(st) && b.flat[st.row] is .Group { key, label, count, open } {
@@ -616,7 +671,8 @@ fn draw_samples(mut v: ui.View<town.library.Msg>, s: town.library.State, desk: t
                 _ => .Pass
             }
         }
-        if desk.brush.is_some() && !desk.typing {
+        if (desk.brush.is_some() || !(b.mode is .Samples)) && !desk.typing {
+            if !(b.mode is .Samples) && b.picked.is_some() { v.key(.Enter, ui.Mods {}, .LoadPicked) }
             v.key(.Down, ui.Mods {}, .Walk { down: true, view_h: height })
             v.key(.Up, ui.Mods {}, .Walk { down: false, view_h: height })
         }
@@ -630,49 +686,70 @@ priv fn scope_button(mut v: ui.View<Msg>, b: BrowserState, key: str, scope: Scop
     let ink = if dead { l.off } else { l.text }
     let st = v.style(ui.Style { bg: .Some(if active { l.press_chosen } else { ui.Color.clear() }), hover_bg: .Some(l.press_over), radius: 2.0 })
     v.row(key, ui.Box { w: .Fixed { pt: width }, h: .Fill, align: .Center, justify: .Center, style: st }) { mut v =>
-        match scope {
-            .Recent => draw_clock(mut v, "clock", ink)
-            .Starred => draw_star(mut v, "star", false, ink)
-            _ => v.text("text", key, v.style(ui.Style { font: l.font(l.label_size, if active { .Medium } else { .Regular }), color: .Some(ink) }))
-        }
+        if !(b.mode is .Effects) && scope is .Recent { draw_clock(mut v, "clock", ink) }
+        else if !(b.mode is .Effects) && scope is .Starred { draw_star(mut v, "star", false, ink) }
+        else { v.text_box("text", key, .Fill, .Fill, v.style(ui.Style { font: l.font(l.label_size, if active { .Medium } else { .Regular }, .Center), color: .Some(ink) })) }
     }
     if !dead { v.on_click(.PickScope(scope)) }
-    attach_say(mut v, v.scope_id().child(key), scope_info(scope, active, count, dead))
+    let info = scope_info(scope, active, count, dead)
+    if !(b.mode is .Samples) {
+        let action = match scope {
+            .All => "Every row in this list."
+            .InPiece => if b.mode is .Presets { "Only presets for the instrument on Keys." } else { "Puts the kinds that suit this channel first." }
+            .Recent => "The ones loaded lately, newest first."
+            .Starred => "The ones you gave a star."
+        }
+        info = info_of(key, "$action ${scope_state_info(active, count, dead)}")
+    }
+    attach_say(mut v, v.scope_id().child(key), info)
 }
 
 priv fn draw_pack_and_scopes(mut v: ui.View<Msg>, b: BrowserState, idx: Index, l: town.pro.Look) {
     v.row("narrow", ui.Box { h: .Fixed { pt: l.row }, gap: 6.0 }) { mut v =>
         let st = v.style(ui.Style { bg: .Some(l.press), hover_bg: .Some(l.press_over), radius: l.radius })
-        v.row("pack", ui.Box { h: .Fill, pad: ui.Insets.xy(9.0, 0.0), align: .Center, style: st }) { mut v =>
-            v.text_box("choice", current_pack_label(idx, b.pack), .Fill, .Fixed { pt: 18.0 }, v.style(l.words(l.text, l.text_size)))
-            draw_chevron(mut v, "arrow", !b.pack_menu_open, l.muted)
+        if !(b.mode is .Effects) {
+            v.row("pack", ui.Box { h: .Fill, pad: ui.Insets.xy(9.0, 0.0), align: .Center, style: st }) { mut v =>
+                v.text_box("choice", current_pack_label(idx, b.pack), .Fill, .Fixed { pt: 18.0 }, v.style(l.words(l.text, l.text_size)))
+                draw_chevron(mut v, "arrow", !b.pack_menu_open, l.muted)
+            }
+            v.on_click(.TogglePackMenu)
+            let info = if b.mode is .Samples { pack_bar_info(idx, b.pack) } else { info_of("Pack", "Shows one pack, the factory bank alone, or all of them together.") }
+            attach_say(mut v, v.scope_id().child("pack"), info)
         }
-        v.on_click(.TogglePackMenu)
-        attach_say(mut v, v.scope_id().child("pack"), pack_bar_info(idx, b.pack))
         v.row("scopes", ui.Box { w: .Hug, h: .Fill, pad: ui.Insets.all(1.0), style: st }) { mut v =>
             scope_button(mut v, b, "All", .All, b.counts.all, 32.0, l)
-            scope_button(mut v, b, "In piece", .InPiece, b.counts.in_piece, 57.0, l)
-            scope_button(mut v, b, "Recent", .Recent, b.counts.recent, 25.0, l)
-            scope_button(mut v, b, "Starred", .Starred, b.counts.starred, 25.0, l)
+            let context = if b.mode is .Samples { "In piece" } else { "For ${b.context}" }
+            scope_button(mut v, b, context, .InPiece, b.counts.in_piece, if b.mode is .Samples { 57.0 } else { 72.0 }, l)
+            let width = if b.mode is .Effects { 66.0f32 } else { 25.0f32 }
+            scope_button(mut v, b, "Recent", .Recent, b.counts.recent, width, l)
+            scope_button(mut v, b, "Starred", .Starred, b.counts.starred, width, l)
         }
     }
 }
 
 priv fn draw_kind_chips(mut v: ui.View<Msg>, b: BrowserState, desk: town.desk.Town, l: town.pro.Look) {
     let count = b.kind_chips.len()
-    let rows = if b.kinds_open { (count + 2) / 3 } else { 1u64 }
-    let third = 2u64
+    let n = if b.mode is .Samples { 3u64 } else { 4u64 }
+    if !(b.mode is .Samples) {
+        let room = 223.0f32
+        for i in 0..std.num.min(n, count) {
+            room -= v.measure_text(b.kind_chips[i].label, l.font(l.label_size, .Medium)) + 19.0
+            if room < 0.0 { n = std.num.max(1u64, i); break }
+        }
+    }
+    let rows = if b.kinds_open { (count + n - 1) / n } else { 1u64 }
+    let last = n - 1
     if !b.kinds_open && b.kind is .Some(key) {
-        for i in 3..count { if b.kind_chips[i].key == key { third = i; break } }
+        for i in n..count { if b.kind_chips[i].key == key { last = i; break } }
     }
     for r in 0..rows {
         v.row("kinds-$r", ui.Box { h: .Fixed { pt: 22.0 }, gap: 4.0, align: .Center }) { mut v =>
-            for i in (r * 3)..std.num.min(count, r * 3 + 3) {
-                let chip = b.kind_chips[if i == 2 { third } else { i }]
+            for i in (r * n)..std.num.min(count, r * n + n) {
+                let chip = b.kind_chips[if i == n - 1 { last } else { i }]
                 let active = b.kind is .Some(k) && k == chip.key
-                draw_kind_chip(mut v, chip, active, desk.scheme, l)
+                draw_kind_chip(mut v, chip, active, b.mode is .Samples, desk.scheme, l)
             }
-            if r == 0 && count > 3 {
+            if r == 0 && count > n {
                 v.spacer("space", .Fill, .Fill)
                 v.row("more", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
                     draw_three_dots(mut v, "dots", l.text)
@@ -688,6 +765,17 @@ priv fn foot(mut v: ui.View<Msg>, b: BrowserState, desk: town.desk.Town, l: town
     v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(l.line) }) })
     let cap = if b.picked.is_some() { 68.0f32 } else { 46.0f32 }
     v.scroll("foot", ui.Box { h: .Fill, max_h: if PREVIEW { cap + 26.0 } else { cap }, pad: ui.Insets.xy(12.0, 5.0), gap: 4.0 }) { mut v =>
+        if !(b.mode is .Samples) {
+            let text = if b.mode is .Effects { "Double-click or press Enter to add it.".clone() } else { "Double-click or press Enter to load it.".clone() }
+            if b.picked is .Some(ix) && b.index is .Some(index) {
+                let e = index.sounds[ix]
+                v.text_box("picked", e.name, .Fill, .Hug, v.style(l.words(l.text, l.text_size)))
+                text = if !b.notice.is_empty() { b.notice.clone() } else { e.description.clone() }
+            }
+            if b.onto is .Sound && desk.brush.is_none() { text = "Pick a sound in Samples first." }
+            v.text_box("hint", text, .Fill, .Hug, v.style(l.words(l.muted, l.label_size)))
+            return
+        }
         let hint = if b.play_on_click { "A click plays it. Then paint it on the field.".clone() } else { "A click picks it. Then paint it on the field.".clone() }
         if b.picked is .Some(ix) && b.index is .Some(index) && desk.brush is .Some(brush) && brush.url is .Some(url) && url == index.sounds[ix].url {
             let e = index.sounds[ix]

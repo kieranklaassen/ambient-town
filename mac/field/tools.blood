@@ -6,12 +6,17 @@ fn tool(mut s: State, name: str) {
     s.painting = name == "paint"
     s.erasing = name == "erase"
     s.automating = name == "automate"
+    s.sketching = name == "sketch"
     s.more = false
     s.piece_row = false
 }
 
 /// The same cells drive the row, the sheet under More, hit testing and the info view.
-fn cells(w: f32, s: State, desk: town.desk.Town, held: Vec<town.piece.Stroke>) -> Vec<Cell> {
+fn cells(width_pt: f32, s: State, desk: town.desk.Town, held: Vec<town.piece.Stroke>) -> Vec<Cell> {
+    // In Focus the field itself sits under the Mac's three window controls.
+    let inset = if desk.focus { 74.0f32 } else { 0.0f32 }
+    let offers = !desk.proposals.is_empty()
+    let w = width_pt - inset - (if offers { 222.0f32 } else { 0.0f32 })
     let bpm = meter(desk.piece.session.score).bpm
     let row: Vec<Cell> = []
     let keys = w >= 1500.0
@@ -85,6 +90,11 @@ fn cells(w: f32, s: State, desk: town.desk.Town, held: Vec<town.piece.Stroke>) -
         if !s.painting { row.push(Cell { title: "Delete", x: end + 16.0, w: 46.0 }) }
     }
     if more { row.push(Cell { title: "More", x: w - 40.0, w: 32.0 }) }
+    if offers {
+        row.push(Cell { title: "Proposed", x: w, w: 91.0 })
+        row.push(Cell { title: "Keep all", x: w + 91.0, w: 60.0 })
+        row.push(Cell { title: "Drop all", x: w + 155.0, w: 60.0 })
+    }
     let y = 40.0f32
     x = w - 20.0
     while hidden.try_pop() is .Some(c) {
@@ -93,13 +103,14 @@ fn cells(w: f32, s: State, desk: town.desk.Town, held: Vec<town.piece.Stroke>) -
         row.push(Cell { title: c.title.clone(), x, y, w: c.w })
         x -= if c.title == "Repeats" { 10.0 } else { 16.0 }
     }
+    if desk.focus { for i in 0..row.len() { row[i].x += inset } }
     row
 }
 
 fn showing(s: State, desk: town.desk.Town) -> Vec<town.piece.Stroke> {
     if s.piece_row { return [] }
     if s.painting {
-        if desk.brush is .Some(sound) { return [town.piece.Stroke.new("", sound, 0.0, .None, 0, s.rows)] }
+        if field_brush(s, desk) is .Some(sound) { return [town.piece.Stroke.new("", sound, 0.0, .None, 0, s.rows)] }
         return []
     }
     chosen(desk)
@@ -116,8 +127,8 @@ fn tools(mut v: ui.View<Msg>, l: town.pro.Look, w: f32, s: State, desk: town.des
     let held = showing(s, desk)
     let row = cells(w, s, desk, held)
     rect(mut v, 0.0, l.bar - 1.0, w, 1.0, l.line, 0.0)
-    rect(mut v, l.space, 6.0, row[4].x + row[4].w - 8.0, 28.0, l.raised, l.radius)
-    let active = if s.automating { 3u64 } else if s.erasing { 2u64 } else if s.painting { 1u64 } else { 0u64 }
+    rect(mut v, row[0].x - 1.0, 6.0, row[4].x + row[4].w - row[0].x + 1.0, 28.0, l.raised, l.radius)
+    let active = if s.sketching { 4u64 } else if s.automating { 3u64 } else if s.erasing { 2u64 } else if s.painting { 1u64 } else { 0u64 }
     rect(mut v, row[active].x, 7.0, row[active].w, 26.0, l.accent, l.radius)
     let left = w
     let bottom = 0.0f32
@@ -128,10 +139,10 @@ fn tools(mut v: ui.View<Msg>, l: town.pro.Look, w: f32, s: State, desk: town.des
         v.stack(c.title, placed(c.x, c.y)) { mut v =>
             v.stack("cell", ui.Box { h: .Fill }) { mut v =>
                 if i < 5 {
-                    let ink = if i == active { l.on_accent } else if i < 4 { l.text } else { l.off }
+                    let ink = if i == active { l.on_accent } else { l.text }
                     v.stack("icon", placed(l.space, 14.0)) { mut v => icon(mut v, c.title, ink) }
-                    if w >= 900.0 { words(mut v, "label", 24.0, 12.0, c.title, l.words(ink, l.label_size)) }
-                    if w >= 1500.0 { words(mut v, "key", c.w - 13.0, 14.0, "${i + 1}", l.words(ink, l.hint_size)) }
+                    if row[0].w >= 67.0 { words(mut v, "label", 24.0, 12.0, c.title, l.words(ink, l.label_size)) }
+                    if row[0].w >= 77.0 { words(mut v, "key", c.w - 13.0, 14.0, "${i + 1}", l.words(ink, l.hint_size)) }
                 } else { setting(mut v, l, c, s, desk, held) }
             }
         }
@@ -148,6 +159,11 @@ fn setting(mut v: ui.View<Msg>, l: town.pro.Look, c: Cell, s: State, desk: town.
         rect(mut v, box.x, box.y, box.w, box.h, l.sunken, l.radius)
     }
     match c.title {
+        "Proposed" => words(mut v, "count", 5.0, 12.0, "${desk.proposals.len()} proposed", l.words(l.muted, l.label_size))
+        "Keep all" | "Drop all" => {
+            rect(mut v, 0.0, 7.0, c.w, 26.0, l.raised, l.radius)
+            words(mut v, "answer", 7.0, 12.0, c.title, l.words(if c.title == "Keep all" { l.accent } else { l.text }, l.label_size))
+        }
         "Sound" => {
             let sound = held[held.len() - 1]
             let name = if held.len() == 1 { sound.name.clone() } else { "${held.len()} strokes" }

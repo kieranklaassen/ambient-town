@@ -72,5 +72,36 @@ not counting reading the file or compiling the Metal.
 On Linux, for 60 preset captures at 320 by 180, the floats for every
 uniform WebGL used and all 53 maps it sampled matched byte for byte. WebGL
 leaves inactive uniforms out of the capture and does not recolour an unused
-map. Blood supplies both even when unused. The new renderer and these
-pictures have not been checked on a Mac here.
+map. Blood supplies both even when unused.
+
+On macOS 27 satellites, Metal compiled every style. The Blood renderer
+completed 3,359 draws with uniforms captured from Chrome. That checks GPU
+execution, not agreement. Some captures caught an earlier program or an
+empty canvas, so there is no reliable comparison for every preset.
+
+For the comparisons below, the Blood renderer made its own uniforms and
+maps from the same stand-in signals at 6.2 seconds as live-mix in Chrome.
+The measure is mean absolute RGB difference at 320 by 180, from 0 to 255.
+All 60 sampled presets were below 0.22. Across both variations of every
+plain style, 469 of 482 were below 1. The median was 0.0001. In the running
+app, adding Printed moonrise over Dusk and Mirror changed the picture while
+the playhead moved. Undo restored the earlier layers. This was a silent
+piece, not a check of synchronisation with the speakers.
+
+The initial translation had 53 pictures at or above 1. Switching Metal
+from safe to fast maths took 41 below 1. Reversing the vertical derivative
+with the picture fixed Dew web, False journey and Knotted cords. Nine
+remained: both Soft city and Groaning wheels variations, Balloon morning B,
+Oil slide B, Packed sand B, Grain yard A and Night city A. Even recompiling
+Chrome's own Metal with different maths settings changes pictures in this
+group. Rounding is a likely contributor, not a proven cause for every one.
+Soft city differs most (16.07): Chrome showed black patches where Metal
+through Blood drew buildings. The final translation also differs in Pond B,
+Canopy B, Star wheel A and Loom draft B (1.44 to 3.60). Their exact causes
+are unresolved.
+
+At 960 by 540 on the same virtual GPU, Frost took 2.5–3.7 ms in Chrome and
+1.1–2.0 ms in the converted Metal timing harness. Bent tubes took 3.1–3.9
+and 1.1–1.5 ms respectively. Before moving the constant tables out of the
+functions, the converted versions took 54 and 39 ms. These are warm GPU
+times for a layer, not first-use compilation or total window frame times.

@@ -78,6 +78,48 @@ priv fn describe_press<Msg>(mut v: ui.View<Msg>, label: str, off: bool, flags: u
     press_info(mut v, over, info, say)
 }
 
+@derive(Copy)
+pub struct Chip {
+    pub on: bool = false
+    pub off: bool = false
+    pub neutral: bool = false
+    pub count: Option<u64> = .None
+    pub colour: Option<ui.Color> = .None
+}
+
+pub fn named_chip<Msg>(mut v: ui.View<Msg>, key: str, label: str, how: town.pro.Chip, info: town.pro.Info, l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg, move msg: Msg) {
+    let over = v.is_hovered(v.scope_id().child(key))
+    let filled = how.on && !how.neutral && !how.off
+    let ink = if how.off { l.muted } else if filled { l.on_accent } else { l.text }
+    let bg = if filled { l.accent_fill } else if how.on && !how.off { l.press_chosen } else { l.press }
+    let hover = if how.on { bg } else { ui.Color.over_srgb(l.panel, how.colour ?? l.edge, 0.28) }
+    let style = v.style(ui.Style {
+        bg: .Some(bg), hover_bg: .Some(hover), pressed_bg: .Some(bg), radius: 11.0
+        border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(if filled { ink } else { l.accent })
+        pad: ui.Insets { left: l.space, right: l.space + 1.0 }
+    })
+    let name = if how.count is .Some(n) { "$label $n" } else { label.clone() }
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, gap: 5.0, align: .Center, style }) { mut v =>
+        if how.colour is .Some(colour) {
+            let dot = if how.off { ui.Color.mix_srgb(bg, colour, 0.5) } else { colour }
+            let rim = ui.Color.mix_srgb(colour, l.text, 0.55)
+            v.canvas("dot", ui.Size { w: 8.0, h: 8.0 }) { mut c, _ =>
+                let mid = ui.canvas.Pt.new(4.0, 4.0)
+                if filled { c.arc(mid, 4.75, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 1.5, ink }) }
+                c.arc(mid, 2.0, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 4.0, ink: dot })
+                if !filled {
+                    c.arc(mid, 3.5, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 1.0, ink: if how.off { ui.Color.mix_srgb(bg, rim, 0.5) } else { rim } })
+                }
+            }
+        }
+        let font = l.font(l.label_size, if how.on { .Medium } else { .Regular })
+        v.text("name", label, v.style(ui.Style { font, color: .Some(ink) }))
+        if how.count is .Some(n) { v.text("count", "$n", v.style(l.words(if how.on { ink } else { l.muted }, l.hint_size))) }
+    }
+    describe_press(mut v, name, how.off, if how.on { ui.CHECKED } else { 0u8 }, over, info, say, move msg)
+}
+
 pub struct Tab {
     pub on: bool = false
     pub off: bool = false

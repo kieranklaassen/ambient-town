@@ -1,0 +1,102 @@
+namespace town.field
+
+fn field_height(desk: town.desk.Town, h: f32) -> f32 { if desk.focus { std.f32.max(0.0, h - 60.0) } else { h } }
+fn field_brush(s: State, desk: town.desk.Town) -> Option<town.score.Source> { if desk.focus { s.deck.brush() } else { desk.brush.clone() } }
+
+fn hand_cells(w: f32) -> Vec<Cell> {
+    let width = std.num.clamp((w - 304.0) / 5.0, 30.0, 168.0)
+    let x = std.f32.max(6.0, (w - 5.0 * width - 286.0) / 2.0)
+    let cells = [Cell { title: "Play", x, w: 48.0 }, Cell { title: "Any", x: x+52.0, w: 48.0 }].to_vec()
+    x += 104.0
+    for i in 0..5 { cells.push(Cell { title: "$i", x, w: width - 4.0 }); x += width }
+    for (title, size) in [("Deal", 48.0f32), ("Scatter", 64.0), ("Leave", 58.0)] {
+        cells.push(Cell { title: title.clone(), x, w: size }); x += size + 4.0
+    }
+    cells
+}
+
+fn focus_strip(mut v: ui.View<Msg>, d: Deck, w: f32, l: town.pro.Look, playing: bool) {
+    rect(mut v, 0.0, 0.0, w, 60.0, l.panel, 0.0)
+    rect(mut v, 0.0, 0.0, w, 1.0, l.line, 0.0)
+    let cells = hand_cells(w)
+    let next = d.next(0)
+    for i in 0..cells.len() {
+        let c = cells[i]
+        let card = i >= 2 && i < 7
+        let active = i == 1 && d.pick == "any" || card && next == .Some(i-2) && d.pick != "any"
+        rect(mut v, c.x, 8.0, c.w, 44.0, if active { l.accent } else { l.raised }, l.radius)
+        if !card || d.slots.is_empty() { continue }
+        let (color, _) = brush(i-2)
+        if next == .Some(i-2) { rect(mut v, c.x+3.0, 49.0, c.w-6.0, 2.0, l.accent, 1.0) }
+        rect(mut v, c.x+7.0, 17.0, 6.0, 6.0, color, 3.0)
+    }
+    // Paint the backgrounds before adding text children to the stack.
+    for i in 0..cells.len() {
+        let c = cells[i]
+        let card = i >= 2 && i < 7
+        let active = i == 1 && d.pick == "any" || card && next == .Some(i-2) && d.pick != "any"
+        let ink = if active { l.on_accent } else { l.text }
+        if !card { words(mut v, c.title, c.x + 9.0, 22.0, if i == 0 && playing { "Stop" } else { c.title.clone() }, l.words(ink, l.label_size)); continue }
+        if d.slots.is_empty() { continue }
+        let slot = d.slots[i-2]
+        if c.w > 94.0 { words(mut v, "kind-$i", c.x+18.0, 13.0, slot.label, l.words(ink, l.hint_size)) }
+        if slot.sound.is_some() && c.w > 48.0 {
+            words(mut v, "hold-$i", c.x+c.w-33.0, 13.0, if slot.held { "Held" } else { "Hold" }, l.words(if active { ink } else if slot.held { l.accent } else { l.muted }, l.hint_size))
+        }
+        v.stack(slot.kind, placed(c.x+6.0, 29.0)) { mut v =>
+            v.text_box("name", if slot.sound.is_some() { slot_name(slot) } else { "None" }, .Fixed { pt: c.w-12.0 }, .Fixed { pt: 18.0 }, v.style(l.words(ink, l.label_size)))
+        }
+    }
+}
+
+fn focus_pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.desk.Asks) -> bool {
+    let y = e.y - field_height(desk, e.rect.h)
+    if s.card is .Some(i) {
+        if e.kind is .Cancel || e.kind is .Up { .. } { s.card = .None; let _ = out.ask(.Carry(.None)) }
+        if e.kind is .Cancel { return true }
+        let slot = s.deck.slots[i]
+        let .Some(sound) = slot.sound else { return true }
+        if y < 0.0 && (e.kind is .Move || e.kind is .Up { .. }) {
+            let d = town.desk.Carried { source: sound.clone(), x: e.rect.x + e.x, y: e.rect.y + e.y, dropped: e.kind is .Up { .. } }
+            if d.dropped { drop_sound(mut s, desk, d, mut out) catch { err => say_refusal(mut out, err) } }
+            else { let _ = out.ask(.Carry(.Some(move d))) }
+        } else if e.kind is .Up { .. } { s.deck.pick = slot.kind.clone(); tool(mut s, "paint") }
+        return true
+    }
+    if y < 0.0 || s.drag.is_some() || s.trace.is_some() || s.pull.is_some() || s.box_drag.is_some() || s.rub.is_some() { return false }
+    let cells = hand_cells(e.rect.w)
+    for i in 0..cells.len() {
+        let c = cells[i]
+        if e.x < c.x || e.x >= c.x+c.w || y < 8.0 || y > 52.0 { continue }
+        let hold = e.mods.ctrl || c.w > 48.0 && e.x >= c.x+c.w-38.0 && y < 28.0
+        if e.kind is .Move {
+            let (title, text) = match c.title {
+                "Play" => ("Play", "Start or stop the piece.")
+                "Any" => ("Any", "Paint with each sound in turn. Press Any again to skip the next sound.")
+                "Deal" => ("Deal", "Change the sounds of the hand, except those held.")
+                "Scatter" => ("Scatter", "Lay the hand on the field in one undo step.")
+                "Leave" => ("Leave Focus", "Bring the rest of the app back.")
+                _ => if hold { ("Hold", "Keep this sound when dealing, or let it go.") } else { ("Pick a sound", "Paint with this sound, or drag it onto the field. Control-click to hold it.") }
+            }
+            let _ = out.ask(.Say { title, text })
+        }
+        if !(e.kind is .Down { .. }) { return true }
+        match c.title {
+            "Play" => { let _ = out.ask(if desk.playing is .Playing { .Stop } else { .Play }) }
+            "Any" => { if s.deck.pick == "any" { s.deck.turns += 1 }; s.deck.pick = "any"; tool(mut s, "paint") }
+            "Leave" => { let _ = out.ask(.Focus(false)) }
+            "Deal" => { for j in 0..s.deck.slots.len() { s.deck.slots[j].deal() } }
+            "Scatter" => {
+                let args = std.json.object()
+                args.push("again", .Bool { value: true })
+                scatter(mut s, desk, args.finish(), .None, mut out)
+            }
+            _ => if !s.deck.slots.is_empty() && s.deck.slots[i-2].sound.is_some() {
+                if hold { s.deck.slots[i-2].held = !s.deck.slots[i-2].held }
+                else { s.card = .Some(i-2) }
+            }
+        }
+        return true
+    }
+    true
+}

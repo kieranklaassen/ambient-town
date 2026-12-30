@@ -261,6 +261,25 @@ pub fn recording_name(id: str, sample: KkfSample, data: [u8], code: str) -> str 
     if sample.channels == 2 { "$id-$stem.stereo.f32" } else { "$id-$stem.f32" }
 }
 
+/// The zone player sends base units directly to KKF and loads its own stereo take.
+pub fn zone_about(compiled: CompiledKkf) -> town.sound.About fails { Problem } {
+    let keys = ["from", "to", "rate", "level", "side", "attack", "release", "loopFrom", "loopTo", "crossfade", "sustainLoop", "tune", "fine", "tone", "volume"]
+    let units = ["s", "s", "", "", "", "s", "s", "s", "s", "s", "", "st", "ct", "Hz", "dB"]
+    let info = compiled.info
+    if info.knobs.len() != keys.len() || info.samples.len() != 1 || info.samples[0].channels != 2 {
+        fail Problem { message: "zone-sampler requires 15 controls and one stereo recording slot" }
+    }
+    let spec = DeviceSpec { id: "zone-sampler", name: "Zone Sampler", kind: "kkf", category: "instrument", notes: true }
+    let entry = SoundEntry { id: spec.id.clone() }
+    for i in 0..keys.len() {
+        let k = info.knobs[i]
+        if k.name != keys[i] { fail Problem { message: "zone-sampler knob $i must be ${keys[i]}" } }
+        spec.params.push(DeviceParam { key: k.name.clone(), name: k.name.clone(), least: k.min, most: k.max, start: k.def, unit: units[i].clone() })
+        entry.knob_maps.push(KnobMap { key: k.name.clone(), kkf: k.name.clone() })
+    }
+    build_about(spec, entry, info, compiled.header, "zone_sampler${lib_suffix()}", [])?
+}
+
 /// Builds libraries, `catalog.json`, and `sources.json` into `out_dir` (refusing paths inside `repo_root`).
 pub fn build_sounds(
     plugins_dir: str,
@@ -285,7 +304,8 @@ pub fn build_sounds(
     std.sys.Fs.make_dir_all(out_abs)?
     std.sys.Fs.make_dir_all(scratch_abs)?
 
-    let entries = select_entries(ids)?
+    let selected = [id.clone() for id in ids if id != "zone-sampler"]
+    let entries: Vec<SoundEntry> = if !ids.is_empty() && selected.is_empty() { [] } else { select_entries(selected)? }
     let sounds: Vec<town.sound.About> = []
     for entry in entries {
         if entry.kkf_path.is_empty() {
@@ -309,15 +329,18 @@ pub fn build_sounds(
             sample_names.push(dest_name)
         }
 
-        let (about, dropped) = build_about(spec, entry, compiled.info, compiled.header, lib_name.clone(), sample_names)?
+        let about = build_about(spec, entry, compiled.info, compiled.header, lib_name.clone(), sample_names)?
         std.sys.Stdio.eprintln("built ${about.id} -> $lib_name (${about.floats} floats, ${about.knobs.len()} knobs, ${about.presets.len()} presets, latency ${about.latency}, keyed=${about.keyed})")
-        for u in dropped {
-            std.sys.Stdio.eprintln("  unmapped ${about.id}.${u.key}: ${u.reason}")
-        }
         sounds.push(move about)
     }
 
     let catalog = town.sound.Catalog { rate: SAMPLE_RATE, sounds }
+    if ids.is_empty() || selected.len() != ids.len() {
+        let compiled = run_kkf_compile(plugins_abs, "keys/zone_sampler.kkf", scratch_abs, "zone-sampler")?
+        let zone = zone_about(compiled)?
+        compile_kkf_library(compiled.plugin_dir, std.path.join(out_abs, zone.library))?
+        catalog.zone_sampler = .Some(move zone)
+    }
     let json = std.json.encode_pretty(catalog)
     std.sys.Fs.write_atomic(std.path.join(out_abs, "catalog.json"), std.bytes.of_str("$json\n"))?
 

@@ -29,8 +29,8 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Play notes | note_on, note_off, play_notes | part | Computer keys, the keyboard under Set up inputs and the chord loop send notes to `synth`. The engine queues them. After an instrument change, the router hands latched notes and the app's notes over only at the next message to `play`. MIDI, Push and the note errands are not wired yet. |
-| Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | Each finger movement sends `Ask.Bend` with that voice's tuned pitch, press and slide. `Engine.bend` queues pitch and press but drops slide. The glass, MPE MIDI and the note errands are not wired yet. |
+| Play notes | note_on, note_off, play_notes | part | Computer keys, the keyboard under Set up inputs and the chord loop play through the same note maker, or straight to `synth`. After an instrument change, the router hands latched notes and the app's notes over at the next message to `play`. MIDI, Push and the note errands are not wired yet. |
+| Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | For notes played straight through, `Engine.bend` queues the finger's tuned pitch, press and slide. A maker's notes have no finger. The glass, MPE MIDI and the note errands are not wired yet. |
 | Show the glass in the Keys chain, or the small keyboard; choose how its keys lie, its octave and its rows; have fingers settle, and press by moving up a key | set_glass | no |  |
 | Make the glass taller or lower in focus mode | set_glass | no |  |
 | Latch; scale lock, key and scale | set_play_tools | yes |  |
@@ -39,14 +39,14 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Give the instrument on Keys, or one painted sound, a tuning of its own; have it follow the piece again | set_tuning, list_tunings | part | Keys plays in its own tuning when set. `set_own_tuning_edit` builds the edit, but there is no control or errand yet to set or clear it. |
 | Look through the tunings: search them, narrow them to one kind, and see how far each key lies from Equal | list_tunings | part | The Keys tab lists all 24 tunings under their 6 kinds with descriptions, but search, kind filter rail, tuning picture/cents readout and `list_tunings` (`Do`) are not built yet. |
 | Hear a chord or a scale in a tuning before it is taken, on the instrument or on a plain tone | audition_tuning, stop_audition | no |  |
-| Turn the computer keyboard on and off: its letters play notes, or are shortcuts | set_play_tools, set_computer_keys | part | Starts on. The Keys tab toggle and both errands release held keys on switch-off and report changes with `Ask.Keys`. The status button, `N` and persistence are not wired yet. |
+| Turn the computer keyboard on and off: its letters play notes, or are shortcuts | set_play_tools, set_computer_keys | part | Starts on. The status button, the Keys tab toggle and both errands release held keys on switch-off and report changes with `Ask.Keys`. `N` and persistence are not wired yet. |
 | Read the chord loop and what each place could take | get_chords | yes |  |
 | Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all | set_chords | part | The panel and errand play and edit the loop. The player uses elapsed monotonic time, not the timer delay. Tape speed stays at 1 until `Town` supplies it. `Town` does not say whether audio is ready. |
 | Swap one chord for another of the key; step it round the ring | swap_chord | yes |  |
-| Hold the loop on one chord; let the chords drift | set_chords | part | Hold, aiming swaps, seeded drift and edit rounds work. Drift across field wraps needs the window to update `Town.pass` along with `Town.at`. |
+| Hold the loop on one chord; let the chords drift | set_chords | yes | Hold, aiming swaps, seeded drift and edit rounds work. The window updates `Town.pass` across field wraps. |
 | Roll four new chords, or another for one place | generate_chords | yes |  |
-| See the note makers, and what each one's controls, presets and voices are | list_note_makers | no |  |
-| Put a note maker in front of the instrument, set its controls and presets, give its voices instruments, and switch it off | set_note_maker | no |  |
+| See the note makers, and what each one's controls, presets and voices are | list_note_makers | yes | Notes lists all eight. Writes runs the rule on a line or a held chord in the piece's key. |
+| Put a note maker in front of the instrument, set its controls and presets, give its voices instruments, and switch it off | set_note_maker | part | Kits, bypassed makers and unknown makers let notes through. `Ask.Lay` sets up `Perform.voices` and each voice's notes name its track. Missing instruments and those in `Town.silent` fall back to Keys. `Engine.lay` is still empty, so the separate tracks cannot sound yet. |
 
 ## Performing
 
@@ -72,7 +72,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Turn Key Map or MIDI Map mode on and off, and pick a control in it | set_map_mode | part | `set_map_mode` changes the mode and Escape leaves it. `Ask.Keys` reports the mode. Without a pick, letters still play as usual. The status buttons, map display, picking and learning are not wired yet. |
+| Turn Key Map or MIDI Map mode on and off, and pick a control in it | set_map_mode | part | The status buttons call `set_map_mode` and Escape leaves the mode. `Ask.Keys` reports it. Without a pick, letters still play as usual. The map display, picking and learning are not wired yet. |
 | Give a button, a marker, or a mixer or device knob a key of the computer keyboard or a controller; take it off; clear all | get_map, map_control, unmap_control | no |  |
 | Map a controller to the Master, its reverb, the Keys, the strokes or the Mic: learn, take off, clear all | get_midi_map, map_midi_control, unmap_midi_control | no |  |
 | Connect and disconnect an Ableton Push 2 or 3, and its screen | set_push, get_push | no |  |

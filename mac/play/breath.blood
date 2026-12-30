@@ -1,0 +1,327 @@
+namespace town.play
+
+enum AirWork { Stop(i32, f64), Back(i32), Gather }
+@derive(Copy)
+struct Singer {
+    home: i32, order: i32, gain: f64, keys: i32 = 1
+    pitch: i32 = 0, sung: f64 = 0.0, made: u64 = 0, started: f64 = 0.0
+    life: f64 = 0.0, factor: f64 = 1.0, until: f64 = 0.0, phrase: i32 = 0
+    left: f64 = 0.0, back: f64 = 0.0, task: u64 = 0, covered: bool = false
+}
+struct Air {
+    voices: Map<i32, Singer> = Map.new()
+    count: i32 = 0, last: f64 = -1e30, turn: u64 = 0, gather: u64 = 0
+}
+
+priv fn Maker.life(m: Maker, gain: f64, pitch: i32) -> f64 {
+    let height = (pitch - near_class(m.key.root, 60, true)).to_f64()
+    let life = m.p("lung") * std.f64.pow(0.35 / std.f64.max(0.05, gain), m.p("weight")) * std.f64.pow(2.0, -m.p("register") * height / 12.0)
+    std.f64.min(180.0, std.f64.max(0.5, life))
+}
+
+priv fn Maker.sing(mut m: Maker, mut v: Singer, pitch: i32, gain: f64) {
+    let before = v.made
+    let same = v.pitch == pitch
+    m.cancel(v.task)
+    v.task = 0
+    if !same { m.end(before) }
+    v.pitch = pitch
+    v.sung = gain
+    v.started = m.now
+    v.factor = 1.0 + m.p("vary") * (2.0 * m.rng.next() - 1.0)
+    v.life = m.life(gain, pitch) * v.factor
+    v.until = m.now + v.life
+    let part = if v.order % 2 == 1 { "second" } else if v.phrase % 2 == 1 { "relief" } else { "" }
+    v.made = m.start(pitch, gain, part)
+    if same { m.end(before) }
+}
+
+priv fn Singer.least(v: Singer) -> f64 { std.f64.min(1.0, v.life / 2.0) }
+
+priv fn Maker.air_gather_soon(mut m: Maker) {
+    m.cancel(m.air.gather)
+    m.air.gather = m.at(m.now + 0.08, .Air(.Gather))
+}
+
+fn Maker.air_down(mut m: Maker, h: Held) {
+    let home = folded(h.note.to_i32())
+    if m.air.voices.is_empty() { m.air.count = 0; m.air.last = -1e30 }
+    let v = m.air.voices.get_cloned(home) ?? Singer { home, gain: h.gain, order: m.air.count }
+    let fresh = v.order == m.air.count
+    if fresh { m.air.count += 1 } else { v.keys += 1; v.gain = h.gain }
+    m.sing(mut v, home, h.gain)
+    if fresh {
+        let fraction = v.order.to_f64() * 0.6180339887498949
+        let without = m.p("scatter") * (fraction - std.f64.floor(fraction))
+        v.until = m.now + std.f64.max(v.least(), v.life * (1.0 - without))
+    }
+    let _ = m.air.voices.insert(home, v)
+    m.air_gather_soon()
+    m.air_plan()
+}
+
+fn Maker.air_up(mut m: Maker, h: Held) {
+    let home = folded(h.note.to_i32())
+    let .Some(v) = m.air.voices.get_cloned(home) else { return }
+    if v.keys > 1 { let _ = m.air.voices.insert(home, Singer { keys: v.keys - 1, ..v }); return }
+    let _ = m.air.voices.shift_remove(home)
+    m.cancel(v.task)
+    m.end(v.made)
+    m.air_gather_soon()
+    m.air_plan()
+}
+
+fn Maker.air_change(mut m: Maker, name: str) {
+    for home in m.air.voices.keys() {
+        let .Some(v) = m.air.voices.get_cloned(home) else { continue }
+        if v.made != 0 && (name == "lung" || name == "weight" || name == "register" || name == "key") {
+            let share = (v.until - m.now) / v.life
+            v.life = m.life(v.sung, v.pitch) * v.factor
+            v.until = m.now + share * v.life
+        }
+        if name == "breath" && v.made == 0 {
+            let sooner = std.f64.max(m.now, v.left + m.p("breath"))
+            if sooner < v.back { m.cancel(v.task); v.back = sooner; v.task = m.at(sooner, .Air(.Back(home))) }
+        }
+        let _ = m.air.voices.insert(home, v)
+    }
+    if name == "key" { m.air_gather_soon() }
+    m.air_plan()
+}
+
+priv fn breath_rate(lives: Vec<f64>, each: f64, stretch: f64) -> f64 {
+    let rate: f64 = 0.0
+    for life in lives { rate += 1.0 / (life * (1.0 + stretch) + each) }
+    rate
+}
+
+priv fn Maker.air_pace(m: Maker, most: u64) -> (f64, f64, f64) {
+    let breath = m.p("breath")
+    let gap = m.p("gap")
+    if m.air.voices.len() < 2 { return (breath, 0.0, 0.0) }
+    let lives: Vec<f64> = []
+    for v in m.air.voices.values() { lives.push(m.life(v.gain * m.p("level"), v.home)) }
+    let turns = most.to_f64() * 0.95
+    // Give each voice the longest breath that fits, then stretch the phrase if necessary.
+    let each = std.f64.min(0.35, breath)
+    let high = breath
+    for i in 0..25 {
+        let b = if i == 0 { high } else { (each + high) / 2.0 }
+        if b * breath_rate(lives, b, 0.0) <= turns { each = b; if i == 0 { break } } else { high = b }
+    }
+    let room: f64 = 0.0
+    high = 0.25
+    for i in 0..25 {
+        let x = if i == 0 { high } else { (room + high) / 2.0 }
+        let rate = breath_rate(lives, each, 0.25 - x)
+        if each * rate <= turns && gap * rate <= 0.95 { room = x; if i == 0 { break } } else { high = x }
+    }
+    let stretch = 0.25 - room
+    (each, std.f64.min(gap, 0.95 / breath_rate(lives, each, stretch)), stretch)
+}
+
+@derive(Copy)
+priv struct AirDue { voice: Singer, at: f64 }
+
+priv fn Maker.air_plan(mut m: Maker) {
+    m.cancel(m.air.turn)
+    m.air.turn = 0
+    let most = larger(1, smaller(m.int("most"), m.air.voices.len().to_i32() - 1)).to_u64()
+    let (breath, gap, stretch) = m.air_pace(most)
+    let due: Vec<AirDue> = []
+    let silent: u64 = 0
+    let soonest: f64 = 1e30
+    for v in m.air.voices.values() {
+        let at = v.until + v.life * stretch
+        if v.made == 0 {
+            silent += 1
+            soonest = std.f64.min(soonest, v.back)
+            at = v.back + m.life(v.gain * m.p("level"), v.pitch)
+        }
+        due.push(AirDue { voice: v, at })
+    }
+    if silent == due.len() { return }
+    due.sort_by({ a, b =>
+        if a.at < b.at || (a.at == b.at && a.voice.order < b.voice.order) { std.Ordering.Less }
+        else if a.at == b.at && a.voice.order == b.voice.order { std.Ordering.Equal }
+        else { std.Ordering.Greater }
+    })
+    let i = due.len() - 1
+    while i > 0 {
+        i -= 1
+        let at = std.f64.min(due[i].at, due[i + 1].at - gap)
+        if i + most < due.len() { at = std.f64.min(at, due[i + most].at - breath) }
+        due[i].at = at
+    }
+    let who: i32 = -1
+    let when: f64 = 1e30
+    let target = std.f64.max(m.now, m.air.last + gap)
+    if silent >= most { target = std.f64.max(target, soonest) }
+    for d in due {
+        let v = d.voice
+        if v.made == 0 { continue }
+        if who < 0 { target = std.f64.max(target, d.at) }
+        let may = std.f64.max(target, v.started + v.least())
+        if may < when - 1e-9 { who = v.home; when = may }
+    }
+    m.air.turn = m.at(when, .Air(.Stop(who, breath)))
+}
+
+priv fn Air.taken(a: Air, home: i32) -> Vec<i32> {
+    let taken: Vec<i32> = []
+    for v in a.voices.values() { if v.home != home && v.made != 0 { taken.push(v.pitch) } }
+    taken
+}
+
+priv fn Maker.rungs(m: Maker) -> Vec<i32> {
+    let homes = m.air.voices.keys()
+    homes.sort()
+    let low = homes[0]
+    let high = homes[homes.len() - 1]
+    let top = smaller(high + 12 * m.int("reach"), larger(high, near_class(m.key.root, 96, true)))
+    let rungs: Vec<i32> = []
+    for n in low..(top + 1) {
+        if n == low && m.int("bass") == 1 { continue }
+        for home in homes { if (home - n) % 12 == 0 { rungs.push(n); break } }
+    }
+    rungs
+}
+
+priv fn Maker.rubs(m: Maker, n: i32, others: Vec<i32>) -> bool {
+    let low = near_class(m.key.root, 48, true)
+    for other in others {
+        if other == n { continue }
+        let d = std.i32.abs(n - other)
+        let lower = smaller(n, other)
+        if d == 13 || (d < 5 && lower < low) || (d < 3 && lower < low + 9) { return true }
+    }
+    false
+}
+
+priv fn free_home(home: i32, rungs: Vec<i32>, taken: Vec<i32>) -> i32 {
+    if !taken.contains(home) { return home }
+    let best = home
+    let distance: i32 = 1000
+    for n in rungs {
+        let d = std.i32.abs(n - home)
+        if !taken.contains(n) && d < distance { best = n; distance = d }
+    }
+    best
+}
+
+priv fn Maker.air_back(mut m: Maker, v: Singer) -> i32 {
+    let homes = m.air.voices.keys()
+    homes.sort()
+    let bass = m.int("bass") == 1
+    if bass && v.home == homes[0] { return v.home }
+    let taken = m.air.taken(v.home)
+    let rungs = m.rungs()
+    let back = m.int("back")
+    if back == 0 || (back == 4 && v.pitch != v.home) {
+        if !taken.contains(v.home) { return v.home }
+    } else if back == 4 {
+        let others = taken.clone()
+        for h in homes { if h != v.home { others.push(h) } }
+        let directions: Vec<i32> = [1,-1]
+        for d in directions {
+            let n = m.key.note(m.key.index(v.home.to_f64()) + d)
+            if folded(n) == n && !taken.contains(n) && !m.rubs(n, others) && !others.contains(n - 1) && !others.contains(n + 1) { return n }
+        }
+    } else {
+        let on: Vec<i32> = []
+        if back == 3 {
+            for n in rungs { if (n - v.home) % 12 == 0 { on.push(n) } }
+        } else {
+            for n in rungs {
+                if (n - v.pitch) % 12 == 0 || (bass && (n - homes[0]) % 12 == 0) || m.rubs(n, taken) { continue }
+                let owed = true
+                for t in taken { if (n - t) % 12 == 0 { owed = false } }
+                if owed { on.push(n) }
+            }
+            if on.is_empty() { on = rungs.clone() }
+        }
+        if back == 5 {
+            let free: Vec<i32> = []
+            let total: f64 = 0.0
+            for n in on {
+                if n == v.pitch || taken.contains(n) || m.rubs(n, taken) { continue }
+                free.push(n)
+                total += 1.0 / (2.0 + std.i32.abs(n - v.pitch).to_f64())
+            }
+            if !free.is_empty() {
+                let at = m.rng.next() * total
+                for n in free { at -= 1.0 / (2.0 + std.i32.abs(n - v.pitch).to_f64()); if at < 0.0 { return n } }
+                return free[free.len() - 1]
+            }
+        } else {
+            if back == 2 { on.reverse() }
+            let near = false
+            for n in on {
+                if (if back == 2 { n >= v.pitch } else { n <= v.pitch }) || std.i32.abs(n - v.pitch) > 12 || m.rubs(n, taken) { continue }
+                near = true
+                if !taken.contains(n) { return n }
+            }
+            if !near { for n in on { if !taken.contains(n) && !m.rubs(n, taken) { return n } } }
+        }
+    }
+    if !taken.contains(v.pitch) && rungs.contains(v.pitch) { return v.pitch }
+    free_home(v.home, rungs, taken)
+}
+
+priv fn Maker.air_return(mut m: Maker, home: i32, fill: f64) {
+    let .Some(v) = m.air.voices.get_cloned(home) else { return }
+    v.phrase += 1
+    let pitch = m.air_back(v)
+    let gain = v.gain * m.p("level")
+    m.sing(mut v, pitch, gain)
+    v.until = m.now + v.life * fill
+    let _ = m.air.voices.insert(home, v)
+}
+
+priv fn Maker.air_gather(mut m: Maker) {
+    let singing = false
+    let soon: f64 = 1e30
+    let first: i32 = -1
+    for home in m.air.voices.keys() {
+        let .Some(v) = m.air.voices.get_cloned(home) else { continue }
+        if v.made == 0 {
+            if v.covered && v.back < soon { soon = v.back; first = home }
+            continue
+        }
+        singing = true
+        if v.pitch == home { continue }
+        let taken = m.air.taken(home)
+        let fits = m.int("back") == 4 && m.key.inside(v.pitch) && !taken.contains(v.pitch - 1) && !taken.contains(v.pitch + 1)
+        let low = home
+        for h in m.air.voices.keys() { low = smaller(low, h); if (h - v.pitch) % 12 == 0 { fits = true } }
+        if !taken.contains(v.pitch) && v.pitch >= low && fits { continue }
+        let share = (v.until - m.now) / v.life
+        let started = v.started
+        let gain = v.sung
+        let pitch = free_home(home, m.rungs(), taken)
+        m.sing(mut v, pitch, gain)
+        v.until = m.now + share * v.life
+        v.started = started
+        let _ = m.air.voices.insert(home, v)
+    }
+    if !singing && m.air.voices.get_cloned(first) is .Some(v) { m.air_return(first, std.f64.max(0.3, (m.now - v.left) / (v.back - v.left))) }
+}
+
+fn Maker.air_work(mut m: Maker, work: AirWork) {
+    match work {
+        .Stop(home, breath) => {
+            let .Some(v) = m.air.voices.get_cloned(home) else { return }
+            m.end(v.made)
+            v.made = 0
+            v.left = m.now
+            v.covered = m.air.voices.len() > 1
+            m.air.last = m.now
+            v.back = m.now + breath
+            v.task = m.at(v.back, .Air(.Back(home)))
+            let _ = m.air.voices.insert(home, v)
+        }
+        .Back(home) => m.air_return(home, 1.0)
+        .Gather => { m.air.gather = 0; m.air_gather() }
+    }
+    m.air_plan()
+}
