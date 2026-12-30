@@ -47,7 +47,20 @@ pub struct Town {
     /// The file the piece is on, if it is on one.
     pub file: Option<str> = .None
     pub unsaved: bool = false
+    /// What Undo would take back and Redo would do again, by name.
+    pub undo: Option<str> = .None
+    pub redo: Option<str> = .None
+    pub keys: town.desk.Keys = town.desk.Keys {}
+    /// How much of the time it has the audio thread uses, where 1 is all of it. None until the engine measures it.
+    pub load: Option<f64> = .None
 }
+
+/// Whether the computer's keys play notes, and which map is open. `play` says so with `Ask.Keys`. Others switch them with its errands `set_computer_keys`, with `on`, and `set_map_mode`.
+@derive(Copy, Eq)
+pub struct Keys { pub computer: bool = false, pub map: town.desk.Mapping = .Off }
+
+@derive(Copy, Eq)
+pub enum Mapping { Off, Key, Midi }
 
 /// The parts that are drawn or that ask for something.
 @derive(Copy, Eq)
@@ -187,6 +200,8 @@ pub enum Ask {
     Bend { track: str, id: u32, hz: f32, press: f32, slide: f32 = 0.0 }
     NoteOff { track: str, id: u32 }
     Lay(town.desk.Perform)
+    /// `play` says what the keys do now.
+    Keys(town.desk.Keys)
     /// What `takes` wants to hear from now on, in place of what it heard before. It comes as `Heard`, also while the piece stands still.
     Listen { from: Vec<town.desk.From> }
     /// Opens the input `slot`, 0 or 1, on a device by CoreAudio's name for it, or closes it when none is named.

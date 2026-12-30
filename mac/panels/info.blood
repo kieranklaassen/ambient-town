@@ -1,0 +1,144 @@
+/// The info view in the bottom left corner: fixed 280pt wide, shows title, optional key badge, and paragraphs of `desk.info`.
+namespace town.panels
+
+priv const INFO_IDLE_TEXT: str = "Point at a button, a knob or anything on the field, and this box says what it is and what it does.\nThe Info cell hides the box and shows it again: at the left of the status bar, or in the menu on a small screen.\nKey: ?."
+
+priv fn vec_slice(bytes: Vec<u8>, start: u64, end: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i = start
+    while i < end {
+        out.push(bytes[i])
+        i += 1
+    }
+    out
+}
+
+/// Splits a paragraph into its first sentence and the remainder (so the first sentence reads in full ink and the rest in muted ink).
+priv fn split_first_sentence(text: str) -> (str, str) {
+    let bytes = std.bytes.of_str(text)
+    let n = bytes.len()
+    let i: u64 = 0
+    while i + 2 < n {
+        let b = bytes[i]
+        if (b == 46u8 || b == 33u8 || b == 63u8) && bytes[i + 1] == 32u8 {
+            let next = bytes[i + 2]
+            if (next >= 65u8 && next <= 90u8) || (next >= 48u8 && next <= 57u8) {
+                let head = std.text.from_utf8(vec_slice(bytes, 0, i + 1)) catch { std.Malformed { .. } => text.clone() }
+                let tail = std.text.from_utf8(vec_slice(bytes, i + 2, n)) catch { std.Malformed { .. } => return (text.clone(), "") }
+                return (head, tail)
+            }
+        }
+        i += 1
+    }
+    (text.clone(), "")
+}
+
+/// Matches `keyOf` in `info-pane.tsx`: a paragraph reading `Key: <keys>.` with `keys.len() <= 18` and no `. `.
+priv fn paragraph_key_badge(paragraph: str) -> Option<str> {
+    if !paragraph.starts_with("Key: ") || !paragraph.ends_with(".") { return .None }
+    let bs = std.bytes.of_str(paragraph)
+    if bs.len() <= 6 { return .None }
+    let inner = std.text.from_utf8(vec_slice(bs, 5, bs.len() - 1)) catch { std.Malformed { .. } => return .None }
+    if inner.len() > 0 && inner.len() <= 18 && !std.text.contains(inner, ". ") {
+        .Some(inner)
+    } else {
+        .None
+    }
+}
+
+/// Draws the info view in the corner under the browser (fixed 280 x 160 pt, matching today's left column).
+pub fn info(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.panels.Msg>) {
+    if !s.info_open { return }
+    let l = town.pro.Look.own()
+    let (title, raw_text) = match desk.info {
+        .Some((t, body)) => (t.clone(), body.clone())
+        .None => ("Info", INFO_IDLE_TEXT)
+    }
+
+    let raw_paras = raw_text.split("\n")
+    let paras: Vec<str> = []
+    let key_badge: Option<str> = .None
+    let idx: u64 = 0
+    for p in raw_paras {
+        let trimmed = p.trim()
+        if trimmed.len() == 0 { continue }
+        if idx > 0 && key_badge is .None {
+            if paragraph_key_badge(trimmed) is .Some(kb) {
+                key_badge = .Some(kb)
+                idx += 1
+                continue
+            }
+        }
+        paras.push(trimmed)
+        idx += 1
+    }
+
+    v.col("info_pane", ui.Box {
+        w: .Fixed { pt: 280.0 }
+        h: .Fixed { pt: 160.0 }
+        style: v.style(ui.Style { bg: .Some(l.panel), clip_children: true })
+    }) { mut v =>
+        // Top divider line
+        v.rect("top_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(l.line) }) })
+        v.row("split", ui.Box { h: .Fill }) { mut v =>
+            v.col("body", ui.Box {
+                w: .Fill
+                h: .Fill
+                gap: 6.0
+                pad: ui.Insets { left: 12.0, top: 10.0, right: 10.0, bottom: 8.0, specified: true }
+            }) { mut v =>
+                // Header: Title + optional key badge + close X button
+                v.row("head", ui.Box { h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.text("title", title, v.style(ui.Style {
+                        color: .Some(l.text)
+                        font: ui.Font { scale: 1.0, face: ui.FACE_SEMIBOLD, explicit_face: true }
+                    }))
+                    v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                    if key_badge is .Some(kb) {
+                        v.row("kbd", ui.Box {
+                            w: .Hug
+                            h: .Hug
+                            pad: ui.Insets.xy(5.0, 2.0)
+                            style: v.style(ui.Style { bg: .Some(surface_tint(l)), radius: l.radius })
+                        }) { mut v =>
+                            v.text("k", kb, v.style(l.words(l.muted, l.hint_size)))
+                        }
+                    }
+                    let close_style = v.style(ui.Style {
+                        hover_bg: .Some(surface_hover(l))
+                        radius: l.radius
+                    })
+                    v.row("close", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: close_style }) { mut v =>
+                        v.canvas("x", ui.Size { w: 10.0, h: 10.0 }) { mut c, _ =>
+                            paint_cross_icon(mut c, l.muted)
+                        }
+                    }
+                    v.on_input({ move ev =>
+                        match ev.kind {
+                            .Down { button: .Left, .. } => .Send(.ToggleInfo)
+                            k => hover_reply(s.hovered_info.clone(), Info {
+                                key: "info:hide"
+                                title: "Hide info"
+                                text: "Hides this box and gives its room to the bottom bar. The Info cell shows it again: at the left of the status bar, or in the menu on a small screen.\nKey: ?."
+                            }, k)
+                        }
+                    })
+                }
+
+                // Paragraph 0: first sentence in full ink, remainder in muted ink; later paragraphs in muted ink
+                if paras.len() > 0 {
+                    let (first, rest) = split_first_sentence(paras[0])
+                    v.text_box("first", first, .Fill, .Hug, v.style(l.words(l.text, l.text_size)))
+                    if rest != "" {
+                        v.text_box("rest", rest, .Fill, .Hug, v.style(l.words(l.muted, l.label_size)))
+                    }
+                    for pi in 1u64..paras.len() {
+                        v.text_box("p$pi", paras[pi], .Fill, .Hug, v.style(l.words(l.muted, l.label_size)))
+                    }
+                }
+            }
+            // Right divider line separating info pane from field
+            v.rect("right_rule", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(l.line) }) })
+        }
+    }
+}

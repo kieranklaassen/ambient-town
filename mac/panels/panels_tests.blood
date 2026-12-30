@@ -1,0 +1,152 @@
+namespace town.panels
+
+priv fn test_town() -> town.desk.Town needs { std.sys.Fs } fails { std.sys.IoError, town.score.Unreadable } {
+    let bytes = std.sys.Fs.read("../standalone/public/town.ambient")?
+    let session = town.score.Session.read(bytes)?
+    let doc = town.score.Document { session, assets: Map.new() }
+    town.desk.Town {
+        piece: doc
+        catalog: town.sound.Catalog { sounds: [] }
+        levels: Map.new()
+        shapes: Map.new()
+        perform: town.desk.Perform { levels: Map.new() }
+    }
+}
+
+test "refused asks report their reason to info view under the control's name" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = town.panels.State {}
+
+        // Refused Undo shows under "Undo".
+        let out = town.desk.Asks.new(.Panels, 1)
+        let cmds = ui.Cmds.new<town.panels.Msg>()
+        town.panels.on(mut s, desk, .Undo, mut out, mut cmds)
+        assert out.all.len() == 1
+        assert out.all[0].ask is .Undo
+        let undo_id = out.all[0].id
+
+        let out2 = town.desk.Asks.new(.Panels, out.next)
+        let cmds2 = ui.Cmds.new<town.panels.Msg>()
+        town.panels.on(mut s, desk, .Answer(town.desk.Answer { id: undo_id, outcome: .Refused { why: "Nothing to undo." } }), mut out2, mut cmds2)
+        assert out2.all.len() == 1
+        let .Say { title, text } = out2.all[0].ask else { assert false; return }
+        assert title == "Undo"
+        assert text == "Nothing to undo."
+        assert s.pending.len() == 0
+
+        // Refused MIDI Map shows under "MIDI Map".
+        let out3 = town.desk.Asks.new(.Panels, out2.next)
+        let cmds3 = ui.Cmds.new<town.panels.Msg>()
+        town.panels.on(mut s, desk, .OpenSheet { sheet: .Mapping, title: "MIDI Map" }, mut out3, mut cmds3)
+        assert out3.all.len() == 1
+        let map_id = out3.all[0].id
+
+        let out4 = town.desk.Asks.new(.Panels, out3.next)
+        let cmds4 = ui.Cmds.new<town.panels.Msg>()
+        town.panels.on(mut s, desk, .Answer(town.desk.Answer { id: map_id, outcome: .Refused { why: "The new app cannot do this yet." } }), mut out4, mut cmds4)
+        assert out4.all.len() == 1
+        let .Say { title: mt, text: mtxt } = out4.all[0].ask else { assert false; return }
+        assert mt == "MIDI Map"
+        assert mtxt == "The new app cannot do this yet."
+    }
+}
+
+test "ToggleRecord reads desk.takes.recording" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = town.panels.State {}
+
+        let out1 = town.desk.Asks.new(.Panels, 1)
+        let cmds1 = ui.Cmds.new<town.panels.Msg>()
+        town.panels.on(mut s, desk, .ToggleRecord, mut out1, mut cmds1)
+        assert out1.all.len() == 1
+        let .Have { part: .Takes, tool, with } = out1.all[0].ask else { assert false; return }
+        assert tool == "set_recording"
+        assert std.json.encode(with) == r#"{"recording":true}"#
+
+        desk.takes.recording = .On
+        let out2 = town.desk.Asks.new(.Panels, out1.next)
+        let cmds2 = ui.Cmds.new<town.panels.Msg>()
+        town.panels.on(mut s, desk, .ToggleRecord, mut out2, mut cmds2)
+        assert out2.all.len() == 1
+        let .Have { part: .Takes, tool: t2, with: w2 } = out2.all[0].ask else { assert false; return }
+        assert t2 == "set_recording"
+        assert std.json.encode(w2) == r#"{"recording":false}"#
+    }
+}
+
+test "set_layout validates every field before changing anything and refuses unsupported fields by name" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = town.panels.State {}
+        assert s.info_open
+        assert s.bottom
+
+        // Valid field followed by unsupported field: must refuse and change nothing.
+        let bad_args = std.json.Value.parse(r#"{"infoView":false,"barOpen":false,"browserShown":false}"#)?
+        let out1 = town.desk.Asks.new(.Panels, 1)
+        let cmds1 = ui.Cmds.new<town.panels.Msg>()
+        town.panels.on(mut s, desk, .Do(town.desk.Errand { id: 10, tool: "set_layout", with: bad_args }), mut out1, mut cmds1)
+        assert s.info_open
+        assert s.bottom
+        assert out1.all.len() == 1
+        let .Reply { to, outcome: .Refused { why } } = out1.all[0].ask else { assert false; return }
+        assert to == 10
+        assert std.text.contains(why, "browserShown")
+
+        // Supported fields all valid: applies and replies with layout state.
+        let ok_args = std.json.Value.parse(r#"{"infoView":false,"barOpen":true,"stripView":"perform"}"#)?
+        let out2 = town.desk.Asks.new(.Panels, out1.next)
+        let cmds2 = ui.Cmds.new<town.panels.Msg>()
+        town.panels.on(mut s, desk, .Do(town.desk.Errand { id: 11, tool: "set_layout", with: ok_args }), mut out2, mut cmds2)
+        assert !s.info_open
+        assert s.bottom
+        assert out2.all.len() == 2
+        assert out2.all[0].ask is .Turn(.Perform)
+        let .Reply { to: r2, outcome: .Told(val) } = out2.all[1].ask else { assert false; return }
+        assert r2 == 11
+        let .Some(sv) = val.get_view("stripView") else { assert false; return }
+        assert sv.as_str() == .Some("perform")
+        let .Some(iv) = val.get_view("infoView") else { assert false; return }
+        assert iv.as_bool() == .Some(false)
+    }
+}
+
+test "show_channel selects a sound by soundId or refuses without changing state" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = town.panels.State { bottom: false }
+
+        // Missing soundId: refuses and leaves bottom folded.
+        let miss_args = std.json.Value.parse(r#"{"channel":"sound","soundId":999999}"#)?
+        let out1 = town.desk.Asks.new(.Panels, 1)
+        let cmds1 = ui.Cmds.new<town.panels.Msg>()
+        town.panels.on(mut s, desk, .Do(town.desk.Errand { id: 20, tool: "show_channel", with: miss_args }), mut out1, mut cmds1)
+        assert !s.bottom
+        assert out1.all.len() == 1
+        let .Reply { to, outcome: .Refused { why } } = out1.all[0].ask else { assert false; return }
+        assert to == 20
+        assert std.text.contains(why, "999999")
+
+        // Real soundId from town.ambient: selects brush-1000000108, turns Sound, replies with soundShown.
+        let ok_args = std.json.Value.parse(r#"{"channel":"sound","soundId":1000000108}"#)?
+        let out2 = town.desk.Asks.new(.Panels, out1.next)
+        let cmds2 = ui.Cmds.new<town.panels.Msg>()
+        town.panels.on(mut s, desk, .Do(town.desk.Errand { id: 21, tool: "show_channel", with: ok_args }), mut out2, mut cmds2)
+        assert s.bottom
+        assert out2.all.len() == 3
+        let .Take(.Strip { owner }) = out2.all[0].ask else { assert false; return }
+        assert owner == "brush-1000000108"
+        assert out2.all[1].ask is .Turn(.Sound)
+        let .Reply { to: r2, outcome: .Told(val) } = out2.all[2].ask else { assert false; return }
+        assert r2 == 21
+        let .Some(ch) = val.get_view("channelShown") else { assert false; return }
+        assert ch.as_str() == .Some("sound")
+        let .Some(ss) = val.get_view("soundShown") else { assert false; return }
+        let .Some(sid) = ss.get_view("soundId") else { assert false; return }
+        assert sid.as_u64() == .Some(1000000108)
+        let .Some(nm) = ss.get_view("name") else { assert false; return }
+        assert nm.as_str() == .Some("Warm pad Dm9")
+    }
+}
