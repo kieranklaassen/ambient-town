@@ -1,0 +1,71 @@
+namespace town.engine
+
+@overflow(wrap)
+priv fn scramble(value: u32) -> u32 {
+    let h = (value ^ (value >> 16)) * 0x85ebca6b
+    h = (h ^ (h >> 13)) * 0xc2b2ae35
+    h ^ (h >> 16)
+}
+
+/// Hash the two string parts once on the builder. JS counts UTF-16 code units.
+@overflow(wrap)
+fn chance_key(seed: f64, id: str) -> u32 {
+    let number = if std.f64.is_finite(seed) { seed.floor().rem_euclid(4294967296.0).to_u32() } else { 0 }
+    let h = scramble(number ^ 0x9e3779b9)
+    for text in ["clip", id.clone()] {
+        let units = std.utf16.utf8_to_utf16(text)
+        h = (h ^ 36) * 0x01000193
+        for unit in units { h = (h ^ unit.to_u32()) * 0x01000193 }
+        h = scramble(h ^ (units.len().to_u32() + 1))
+    }
+    h
+}
+
+/// Feed '#', then the pass in decimal, without making a string on the callback.
+@overflow(wrap)
+fn draw(key: u32, pass: u64) -> f64 {
+    let h = (key ^ 35) * 0x01000193
+    let place: u64 = 1
+    let length: u32 = 2
+    while place <= pass / 10 { place *= 10; length += 1 }
+    while place != 0 {
+        h = (h ^ (48 + ((pass / place) % 10).to_u32())) * 0x01000193
+        place /= 10
+    }
+    scramble(h ^ length).to_f64() / 4294967296.0
+}
+
+fn turns(c: town.score.Clip) -> Vec<str> {
+    let ids: Vec<str> = []
+    if c.turns is .Some(t) && t.get_view("sourceIds") is .Some(list) && list is .List { items } {
+        for i in 0..items.len() { if items[i].as_str() is .Some(id) { ids.push(id.clone()) } }
+    }
+    move ids
+}
+
+fn choices(mut h: Heap, mut v: Voice, c: town.score.Clip, seed: f64, sources: Map<str, u64>) needs { town.sound.Library, std.Unsafe } {
+    v.chance = c.chance ?? 1.0
+    if v.chance < 1.0 { v.key = chance_key(seed, c.id) }
+    let ids = turns(c)
+    v.count = ids.len()
+    if ids.is_empty() { return }
+    if c.turns is .Some(t) && t.get_view("every") is .Some(value) {
+        let every = value.as_f64() ?? 1.0
+        if every >= 1.0 { v.every = std.f64.min(every.floor(), 9007199254740991.0).to_u64() }
+    }
+    v.slots = h.space(v.count, 8)
+    for i in 0..v.count { put(v.slots, i, sources.get_cloned(ids[i]) ?? 0) }
+}
+
+fn source(v: Voice, pass: u64) -> u64 needs { std.Unsafe } {
+    if v.chance <= 0.0 || (v.chance < 1.0 && draw(v.key, pass) >= v.chance) { return 0 }
+    if v.count == 0 { v.source } else { word(v.slots, (pass / v.every) % v.count) }
+}
+
+/// A lane of its own runs across the joins of the field, not from zero at each one.
+@overflow(wrap)
+fn lane(here: Place, length: u64, cycle: u64) -> Place {
+    if cycle == 0 || cycle == length { return here }
+    let elapsed = here.pass * length + here.at
+    Place { at: elapsed % cycle, pass: elapsed / cycle, jump: here.jump }
+}
