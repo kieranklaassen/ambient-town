@@ -5,6 +5,7 @@ struct Preview {
     play_on_click: bool = true, db: f64 = 0.0
     generation: u64 = 0, row: Option<(Mode, u64)> = .None
     take: Option<str> = .None
+    made: Option<(str, str, MadePlan)> = .None
     frames: Option<town.sound.Frames> = .None, from: f64 = 0.0
     asking: Option<u64> = .None, playing: bool = false, notice: str = ""
     request: Option<town.desk.Errand> = .None, name: str = ""
@@ -20,7 +21,8 @@ fn stop(mut p: Preview, mut out: town.desk.Asks, explicit: bool = false) {
 fn playing_row(p: Preview, b: BrowserState, ix: u64, desk: town.desk.Town) -> bool {
     if p.row.is_none() || (p.playing && desk.heard_at.is_none()) { return false }
     if p.take is .Some(url) { return b.source is .Takes && b.index is .Some(idx) && ix < idx.sounds.len() && idx.sounds[ix].url == url }
-    !(b.source is .Takes) && p.row == .Some((b.mode, ix))
+    if p.made is .Some((url, _, _)) { return b.source is .Made && b.index is .Some(idx) && ix < idx.sounds.len() && idx.sounds[ix].url == url }
+    b.source is .Factory && p.row == .Some((b.mode, ix))
 }
 
 fn audition(mut p: Preview, b: BrowserState, desk: town.desk.Town, bench: Bench, ix: u64, move sample: Option<(str, str)> = .None) -> bool {
@@ -50,7 +52,13 @@ fn audition(mut p: Preview, b: BrowserState, desk: town.desk.Town, bench: Bench,
             } else { job.recipe = .Some(dry_piano()) }
         }
     }
-    if job.url.starts_with("take:") {
+    if job.url.starts_with("made:") {
+        let plan = made_plan(desk.piece, job.url, job.source)
+        if plan.why is .Some(why) { p.notice = why.clone(); return false }
+        if plan.take is .Some(url) { job.take = .Some(try take_asset(desk.piece, url)) }
+        p.made = .Some((job.url.clone(), job.source.clone(), plan.clone()))
+        job.made = .Some(move plan)
+    } else if job.url.starts_with("take:") {
         job.take = .Some(try take_asset(desk.piece, job.url))
         p.take = .Some(job.url.clone())
     } else if job.recipe.is_none() {
@@ -86,6 +94,7 @@ fn hear(mut p: Preview, from: f64, mut out: town.desk.Asks) {
 fn finish_preview(mut p: Preview, desk: town.desk.Town, move result: Rendered, mut out: town.desk.Asks) {
     if result.preview != .Some(p.generation) || p.row.is_none() || p.frames.is_some() { return }
     if result.piece != desk.piece.number { stop(mut p, mut out); return }
+    if result.made is .Some(plan) && made_plan(desk.piece, result.url, result.source) != plan { stop(mut p, mut out); return }
     match move result.outcome {
         .Err(err) => {
             let why = match err {
@@ -140,9 +149,14 @@ fn audition_errand(mut p: Preview, b: BrowserState, desk: town.desk.Town, bench:
     let found = if req.tool == "play_sample" {
         if id.is_empty() { p.notice = "Give a sound number."; return false }
         let url = arg(req.with, "url")
-        let base = parse_factory_url(url) catch { _ => { p.notice = "Give a factory sound URL."; return false } }
-        sample = .Some((id.clone(), url))
-        idx.sounds.find_index({ e => e.id == base })
+        if url.starts_with("made:") {
+            sample = .Some((id.clone(), url.clone()))
+            idx.sounds.find_index({ e => e.url == url })
+        } else {
+            let base = parse_factory_url(url) catch { _ => { p.notice = "Give a factory or made sound URL."; return false } }
+            sample = .Some((id.clone(), url))
+            idx.sounds.find_index({ e => e.id == base })
+        }
     } else { idx.sounds.find_index({ e => e.sample_id == id }) }
     let .Some(ix) = found else { return false }
     stop(mut p, mut out)

@@ -25,6 +25,10 @@ fn refresh_takes(mut b: BrowserState, desk: town.desk.Town) {
                 why_silent: move why, name_lower, name_words, more_lower: "" })
         }
     }
+    session_rows(mut b, desk, move rows)
+}
+
+fn session_rows(mut b: BrowserState, desk: town.desk.Town, move rows: Vec<SoundEntry>) {
     if b.index is .Some(old) && old.sounds == rows { rebuild_view(mut b, desk, false); return }
     if b.index is .Some(old) && b.picked is .Some(ix) {
         let id = old.sounds[ix].sample_id
@@ -37,8 +41,7 @@ fn refresh_takes(mut b: BrowserState, desk: town.desk.Town) {
     rebuild_view(mut b, desk, false)
 }
 
-/// Called only after checking both completed and outstanding jobs. The job owns
-/// one copy of the asset; all WAV parsing and sample conversion happen in work.
+/// Copies the saved WAV for the worker or a direct offline call to sound.
 fn take_asset(piece: town.score.Document, url: str) -> Vec<u8> fails { RenderError } {
     let n = std.num.parse_u64(url[5..url.len()]) catch { _ => 0 }
     if n == 0 || n >= 1_000_000_000 || url != "take:$n" { fail .NoSuchSound { url: url.clone() } }
