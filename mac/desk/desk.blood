@@ -141,9 +141,10 @@ pub struct Perform {
 @derive(Copy)
 pub struct Note { pub id: u32, pub hz: f32, pub force: f32 }
 
-/// Where recorded sound comes from. `Input` is the live input through its strip and `DryInput` is it as it came in. `Keys` is what hands play, and `Painted` is the piece without that.
+/// `DrySecond` hears the second input alone before gain or routing. `Before`
+/// follows the input trim. `After` names an insert instance or `vibe-stage`.
 @derive(Eq)
-pub enum From { Input, DryInput, Keys, Painted, Strip { owner: str }, Master }
+pub enum From { Input, DryInput, DrySecond, Keys, Painted, Strip { owner: str }, Before { owner: str }, After { device: str }, Master }
 
 /// A stroke an agent suggests. It is not in the piece until it is kept. `id` is the stroke's id once kept. Times are in seconds, and `phase` is only there on a stroke that repeats.
 @derive(Eq)
@@ -178,6 +179,8 @@ pub struct Heard {
     pub frames: town.sound.Frames
     /// The keys behind the sound, in a block of `Keys`.
     pub notes: Vec<town.desk.Pressed> = []
+    /// Numeric displays in catalog order on `After` blocks at 12 Hz.
+    pub shown: Vec<f32> = []
 }
 
 /// How far a recording is.

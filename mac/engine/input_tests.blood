@@ -198,7 +198,10 @@ test "both microphones join before the fader but neither gets into a bounce" {
         let s = monitor(false); e.show(s, town.sound.Catalog { sounds: [] })
         for i in 0..2u64 { let mic = port(e.clock, i); ready(mic, RATE); feed(mic, 0.25, 512) }
         e.input_set(1, 2.0, false)
+        e.listen([.DrySecond, .DryInput])
         for _ in 0..3 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        let heard = e.heard()
+        assert heard[4].frames.left[100] == 0.25 && heard[5].frames.left[100] == 0.75
         assert read(p, 100) == 0.375 && e.input_state(1) is .On { level, .. } && level == 0.5
         let out = e.bounce(s, [], 0.0, 0.02, town.desk.Pass {}, Map.new())
         for x in out.left { assert x == 0.0 }
@@ -236,11 +239,11 @@ test "an empty ring and an overflowing ring both count loss and fade a loud sign
         for full in [true, false] {
             let e = Engine.offline("", town.sound.Catalog { sounds: [] })
             let mic = port(e.clock, 0); ready(mic, RATE); feed(mic, 0.5, 512)
-            for _ in 0..3 { let _ = microphones(e.clock, BLOCK) }
+            for _ in 0..3 { let _ = microphones(e.clock, BLOCK, 0, 0) }
             if full { feed(mic, 0.5, RING) }
             let prior: f32 = 0.5
             for _ in 0..4 {
-                let mix = microphones(e.clock, BLOCK)
+                let mix = microphones(e.clock, BLOCK, 0, 0)
                 for i in 0..BLOCK { let x = read(mix, i); assert std.f32.abs(x - prior) < 0.0021; prior = x }
             }
             assert prior == 0.0 && e.input_state(0) is .On { dropped, .. } && dropped > 0

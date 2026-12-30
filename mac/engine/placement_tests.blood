@@ -83,7 +83,7 @@ test "invalid host times count both buffers, actual fill and both safety offsets
         put(e.clock, OUT_SAFETY, std.f64.to_bits(16.0 / RATE))
         feed(mic, 0.5, 512)
         for _ in 0..2 {
-            let _ = microphones(e.clock, BLOCK)
+            let _ = microphones(e.clock, BLOCK, 0, 0)
             assert word(mic, LAG) == 512 + 128 + 256 + 48 + 15 + 48
         }
         town.sound.Library.free(stamp); e.finish()
