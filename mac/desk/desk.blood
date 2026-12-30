@@ -59,6 +59,8 @@ pub struct Town {
     pub turns: u64 = 0
     /// The strokes agents suggest. `agent` says so with `Ask.Proposals`.
     pub proposals: Vec<town.desk.Proposal> = []
+    /// The ids of the devices in the piece that make no sound in this app.
+    pub silent: Vec<str> = []
     /// How much of the time it has the audio thread uses, where 1 is all of it. None until the engine measures it.
     pub load: Option<f64> = .None
 }
@@ -102,8 +104,11 @@ pub enum Sheet {
 @derive(Copy, Eq)
 pub enum Scheme { Graphite, Water, Dusk, Night, Paper, Sand, Groovebox, Chalk, Mist }
 
+/// An instrument that hands play beside the piece's own. `id` stands where a track's id does in `NoteOn`. It keeps its notes when only the settings of its device change.
+pub struct Voice { pub id: str, pub device: town.score.Device }
+
 /// What a performance lays over the piece. Nothing of it is saved with the piece.
-pub struct Perform { pub scene: Option<str> = .None, pub levels: Map<str, f64>, pub energy: f64 = 1.0, pub space: f64 = 0.5, pub tone: f64 = 0.5 }
+pub struct Perform { pub scene: Option<str> = .None, pub levels: Map<str, f64>, pub energy: f64 = 1.0, pub space: f64 = 0.5, pub tone: f64 = 0.5, pub voices: Vec<town.desk.Voice> = [] }
 
 /// A note that sounds. `id` is the hand's or the finger's, so that two notes on one key stay apart, and `hz` is what the tuning made of the key.
 @derive(Copy)
@@ -113,9 +118,16 @@ pub struct Note { pub id: u32, pub hz: f32, pub force: f32 }
 @derive(Eq)
 pub enum From { Input, DryInput, Keys, Painted, Strip { owner: str }, Master }
 
-/// A stroke an agent suggests. It is not in the piece until it is kept. `id` is the stroke's id once kept.
+/// A stroke an agent suggests. It is not in the piece until it is kept. `id` is the stroke's id once kept. Times are in seconds, and `phase` is only there on a stroke that repeats.
 @derive(Eq)
-pub struct Proposal { pub id: str, pub source: str, pub at: f64, pub sec: f64, pub row: u64, pub rows: u64, pub note: str, pub by: str }
+pub struct Proposal {
+    pub id: str, pub source: town.score.Source, pub variant: Option<str> = .None
+    pub at: f64, pub sec: f64, pub row: u64, pub rows: u64
+    pub offset: f64 = 0.0, pub phase: Option<f64> = .None
+    pub fade_in: f64 = 0.0, pub fade_out: f64 = 0.0
+    pub gain_db: f64 = 0.0, pub reversed: bool = false
+    pub note: str, pub by: str
+}
 
 /// A key that went down or came up. `at` counts frames as `Heard.first` does.
 @derive(Copy, Eq)

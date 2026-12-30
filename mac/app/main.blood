@@ -205,6 +205,7 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
 
 // Changes the piece, and lets the engine play what came of it.
 priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    let moving = ask is .Moving(_)
     try {
         match move ask {
             .Edit(edit) => s.history.does(mut s.town.piece.session.score, move edit)?
@@ -260,6 +261,8 @@ priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs
         town.piece.Refused.DoesNotFit { why } => { return .Refused { why } }
     }
     s.engine.show(s.town.piece.session.score, s.town.catalog)
+    // This opens each library, which is too much for every step of a hand.
+    if !moving { s.town.silent = s.engine.silent(s.town.piece.session.score) }
     s.town.unsaved = true
     s.town.edits += 1
     s.changed = true
@@ -282,6 +285,7 @@ priv fn put(mut s: State, move piece: town.score.Document, move file: Option<str
     for source in s.town.piece.session.score.sources { s.engine.forget(source.id) }
     s.engine.seek(0.0)
     s.engine.show(piece.session.score, s.town.catalog)
+    s.town.silent = s.engine.silent(piece.session.score)
     s.town.piece = move piece
     s.town.playing = .Stopped
     s.town.at = 0.0
@@ -585,8 +589,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             let catalog = sounds_in(sounds)
             let engine = town.engine.Engine.new(sounds)?
             engine.show(document.session.score, catalog)
+            let silent = engine.silent(document.session.score)
             let s = State {
-                town: town.desk.Town { piece: document, catalog, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
+                town: town.desk.Town { piece: document, catalog, levels: Map.new(), shapes: Map.new(), silent, perform: town.desk.Perform { levels: Map.new() } }
                 engine
                 waiting: Map.new()
                 history
