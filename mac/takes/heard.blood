@@ -1,0 +1,20 @@
+/// Temporary local spelling of the engine's stream, until desk owns it.
+namespace town.takes
+
+@derive(Eq)
+pub enum From { Input, DryInput, Keys, Painted, Master, Strip { owner: str } }
+
+/// Contiguous planar audio. A new turn starts on the first frame after a wrap or a move.
+/// `at` is in piece seconds, already compensated for the input's latency.
+pub struct Heard {
+    pub from: From
+    pub first: u64
+    pub at: Option<f64>
+    /// Piece seconds per audio second. Split at a speed change, even without a turn.
+    pub speed: f64 = 1.0
+    /// First block after a seek, even a seek to the current position. Unlike
+    /// a renewed loop or speed pin, that starts a new Keep clock.
+    pub seek: bool = false
+    pub turn: u64
+    pub frames: town.sound.Frames
+}

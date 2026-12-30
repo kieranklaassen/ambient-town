@@ -1,0 +1,189 @@
+namespace town.takes
+
+// Keep the original clock through a wrap, even after the first block expires.
+@derive(Copy)
+struct Pin { first: u64, at: f64, brace: Brace }
+
+struct Block { heard: Heard, loud: bool, jump: bool, pin: Pin }
+
+@derive(Copy)
+struct Range { first: u64, end: u64 }
+
+/// One window per channel. The caller supplies the Keys notes in onset order
+/// (including held keys) on the same frame clock, even while stopped.
+pub struct Window {
+    from: From
+    rate: f64
+    /// Update before feeding the first block under a changed loop.
+    pub brace: Brace
+    blocks: std.VecDeque<Block>
+    floor: f64 = std.f64.MAX
+    end: u64 = 0
+    taken: Vec<Range>
+    pending: Vec<Section>
+    pressed: u64 = 0
+    held: bool = false
+}
+
+pub fn Window.new(from: From, rate: f64, brace: Brace) -> Window {
+    Window { from: from.clone(), rate, brace, blocks: std.VecDeque.new(), taken: [], pending: [] }
+}
+
+pub fn Window.seconds(w: Window) -> f64 {
+    let length = w.brace.end - w.brace.start
+    if w.brace.looping && length > 0.0 { std.f64.min(120.0, length) } else { 32.0 }
+}
+
+fn frames(w: Window, sec: f64) -> u64 { (w.rate * sec).round().to_u64() }
+fn back(frame: u64, amount: u64) -> u64 { frame - std.num.min(amount, frame) }
+fn horizon(w: Window) -> u64 {
+    back(if w.pending.is_empty() { w.end } else { w.pressed }, frames(w, w.seconds()))
+}
+
+fn mic(w: Window) -> bool { w.from == .Input || w.from == .DryInput }
+fn fold(w: Window) -> bool { w.from == .Painted || w.from == .Master }
+
+fn threshold(w: Window) -> f64 {
+    if !mic(w) || w.floor == std.f64.MAX { return 0.001 }
+    std.num.clamp(w.floor * std.f64.sqrt(10.0), 0.001, 0.01)
+}
+
+/// Record takes this channel over. Releasing it starts an empty window, even
+/// if the playing never paused. The other channel's window is independent.
+pub fn Window.hold(mut w: Window, on: bool) {
+    w.held = on
+    if on {
+        w.blocks.clear()
+        w.taken.clear()
+        w.pending.clear()
+        w.floor = std.f64.MAX
+    }
+}
+
+priv fn trim(mut w: Window) {
+    let first = horizon(w)
+    while w.blocks.front() is .Some(b) && b.heard.first + b.heard.frames.left.len() <= first {
+        let _ = w.blocks.pop_front()
+    }
+    while !w.taken.is_empty() && w.taken[0].end <= first { let _ = w.taken.try_remove(0) }
+}
+
+pub fn Window.hear(mut w: Window, move block: Heard) {
+    if w.held || block.from != w.from || block.frames.left.is_empty() { return }
+    if block.frames.rate != w.rate || (!w.blocks.is_empty() && block.first != w.end) {
+        w.hold(true)
+        w.hold(false)
+        w.rate = block.frames.rate
+    }
+    // Match take-recorder's maximum level block. Keep smaller deliveries and
+    // transport boundaries intact; a stalled delivery can hold many attacks.
+    let count = block.frames.left.len()
+    if count <= 2048 { listen(mut w, move block); return }
+    let lo: u64 = 0
+    while lo < count {
+        let hi = std.num.min(count, lo + 2048)
+        let audio = town.sound.Frames { rate: w.rate, left: [], right: [] }
+        append(mut audio, block.frames, lo, hi)
+        let pin = block.at
+        if block.at is .Some(at) { pin = .Some(at + lo.to_f64() * block.speed / w.rate) }
+        listen(mut w, Heard {
+            from: block.from.clone(), first: block.first + lo, at: pin, speed: block.speed
+            turn: block.turn, seek: lo == 0 && block.seek, frames: audio
+        })
+        lo = hi
+    }
+}
+
+priv fn listen(mut w: Window, move block: Heard) {
+    let jump = false
+    let pin = Pin { first: block.first, at: block.at ?? 0.0, brace: w.brace }
+    if w.blocks.back() is .Some(last) && block.at is .Some(at) {
+        jump = block.seek || last.heard.at.is_none()
+        let renew = last.heard.speed != block.speed
+        if !jump && last.heard.turn != block.turn && last.heard.at is .Some(previous) {
+            let step = last.heard.speed / w.rate
+            let to = previous + last.heard.frames.left.len().to_f64() * step
+            let wrap = w.brace.looping && std.f64.abs(to - w.brace.end) <= step && std.f64.abs(at - w.brace.start) <= step
+            jump = !wrap && std.f64.abs(to - at) > 0.000000001
+            renew = renew || !wrap
+        }
+        if !jump && !renew { pin = last.pin }
+    }
+    let count = block.frames.left.len()
+    let high = peak(block.frames)
+    if mic(w) && high > 0.0000001 {
+        w.floor = std.f64.min(high, w.floor * std.f64.exp2(count.to_f64() / w.rate / 5.0))
+    }
+    let loud = high >= threshold(w)
+    w.end = block.first + count
+    w.blocks.push_back(Block { heard: move block, loud, jump, pin })
+    trim(mut w)
+}
+
+/// A press freezes the back of the window. None chooses all sections, Some
+/// names the section by its first frame. Collect waits for the newest tail.
+pub fn Window.press(mut w: Window, notes: [Played], playhead: f64, only: Option<u64>) {
+    if !w.pending.is_empty() { return }
+    let sections = w.sections(notes, playhead)
+    w.pressed = w.end
+    for s in sections {
+        if only.is_none() || only == .Some(s.first) { w.pending.push(s) }
+    }
+}
+
+priv fn mark(mut w: Window, s: Section) {
+    let cross = frames(w, 0.2)
+    let first = if s.cross_in { s.first + cross } else { back(s.first, frames(w, 0.25)) }
+    let end = if s.cross_out { back(s.end, cross) } else { s.end }
+    let range = Range { first, end: std.num.max(first + 1, end) }
+    let merged: Vec<Range> = []
+    let added = false
+    for old in w.taken {
+        if old.end + cross + 1 < range.first { merged.push(old) }
+        else if range.end + cross + 1 < old.first {
+            if !added { merged.push(range); added = true }
+            merged.push(old)
+        } else {
+            range.first = std.num.min(range.first, old.first)
+            range.end = std.num.max(range.end, old.end)
+        }
+    }
+    if !added { merged.push(range) }
+    w.taken = move merged
+}
+
+/// None means feed more audio. A new note or jump cuts the wait exactly there.
+pub fn Window.collect(mut w: Window, notes: [Played]) -> Option<Vec<Phrase>> {
+    let result: Vec<Phrase> = []
+    if w.pending.is_empty() { return .Some([]) }
+    let index = w.pending.len() - 1
+    let last = w.pending[index]
+    if last.ringing {
+        let limit = std.num.min(last.first + frames(w, w.seconds()), w.pressed + frames(w, 8.0))
+        let note_cut = for n in notes {
+            if w.from == .Keys && n.first >= w.pressed && n.first < limit { limit = n.first; break true }
+        } else { false }
+        for i in 0..w.blocks.len() {
+            let .Some(b) = w.blocks.get(i) else { continue }
+            if b.heard.first < w.pressed { continue }
+            if b.jump && b.heard.first <= limit { limit = b.heard.first; note_cut = false; break }
+            if b.heard.first >= limit || b.heard.first >= last.last + frames(w, 0.3) { break }
+            if b.loud { last.last = std.num.min(limit, b.heard.first + b.heard.frames.left.len()) }
+        }
+        let to = std.num.min(limit, w.end)
+        if to < last.last + frames(w, 0.3) {
+            if to < limit { return .None }
+            last.cross_out = note_cut && last.last + frames(w, 0.05) >= to
+            last.cut_out = !last.cross_out
+        }
+        last.end = std.num.min(to, last.last + frames(w, 0.05))
+        w.pending[index] = last
+    }
+    let sections = std.mem.replace(mut w.pending, [])
+    for s in sections {
+        if excise(w, s, notes) is .Some(phrase) { result.push(move phrase) }
+        mark(mut w, s)
+    }
+    trim(mut w)
+    .Some(move result)
+}

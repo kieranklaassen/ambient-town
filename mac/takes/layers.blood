@@ -1,0 +1,85 @@
+namespace town.takes
+
+/// The piece's playing bounds, not necessarily the ends of the field.
+@derive(Copy)
+pub struct Brace { pub start: f64 = 0.0, pub end: f64, pub looping: bool = true }
+
+@derive(Copy)
+pub struct Span {
+    pub at: f64
+    pub duration: f64
+    pub offset: f64 = 0.0
+    pub fade_in: f64 = 0.0
+    pub fade_out: f64 = 0.0
+}
+
+/// One sound, even when Keep has to lay it in two pieces. A fold has no spans.
+pub struct Phrase {
+    pub label: str
+    pub audio: town.sound.Frames
+    pub spans: Vec<Span>
+    pub notes: Vec<TakeNote>
+    // A pass is drawn before its end is known. Its line must be free all
+    // the way to the brace, unless a tempo change moved it under the hand.
+    reserve: Option<Span> = .None
+}
+
+fn peak(audio: town.sound.Frames) -> f64 {
+    let high: f32 = 0.0
+    for x in audio.left { high = std.f32.max(high, std.f32.abs(x)) }
+    for x in audio.right { high = std.f32.max(high, std.f32.abs(x)) }
+    high.to_f64()
+}
+
+fn worth(audio: town.sound.Frames) -> bool {
+    audio.left.len().to_f64() / audio.rate >= 0.05 && peak(audio) >= 0.001
+}
+
+fn append(mut audio: town.sound.Frames, more: town.sound.Frames, lo: u64, hi: u64) {
+    for i in lo..hi {
+        audio.left.push(more.left[i])
+        audio.right.push(if more.right.is_empty() { more.left[i] } else { more.right[i] })
+    }
+}
+
+/// One per Record press. The engine supplies exact boundaries: never round a
+/// loop length and step by it (two successive passes can differ by a frame).
+pub struct Recorder { priv hand: Option<Heard> = .None, priv tempo: f64 = 0.0 }
+
+pub fn Recorder.new() -> Recorder { Recorder {} }
+
+/// Give the previous turn back on the first block of the next. A stopped block
+/// finishes the recording without adding its audio to the layer.
+pub fn Recorder.hear(mut r: Recorder, move block: Heard, bpm: f64, brace: Brace) -> Option<Phrase> {
+    let .Some(at) = block.at else { return r.finish(bpm, brace) }
+    let hand = std.mem.replace(mut r.hand, .None)
+    match move hand {
+        .None => {}
+        .Some(old) => {
+            let same = old.turn == block.turn && old.from == block.from && r.tempo == bpm
+                && old.frames.rate == block.frames.rate && old.first + old.frames.left.len() == block.first
+            if same { append(mut old.frames, block.frames, 0, block.frames.left.len()) }
+            r.hand = .Some(move old)
+            if same { return .None }
+        }
+    }
+    let last = r.finish(bpm, brace)
+    r.tempo = bpm
+    if block.frames.right.is_empty() { block.frames.right = block.frames.left.clone() }
+    // The web recorder counts from the brace. If its start moves, put the
+    // old layer back on the piece only after mapping the beat at landing.
+    let relative = at - brace.start
+    block.at = .Some(if relative < 1.0 / block.frames.rate { 0.0 } else { relative })
+    r.hand = .Some(move block)
+    last
+}
+
+pub fn Recorder.finish(mut r: Recorder, bpm: f64, brace: Brace) -> Option<Phrase> {
+    let .Some(old) = std.mem.replace(mut r.hand, .None) else { return .None }
+    let at = brace.start + (old.at ?? 0.0) * (r.tempo / bpm)
+    let room = brace.end - at
+    if room < 0.05 || !worth(old.frames) { return .None }
+    let duration = std.f64.min(room, old.frames.left.len().to_f64() / old.frames.rate)
+    let reserve: Option<Span> = if r.tempo == bpm || at == brace.start { .Some(Span { at, duration: room }) } else { .None }
+    .Some(Phrase { label: "Take", audio: old.frames, spans: [Span { at, duration }], notes: [], reserve })
+}
