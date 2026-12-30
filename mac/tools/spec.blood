@@ -507,7 +507,7 @@ priv fn preset_map(pairs: [(str, f64)]) -> Map<str, f64> {
     m
 }
 
-priv fn mk_preset(name: str, pairs: [(str, f64)]) -> town.sound.Preset {
+fn mk_preset(name: str, pairs: [(str, f64)]) -> town.sound.Preset {
     town.sound.Preset { id: name.clone(), name: name.clone(), params: preset_map(pairs) }
 }
 
@@ -687,7 +687,7 @@ pub fn ts_device_spec(id: str) -> Option<DeviceSpec> {
                 mk_preset("Full wet send", [("mix", 1.0), ("decay", 8.0), ("damping", 0.4), ("size", 1.4), ("breathDepth", 0.0)])
             ]
         })
-        _ => .None
+        _ => extra_spec(id)
     }
 }
 
@@ -820,6 +820,14 @@ pub fn sound_entries() -> Vec<SoundEntry> {
         }
     ]
     for entry in move reverbs() { entries.push(move entry) }
+    for entry in move spatial_effects() { entries.push(move entry) }
+    for entry in move distortion_effects() { entries.push(move entry) }
+    for entry in move effects() { entries.push(move entry) }
+    for entry in move instruments() { entries.push(move entry) }
+    for entry in move extra_effects() { entries.push(move entry) }
+    for entry in move browser_effects() { entries.push(move entry) }
+    for entry in move unavailable_sounds() { entries.push(move entry) }
+    for entry in move winds() { entries.push(move entry) }
     entries
 }
 
