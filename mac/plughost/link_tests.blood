@@ -1,0 +1,166 @@
+namespace town.plughost
+
+test "the factory category is an exact terminated Audio Module Class at byte 20" {
+    provide { std.Unsafe } { provide { town.sound.Library, Files } {
+        let info = town.sound.Library.zeroed(1, 116)
+        defer Files.free(info)
+        let controller: [u8] = "VST Component Controller Class"
+        for i in 0..controller.len { std.ffi.MutPtr.from_raw<u8>(info + 20 + i).write(controller[i]) }
+        assert !audio_class(info)
+        let audio: [u8] = "Audio Module Class"
+        for i in 0..audio.len { std.ffi.MutPtr.from_raw<u8>(info + 20 + i).write(audio[i]) }
+        assert !audio_class(info)
+        std.ffi.MutPtr.from_raw<u8>(info + 38).write(0)
+        assert audio_class(info)
+    } }
+}
+
+test "the 100 ms boundary splits the counts but not a consecutive run of misses" {
+    let s = Replies {}
+    s.record(false, 384, 128, 512)
+    s.record(false, 4672, 128, 512)
+    s.record(false, 4800, 37, 512)
+    s.record(false, 4837, 128, 512)
+    s.record(true, 4965, 91, 512)
+    s.record(false, 5056, 128, 512)
+    assert s.answered == 1 && s.early == 1 && s.late == 3 && s.longest == 3
+}
+
+test "a dry burst contributes nothing to the tail even at either edge of the gap" {
+    let tail = Tail {}
+    tail.record(479, 1.0)
+    tail.record(6000, -1.0)
+    tail.record(480, 0.0)
+    assert tail.rms() == 0.0
+    tail.record(5999, -0.5)
+    assert tail.samples == 2 && tail.rms() > 0.35 && tail.rms() < 0.36
+}
+
+test "Mach ticks use the inverse of the timebase ratio" {
+    let base = Timebase { numer: 125, denom: 3 }
+    assert base.ticks(10666667) == 256000
+    assert base.ticks(2000000) == 48000
+}
+
+test "the VST3 tables answer their own ids and return note-on and note-off through the C ABI" {
+    provide { std.Unsafe } { provide { town.sound.Library, Files, Tables, Vst } {
+        let p = town.sound.Library.zeroed(1, 1024)
+        defer Files.free(p)
+        let events = p + 192
+        let out = p + 640
+        let id = p + 704
+        host_tables(p, p + 96, events)
+        put(id, 0x69492DDBCC95E558)
+        put(id + 8, 0xE564A6368CAF6A8B)
+        assert Vst.query(word(word(p)), p, id, out) == 0 && word(out) == p
+        assert Vst.query(word(word(events)), events, id, out) == -1 && word(out) == 0
+        let _ = uid(id, 0, 0xC000000000000046)
+        assert Vst.query(word(word(events)), events, id, out) == 0 && word(out) == events
+        note_on_list(events, town.sound.LinkNote { id: 51, hz: 440.0, force: 0.75 })
+        note_on_list(events, town.sound.LinkNote { id: 51, hz: 440.0, force: 0.0 })
+        assert Vst.number(word(word(events) + 24), events) == 2
+        let get = word(word(events) + 32)
+        assert Vst.info(get, events, 0, out) == 0
+        assert word(out + 16) == 0 && word(out + 24) == 69 << 16
+        assert value(out + 32) == 0.75 && word(out + 40) == 51
+        assert Vst.info(get, events, 1, out) == 0
+        assert word(out + 16) == 1 << 16 && word(out + 32) == 51
+        assert Vst.info(get, events, 2, out) != 0
+    } }
+}
+
+test "uneven stereo blocks cross both ring ends with exactly 517 frames of delay" {
+    provide { std.Unsafe } { provide { town.sound.Library, Files } {
+        let link = town.sound.Library.zeroed(1, town.sound.LINK_BYTES + 2048)
+        defer Files.free(link)
+        let a = link + town.sound.LINK_BYTES
+        let b = a + 512
+        let l = b + 512
+        let r = l + 512
+        assert town.sound.link_init(link, 517)
+        town.sound.link_latency(link, 73)
+        assert town.sound.link_late(link) == 590
+        let frame: u64 = 0
+        for block in 0..300 {
+            let n: u64 = 1 + block * 53 % 128
+            for i in 0..n {
+                sample(a + i * 4, (frame + i + 1).to_f32())
+                sample(b + i * 4, -(frame + i + 17).to_f32())
+            }
+            assert town.sound.link_play(link, a, b, l, r, n) == (frame + n > 517)
+            for i in 0..n {
+                let at = frame + i
+                assert value(l + i * 4) == (if at < 517 { 0.0 } else { -(at - 517 + 17).to_f32() })
+                assert value(r + i * 4) == (if at < 517 { 0.0 } else { (at - 517 + 1).to_f32() })
+            }
+            let (start, count, _) = town.sound.link_take(link, l, r)
+            assert start == frame && count == n
+            town.sound.link_finish(link, start, n, r, l)
+            frame += n
+        }
+    } }
+}
+
+test "a late answer never slides forward and a note splits the next slice on its own frame" {
+    provide { std.Unsafe } { provide { town.sound.Library, Files } {
+        let link = town.sound.Library.zeroed(1, town.sound.LINK_BYTES + 1024)
+        defer Files.free(link)
+        let l = link + town.sound.LINK_BYTES
+        let r = l + 512
+        assert town.sound.link_init(link, 128)
+        sample(l, 1.0)
+        assert !town.sound.link_play(link, l, r, l, r, 128)
+        sample(l, 2.0)
+        town.sound.link_note(link, 42, 440.0, 0.75, 19)
+        assert !town.sound.link_play(link, l, r, l, r, 87)
+        assert value(l) == 0.0
+        let (first, count, _) = town.sound.link_take(link, l, r)
+        assert count == 128 && value(l) == 1.0
+        town.sound.link_finish(link, first, count, l, r)
+        let (second, before, _) = town.sound.link_take(link, l, r)
+        assert second == 128 && before == 19 && value(l) == 2.0
+        town.sound.link_finish(link, second, before, l, r)
+        let (at, _, note) = town.sound.link_take(link, l, r)
+        assert at == 147
+        assert note is .Some(v) && v.id == 42 && v.hz == 440.0 && v.force == 0.75
+        assert town.sound.link_play(link, 0, 0, l, r, 60)
+        assert value(l) == 0.0 && value(l + 41 * 4) == 2.0
+    } }
+}
+
+test "no helper for two rings, then a damaged header" {
+    provide { std.Unsafe } { provide { town.sound.Library, Files } {
+        let link = town.sound.Library.zeroed(1, town.sound.LINK_BYTES + 1024)
+        defer Files.free(link)
+        let l = link + town.sound.LINK_BYTES
+        let r = l + 512
+        assert town.sound.link_init(link, 0)
+        assert town.sound.link_late(link) == 512
+        sample(l, 3.0)
+        assert !town.sound.link_play(link, l, r, l, r, 128)
+        let (start, count, _) = town.sound.link_take(link, l, r)
+        town.sound.link_finish(link, start, count, l, r)
+        // The helper dies with one answer buffered. It plays once, not again at the wrap.
+        for i in 0..140 {
+            sample(l, i.to_f32())
+            sample(r + 508, -1.0)
+            assert town.sound.link_play(link, l, r, l, r, 128) == (i == 3)
+            assert value(l) == (if i == 3 { 3.0 } else { 0.0 }) && value(r + 508) == 0.0
+        }
+        let (_, skipped, _) = town.sound.link_take(link, l, r)
+        assert skipped == 0
+        sample(l, -2.0)
+        assert !town.sound.link_play(link, l, r, l, r, 17)
+        let (again, size, _) = town.sound.link_take(link, l, r)
+        assert again == 141 * 128 && size == 17 && value(l) == -2.0
+        for offset in [0u64, 8, 16, 64, 72] {
+            assert town.sound.link_init(link, 0)
+            assert !town.sound.link_play(link, 0, 0, l, r, 128)
+            put(link + offset, 0xFFFFFFFFFFFFFFFF)
+            town.sound.link_note(link, 7, 220.0, 1.0, 4)
+            assert !town.sound.link_play(link, 0, 0, l, r, 128)
+            let (_, n, _) = town.sound.link_take(link, l, r)
+            assert n == 0
+        }
+    } }
+}

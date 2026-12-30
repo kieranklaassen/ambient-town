@@ -1,0 +1,84 @@
+namespace town.plughost
+
+priv fn serve(path: std.ffi.CStr, effect: bool, bundle: std.ffi.CStr) -> u8 needs { std.Unsafe, Files, town.sound.Library, Thread, Mac, Audio, Tables, Vst, std.sys.Stdio } {
+    let parent = Files.parent()
+    if parent <= 1 { return 1 }
+    let link = mapping(path, false)
+    let p = town.sound.Library.zeroed(1, 16384 + 128)
+    if link == 0 || p == 0 { return 1 }
+    let pool = Mac.pool()
+    if !effect { let _ = Mac.shared(Mac.application()) }
+    let mode = Mac.string(0, c"kCFRunLoopDefaultMode", 0x08000100)
+    if effect {
+        let code = reverb(p, link)
+        if code != 0 { std.sys.Stdio.eprintln("AUReverb2 setup failed: $code"); return 1 }
+    } else {
+        dexed(p, bundle, link) catch { Setup { code, step } => {
+            std.sys.Stdio.eprintln("VST3 setup failed: $code $step")
+            return 1
+        } }
+    }
+    Mac.drain(pool)
+    put(p + CONTEXT, link)
+    put(p + CONTEXT + 8, if effect { 1 } else { 0 })
+    let thread = 0u64
+    let started = Thread.start(mut thread, 0, Thread.worker().raw(), p)
+    if started != 0 { std.sys.Stdio.eprintln("pthread_create failed: $started"); return 1 }
+    let reported = false
+    while Files.parent() == parent {
+        if !reported && word(link + town.sound.LINK_BYTES) == 1 {
+            std.sync.fence(std.sync.Ordering.Acquire)
+            let status = word(p + PRIORITY).to_i32()
+            std.sys.Stdio.eprintln("helper_rt=${status == 0}($status)")
+            reported = true
+        }
+        let error = word(p + ERROR).to_i32()
+        if error != 0 {
+            std.sync.fence(std.sync.Ordering.Acquire)
+            std.sys.Stdio.eprintln("Render failed at ${word(p + ERROR + 8)}: $error")
+            return 1
+        }
+        let turn = Mac.pool()
+        let result = Mac.pump(mode, 0.016, 0)
+        Mac.drain(turn)
+        if result == 1 { let _ = Files.pause(16000) }
+    }
+    0
+}
+
+/// Run the two proofs, or host one plug-in on the helper's first thread.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+    let arg = std.sys.Env.arg(0) ?? "512"
+    provide { std.Unsafe } { provide { Files, town.sound.Library, Thread, town.sound.Wake, Mac, Audio, Tables, Vst } {
+        if arg == "helper" {
+            let file = std.sys.Env.arg(1) ?? ""
+            let plugin = std.sys.Env.arg(2) ?? ""
+            provide { std.mem.Arena } {
+                let path = std.ffi.CStr.from_str(file) catch { std.Malformed { .. } => { return 1 } }
+                let bundle = std.ffi.CStr.from_str(plugin) catch { std.Malformed { .. } => { return 1 } }
+                return serve(path, plugin == "AUReverb2", bundle)
+            }
+        }
+        let delay = std.num.parse_u64(arg) catch { std.Malformed { .. } | std.Overflow { .. } => 0u64 }
+        if delay < 512 || delay > 4096 { std.sys.Stdio.eprintln("Pass a delay from 512 to 4096 frames."); return 1 }
+        let which = std.sys.Env.arg(1) ?? "both"
+        let repeat = std.num.parse_u64(std.sys.Env.arg(2) ?? "1") catch { std.Malformed { .. } | std.Overflow { .. } => 0u64 }
+        if repeat == 0 || (which != "au" && which != "dexed" && which != "both") {
+            std.sys.Stdio.eprintln("Usage: plughost [delay [au|dexed|both [repeat]]]")
+            return 1
+        }
+        let home = std.sys.Env.var("HOME") ?? ""
+        let passed = true
+        for i in 0..repeat {
+            for kind in ["au", "dexed"] {
+                if which != "both" && which != kind { continue }
+                let plugin = if kind == "au" { "AUReverb2" } else { "$home/vst3/Dexed.vst3" }
+                let line = "run=${i + 1} $kind delay=$delay"
+                let ok = proof(plugin, kind == "au", delay, mut line) catch { std.sys.IoError { .. } => { line.push(" process I/O failed"); false } }
+                std.sys.Stdio.eprintln("$line passed=$ok")
+                if !ok { passed = false }
+            }
+        }
+        if passed { 0 } else { 1 }
+    } }
+}
