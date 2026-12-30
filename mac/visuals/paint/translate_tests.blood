@@ -1,0 +1,50 @@
+namespace town.paint
+
+test "a construct outside the converted styles gives its source line" {
+    for line in ["switch n {", "var x: f16;", "let y = radians(1f);", "let z = 1h;", "let π = 3f;"] {
+        let error_line: u64 = 0
+        let _ = translate("fn f() {\nvar n: i32;\n$line\n}\n") catch {
+            Unsupported { line: number, .. } => { error_line = number; "" }
+        }
+        assert error_line == 3
+    }
+}
+
+test "the texture and uniform are shared, tables stay constant and array copies are values" {
+    let msl = translate(r#"const table_0: array<f32, 2> = array<f32, 2>(1f, 0.6666667f);
+struct U {
+data: array<vec4<f32>, 27>,
+}
+var<storage> given: U;
+var<private> scratch: array<f32, 2>;
+fn copy_f(target: ptr<function, f32>) {
+(*target) = table_0[0u];
+}
+@fragment
+fn main(@builtin(position) gl_FragCoord: vec4<f32>) -> @location(0) vec4<f32> {
+var m: mat2x2<f32>;
+let a = scratch;
+copy_f((&scratch[1i]));
+let p = (transpose(m) * vec2<f32>(1f, 2f));
+let c = select(a[0u], determinant(m), true);
+let bits = bitcast<u32>(c);
+let d = (dpdx(c) + dpdy(c) + fwidth(c));
+return (given.data[0u] + textureSample(uMapT, uMapS, p));
+}"#)?
+    assert msl.contains("constant metal::array<float, 2> table_0 = metal::array<float, 2>{1.0f, 0.6666667f};")
+    assert msl.contains("void copy_f(thread float* target)")
+    assert msl.contains("auto a = scratch;\ncopy_f((&scratch[1]));")
+    assert msl.contains("float2x2 m{};") && msl.contains("metal::transpose(m) * float2(1.0f, 2.0f)")
+    assert msl.contains("metal::select(a[0u], metal::determinant(m), true)")
+    assert msl.contains("as_type<uint>(c)") && msl.contains("metal::dfdx(c) + metal::dfdy(c) + metal::fwidth(c)")
+    assert msl.contains("(*uniforms).data[0u] + uMapT.sample(uMapS, p)")
+}
+
+test "continuing runs on continue and fall-through but not on an ordinary break" {
+    let lines = "loop {\nif flag {\ncontinue;\n} else {\nbreak;\n}\ncontinuing {\nn = (n + 1i);\nbreak if (n > 8i);\n}\n}\n}".split("\n")
+    let i: u64 = 0
+    let out = ""
+    block(Module {},lines,mut i,false,mut out)?
+    let step = "{\nn = (n + 1);\nif ((n > 8)) break;\n}\n"
+    assert out == "while (true) {\nif (flag) {\n${step}continue;\n} else {\nbreak;\n}\n$step}\n"
+}

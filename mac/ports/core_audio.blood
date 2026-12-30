@@ -1,0 +1,164 @@
+namespace town.ports
+
+@repr(C) @derive(Copy)
+pub struct Property { selector: u32, scope: u32 = 0x676c6f62, element: u32 = 0 }
+
+@repr(transparent)
+pub struct Capture { priv raw: u64 }
+
+pub extern service CoreAudio {
+    fn size(id: u32, address: Property, n: u32, qualifier: u64, mut bytes: u32) -> i32 = "AudioObjectGetPropertyDataSize"
+    fn get(id: u32, address: Property, n: u32, qualifier: u64, mut bytes: u32, @ptr mut data: [u8]) -> i32 = "AudioObjectGetPropertyData"
+    fn watch(id: u32, address: Property, listener: u64, context: u64) -> i32 = "AudioObjectAddPropertyListener"
+    @c_symbol("town_devices_changed") fn listener() -> std.ffi.CFn<fn(u32, u32, u64, u64) -> i32>
+    @objc_class("AVCaptureDevice") fn capture() -> Capture
+    @objc("authorizationStatusForMediaType:") fn status(cls: Capture, medium: u64) -> i64
+    @objc("requestAccessForMediaType:completionHandler:") fn request(cls: Capture, medium: u64, done: u64)
+    @c_symbol("town_mic_answer") fn completion() -> std.ffi.CFn<fn(u64, u8) -> ()>
+}
+
+// A full socket already wakes the window. Neither callback touches the lists or the choices.
+@budget(max_heap_allocs: 0)
+@c_fn("town_devices_changed")
+pub fn devices_changed(_id: u32, _count: u32, _addresses: u64, fd: u64) -> i32 {
+    provide { std.os.Libc } { signal_audio(fd) }
+    0
+}
+
+priv fn signal_audio(fd: u64) needs { std.os.Libc } {
+    loop {
+        let _ = std.os.Libc.write(fd.to_i32(), [1]) catch {
+            std.os.Errno { code } => { if code == std.os.EINTR { continue }; return }
+        }
+        return
+    }
+}
+
+@c_fn("town_mic_answer")
+pub fn mic_answer(block: u64, _granted: u8) {
+    provide { std.Unsafe } { provide { std.os.Libc } {
+        signal_audio(std.ffi.Ptr.from_raw<u64>(block + 32).read())
+    } }
+}
+
+// Clang's Apple Block ABI, 64-bit Block_literal_1 followed by the fd and
+// descriptor. A global block, immutable for the lifetime of the window's socket.
+priv fn completion_block(fd: i32) -> u64 needs { CoreAudio, town.sound.Library, std.Unsafe } {
+    let isa = town.sound.Library.find((-2i64).to_u64(), c"_NSConcreteGlobalBlock")
+    if isa == 0 { return 0 }
+    let block = town.sound.Library.zeroed(8, 8)
+    if block == 0 { return 0 }
+    let p = std.ffi.MutPtr.from_raw<u64>(block)
+    p.write(isa)
+    p.write_at(1, 0x50000000)
+    p.write_at(2, CoreAudio.completion().raw())
+    p.write_at(3, block + 40)
+    p.write_at(4, fd.to_u64())
+    p.write_at(6, 40)
+    p.write_at(7, c"v12@?0B8".as_ptr())
+    block
+}
+
+// AudioHardware.h and AudioHardwareBase.h, on kAudioObjectSystemObject (1).
+priv const DEVICES: u32 = 0x64657623
+priv const DEFAULT_IN: u32 = 0x64496e20
+priv const DEFAULT_OUT: u32 = 0x644f7574
+priv const RATE: u32 = 0x6e737274
+
+priv fn data(id: u32, address: Property) -> Vec<u8> needs { CoreAudio } {
+    let n: u32 = 0
+    if CoreAudio.size(id, address, 0, 0, mut n) != 0 || n == 0 { return [] }
+    let bytes = std.Vec.zeroed_u8(n.to_u64())
+    if CoreAudio.get(id, address, 0, 0, mut n, mut bytes) != 0 || n.to_u64() > bytes.len() { return [] }
+    bytes.truncate(n.to_u64())
+    move bytes
+}
+
+priv fn number(id: u32, selector: u32) -> u32 needs { CoreAudio } {
+    let b = data(id, Property { selector })
+    if b.len() == 4 { std.bytes.load_u32_le(b, 0) } else { 0 }
+}
+
+priv fn label(id: u32, selector: u32) -> Option<str> needs { CoreAudio, CoreMidi } {
+    let b = data(id, Property { selector })
+    if b.len() != 8 { return .None }
+    let name = std.bytes.load_u64_le(b, 0)
+    if name == 0 { return .None }
+    take_string(name)
+}
+
+priv fn channel_count(id: u32, scope: u32) -> u32 needs { CoreAudio } {
+    // AudioBufferList on 64-bit Darwin pads its count to eight bytes.
+    let b = data(id, Property { selector: 0x736c6179, scope })
+    if b.len() < 8 { return 0 }
+    let n = std.bytes.load_u32_le(b, 0).to_u64()
+    if n > (b.len() - 8) / 16 { return 0 }
+    let count: u32 = 0
+    for i in 0..n { count += std.bytes.load_u32_le(b, 8 + i * 16) }
+    count
+}
+
+fn State.watch_audio(mut s: State) needs { CoreAudio, town.sound.Library, std.Unsafe, std.os.Libc } {
+    let (read, write) = std.os.unix_pair_nonblocking() catch { _ => { s.audio.watch_error = true; return } }
+    s.audio_wake = .Some(std.os.into_raw(move read))
+    s.audio_writer = std.os.into_raw(move write)
+    for selector in [DEVICES, DEFAULT_IN, DEFAULT_OUT] {
+        if CoreAudio.watch(1, Property { selector }, CoreAudio.listener().raw(), s.audio_writer.to_u64()) != 0 { s.audio.watch_error = true }
+    }
+    s.block = completion_block(s.audio_writer)
+    // Class lookup alone need not keep the framework linked.
+    let av = town.sound.Library.open(c"/System/Library/Frameworks/AVFoundation.framework/AVFoundation", 2)
+    if av == 0 { return }
+    let symbol = town.sound.Library.find(av, c"AVMediaTypeAudio")
+    if symbol != 0 { s.medium = std.ffi.Ptr.from_raw<u64>(symbol).read() }
+}
+
+fn State.access(s: State) -> Permission needs { CoreAudio } {
+    if s.medium == 0 { return .Unavailable }
+    match CoreAudio.status(CoreAudio.capture(), s.medium) {
+        0 => if s.block == 0 { .Unavailable } else { .Unknown }
+        3 => .Granted
+        _ => .Denied
+    }
+}
+
+fn State.devices(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) needs { CoreAudio, CoreMidi, std.os.Libc } {
+    if s.audio_wake is .Some(fd) {
+        let bytes = std.Vec.zeroed_u8(1024)
+        let _ = std.os.Libc.read(fd, mut bytes) catch { _ => 0 }
+    }
+    let ids = data(1, Property { selector: DEVICES })
+    let mic = number(1, DEFAULT_IN)
+    let speakers = number(1, DEFAULT_OUT)
+    let inputs: Vec<AudioDevice> = []
+    let outputs: Vec<AudioDevice> = []
+    let watched: Vec<u32> = []
+    for i in 0..ids.len() / 4 {
+        let id = std.bytes.load_u32_le(ids, i * 4)
+        let .Some(uid) = label(id, 0x75696420) else { continue }
+        let name = label(id, 0x6c6e616d) ?? uid.clone()
+        let transport = number(id, 0x7472616e)
+        let lower = std.text.lower(name)
+        let bluetooth = transport == 0x626c7565 || transport == 0x626c6561 || std.text.contains(lower, "airpods") || std.text.contains(lower, "bluetooth")
+        // A Bluetooth device can enter call mode without changing the list.
+        if s.audio_writer >= 0 && !s.watched.contains(id) {
+            let _ = CoreAudio.watch(id, Property { selector: RATE }, CoreAudio.listener().raw(), s.audio_writer.to_u64())
+        }
+        watched.push(id)
+        let rate = data(id, Property { selector: RATE })
+        let range = data(id, Property { selector: 0x66737a23 })
+        let d = AudioDevice { device_id: uid, name, bluetooth, channels: channel_count(id, 0x696e7074), system: id == mic }
+        if rate.len() == 8 { d.nominal_rate = std.f64.from_bits(std.bytes.load_u64_le(rate, 0)) }
+        if range.len() == 16 {
+            d.min_frames = std.f64.from_bits(std.bytes.load_u64_le(range, 0)).to_u32()
+            d.max_frames = std.f64.from_bits(std.bytes.load_u64_le(range, 8)).to_u32()
+        }
+        if d.channels > 0 { inputs.push(d.clone()) }
+        d.channels = channel_count(id, 0x6f757470)
+        d.system = id == speakers
+        if d.channels > 0 { outputs.push(move d) }
+    }
+    s.watched = move watched
+    let permission = s.access()
+    s.audio.refresh(move inputs, move outputs, permission, desk, mut out)
+}

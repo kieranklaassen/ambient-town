@@ -1,0 +1,211 @@
+namespace town.score
+
+priv fn text(x: std.json.Value, key: str) -> str {
+    if x.get_view(key) is .Some(v) { return v.as_str() ?? "" }
+    ""
+}
+
+priv fn figure(x: std.json.Value, key: str, fallback: f64) -> f64 {
+    if x.get_view(key) is .Some(v) { return v.as_f64() ?? fallback }
+    fallback
+}
+
+/// Change just one member, including on records we only partly understand.
+priv fn put(mut x: std.json.Value, key: str, move next: std.json.Value) {
+    let old = std.mem.replace(mut x, .Null)
+    let names = std.buf.new<str>()
+    let data = std.buf.new<std.json.Value>()
+    if old is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) == key { continue }
+            names.push(keys.get(i).clone())
+            data.push(values.get(i).clone())
+        }
+    }
+    if !next.is_null() { names.push(key.clone()); data.push(move next) }
+    x = .Object { keys: move names, values: move data }
+}
+
+priv fn list(x: std.json.Value) -> std.json.Value {
+    if x is .List { .. } { x.clone() } else { .List { items: std.buf.new<std.json.Value>() } }
+}
+
+/// Format one predates the tempo map. Format two predates the session grid.
+priv fn earlier_score(mut score: std.json.Value, format: f64) {
+    if format == 1.0 {
+        put(mut score, "elementTracks", list(.Null))
+        let tempo = std.buf.new<std.json.Value>()
+        let start: std.json.Value = .Null
+        put(mut start, "atSec", std.json.Value.from_u64(0))
+        put(mut start, "bpm", std.json.Value.from_u64(120))
+        tempo.push(move start)
+        put(mut score, "tempo", .List { items: move tempo })
+    }
+    if score.get_view("transport") is .Some(t) && (t.get_view("quantize").is_none() || t.get_view("quantize") is .Some(.Null)) {
+        let transport = t.to_owned()
+        put(mut transport, "quantize", .Str { value: "bar" })
+        put(mut score, "transport", move transport)
+    }
+    let keys: Vec<str> = ["scenes", "slots"]
+    for key in keys { if !(score.get_view(key) is .Some(.List { .. })) { put(mut score, key, list(.Null)) } }
+    put(mut score, "format", std.json.Value.from_u64(3))
+}
+
+/// Check the version before attempting to read the score of a future app.
+priv fn manifest(bytes: [u8]) -> Session fails { Unreadable } {
+    let raw = std.json.Value.parse_bytes(bytes) catch { _ => fail damage("Cannot read session.json.") }
+    if text(raw, "format") != "ambient-town-session" { fail .NotASession }
+    let version = figure(raw, "version", -1.0)
+    if version < 0.0 || version > 1.0 { fail .TooNew { version: if version >= 2.0 && version < 1e18 { version.to_u64() } else { 2 } } }
+    let .Some(score) = raw.get_view("score") else { fail damage("Missing score.") }
+    let format = figure(score, "format", 0.0)
+    if format > 3.0 && format < 1e18 { fail .TooNew { version: format.to_u64() } }
+    let s = if format == 3.0 {
+        std.json.decode_bytes<Session>(bytes) catch { e => fail damage(e.expected.clone()) }
+    } else {
+        if format != 1.0 && format != 2.0 { fail damage("Unknown score format.") }
+        let old = score.to_owned()
+        earlier_score(mut old, format)
+        put(mut raw, "score", move old)
+        std.json.decode<Session>(raw.encode()) catch { e => fail damage(e.expected.clone()) }
+    }
+    s.made = list(s.made)
+    s.takes = list(s.takes)
+    if s.files is .Some(files) { s.files = .Some(list(files)) }
+    held_variants(mut s.score)
+    s
+}
+
+priv fn damage(move why: str) -> Unreadable { .NotASession { reason: .Damaged { why } } }
+
+priv fn unpack(bytes: [u8], wrapped: bool, remaining: u64) -> Document fails { Unreadable } {
+    let opts = zip.Options { max_archive_bytes: 4_294_967_296, max_entry_bytes: remaining, max_inflate_bytes: remaining, max_inflated_bytes: remaining }
+    let archive = zip.Archive.from_bytes_with(bytes, opts) catch { _ => {
+        if bytes.len >= 2 && bytes[0] == 80 && bytes[1] == 75 { fail damage("Cannot read the zip.") }
+        fail .NotASession
+    } }
+    let direct = archive.find("session.json").is_some()
+    let inside = ""
+    let left = remaining
+    let assets: Map<str, Vec<u8>> = Map.new()
+    for entry in archive.entries() {
+        let path = entry.path.clone()
+        left -= entry.uncompressed_size
+        if !direct && std.text.ascii_lower_str(path).ends_with(".ambient") {
+            let parts = std.text.split(path, "/")
+            if !parts[parts.len()-1].starts_with("._") {
+                if inside != "" { fail .NotASession { reason: .SeveralSessions } }
+                inside = path.clone()
+            }
+        }
+        let data = archive.bytes(path, opts) catch { _ => fail damage("Cannot read $path.") }
+        assets.insert(move path, move data)
+    }
+    if assets.shift_remove("session.json") is .Some(data) { return Document { session: manifest(data)?, assets } }
+    if wrapped && inside != "" && assets.shift_remove(inside) is .Some(data) { return unpack(data, false, left)? }
+    fail .NotASession
+}
+
+priv fn path_of(records: std.json.Value, uid: str, take: bool) -> str {
+    let path = if take { "audio/$uid.wav" } else { "" }
+    if records is .List { items } {
+        for i in 0..items.len() {
+            if text(items.get(i), "uid") == uid && items.get(i).get_view("file") is .Some(.Str { value }) { path = value.clone() }
+        }
+    }
+    path
+}
+
+/// A take's WAV by uid, including older takes without an explicit file name.
+pub fn Document.audio(doc: Document, uid: str) -> Option<Vec<u8>> {
+    doc.assets.get_cloned(path_of(doc.session.takes, uid, true))
+}
+
+/// The original bytes of a carried Local or Library sound by uid.
+pub fn Document.sound_file(doc: Document, uid: str) -> Option<Vec<u8>> {
+    let .Some(files) = doc.session.files else { return .None }
+    doc.assets.get_cloned(path_of(files, uid, false))
+}
+
+priv fn extension(sound: std.json.Value) -> str {
+    let parts = std.text.split(std.text.ascii_lower_str(text(sound, "name")), ".")
+    if parts.len() > 1 {
+        let ext = parts[parts.len()-1].clone()
+        let known: Vec<str> = ["wav", "wave", "mp3", "m4a", "aac", "flac", "ogg", "oga", "opus", "aif", "aiff", "aifc", "caf", "weba"]
+        if known.contains(ext) { return ext }
+    }
+    let mime = std.text.trim(std.text.split(text(sound, "type"), ";")[0])
+    match std.text.replace(std.text.ascii_lower_str(mime), "/x-", "/") {
+        "audio/wav" | "audio/wave" => "wav", "audio/mpeg" | "audio/mp3" => "mp3",
+        "audio/mp4" | "audio/m4a" => "m4a", "audio/aac" => "aac", "audio/flac" => "flac",
+        "audio/ogg" => "ogg", "audio/opus" => "opus", "audio/aiff" => "aif", "audio/caf" => "caf",
+        "audio/webm" => "weba", _ => "bin"
+    }
+}
+
+/// A fresh save looks up audio by uid. An open document already has it by zip path.
+priv fn attach(records: std.json.Value, take: bool, audio: Map<str, Vec<u8>>, by_uid: bool, mut paths: Map<str, str>) -> std.json.Value fails { Unreadable } {
+    let out = std.buf.new<std.json.Value>()
+    if records is .List { items } {
+        for i in 0..items.len() {
+            let item = items.get(i).clone()
+            let uid = text(item, "uid")
+            if uid != "" {
+                let path = if take { "audio/$uid.wav" } else { "audio/files/$uid.${extension(item)}" }
+                let old = text(item, "file")
+                let key = if by_uid { uid.clone() } else if old != "" { old.clone() } else { path.clone() }
+                if audio.contains(key) {
+                    if uid.contains("/") || uid.contains("\\") { fail damage("Invalid audio uid.") }
+                    if !by_uid && key != path && audio.contains(path) { fail damage("Two entries need $path.") }
+                    if paths.get_view(path) is .Some(other) && other != key { fail damage("Two entries need $path.") }
+                    paths.insert(path.clone(), move key)
+                    put(mut item, "file", .Str { value: move path })
+                } else if take { put(mut item, "file", .Null) }
+            }
+            out.push(move item)
+        }
+    }
+    .List { items: move out }
+}
+
+priv fn pack(session: Session, takes: Map<str, Vec<u8>>, files: Map<str, Vec<u8>>, by_uid: bool) -> Vec<u8> fails { Unreadable } {
+    let s = session.clone()
+    s.format = "ambient-town-session"
+    s.version = 1
+    s.made = list(s.made)
+    saved_variants(mut s.score)
+    let paths: Map<str, str> = Map.new()
+    s.takes = attach(session.takes, true, takes, by_uid, mut paths)?
+    s.files = .None
+    if session.files is .Some(records) && records is .List { items } && items.len() > 0 {
+        s.files = .Some(attach(records, false, files, by_uid, mut paths)?)
+    }
+    let archive = zip.Archive.new()
+    let used: Set<str> = Set.new()
+    try {
+        archive.put("session.json", std.json.encode(s), .Stored)?
+        for path in paths.keys_view() {
+            let .Some(key) = paths.get_view(path) else { continue }
+            used.insert(key.to_owned())
+            if path.starts_with("audio/files/") {
+                if files.get_view(key) is .Some(data) { archive.put(path, data.view_of(), .Stored)? }
+            } else if takes.get_view(key) is .Some(data) { archive.put(path, data.view_of(), .Stored)? }
+        }
+        if !by_uid {
+            for path in takes.keys_view() {
+                if !used.contains(path) && path != "session.json" && takes.get_view(path) is .Some(data) { archive.put(path, data.view_of(), .Stored)? }
+            }
+        }
+    } catch { _ => fail damage("Cannot write the session archive.") }
+    archive.to_bytes()
+}
+
+/// Pack a held session with WAVs and original sound files by uid. Its `saved_at` goes in as it is.
+pub fn Session.pack(session: Session, takes: Map<str, Vec<u8>>, files: Map<str, Vec<u8>>) -> Vec<u8> fails { Unreadable } {
+    pack(session, takes, files, true)?
+}
+
+/// The whole `.ambient` file, with zip entries we don't know kept. Set `saved_at` first.
+pub fn Document.write(doc: Document) -> Vec<u8> fails { Unreadable } {
+    pack(doc.session, doc.assets, doc.assets, false)?
+}

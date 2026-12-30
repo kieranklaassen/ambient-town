@@ -77,6 +77,8 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
         v.key(.Up, plain, .Step(1)); v.key(.Down, plain, .Step(-1))
         return
     }
+    // A `v.key` comes before a text field, which has its own use for letters, arrows, and Command with C, X, V and Z.
+    if desk.typing { return }
     v.key(.Char { ch: 'm' }, ui.Mods { shift: true }, .Timeline(.Flag))
     v.key(.Char { ch: 'M' }, ui.Mods { shift: true }, .Timeline(.Flag))
     v.key(.Char { ch: ',' }, plain, .Marker(false))
@@ -90,8 +92,6 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
     v.key(.Char { ch: '+' }, ui.Mods { shift: true }, .Zoom(2.0))
     v.key(.Char { ch: '-' }, plain, .Zoom(0.5))
     v.key(.Escape, plain, .Escape)
-    v.key(.Delete, plain, .Act(.Delete))
-    v.key(.Backspace, plain, .Act(.Delete))
     v.key(.Char { ch: '0' }, plain, .Act(.Mute))
     v.key(.Char { ch: 'r' }, plain, .Act(.Reverse))
     v.key(.Left, plain, .Act(.Nudge(-1, 0)))

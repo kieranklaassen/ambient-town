@@ -1,0 +1,204 @@
+namespace town.score
+
+priv const FACTORY: u64 = 1000000000
+priv const VARIANT: u64 = 1000000000000000
+priv const CHORD: u64 = 21 * 21 * 21 * 21
+priv const SEED_SPAN: u64 = CHORD * 21 * 21
+priv const SOUND_SPAN: u64 = SEED_SPAN * 999
+
+priv fn sample_number(id: str) -> u64 { std.num.parse_u64(id) catch { _ => 0 } }
+
+/// The listed sound of a valid variant or chord address.
+pub fn variant_sound(id: str) -> Option<str> {
+    let n = sample_number(id)
+    if n < VARIANT || n > 9007199254740991 { return .None }
+    let code = (n - VARIANT) % SOUND_SPAN
+    let level = code % SEED_SPAN / CHORD
+    if level > 7 || (code % CHORD == 0 && (level == 0 || level == 4 || code >= SEED_SPAN)) { return .None }
+    .Some("${FACTORY + (n - VARIANT) / SOUND_SPAN}")
+}
+
+priv fn nearest(n: f64) -> f64 {
+    let low = n.floor()
+    if n - low < 0.5 { low } else { low + 1.0 }
+}
+
+/// Four base-21 digits hold variation amounts. The next holds the chord, not the variant.
+pub fn variant_of(score: town.score.Score, base: str, audio: str) -> Option<str> {
+    if audio == base { return .None }
+    let n = sample_number(audio)
+    let sound = sample_number(base)
+    if sound < FACTORY || sound >= 2 * FACTORY { return .None }
+    if n >= 4 * FACTORY && n < VARIANT {
+        let .Some(i) = score.sources.find_index({ x => x.id == audio }) else { return .None }
+        let .Some(url) = score.sources[i].url else { return .None }
+        let parts = std.text.split(std.text.split(url, "@")[0], "~")
+        if parts.len() < 3 { return .None }
+        let amounts = std.text.split(parts[2], "-")
+        let seed = sample_number(parts[1])
+        if seed < 1 || seed > 999 || amounts.len() != 4 { return .None }
+        let packed = 0u64
+        let scale = 1u64
+        for a in amounts {
+            let level = sample_number(a)
+            if level > 100 { return .None }
+            packed += level / 5 * scale
+            scale *= 21
+        }
+        if packed == 0 || sound - FACTORY > 100000 { return .None }
+        return .Some("${VARIANT + (sound - FACTORY) * SOUND_SPAN + (seed - 1) * SEED_SPAN + packed}")
+    }
+    if n < VARIANT || (n - VARIANT) / SOUND_SPAN + FACTORY != sound { return .None }
+    let packed = (n - VARIANT) % SEED_SPAN
+    if packed % CHORD == 0 || packed / CHORD > 7 { return .None }
+    .Some("${n - packed / CHORD * CHORD}")
+}
+
+priv fn chord_audio(s: Voice, step: i64) -> str {
+    let sound = sample_number(s.source)
+    let plain = s.variant.clone() ?? s.source.clone()
+    if sound < FACTORY || sound - FACTORY > 100000 || step < -3 || step > 3 { return plain }
+    let level = (step + 4).to_u64() * CHORD
+    if s.variant.is_none() {
+        if step == 0 { return plain }
+        return "${VARIANT + (sound - FACTORY) * SOUND_SPAN + level}"
+    }
+    let n = sample_number(plain)
+    if n < VARIANT || (n - VARIANT) / SOUND_SPAN + FACTORY != sound || (n - VARIANT) % SEED_SPAN >= CHORD { return plain }
+    "${n + level}"
+}
+
+/// The address of a chord or variant under the listed sound's URL.
+pub fn audio_url(source: str, url: str, id: str) -> str {
+    if id == source { return url.clone() }
+    let n = sample_number(id)
+    if n < VARIANT { return "" }
+    let code = (n - VARIANT) % SOUND_SPAN
+    let seed = code / SEED_SPAN + 1
+    let packed = code % SEED_SPAN
+    let chord = if packed < CHORD { "" } else { "~${(packed / CHORD).to_i64() - 4}" }
+    "$url~$seed~${packed % 21 * 5}-${packed / 21 % 21 * 5}-${packed / 441 % 21 * 5}-${packed / 9261 % 21 * 5}$chord"
+}
+
+@overflow(wrap)
+priv fn draw(seed: u32, parts: [u64]) -> f64 {
+    let h = seed ^ 0x9e3779b9u32
+    for n in parts {
+        h = (h ^ n.to_u32()) * 0x85ebca6bu32
+        h = (h ^ (h >> 13)) * 0xc2b2ae35u32
+        h = h ^ (h >> 16)
+    }
+    h.to_f64() / 4294967296.0
+}
+
+/// The order lives in the piece, not in a running random generator.
+pub fn places(w: Passes) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let n = w.takes
+    if n < 2 || n > 8 || w.round.is_empty() || w.round.len() > 32 { return out }
+    match w.order {
+        "in-turn" => {
+            for _ in 0..nearest(48.0 / w.round.len().to_f64()).to_u64() { out.append_cloned(w.round) }
+        }
+        "grows" => {
+            for size in 1..(n+1) { for i in 0..size { out.push(i) } }
+            let count = nearest((48.0 - out.len().to_f64()) / n.to_f64()).to_u64()
+            for _ in 0..count { for i in 0..n { out.push(i) } }
+        }
+        "dealt" => {
+            let count = nearest(48.0 / n.to_f64()).to_u64()
+            for deal in 0..count {
+                let start = out.len()
+                for i in 0..n { out.push(i) }
+                if n == 2 { continue }
+                let i = n - 1
+                while i > 0 {
+                    let j = (draw(w.seed, [1, deal, i]) * (i+1).to_f64()).floor().to_u64()
+                    out.swap(start+i, start+j)
+                    i -= 1
+                }
+                if start > 0 && out[start] == out[start-1] { out.swap(start, start+1) }
+                if deal+1 == count && out[start+n-1] == out[0] { out.swap(start+n-1, start+n-2) }
+            }
+        }
+        "mostly-stays" => {
+            let left = 48u64
+            let take = 0u64
+            while left >= 6 {
+                let run = std.num.min(2 + (draw(w.seed, [2, out.len()]) * 3.0).floor().to_u64(), (left-2)/2)
+                for _ in 0..run { out.push(take) }
+                left -= run * 2
+                take = if draw(w.seed, [3, out.len()]) < 0.5 { (take+1)%n } else { (take+n-1)%n }
+            }
+            let i = out.len()
+            for _ in 0..left { out.push(take) }
+            while i > 0 { i -= 1; let x = out[i]; out.push(x) }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// The web app names a way take by its ASCII factory or made URL.
+@overflow(wrap)
+priv fn take_id(url: str) -> str {
+    let high = 0xdeadbeefu32
+    let low = 0x41c6ce57u32
+    for i in 0..url.len() {
+        let code = url.byte(i).to_u32()
+        high = (high ^ code) * 2654435761u32
+        low = (low ^ code) * 1597334677u32
+    }
+    high = ((high ^ (high >> 16)) * 2246822507u32) ^ ((low ^ (low >> 13)) * 3266489909u32)
+    low = ((low ^ (low >> 16)) * 2246822507u32) ^ ((high ^ (high >> 13)) * 3266489909u32)
+    let number = (low & 2097151u32).to_u64() * 4294967296u64 + high.to_u64()
+    "${4 * FACTORY + number % (VARIANT - 4 * FACTORY)}"
+}
+
+/// The way's pass recipe, shared by the file reader and the field.
+pub struct Passes { pub id: str, pub seed: u32, pub far: u64, pub holds: u64, pub takes: u64, pub order: str, pub round: Vec<u64> }
+
+/// A stroke's sound, without its position or level.
+pub struct Voice {
+    pub source: str, pub url: str, pub variant: Option<str> = .None, pub stay: Option<u64> = .None
+    pub steps: Vec<i64> = [], pub every: u64 = 1, pub way: Option<Passes> = .None
+}
+
+/// The sources the player needs, in pass order.
+pub struct AudioIds { pub ids: Vec<str>, pub every: u64, pub urls: Map<str, str> = Map.new() }
+
+/// Expand the recipe just as it is played, including a stay on a single pass.
+pub fn audio_for(s: Voice) -> AudioIds {
+    let a = AudioIds { ids: [], every: 1 }
+    let sample = sample_number(s.source)
+    if sample >= FACTORY && sample < 2 * FACTORY && !s.steps.is_empty() {
+        for step in s.steps { a.ids.push(chord_audio(s, step)) }
+        a.every = s.every
+    }
+    if a.ids.is_empty() { a.ids.push(s.variant.clone() ?? s.source.clone()) }
+    if a.ids.len() == 1 && sample >= FACTORY && sample < 3 * FACTORY && s.way is .Some(w) {
+        let base = audio_url(s.source, s.url, a.ids[0])
+        if base == "" && sample >= 2 * FACTORY { base = "made:${s.source}" }
+        let order = places(w)
+        // Keep the way in paint, but play the one sound or chord until its passes are available.
+        if (!base.starts_with("factory:") && !base.starts_with("made:")) || order.is_empty() || order.len() > 64 {
+            a.every = 1
+            return a
+        }
+        a.ids.clear()
+        a.every = w.holds
+        let ids: Map<u64, str> = Map.new()
+        for i in order {
+            if !ids.contains(i) {
+                let url = "$base@${w.id}@${w.seed}@${w.far}@$i"
+                let id = take_id(url)
+                ids.insert(i, id.clone())
+                a.urls.insert(move id, move url)
+            }
+            if ids.get_view(i) is .Some(id) { a.ids.push(id.to_owned()) }
+        }
+    }
+    if a.every == 0 { return a }
+    if s.stay is .Some(pass) { let id = a.ids[(pass / a.every) % a.ids.len()].clone(); a.ids = [move id] }
+    a
+}

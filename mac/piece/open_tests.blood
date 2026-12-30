@@ -1,0 +1,14 @@
+namespace town.piece
+
+test "the old plate moves to the front of the master chain only once" {
+    provide { std.sys.Host } {
+        let score = town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?.score
+        let h = History.new()
+        let changes = opening(score)?
+        h.amends(mut score, changes)?
+        assert score.master.inserts[0].device_id == "plate-reverb"
+        assert score.master.inserts[0].params.get("mix")? == 0.373
+        assert figure(entry(score.meta, "reverb"), "mix", -1.0) == 0.0
+        assert opening(score)?.is_empty()
+    }
+}

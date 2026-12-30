@@ -1,0 +1,276 @@
+/// Pro UI's vertical fader: track, scale marks, cap, readout and an optional meter slot beside its line.
+namespace town.pro
+
+/// Configuration and state for a vertical fader. Defaults match Pro UI's dB level fader.
+pub struct Fader {
+    pub label: str = ""
+    pub value: f32 = 0.0
+    pub range: town.pro.Range = town.pro.Range { least: -60.0, most: 6.0, start: 0.0, step: 0.1, taper: .Db, by_step: true }
+    pub unit: str = "dB"
+    pub signed: bool = true
+    pub floor: str = "−∞"
+    pub marks: Vec<f32> = [6.0, 0.0, -6.0, -12.0, -24.0, -48.0]
+    pub height: f32 = 140.0
+    pub off: bool = false
+    pub hide_label: bool = false
+    pub hide_value: bool = false
+}
+
+priv fn fader_shown_marks(marks: [f32], range: town.pro.Range, height: f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    if marks.len == 0u64 || height < 40.0 { return out }
+    let track_h = height - 16.0
+    if !(track_h > 0.0) { return out }
+
+    let in_range: Vec<f32> = []
+    for m in marks {
+        if m >= range.least && m <= range.most { in_range.push(m) }
+    }
+    if in_range.is_empty() { return out }
+
+    // Order priority: resting value first, then ends, then remaining marks (matching numbers.js `shown`).
+    let at: u64 = 0u64
+    for i in 0u64..in_range.len() {
+        if (in_range[i] - range.start).abs() < 1e-5 { at = i; break () }
+    }
+    let candidates: Vec<f32> = []
+    candidates.push(in_range[at])
+    candidates.push(in_range[0u64])
+    candidates.push(in_range[in_range.len() - 1u64])
+    if height >= 80.0 {
+        for i in 0u64..in_range.len() {
+            if height >= 120.0 || ((i.to_i64() - at.to_i64()) % 2i64 == 0i64) {
+                candidates.push(in_range[i])
+            }
+        }
+    }
+
+    for m in candidates {
+        let pm = range.place(m)
+        let ok = true
+        for k in out {
+            if (range.place(k) - pm).abs() * track_h < 12.0 {
+                ok = false
+                break ()
+            }
+        }
+        if ok { out.push(m) }
+    }
+    out
+}
+
+priv fn paint_fader_lines(
+    range: town.pro.Range,
+    marks: [f32],
+    height: f32,
+    off: bool,
+    l: town.pro.Look,
+    mut c: ui.canvas.Ctx,
+) {
+    let cx: f32 = 20.0
+    let track_h = height - 16.0
+    let top_y: f32 = 8.0
+    let bot_y: f32 = height - 8.0
+    let slot_edge = if off { l.line } else { l.edge }
+    let rest_ink = if off { l.line } else { l.text }
+    let mark_ink = if off { l.line } else { l.edge }
+
+    // 4 pt wide rounded track (`radius: 2`) with 1 pt inset border and sunken core.
+    c.line(ui.canvas.Pt.new(cx, top_y + 2.0), ui.canvas.Pt.new(cx, bot_y - 2.0), ui.canvas.StrokeStyle { width: 4.0, ink: slot_edge, caps: ui.CAP_ROUND })
+    c.line(ui.canvas.Pt.new(cx, top_y + 2.0), ui.canvas.Pt.new(cx, bot_y - 2.0), ui.canvas.StrokeStyle { width: 2.0, ink: l.sunken, caps: ui.CAP_ROUND })
+
+    // Resting tick at `range.start`: x = 26..34, 1 pt.
+    let rest_y = top_y + (1.0 - range.place(range.start)) * track_h
+    c.line(ui.canvas.Pt.new(cx + 6.0, rest_y), ui.canvas.Pt.new(cx + 14.0, rest_y), ui.canvas.StrokeStyle { width: 1.0, ink: rest_ink })
+
+    // The web puts the top border of a tick halfway down the mark's 11 pt line.
+    for m in marks {
+        if (m - range.start).abs() < 1e-5 { continue }
+        let my = std.f32.floor(top_y + (1.0 - range.place(m)) * track_h) + 1.0
+        c.line(ui.canvas.Pt.new(cx + 6.0, my), ui.canvas.Pt.new(cx + 10.0, my), ui.canvas.StrokeStyle { width: 1.0, ink: mark_ink })
+    }
+}
+
+priv fn paint_fader_cap_lines(off: bool, l: town.pro.Look, mut c: ui.canvas.Ctx) {
+    let groove = if off { l.off } else { ui.Color.over_srgb(l.raised, l.text, 0.40) }
+    let bar = if off { l.off } else { l.text }
+    // Inside the 24x16 cap (after 1 pt border -> 22x14 inner box; lines inset 2 pt from border = 3 pt from cap edge).
+    c.line(ui.canvas.Pt.new(2.0, 2.5), ui.canvas.Pt.new(20.0, 2.5), ui.canvas.StrokeStyle { width: 1.0, ink: groove })
+    c.line(ui.canvas.Pt.new(2.0, 7.0), ui.canvas.Pt.new(20.0, 7.0), ui.canvas.StrokeStyle { width: 2.0, ink: bar })
+    c.line(ui.canvas.Pt.new(2.0, 11.5), ui.canvas.Pt.new(20.0, 11.5), ui.canvas.StrokeStyle { width: 1.0, ink: groove })
+}
+
+priv fn emit_fader<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    spec: town.pro.Fader,
+    grip: town.pro.Grip,
+    info: town.pro.Info,
+    l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg,
+    send: |town.pro.Turned| -> Msg,
+    has_meter: bool,
+    meter: |mut ui.View<Msg>| -> (),
+) {
+    let height = if spec.height > 24.0 { spec.height } else { 24.0 }
+    let track_h = height - 16.0
+    let body_w: f32 = if spec.marks.is_empty() { 40.0 } else { 60.0 }
+    let held = !spec.off && grip.holding(key)
+    let p = spec.range.place(spec.value)
+    let cap_y = 8.0 + (1.0 - p) * track_h
+    let visible = fader_shown_marks(spec.marks.view_of(), spec.range, height)
+    let (num_text, unit_text) = town.pro.format_number(spec.value, spec.range, spec.unit, spec.signed, spec.floor)
+    let a11y_val = if unit_text == "" { num_text.clone() } else { "${num_text} ${unit_text}" }
+
+    if held {
+        v.key(.Escape, ui.Mods {}, send(.Cancel))
+        v.key(.Escape, ui.Mods { shift: true }, send(.Cancel))
+    }
+
+    let body_id = v.scope_id().child(key).child("main").child("body")
+    let was_hovered = !spec.off && v.is_hovered(body_id)
+    let cap_border = if spec.off {
+        l.line
+    } else if held {
+        l.accent_fill
+    } else if was_hovered {
+        l.text
+    } else {
+        l.edge
+    }
+    let clear = ui.Color.clear()
+    let focus_ring = if held { clear } else { l.accent_fill }
+    let body_st = v.style(ui.Style {
+        bg: .Some(clear)
+        hover_bg: .Some(clear)
+        pressed_bg: .Some(clear)
+        border_w: 2.0
+        border: .Some(clear)
+        hover_border: .Some(clear)
+        pressed_border: .Some(focus_ring)
+        radius: l.radius
+        pad: ui.Insets.all(2.0)
+    })
+    let cap_st = v.style(ui.Style {
+        bg: .Some(l.raised)
+        border_w: 1.0
+        border: .Some(cap_border)
+        radius: l.radius
+        pad: ui.Insets.all(1.0)
+    })
+
+    v.col(key, ui.Box { w: .Hug, h: .Hug, gap: l.gap, align: .Center }) { mut v =>
+        if !spec.hide_label && spec.label != "" {
+            let lbl_ink = if spec.off { l.off } else { l.muted }
+            v.text("label", spec.label, v.style(l.words(lbl_ink, l.label_size)))
+        }
+        v.row("main", ui.Box { w: .Hug, h: .Fixed { pt: height + 4.0 }, gap: l.gap, align: .Center }) { mut v =>
+            v.stack("body", ui.Box { w: .Fixed { pt: body_w + 4.0 }, h: .Fixed { pt: height + 4.0 }, style: body_st }) { mut v =>
+                if spec.off { v.describe(ui.DISABLED, a11y_val.clone()) }
+                v.canvas("lines", ui.Size { w: body_w, h: height }) { mut c, _ =>
+                    paint_fader_lines(spec.range, visible.view_of(), height, spec.off, l, mut c)
+                }
+                for i in 0u64..visible.len() {
+                    let m = visible[i]
+                    let is_home = (m - spec.range.start).abs() < 1e-5
+                    let my = 8.0 + (1.0 - spec.range.place(m)) * track_h
+                    let top_pad = std.f32.max(0.0, std.f32.round(my) - 8.5)
+                    let mk_ink = if spec.off { l.off } else if is_home { l.text } else { l.muted }
+                    let mk_st = v.style(ui.Style { pad: ui.Insets { left: 38.0, top: top_pad, right: 0.0, bottom: 0.0 } })
+                    v.row_at("mark", i, ui.Box { w: .Hug, h: .Hug, style: mk_st }) { mut v =>
+                        v.text("t", town.pro.format_signed_mark(m), v.style(l.words(mk_ink, l.hint_size)))
+                    }
+                }
+                let cap_top = if cap_y > 8.0 { cap_y - 8.0 } else { 0.0 }
+                let cap_pos_st = v.style(ui.Style { pad: ui.Insets { left: 8.0, top: cap_top, right: 0.0, bottom: 0.0 } })
+                v.row("cap_pos", ui.Box { w: .Hug, h: .Hug, style: cap_pos_st }) { mut v =>
+                    v.col("cap", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 16.0 }, style: cap_st }) { mut v =>
+                        v.canvas("grip", ui.Size { w: 22.0, h: 14.0 }) { mut c, _ =>
+                            paint_fader_cap_lines(spec.off, l, mut c)
+                        }
+                    }
+                }
+            }
+            if !spec.off {
+                v.describe(0u8, a11y_val.clone())
+                v.on_input { move e =>
+                    match e.kind {
+                        .Down { button: .Left, clicks } => {
+                            if clicks >= 2u32 {
+                                .Send(send(.Reset))
+                            } else {
+                                .Send(send(.Grab {
+                                    x: e.x, y: e.y, travel: .Fader { length: track_h }
+                                    shift: e.mods.shift, free: e.mods.cmd || e.mods.ctrl
+                                }))
+                            }
+                        }
+                        .Move => {
+                            if held {
+                                .Send(send(.Drag { x: e.x, y: e.y, shift: grip.shift, free: grip.free }))
+                            } else if !was_hovered {
+                                .Send(say(info.clone()))
+                            } else {
+                                .Pass
+                            }
+                        }
+                        .Mods => if held { .Send(send(.Mods { shift: e.mods.shift, free: e.mods.cmd || e.mods.ctrl })) } else { .Pass }
+                        .Up { button: .Left } => if held { .Send(send(.Release)) } else { .Pass }
+                        .Cancel => if held { .Send(send(.Cancel)) } else { .Pass }
+                        .Focus => .Send(say(info.clone()))
+                        .Key { key: k, repeat: _ } => {
+                            if held && k is .Escape {
+                                .Send(send(.Cancel))
+                            } else if !held {
+                                match key_to_turned(k, e.mods) {
+                                    .Some(t) => .Send(send(t))
+                                    .None => .Pass
+                                }
+                            } else {
+                                .Pass
+                            }
+                        }
+                        _ => .Pass
+                    }
+                }
+            }
+            if has_meter {
+                v.col("meter", ui.Box { w: .Hug, h: .Fixed { pt: height } }) { mut v =>
+                    meter(mut v)
+                }
+            }
+        }
+        if !spec.hide_value {
+            draw_readout(mut v, num_text, unit_text, spec.off, l)
+        }
+    }
+}
+
+/// Vertical fader with a slot beside its line for a meter.
+pub fn fader_with_meter<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    spec: town.pro.Fader,
+    grip: town.pro.Grip,
+    info: town.pro.Info,
+    l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg,
+    send: |town.pro.Turned| -> Msg,
+    meter: |mut ui.View<Msg>| -> (),
+) {
+    emit_fader(mut v, key, spec, grip, info, l, say, send, true, meter)
+}
+
+/// Vertical fader with no meter beside it.
+pub fn fader<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    spec: town.pro.Fader,
+    grip: town.pro.Grip,
+    info: town.pro.Info,
+    l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg,
+    send: |town.pro.Turned| -> Msg,
+) {
+    emit_fader(mut v, key, spec, grip, info, l, say, send, false) { _ => {} }
+}
