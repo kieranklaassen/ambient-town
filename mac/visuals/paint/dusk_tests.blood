@@ -14,7 +14,7 @@ test "both ways of drawing Dusk can read its shader" {
 
 test "a pad halfway through its attack after a long frame" {
     let score = std.json.decode<town.score.Score>(r#"{
-      "id":"piece","name":"test","transport":{"loop":{"enabled":true,"lengthSec":32},"quantize":"off"},
+      "format":3,"id":"piece","name":"test","transport":{"loop":{"enabled":true,"lengthSec":32},"quantize":"off"},
       "tempo":[],"master":{"level":1,"inserts":[]},"sources":[{"id":"s","meta":{"colour":1}}],
       "tracks":[{"kind":"audio","id":"a","name":"track","destination":{"kind":"master"},
         "strip":{"inserts":[],"sends":[]},"clips":[{"id":"one","sourceId":"s","startSec":0,"offsetSec":0,
