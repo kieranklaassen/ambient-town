@@ -1,0 +1,195 @@
+namespace town.visuals
+
+@derive(std.Json)
+struct Label { id: str, name: str }
+@derive(std.Json)
+struct Knob { id: str, name: str, first: f64, follows: str = "" }
+@derive(std.Json)
+struct Style {
+    id: str, name: str, group: str, what: str, follows: str = ""
+    variations: Vec<str> = [], knobs: Vec<Knob> = []
+}
+@derive(std.Json)
+struct Book {
+    groups: Vec<Label> = [], styles: Vec<Style> = [], knobs: Vec<Knob> = []
+    sources: Vec<Label> = [], palettes: Vec<Label> = []
+}
+
+struct Browser {
+    book: Book = Book {}
+    tab: str = "Styles", group: str = "", search: str = "", menu: str = ""
+    style: str = "", variation: u64 = 0, picked: u64 = 0
+    turning: str = "", held: f32 = 0.0, now: f32 = 0.0
+    why: str = ""
+}
+
+fn visuals(desk: town.desk.Town) -> std.json.Value {
+    let .Some(meta) = desk.piece.session.score.meta else { return .Null }
+    town.paint.member(meta,"visuals")
+}
+
+fn open(mut b: Browser, desk: town.desk.Town) {
+    b.book = std.json.decode<Book>(STYLES) catch { _ => { b.why = "Could not read the styles."; return } }
+    if town.paint.member(visuals(desk),"list").len() > 0 { b.tab = "In piece" }
+}
+
+fn draws(kind: str) -> bool { kind == "dusk" || kind == "dot-screen" || kind == "mirror" }
+
+fn matches(style: Style, words: [str]) -> bool {
+    if words.len() == 0 { return true }
+    let names = std.text.join(style.variations," ")
+    let text = "${style.name} ${style.id} ${style.what} ${style.follows} $names".lower()
+    for word in words { if word != "" && !text.contains(word) { return false } }
+    true
+}
+
+fn selected(desk: town.desk.Town) -> str {
+    if desk.hand is .Clips { ids, .. } { if ids.len() == 1 { return ids[0].clone() } }
+    ""
+}
+
+fn settings(v: std.json.Value, spec: Knob) -> (f64,str) {
+    let k = town.paint.member(town.paint.member(v,"knobs"),spec.id)
+    if k.is_null() { return (spec.first,spec.follows.clone()) }
+    (town.paint.number(k,"value",spec.first),town.paint.text(k,"follows"))
+}
+
+fn knobs(book: Book, kind: str) -> Vec<Knob> {
+    for style in book.styles {
+        if style.id == kind { return if style.group == "bends" { style.knobs.clone() } else { book.knobs.clone() } }
+    }
+    []
+}
+
+priv fn save(set: std.json.Value, mut out: town.desk.Asks) {
+    let patch = town.paint.put(.Null,"visuals",set)
+    let _ = out.ask(.Edit(town.score.Edit { label: "Change visuals", operations: [.SetMeta { patch: move patch }] }))
+}
+
+priv fn add(b: Browser, set: std.json.Value, mut out: town.desk.Asks) {
+    let list = town.paint.member(set,"list")
+    if !draws(b.style) || list.len() >= 24 { return }
+    let n: u64 = 1
+    for _ in 0..(list.len()+1) {
+        let used = false
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(v) { if town.paint.text(v,"id") == "visual-$n" { used = true } }
+        }
+        if !used { break }
+        n += 1
+    }
+    let v = town.paint.put(.Null,"kind",.Str { value: b.style.clone() })
+    v = town.paint.put(v,"id",.Str { value: "visual-$n" })
+    v = town.paint.put(v,"lane",.from_u64(0))
+    v = town.paint.put(v,"beat",.from_u64(0))
+    if b.variation == 1 { v = town.paint.put(v,"variation",.from_u64(1)) }
+    for spec in knobs(b.book,b.style) { v = town.paint.turned(v,spec.id,spec.first,spec.follows) }
+    save(town.paint.replace(set,list.len(),v),mut out)
+}
+
+fn handle(mut b: Browser, mut strength: f32, desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks) {
+    let set = visuals(desk)
+    let list = town.paint.member(set,"list")
+    let ix = if b.picked < list.len() { b.picked } else { 0 }
+    let v = list.at(ix) catch { _ => std.json.Value.Null }
+    let next = v.clone()
+    b.why = ""
+    match move msg {
+        .Answer(a) => { if move a.outcome is .Refused { why } { b.why = move why }; return }
+        .Do(e) => { answer(mut b,mut strength,set,move e,mut out); return }
+        .Tab(t) => { b.tab = move t; b.menu = ""; return }
+        .Search(q) => { b.search = move q; b.style = ""; return }
+        .Menu(key) => { b.menu = if b.menu == key { "" } else { key.clone() }; return }
+        .Group(g) => { b.group = move g; b.menu = ""; b.style = ""; return }
+        .Style(id) => { b.style = move id; b.variation = 0; return }
+        .Pick(i) => { b.picked = i; b.menu = ""; return }
+        .Add => { add(b,set,mut out); return }
+        .Remove => next = .Null
+        .Variation(n) => {
+            if b.tab == "Styles" { b.variation = n; return }
+            next = town.paint.put(v,"variation",.from_u64(n))
+        }
+        .Place(where) => {
+            if where == "Link" {
+                let id = selected(desk)
+                if id == "" { return }
+                next = town.paint.placed(v,id,0.0,0.0)
+            }
+            else if where == "Stretch" {
+                let tempo: view Vec<town.score.Tempo> = desk.piece.session.score.tempo
+                let bpm = if tempo.is_empty() { 120.0 } else { tempo[0].bpm }
+                next = town.paint.placed(v,"",desk.at*bpm/60.0,16.0)
+            } else if where == "Shorter" || where == "Longer" {
+                let by: f64 = if where == "Shorter" { -1.0 } else { 1.0 }
+                next = town.paint.put(v,"beats",.from_f64(std.f64.max(0.25,town.paint.number(v,"beats",16.0)+by)))
+            } else { next = town.paint.placed(v,"",0.0,0.0) }
+        }
+        .Change(key,id) => {
+            b.menu = ""
+            if key == "palette" { save(town.paint.put(set,"palette",.Str { value: move id }),mut out); return }
+            for spec in knobs(b.book,town.paint.text(v,"kind")) {
+                if spec.id == key { let (value,_) = settings(v,spec); next = town.paint.turned(v,key,value,id) }
+            }
+        }
+        .Dial(key,event) => {
+            let value = if key == "strength" { strength.to_f64() } else { town.paint.number(set,"grain",0.5) }
+            let source = ""
+            for spec in knobs(b.book,town.paint.text(v,"kind")) {
+                if spec.id == key { let (n,by) = settings(v,spec); value = n; source = move by }
+            }
+            match event {
+                .Hold => { b.turning = key.clone(); b.held = value.to_f32(); b.now = b.held; return }
+                .Turn { by } => {
+                    b.now = std.f32.round(ui.clamp01(b.held+by)*100.0)/100.0
+                    if key == "strength" { strength = std.f32.max(0.1,b.now) }
+                    return
+                }
+                .Done => { if b.turning != key { return }; b.turning = "" }
+                .Reset => return
+            }
+            if key == "strength" { return }
+            let n = std.f64.round(b.now.to_f64()*100.0)/100.0
+            if key == "grain" { save(town.paint.put(set,"grain",.from_f64(n)),mut out); return }
+            next = town.paint.turned(v,key,n,source)
+        }
+        _ => return
+    }
+    if !v.is_null() { save(town.paint.replace(set,ix,next),mut out) }
+}
+
+priv fn answer(mut b: Browser, mut strength: f32, set: std.json.Value, move e: town.desk.Errand, mut out: town.desk.Asks) {
+    let outcome: town.desk.Outcome = .Refused { why: "The new app cannot do this yet." }
+    if e.tool == "get_visuals" { outcome = .Told(town.paint.put(set,"behindStrength",.from_f64(strength.to_f64()))) }
+    if e.tool == "list_visual_styles" {
+        let all = std.json.Value.parse(STYLES) catch { _ => std.json.Value.Null }
+        let group = town.paint.text(e.with,"group")
+        let query = town.paint.text(e.with,"query").lower().split(" ")
+        let rows = town.paint.member(all,"styles")
+        let items = std.buf.new<std.json.Value>()
+        for i in 0..b.book.styles.len() {
+            let style: view Style = b.book.styles[i]
+            if group != "" && group != style.group { continue }
+            if !matches(style,query) { continue }
+            let row = rows.at(i) catch { _ => continue }
+            items.push(town.paint.put(row,"drawn",.Bool { value: draws(style.id) }))
+        }
+        outcome = .Told(town.paint.put(all,"styles",.List { items: move items }))
+    }
+    if e.tool == "show_visuals" {
+        if e.with is .Object { keys, .. } {
+            for i in 0..keys.len() {
+                let key = keys[i].clone()
+                if key != "tab" && key != "select" && key != "behindStrength" {
+                    let _ = out.ask(.Reply { to: e.id, outcome: .Refused { why: "The Mac app cannot change $key yet." } })
+                    return
+                }
+            }
+        }
+        if e.with.get_view("tab") is .Some(t) { let _ = out.ask(.Side(if t.as_bool() ?? false { .Visuals } else { .Library })) }
+        if e.with.get_view("select") is .Some(n) { b.picked = (n.as_u64() ?? 1).saturating_sub(1); b.tab = "In piece" }
+        let asked = town.paint.number(e.with,"behindStrength",strength.to_f64()).to_f32()
+        strength = std.f32.max(0.1,std.f32.round(ui.clamp01(asked)*100.0)/100.0)
+        outcome = .Done
+    }
+    let _ = out.ask(.Reply { to: e.id, outcome: move outcome })
+}

@@ -1,0 +1,220 @@
+namespace town.visuals
+
+// One whole-pixel read of the finished picture. Coordinates here start at the top left.
+priv const MIRROR: str = "
+// Film grain after folding. The page uses random tiles; here the pixel and
+// the frame choose the same bell-shaped noise, overlay and lift of the blacks.
+static float speck(thread uint &s) {
+    s = s * 747796405u + 2891336453u;
+    uint n = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return float((n >> 22u) ^ n) / 4294967296.0f;
+}
+fragment float4 mirror(float4 pos [[position]], texture2d<float, access::read> layer [[texture(0)]],
+                       constant uint &folds [[buffer(0)]], constant float4 &ground [[buffer(1)]],
+                       constant float2 &film [[buffer(2)]]) {
+    uint2 p = uint2(pos.xy);
+    if (folds > 0u) p.x = min(p.x, layer.get_width() - 1u - p.x);
+    if (folds == 2u) p.y = min(p.y, layer.get_height() - 1u - p.y);
+    float4 c = layer.read(p);
+    if (film.x > 0.01f) {
+        uint seed = uint(pos.x) + 971u * uint(pos.y) + as_type<uint>(film.y);
+        float bell = speck(seed);
+        bell += speck(seed);
+        bell += speck(seed);
+        float3 noise = float3(saturate(0.5f + (bell / 3.0f - 0.5f) * 1.7f));
+        noise.r += (speck(seed) - 0.5f) * 0.08f;
+        noise.g += (speck(seed) - 0.5f) * 0.08f;
+        noise.b += (speck(seed) - 0.5f) * 0.08f;
+        float lift = speck(seed);
+        float amount = film.x * clamp(float(layer.get_width()) / 800.0f, 0.45f, 1.0f);
+        c.rgb = saturate(c.rgb + amount * (0.8f * min(c.rgb, 1.0f - c.rgb) * (2.0f * saturate(noise) - 1.0f) + 0.06f * lift * lift * lift));
+    }
+    if (ground.a < 1.0f) c.rgb = mix(ground.rgb, c.rgb, ground.a);
+    return c;
+}
+"
+
+@repr(transparent) @derive(Copy)
+pub struct Object { priv raw: u64 }
+const NIL: Object = Object { raw: 0 }
+priv const RGBA8: u64 = 70
+priv const RGBA8_SRGB: u64 = 71
+
+pub extern service Metal {
+    fn pool() -> u64 = "objc_autoreleasePoolPush"
+    fn drain(pool: u64) = "objc_autoreleasePoolPop"
+    fn keep(o: Object) -> Object = "objc_retain"
+    fn drop(o: Object) = "objc_release"
+    fn device() -> Option<Object> = "MTLCreateSystemDefaultDevice"
+    @objc_class("NSString") fn string() -> Object
+    @objc("alloc") fn alloc(cls: Object) -> Object
+    @objc("initWithBytes:length:encoding:") fn init(o: Object, @ptr bytes: [u8], n: u64, encoding: u64) -> Object
+    @objc("localizedDescription") fn description(error: Object) -> Object
+    @objc("UTF8String") fn utf8(o: Object) -> std.ffi.CStr
+    @objc_class("MTLCompileOptions") fn options() -> Object
+    @objc("new") fn make(cls: Object) -> Object
+    @objc("setMathMode:") fn math(o: Object, mode: u64)
+    @objc("setMathFloatingPointFunctions:") fn functions(o: Object, mode: u64)
+    @objc("newLibraryWithSource:options:error:") fn library(device: Object, source: Object, options: Object, mut error: Option<Object>) -> Option<Object>
+    @objc("newFunctionWithName:") fn function(lib: Object, name: Object) -> Option<Object>
+    @objc_class("MTLRenderPipelineDescriptor") fn pipeline_desc() -> Object
+    @objc("setVertexFunction:") fn vertex(o: Object, f: Object)
+    @objc("setFragmentFunction:") fn fragment(o: Object, f: Object)
+    @objc("colorAttachments") fn colours(o: Object) -> Object
+    @objc("objectAtIndexedSubscript:") fn at(o: Object, index: u64) -> Object
+    @objc("setPixelFormat:") fn format(o: Object, fmt: u64)
+    @objc("setBlendingEnabled:") fn blend(o: Object, yes: u8)
+    @objc("setDestinationRGBBlendFactor:") fn add(o: Object, factor: u64)
+    @objc("newRenderPipelineStateWithDescriptor:error:") fn pipeline(device: Object, desc: Object, mut error: Option<Object>) -> Option<Object>
+    @objc_class("MTLTextureDescriptor") fn texture_desc() -> Object
+    @objc("texture2DDescriptorWithPixelFormat:width:height:mipmapped:") fn texture(cls: Object, fmt: u64, w: u64, h: u64, mip: u8) -> Object
+    @objc("setUsage:") fn usage(desc: Object, bits: u64)
+    @objc("newTextureWithDescriptor:") fn target(device: Object, desc: Object) -> Option<Object>
+    @objc("newTextureViewWithPixelFormat:") fn alias(texture: Object, fmt: u64) -> Option<Object>
+    @objc_class("NSHashTable") fn table() -> Object
+    @objc("weakObjectsHashTable") fn weak(cls: Object) -> Object
+    @objc("addObject:") fn watch(table: Object, o: Object)
+    @objc("anyObject") fn reader(table: Object) -> Option<Object>
+    @objc("newCommandQueue") fn queue(device: Object) -> Option<Object>
+    @objc("commandBuffer") fn buffer(queue: Object) -> Option<Object>
+    @objc("status") fn status(buffer: Object) -> u64
+    @objc("error") fn error(buffer: Object) -> Option<Object>
+    @objc("commit") fn commit(buffer: Object)
+    @objc_class("MTLRenderPassDescriptor") fn pass_desc() -> Object
+    @objc("renderPassDescriptor") fn pass(cls: Object) -> Object
+    @objc("setTexture:") fn attach(o: Object, texture: Object)
+    @objc("setLoadAction:") fn load(o: Object, action: u64)
+    @objc("setStoreAction:") fn store(o: Object, action: u64)
+    @objc("renderCommandEncoderWithDescriptor:") fn encoder(buffer: Object, desc: Object) -> Option<Object>
+    @objc("setRenderPipelineState:") fn use_pipeline(encoder: Object, pipeline: Object)
+    @objc("setFragmentBytes:length:atIndex:") fn bytes(encoder: Object, @ptr bytes: [u8], n: u64, index: u64)
+    @objc("newBufferWithBytes:length:options:") fn copy(device: Object, @ptr bytes: [u8], n: u64, options: u64) -> Option<Object>
+    @objc("setFragmentBuffer:offset:atIndex:") fn bind(encoder: Object, data: Object, offset: u64, index: u64)
+    @objc("setFragmentTexture:atIndex:") fn read(encoder: Object, texture: Object, index: u64)
+    @objc("drawPrimitives:vertexStart:vertexCount:") fn draw(encoder: Object, primitive: u64, start: u64, count: u64)
+    @objc("endEncoding") fn end(encoder: Object)
+}
+
+fn Object.empty(o: Object) -> bool { o.raw == 0 }
+fn Object.release(o: Object) needs { Metal } { if !o.empty() { Metal.drop(o) } }
+fn Object.handle(o: Object) -> u64 { o.raw }
+fn Object.message(o: Object) -> str needs { Metal } {
+    if o.empty() { return "Metal returned no object" }
+    Metal.utf8(o).to_str() catch { _ => "Metal returned an unreadable message" }
+}
+
+priv fn string(s: str) -> Object needs { Metal } { Metal.init(Metal.alloc(Metal.string()), s, s.len(), 4) }
+
+@derive(Copy)
+struct Rig { device: Object = NIL, queue: Object = NIL, dusk: Object = NIL, mirror: Object = NIL, reason: Object = NIL }
+
+fn Rig.close(r: Rig) needs { Metal } {
+    r.dusk.release(); r.mirror.release(); r.queue.release(); r.device.release(); r.reason.release()
+}
+
+priv fn pipeline(device: Object, lib: Object, name: str, blend: bool, mut error: Option<Object>) -> Object needs { Metal } {
+    let desc = Metal.make(Metal.pipeline_desc())
+    defer Metal.drop(desc)
+    let vs = string("shader_vs")
+    let fs = string(name)
+    defer Metal.drop(vs)
+    defer Metal.drop(fs)
+    let .Some(vertex) = Metal.function(lib, vs) else { return NIL }
+    defer Metal.drop(vertex)
+    let .Some(fragment) = Metal.function(lib, fs) else { return NIL }
+    defer Metal.drop(fragment)
+    Metal.vertex(desc, vertex)
+    Metal.fragment(desc, fragment)
+    let colour = Metal.at(Metal.colours(desc), 0)
+    Metal.format(colour, RGBA8)
+    if blend { Metal.blend(colour, 1); Metal.add(colour, 1) }
+    Metal.pipeline(device, desc, mut error) ?? NIL
+}
+
+fn compile() -> Rig needs { Metal } {
+    let pool = Metal.pool()
+    defer Metal.drain(pool)
+    let source = try {
+        let sh = shader.load_source("dusk", town.paint.DUSK)?
+        town.paint.with_map(sh.msl()?)?
+    } catch { shader.Error { msg, line } => return Rig { reason: string("Dusk line $line: $msg") } }
+    source.push(MIRROR)
+    let code = string(source)
+    defer Metal.drop(code)
+    let options = Metal.make(Metal.options())
+    defer Metal.drop(options)
+    Metal.math(options, 0) // MTLMathModeSafe
+    Metal.functions(options, 1) // MTLMathFloatingPointFunctionsPrecise
+    let .Some(device) = Metal.device() else { return Rig { reason: string("No Metal device") } }
+    let r = Rig { device }
+    let error: Option<Object> = .None
+    if Metal.library(r.device, code, options, mut error) is .Some(lib) {
+        defer Metal.drop(lib)
+        r.dusk = pipeline(r.device, lib, "shader_fs", true, mut error)
+        if !r.dusk.empty() { r.mirror = pipeline(r.device, lib, "mirror", false, mut error) }
+        if !r.mirror.empty() { r.queue = Metal.queue(r.device) ?? NIL }
+    }
+    if r.queue.empty() {
+        r.reason = match error {
+            .Some(e) => Metal.keep(Metal.description(e))
+            .None => string("Could not make the Dusk pipelines or command queue")
+        }
+    }
+    r
+}
+
+fn texture(r: Rig, w: u64, h: u64) -> Object needs { Metal } {
+    let desc = Metal.texture(Metal.texture_desc(), RGBA8, w, h, 0)
+    Metal.usage(desc, 1 | 4 | 16) // shader read, render target, texture view
+    Metal.target(r.device, desc) ?? NIL
+}
+
+// Paint and bend in screen values. Only the window samples in linear light.
+fn texture_view(target: Object) -> Object needs { Metal } { Metal.alias(target, RGBA8_SRGB) ?? NIL }
+
+priv fn begin(buffer: Object, target: Object, pipeline_state: Object) -> Object needs { Metal } {
+    let pass = Metal.pass(Metal.pass_desc())
+    let colour = Metal.at(Metal.colours(pass), 0)
+    Metal.attach(colour, target)
+    Metal.load(colour, 2) // clear to black
+    Metal.store(colour, 1)
+    let .Some(encoder) = Metal.encoder(buffer, pass) else { return NIL }
+    Metal.use_pipeline(encoder, pipeline_state)
+    encoder
+}
+
+fn submit(r: Rig, f: town.paint.Frame, w: u64, h: u64, target: Object, scratch: Object) -> Object needs { Metal } {
+    let .Some(buffer) = Metal.buffer(r.queue) else { return NIL }
+    // The command buffer retains its own immutable copy through completion.
+    let frame = f.uniforms(w,h)
+    let .Some(data) = Metal.copy(r.device,frame,frame.len(),0) else { return NIL }
+    defer data.release()
+    let paint = begin(buffer, if f.finish() { scratch } else { target }, r.dusk)
+    if paint.empty() { return NIL }
+    Metal.bind(paint,data,0,0)
+    for layer in f.layers {
+        let params = town.paint.packed(layer)
+        Metal.bytes(paint, params, params.len(), 1)
+        Metal.draw(paint, 3, 0, 3)
+    }
+    Metal.end(paint)
+    if f.finish() {
+        let bend = begin(buffer, target, r.mirror)
+        if bend.empty() { return NIL }
+        let folds: [u8; 4] = [f.folds.to_u8(), 0, 0, 0]
+        Metal.bytes(bend, folds, 4, 0)
+        let ground = Vec.filled(16, 0u8)
+        for i in 0..3 { ground.put_u32_le(i*4, std.f32.to_bits(f.ground[i].to_f32()/255.0)) }
+        ground.put_u32_le(12, std.f32.to_bits(f.strength))
+        Metal.bytes(bend, ground, 16, 1)
+        let film = Vec.filled(8,0u8)
+        film.put_u32_le(0,std.f32.to_bits(f.grain))
+        film.put_u32_le(4,std.f32.to_bits(f.time))
+        Metal.bytes(bend,film,8,2)
+        Metal.read(bend, scratch, 0)
+        Metal.draw(bend, 3, 0, 3)
+        Metal.end(bend)
+    }
+    Metal.commit(buffer)
+    Metal.keep(buffer)
+}

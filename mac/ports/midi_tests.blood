@@ -1,0 +1,53 @@
+namespace town.ports
+
+priv fn keys(ask: town.desk.Ask, expected: [u8]) -> bool {
+    let .MidiIn { port, bytes } = ask else { return false }
+    port == "Keys" && std.bytes.eq(bytes, expected)
+}
+
+test "running status, program changes and sysex cross packets; clocks pass at once" {
+    let s = State {}
+    let out = town.desk.Asks.new(.Ports, 1)
+    s.list([Source { id: 10, name: "Keys" }], mut out)
+    s.receive(10, [0x92, 60, 0xf8], mut out)
+    assert out.all.len() == 1 && keys(out.all[0].ask, [0xf8])
+    s.receive(10, [100, 60], mut out)
+    s.receive(10, [0, 0xc1, 7, 8, 0xf0, 1], mut out)
+    s.receive(10, [2, 0xf7, 4], mut out)
+    assert out.all.len() == 6
+    assert keys(out.all[1].ask, [0x92, 60, 100])
+    assert keys(out.all[2].ask, [0x92, 60, 0])
+    assert keys(out.all[3].ask, [0xc1, 7])
+    assert keys(out.all[4].ask, [0xc1, 8])
+    assert keys(out.all[5].ask, [0xf0, 1, 2, 0xf7])
+}
+
+test "an oversized sysex is dropped whole and the next message gets through" {
+    let s = State {}
+    let out = town.desk.Asks.new(.Ports, 1)
+    s.list([Source { id: 10, name: "Keys" }], mut out)
+    s.receive(10, [0xf0], mut out)
+    s.receive(10, std.Vec.zeroed_u8(65535), mut out)
+    s.receive(10, [0xf7, 0xf2, 1, 2], mut out)
+    assert out.all.len() == 1 && keys(out.all[0].ask, [0xf2, 1, 2])
+}
+
+test "only the missing input goes away, once, and a picked name can return" {
+    let s = State {}
+    let out = town.desk.Asks.new(.Ports, 1)
+    let a = Source { id: 10, name: "Keys" }
+    let b = Source { id: 11, name: "Pads" }
+    s.list([a.clone()], mut out)
+    s.receive(10, [0x90, 60], mut out)
+    s.list([a, b.clone()], mut out)
+    s.receive(10, [100], mut out)
+    s.list([b.clone()], mut out)
+    s.list([b], mut out)
+    s.choose(.Named("Keys"), mut out)
+    s.list([Source { id: 12, name: "Keys" }], mut out)
+    s.receive(12, [0x90, 61, 100], mut out)
+    assert out.all.len() == 4
+    assert out.all[1].ask is .MidiGone { port: "Keys" }
+    assert out.all[2].ask is .MidiGone { port: "Pads" }
+    assert keys(out.all[3].ask, [0x90, 61, 100])
+}

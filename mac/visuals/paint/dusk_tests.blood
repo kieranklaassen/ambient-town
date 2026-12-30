@@ -1,0 +1,89 @@
+namespace town.paint
+
+test "both ways of drawing Dusk can read its shader" {
+    let sh = shader.load_source("dusk", DUSK)?
+    let msl = sh.msl()?
+    let patched = with_map(msl)?
+    assert patched.split(READ).len() == 2 && patched.replace(READ,STUB) == msl
+    assert (with_map(patched) catch { _ => "" }) == ""
+    assert (with_map("$msl$msl") catch { _ => "" }) == ""
+    let pixels: Vec<u8> = []
+    for i in 0..2 {
+        let layer = values(Signals {}, i.to_f64(), 0.5, 0.7, 0.0, shader.vf(4, 0.35, 0.0, 0.0, 0.0), 1.0, false)
+        assert packed(layer).len() == 144
+        sh.render_cpu(layer, 4, 4, 0.0, mut pixels)?
+        assert pixels.len() == 64 && pixels[3] == 255
+    }
+}
+
+test "held starts just after Frame, with four bands or one colour or cell to a row" {
+    let s = Signals { map: Vec.filled(8192,0u8) }
+    s.bands[15] = 0.375
+    s.map[8191] = 193
+    let set = std.json.Value.parse(r#"{"grain":0,"list":[{"kind":"dot-screen","variation":1}]}"#)?
+    let f = frame(set,s,0.0,Map.new())
+    assert !f.finish() && f.layers[0][19].f0 == 1.0f32
+    let bytes = f.uniforms(640,360)
+    assert bytes.len() == 32+16*(4+5+2048)
+    assert std.bytes.load_u32_le(bytes,32+15*4) == std.f32.to_bits(0.375)
+    assert std.bytes.load_u32_le(bytes,32+8*16) == std.f32.to_bits(s.kind_colours[12])
+    assert std.bytes.load_u32_le(bytes,bytes.len()-4) == std.f32.to_bits(193.0/255.0)
+    f.strength = 0.7
+    assert f.finish()
+}
+
+test "a pad halfway through its attack after a long frame" {
+    let score = std.json.decode<town.score.Score>(r#"{
+      "format":3,"id":"piece","name":"test","transport":{"loop":{"enabled":true,"lengthSec":32},"quantize":"off"},
+      "tempo":[],"master":{"level":1,"inserts":[]},"sources":[{"id":"s","meta":{"colour":1}}],
+      "tracks":[{"kind":"audio","id":"a","name":"track","destination":{"kind":"master"},
+        "strip":{"inserts":[],"sends":[]},"clips":[{"id":"one","sourceId":"s","startSec":0,"offsetSec":0,
+        "durationSec":4,"fadeInSec":0,"fadeOutSec":0,"fadeCurve":"linear","gainDb":-9,
+        "meta":{"paint":{"rows":2,"fadeIn":2}}}]}],
+      "elementTracks":[],"groups":[],"returns":[],"lanes":[],"modulators":[],"routes":[],"scenes":[],"slots":[]}"#)?
+    let s = Signals {}
+    let hit: f64 = -1000.0
+    let flares: Vec<Flare> = []
+    let levels = follow(mut s, mut hit, score, 1.0, town.desk.Perform { levels: Map.new() }, 0.2, flares, true)
+    // VisualFollower.step in live-mix, with heard: null.
+    assert levels.get("one")? == 0.4 && s.time == 0.1 && s.place == 0.03125
+    assert s.energy == 1.0 && s.space == 0.5 && s.tone == 0.5
+    assert std.f64.abs(s.travel - 0.08327480185073348) < 1e-9
+    assert std.f64.abs(s.mix - 0.17977092591575886) < 1e-9
+    assert std.f64.abs(s.pad - 0.3994909464794641) < 1e-9
+    assert std.f64.abs(s.low - 0.3574801981449127) < 1e-7
+    assert std.f64.abs(s.high - 0.0073169320821762085) < 1e-7
+    assert s.kind_colours[3] == 0.37254903f32
+    // VisualFollower.step, then cue() with Math.random fixed at 0.5 and another step.
+    let i = (30*64+1)*4
+    assert s.map[i] == 52 && s.map[i+1] == 99 && s.map[i+2] == 92 && s.map[i+3] == 141
+    assert s.map[(30*64+8)*4+3] == 65
+    let f = Follower { signals: move s }
+    f.cue(0.5)
+    let _ = follow(mut f.signals, mut hit, score, 1.0, town.desk.Perform { levels: Map.new() }, 0.2, f.flares, true)
+    let j = (16*64+2)*4
+    assert f.signals.map[j] == 148 && f.signals.map[j+1] == 68 && f.signals.map[j+2] == 60 && f.signals.map[j+3] == 190
+    assert f.signals.map[(17*64+3)*4+3] == 93
+}
+
+test "the sky comes in in an eighth of a beat, the fold in a beat" {
+    assert presence(0.0, 0.0, 4.0, true) == 0.0
+    assert presence(0.0625, 0.0, 4.0, true) == 0.5
+    assert presence(0.125, 0.0, 4.0, true) == 1.0
+    assert presence(0.125, 0.0, 4.0, false) == 0.125
+    assert presence(3.75, 0.0, 4.0, true) == 0.25
+    assert presence(4.0, 0.0, 4.0, false) == 0.0
+    assert folds(0.15) == 0 && folds(0.151) == 1
+    assert folds(0.6) == 1 && folds(0.601) == 2
+}
+
+test "an unknown kind stays in the file and off the screen" {
+    let raw = r#"{"list":[{"kind":"later","extra":1.20},{"kind":"mirror"},{"kind":"dusk","lane":2,"variation":1},{"kind":"dusk","knobs":{"size":{"value":0.8,"follows":"place"}}}]}"#
+    let set = std.json.Value.parse(raw)?
+    let f = frame(set, Signals { place: 0.25 }, 0.0, Map.new())
+    assert f.layers.len() == 2 && f.folds == 1
+    assert f.layers[0][10].f0 == 0.2f32 && f.layers[1][9].f0 == 1.0f32
+    assert set.encode() == raw
+    assert !has_picture(.None)
+    assert !has_picture(.Some(std.json.Value.parse(r#"{"visuals":{"list":[{"kind":"later"}]}}"#)?))
+}
