@@ -49,9 +49,29 @@ fn State.start(mut s: State, score: town.score.Score, move requested: Option<Set
     s.result = .None
 }
 
+pub fn State.configure(mut s: State, score: town.score.Score, move settings: Settings) needs { std.sys.Env, std.sys.Fs } {
+    if s.phase is .Some(_) || check(settings, max_export_passes(score.transport.brace.length_sec ?? 32.0)) is .Some(_) { return }
+    s.settings = move settings
+    s.keep()
+}
+
+// CallOff acknowledges the request. Only the original Bounce answer means the writer is done.
+pub fn State.call_off(mut s: State, mut out: town.desk.Asks) {
+    if s.phase == .Some(.Rendering) && !s.cancelling {
+        s.cancelling = true
+        let _ = out.ask(.CallOff)
+    }
+}
+
 pub fn State.answer(mut s: State, move answer: town.desk.Answer, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>, bench: Bench) needs { std.sys.Fs } {
     if s.asked != answer.id { return }
     let .Some(job) = s.waiting.take() else { return }
+    if s.cancelling {
+        s.cancelling = false
+        discard_render(job.path)
+        s.complete(.Failed("The export was called off."), mut out)
+        return
+    }
     if answer.outcome is .Refused { why } {
         discard_render(job.path)
         s.complete(.Failed(why.clone()), mut out)

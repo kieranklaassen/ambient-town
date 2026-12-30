@@ -208,6 +208,8 @@ pub enum Ask {
     Keys(town.desk.Keys)
     /// What `takes` wants to hear from now on, in place of what it heard before. It comes as `Heard`, also while the piece stands still.
     Listen { from: Vec<town.desk.From> }
+    /// The names of the available inputs, even when the Mac found none.
+    InputDevices(Vec<str>)
     /// Opens the input `slot`, 0 or 1, on a device by CoreAudio's name for it, or closes it when none is named.
     Input { slot: u32, device: Option<str>, channels: town.desk.Channels }
     /// How loud an input is, from 0 to 2, and whether the piece makes room for it.

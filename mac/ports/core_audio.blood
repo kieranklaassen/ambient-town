@@ -64,6 +64,7 @@ priv const DEVICES: u32 = 0x64657623
 priv const DEFAULT_IN: u32 = 0x64496e20
 priv const DEFAULT_OUT: u32 = 0x644f7574
 priv const RATE: u32 = 0x6e737274
+priv const NAME: u32 = 0x6c6e616d
 
 priv fn data(id: u32, address: Property) -> Vec<u8> needs { CoreAudio } {
     let n: u32 = 0
@@ -122,7 +123,7 @@ fn State.access(s: State) -> Permission needs { CoreAudio } {
     }
 }
 
-fn State.devices(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) needs { CoreAudio, CoreMidi, std.os.Libc } {
+fn State.devices(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) needs { CoreAudio, CoreMidi, std.os.Libc, std.sys.Fs, std.sys.Env } {
     if s.audio_wake is .Some(fd) {
         let bytes = std.Vec.zeroed_u8(1024)
         let _ = std.os.Libc.read(fd, mut bytes) catch { _ => 0 }
@@ -136,13 +137,15 @@ fn State.devices(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) ne
     for i in 0..ids.len() / 4 {
         let id = std.bytes.load_u32_le(ids, i * 4)
         let .Some(uid) = label(id, 0x75696420) else { continue }
-        let name = label(id, 0x6c6e616d) ?? uid.clone()
+        let name = label(id, NAME) ?? uid.clone()
         let transport = number(id, 0x7472616e)
         let lower = std.text.lower(name)
         let bluetooth = transport == 0x626c7565 || transport == 0x626c6561 || std.text.contains(lower, "airpods") || std.text.contains(lower, "bluetooth")
-        // A Bluetooth device can enter call mode without changing the list.
+        // Renames and Bluetooth call mode need not change the device list.
         if s.audio_writer >= 0 && !s.watched.contains(id) {
-            let _ = CoreAudio.watch(id, Property { selector: RATE }, CoreAudio.listener().raw(), s.audio_writer.to_u64())
+            for selector in [RATE, NAME] {
+                let _ = CoreAudio.watch(id, Property { selector }, CoreAudio.listener().raw(), s.audio_writer.to_u64())
+            }
         }
         watched.push(id)
         let rate = data(id, Property { selector: RATE })
@@ -160,5 +163,7 @@ fn State.devices(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) ne
     }
     s.watched = move watched
     let permission = s.access()
+    let before = s.audio.choices.clone()
     s.audio.refresh(move inputs, move outputs, permission, desk, mut out)
+    if before != s.audio.choices { s.keep() }
 }
