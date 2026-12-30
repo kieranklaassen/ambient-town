@@ -92,7 +92,16 @@ pub fn Engine.lay(mut _e: town.engine.Engine, _perform: town.desk.Perform) needs
 pub fn Engine.hear(mut _e: town.engine.Engine, move _frames: town.sound.Frames) needs { std.Unsafe } {}
 pub fn Engine.hush(mut _e: town.engine.Engine) needs { std.Unsafe } {}
 
-pub fn Engine.levels(_e: town.engine.Engine, mut _into: Map<str, town.desk.Level>) needs { std.Unsafe } {}
+/// Peaks of the last rendered block. Both sides are published in one word.
+pub fn Engine.levels(e: town.engine.Engine, mut into: Map<str, town.desk.Level>) needs { std.Unsafe } {
+    into.clear()
+    for id in e.graph.meters.keys_view() {
+        if e.graph.meters.get_cloned(id) is .Some(slot) {
+            let pair = heard(slot, 0)
+            into.insert(id.clone(), town.desk.Level { left: std.f32.from_bits((pair & 0xFFFFFFFF).to_u32()), right: std.f32.from_bits((pair >> 32).to_u32()) })
+        }
+    }
+}
 
 /// Starts to keep what comes from there, and hands it back at the end.
 pub fn Engine.record(mut _e: town.engine.Engine, _from: town.desk.From) needs { std.Unsafe } {}
@@ -115,7 +124,7 @@ pub fn Engine.bounce(e: town.engine.Engine, score: town.score.Score, clips: [str
     let done: u64 = 0
     while done < count + g.delay {
         let n = std.num.min(BLOCK, count + g.delay - done)
-        at = mix(g.root, at, l, r, n)
+        at = mix(g.root, at, l, r, n, true, false)
         for i in 0..n {
             if done + i >= g.delay { out.left.push(read(l, i)); out.right.push(read(r, i)) }
         }
