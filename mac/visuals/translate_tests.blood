@@ -1,0 +1,21 @@
+namespace town.visuals
+
+test "every style in the browser has a shader the translator can read" {
+    provide { std.sys.Host } {
+        let book = std.json.decode<Book>(STYLES)?
+        let count: u64 = 0
+        for style in book.styles {
+            if style.group == "bends" { continue }
+            let source = std.sys.Fs.read_text("visuals/shaders/${style.id}.wgsl")?
+            let metal = town.paint.translate(source) catch {
+                town.paint.Unsupported { line, text } => {
+                    std.sys.Stdio.eprintln("${style.id}:$line: $text")
+                    ""
+                }
+            }
+            assert metal.contains("fragment float4 picture(") && !metal.contains("@next")
+            count += 1
+        }
+        assert count == 241
+    }
+}

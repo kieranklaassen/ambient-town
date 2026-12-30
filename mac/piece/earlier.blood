@@ -1,0 +1,118 @@
+namespace town.piece
+
+priv fn knee_db(x: f64, threshold: f64, k: f64) -> f64 {
+    20.0 * (threshold + (1.0 - std.f64.exp(-k * (x - threshold))) / k).log10()
+}
+
+/// The old browser compressor added back part of what its curve took off at full scale.
+priv fn added_db(db: f64, knee: f64, ratio: f64) -> f64 {
+    let start = std.f64.pow(10.0, db / 20.0)
+    let end = std.f64.pow(10.0, (db + knee) / 20.0)
+    let after = end * 1.001
+    let low = 0.1
+    let high = 10000.0
+    let k = 5.0
+    for _ in 0..15 {
+        let slope = (knee_db(after, start, k) - knee_db(end, start, k)) / (20.0 * after.log10() - 20.0 * end.log10())
+        if slope < 1.0 / ratio { high = k } else { low = k }
+        k = std.f64.sqrt(low * high)
+    }
+    if end > 1.0 { -0.6 * knee_db(1.0, start, k) } else { -0.6 * (knee_db(end, start, k) - (db + knee) / ratio) }
+}
+
+priv fn carried(param: str, old: f64, added: f64) -> f64 {
+    if param == "q" { return nearest(std.f64.pow(10.0, std.num.clamp(old, 0.1, 20.0) / 20.0) * 10000.0) / 10000.0 }
+    nearest(std.num.clamp(std.num.clamp(old, 0.0, 24.0) + added, 0.0, 24.0) * 100.0) / 100.0
+}
+
+priv fn migrate(mut ops: Vec<town.score.Operation>, s: town.score.Score, versions: std.json.Value, d: town.score.Device) {
+    let kind = match d.device_id { "dattorro" => "plate-reverb", "zita-rev1" => "hall-reverb", "limiter-1176" => "fet-limiter", _ => d.device_id.clone() }
+    if kind != d.device_id {
+        let device = d.clone()
+        device.device_id = kind.clone()
+        ops.push(.ReplaceDevice { id: d.id.clone(), device })
+        // A device replacement drops its automation, but a renamed device still owns it.
+        for i in 0..s.lanes.len() {
+            if s.lanes[i].target is .Device { device, .. } && device == d.id { ops.push(.AddLane { lane: s.lanes[i].clone(), index: .Some(i) }) }
+        }
+        for i in 0..s.routes.len() {
+            if s.routes[i].target is .Device { device, .. } && device == d.id { ops.push(.AddRoute { route: s.routes[i].clone(), index: .Some(i) }) }
+        }
+        return
+    }
+    if figure(versions, kind, 1.0) >= 2.0 { return }
+    let preset = d.preset ?? ""
+    let added = 0.0
+    let param = "q"
+    let old = 0.0
+    let named = -1.0
+    if kind == "compressor" {
+        param = "makeupDb"
+        let preset_values: (f64, f64, f64, f64, f64) = match preset {
+            "Gentle" => (-18.0, 12.0, 2.0, 2.0, 5.51)
+            "Voice" => (-20.0, 6.0, 4.0, 4.0, 11.85)
+            "Glue" => (-12.0, 10.0, 1.5, 1.0, 2.35)
+            "Limit" => (-6.0, 0.0, 20.0, 0.0, 3.42)
+            _ => (-24.0, 30.0, 12.0, 0.0, 0.0)
+        }
+        let (db, knee, ratio, makeup, now) = preset_values
+        added = added_db(std.num.clamp(d.params.get_cloned("threshold") ?? db, -100.0, 0.0),
+            std.num.clamp(d.params.get_cloned("knee") ?? knee, 0.0, 40.0), std.num.clamp(d.params.get_cloned("ratio") ?? ratio, 1.0, 20.0))
+        old = d.params.get_cloned(param) ?? makeup
+        if !d.params.contains(param) { named = now }
+    } else if kind == "filter" {
+        let shape = match preset { "Band-pass telephone" => 2.0, "Presence peak" => 5.0, _ => 0.0 }
+        if nearest(d.params.get_cloned("type") ?? shape) > 1.0 { return }
+        old = d.params.get_cloned(param) ?? (match preset { "Low-pass gentle" => 0.5, "Band-pass telephone" => 2.0, "Presence peak" => 1.0, _ => std.f64.sqrt(0.5) })
+    } else { return }
+    let next = carried(param, old, added)
+    if next != named { ops.push(.SetParam { device: d.id.clone(), param: param.clone(), value: next }) }
+    for i in 0..s.lanes.len() {
+        let .Device { device, param: key, .. } = s.lanes[i].target else { continue }
+        if device != d.id || key != param { continue }
+        let lane = s.lanes[i].clone()
+        if lane.default_value.is_some() || lane.breakpoints.is_empty() { lane.default_value = .Some(carried(param, lane.default_value ?? 0.0, added)) }
+        for j in 0..lane.breakpoints.len() { lane.breakpoints[j].value = carried(param, lane.breakpoints[j].value, added) }
+        ops.push(.RemoveLane { id: lane.id.clone() })
+        ops.push(.AddLane { lane, index: .Some(i) })
+    }
+}
+
+priv fn current_settings(s: town.score.Score) -> Vec<town.score.Operation> fails { Refused } {
+    let ops: Vec<town.score.Operation> = []
+    let versions = entry(s.meta, "deviceVersions")
+    for d in s.master.inserts { migrate(mut ops, s, versions, d) }
+    for t in s.tracks {
+        if t is .Instrument { device, .. } { migrate(mut ops, s, versions, device) }
+        for d in strip_of(t).inserts { migrate(mut ops, s, versions, d) }
+    }
+    for g in s.groups { for d in g.strip.inserts { migrate(mut ops, s, versions, d) } }
+    for r in s.returns {
+        migrate(mut ops, s, versions, r.device)
+        for d in r.strip.inserts { migrate(mut ops, s, versions, d) }
+    }
+    let updated = fields(versions)
+    let kinds: Vec<str> = ["compressor", "filter"]
+    for kind in kinds { if figure(versions, kind, 1.0) < 2.0 { updated.insert(kind.clone(), std.json.Value.from_u64(2)) } }
+    let data = value(move updated)
+    if !alike(data, versions) { ops.push(.SetMeta { patch: member("deviceVersions", move data) }) }
+    let pan = entry(s.meta, "oneChannel")
+    if figure(pan, "pan", 0.0) < 2.0 {
+        let m = fields(pan)
+        m.insert("pan", std.json.Value.from_u64(2))
+        let _ = m.shift_remove("unheard")
+        let unheard: Vec<str> = []
+        if depth_of(s) == 0.0 {
+            for t in s.tracks {
+                if t is .Audio { id, clips, .. } && brush(id) is .Some(key) {
+                    let n = sample_number(key)
+                    if n >= FACTORY && n < 2 * FACTORY { continue }
+                    if clips.find_index({ c => c.pan.is_none() }).is_some() { unheard.push(id.clone()) }
+                }
+            }
+        }
+        if !unheard.is_empty() { m.insert("unheard", json(unheard)?) }
+        ops.push(.SetMeta { patch: member("oneChannel", value(move m)) })
+    }
+    ops
+}

@@ -10,6 +10,7 @@ pub struct Job {
     pub shift: i64
     pub bpm: Option<f64>
     pub tuning: str
+    pub take: Option<Result<Vec<u8>, town.library.RenderError>> = .None
 }
 
 /// Rendered audio and visual shape returned for one source.
@@ -78,21 +79,27 @@ priv fn run_job(
     let has_bpm = false
     let moves_with_key = false
     let outcome: Result<town.library.Ready, town.library.RenderError> = try {
-        let id = parse_factory_url(job.url)?
-        let sounds = match bank {
-            .Ok(m) => m
-            .Err(e) => fail e.clone()
+        let frames = match job.take {
+            .Some(.Err(e)) => fail e.clone()
+            .Some(.Ok(bytes)) => read_take(bytes, job.url)?
+            .None => {
+                let id = parse_factory_url(job.url)?
+                let sounds = match bank {
+                    .Ok(m) => m
+                    .Err(e) => fail e.clone()
+                }
+                let .Some(recipe_view) = sounds.get_view_str(id) else { fail town.library.RenderError.NoSuchSound { url: job.url.clone() } }
+                let recipe = recipe_view.to_owned()
+                has_bpm = recipe.bpm.is_some()
+                moves_with_key = sound_moves_with_key(recipe)
+                validate_recipe_tuning(recipe, job.tuning)?
+                let cat = match catalog {
+                    .Ok(c) => c
+                    .Err(e) => fail e.clone()
+                }
+                render_recipe_with(recipe, job.shift, job.bpm, cat, sounds_dir, job.url)?
+            }
         }
-        let .Some(recipe_view) = sounds.get_view_str(id) else { fail town.library.RenderError.NoSuchSound { url: job.url.clone() } }
-        let recipe = recipe_view.to_owned()
-        has_bpm = recipe.bpm.is_some()
-        moves_with_key = sound_moves_with_key(recipe)
-        validate_recipe_tuning(recipe, job.tuning)?
-        let cat = match catalog {
-            .Ok(c) => c
-            .Err(e) => fail e.clone()
-        }
-        let frames = render_recipe_with(recipe, job.shift, job.bpm, cat, sounds_dir, job.url)?
         let shape = town.library.describe_audio(frames)
         town.library.Ready { frames: move frames, shape: move shape }
     }
@@ -132,6 +139,9 @@ pub enum Msg {
     Changed
     /// Looks for finished renders while jobs are in flight.
     Check
+    PickMode(town.library.Mode)
+    PickVisuals
+    Say(town.pro.Info)
 }
 
 @derive(Eq)
@@ -156,6 +166,7 @@ priv struct Flight {
 
 pub struct State {
     pub ready: bool = false
+    pub mode: town.library.Mode = .Samples
     /// Last render failure reason by source id, so a row can show it.
     pub failed: Map<str, str> = Map.new()
     priv done: Map<str, DoneRender> = Map.new()
@@ -167,9 +178,6 @@ pub struct State {
 pub fn State.new() -> town.library.State {
     town.library.State {}
 }
-
-/// Draws the browser, 280 points wide. It draws nothing until this part is built.
-pub fn draw(_s: town.library.State, _desk: town.desk.Town, mut _v: ui.View<town.library.Msg>) {}
 
 priv fn normalized_bpm(piece: town.score.Document) -> Option<f64> {
     match piece_bpm(piece) {
@@ -209,14 +217,17 @@ priv fn schedule_check(mut s: town.library.State, mut cmds: ui.Cmds<town.library
 priv fn sync_sources(mut s: town.library.State, desk: town.desk.Town, bench: town.library.Bench, mut cmds: ui.Cmds<town.library.Msg>) {
     let piece = desk.piece
     let piece_num = piece.number
-    let shift = piece_transpose(piece)
-    let bpm = normalized_bpm(piece)
+    let key = piece_transpose(piece)
+    let tempo = normalized_bpm(piece)
     prune_missing(mut s, piece.session.score.sources)
 
     for i in 0..piece.session.score.sources.len() {
         let src = piece.session.score.sources[i]
         let .Some(url) = src.url else { continue }
-        let tuning = piece_source_tuning(piece, src.id)
+        let recorded = url.starts_with("take:")
+        let shift = if recorded { 0i64 } else { key }
+        let bpm = if recorded { Option<f64>.None } else { tempo }
+        let tuning = if recorded { "" } else { piece_source_tuning(piece, src.id) }
         if s.done.get_view_str(src.id) is .Some(d) {
             if done_matches(d, piece_num, url, shift, bpm, tuning) { continue }
         }
@@ -231,6 +242,7 @@ priv fn sync_sources(mut s: town.library.State, desk: town.desk.Town, bench: tow
             shift
             bpm
             tuning
+            take: if recorded { .Some(try take_asset(piece, url)) } else { .None }
         }
         if bench.jobs.try_send(move job).is_ok() {
             let _ = s.in_flight.insert(src.id.clone(), move flight)
@@ -249,6 +261,12 @@ priv fn find_source_url(sources: [town.score.Source], id: str) -> Option<str> {
 
 pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.Bench, move msg: town.library.Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<town.library.Msg>) needs { std.sys.Fs, std.sys.Env } {
     match move msg {
+        .PickMode(mode) => {
+            s.mode = mode
+            if desk.side is .Visuals { let _ = out.ask(.Side(.Library)) }
+        }
+        .PickVisuals => { let _ = out.ask(.Side(.Visuals)) }
+        .Say(info) => { let _ = out.ask(.Say { title: move info.title, text: move info.text }) }
         .Begin => {
             s.ready = true
             sync_sources(mut s, desk, bench, mut cmds)
@@ -278,7 +296,7 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
                 if res.piece != piece_num { continue }
                 let .Some(cur_url) = find_source_url(piece.session.score.sources, res.source) else { continue }
                 if cur_url != res.url { continue }
-                let cur_tuning = piece_source_tuning(piece, res.source)
+                let cur_tuning = if cur_url.starts_with("take:") { "" } else { piece_source_tuning(piece, res.source) }
                 if res.tuning != cur_tuning || (res.moves_with_key && res.shift != cur_shift) || (res.has_bpm && res.bpm != cur_bpm) {
                     need_resync = true
                     continue

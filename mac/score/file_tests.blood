@@ -1,0 +1,44 @@
+namespace town.score
+
+test "a wrapped piece keeps the take, the shared sound file and what a newer writer added" {
+    provide { std.sys.Host } {
+        let s = Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
+        s.extra.fields.insert("future", .Bool { value: true })
+        s.made = std.json.Value.parse(r#"[{"new":[1,2]}]"#)?
+        s.takes = std.json.Value.parse(r#"[{"uid":"a","mic":3},{"uid":"silent"}]"#)?
+        s.files = .Some(std.json.Value.parse(r#"[{"uid":"b","name":"B.OGG","extra":42},{"uid":"b","name":"B.OGG"}]"#)?)
+        let takes: Map<str, Vec<u8>> = Map.new()
+        let files: Map<str, Vec<u8>> = Map.new()
+        takes.insert("a", [1,2,3]); files.insert("b", [4,5])
+        let wrap = zip.Archive.new()
+        wrap.put("folder/Rain.ambient", s.pack(takes, files)?, .Stored)?
+        wrap.put("__MACOSX/._Rain.ambient", "hidden", .Stored)?
+        let doc = Document.read(wrap.to_bytes())?
+        assert doc.assets.len() == 2 && doc.assets.contains("audio/files/b.ogg")
+        doc.assets.insert("notes", [9])
+        doc.session.saved_at = .Str { value: "later" }
+        let read = Document.read(doc.write()?)?
+        assert read.audio("a") == .Some([1u8,2,3]) && read.audio("silent").is_none()
+        assert read.sound_file("b") == .Some([4u8,5]) && read.assets.get_cloned("notes") == .Some([9u8])
+        assert read.session.saved_at.as_str() == .Some("later") && read.session.score == s.score
+        assert read.session.extra == s.extra && read.session.made == s.made
+        assert read.session.takes == std.json.Value.parse(r#"[{"uid":"a","mic":3,"file":"audio/a.wav"},{"uid":"silent"}]"#)?
+        assert read.session.files == .Some(std.json.Value.parse(r#"[{"uid":"b","name":"B.OGG","extra":42,"file":"audio/files/b.ogg"},{"uid":"b","name":"B.OGG","file":"audio/files/b.ogg"}]"#)?)
+    }
+}
+
+test "a missing, damaged, newer or ambiguous session tells the listener which it is" {
+    let wrong = zip.Archive.new()
+    wrong.put("session.json", "{}", .Stored)?
+    assert try { let _ = Session.read(wrong.to_bytes())?; false } catch { e => e is .NotASession { reason: .NotFound } }
+    let broken = zip.Archive.new()
+    broken.put("session.json", "{", .Stored)?
+    assert try { let _ = Session.read(broken.to_bytes())?; false } catch { e => e is .NotASession { reason: .Damaged { .. } } }
+    let newer = zip.Archive.new()
+    newer.put("session.json", r#"{"format":"ambient-town-session","version":4}"#, .Stored)?
+    assert try { let _ = Session.read(newer.to_bytes())?; false } catch { e => e is .TooNew { version: 4 } }
+    let many = zip.Archive.new()
+    many.put("A.ambient", broken.to_bytes(), .Stored)?
+    many.put("B.AMBIENT", newer.to_bytes(), .Stored)?
+    assert try { let _ = Session.read(many.to_bytes())?; false } catch { e => e is .NotASession { reason: .SeveralSessions } }
+}
