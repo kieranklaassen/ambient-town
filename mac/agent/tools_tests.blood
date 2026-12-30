@@ -47,6 +47,9 @@ test "an errand keeps its arguments and the three kinds of answer" {
         let dial = r#"{"dial":"energy","value":73}"#
         s.receive(desk, message(5, "set_dial", dial), mut out, 0)
         assert out.all[4].ask is .Have { part: .Play, tool: "set_dial", with } && with == json(dial)
+        let vibe = r#"{"amount":0.25}"#
+        s.receive(desk, message(6, "set_vibe", vibe), mut out, 0)
+        assert out.all[5].ask is .Have { part: .Field, tool: "set_vibe", with } && with == json(vibe)
     }
 }
 

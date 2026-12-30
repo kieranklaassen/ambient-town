@@ -169,9 +169,9 @@ unchanged depth, age and seed, and where a request for several undos stops.
 | save_now | yes | Waits for the app's recovery copy. Success and refusal checked through the door on a Mac. |
 | set_tape_speed | no | The app accepts Tape but Engine.tape does nothing. |
 | set_start | part | Read, another start, a named hall, plain and undo ran through the door on a Mac. Field refuses space `plugin`. |
-| set_vibe | no | The engine has no vibe processing. |
+| set_vibe | part | Field receives the original arguments, including an amount without a new id. Checked the route on Linux, not the sound. |
 
-**Routed to other parts.** These 209 tools go to the parts in `routes.blood`.
+**Routed to other parts.** These 212 tools go to the parts in `routes.blood`.
 Field handles select_stroke, set_paint_tool, set_start and set_timeline_view in part;
 Visuals handles get_visuals, list_visual_styles and show_visuals; Ports handles
 export_audio; Takes handles set_recording, set_keep_source, keep_played,
