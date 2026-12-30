@@ -5,6 +5,8 @@ const RATE: f64 = 48000.0
 
 pub struct Engine {
     priv clock: u64, priv folder: str, priv catalog: town.sound.Catalog, priv speakers: bool = false
+    priv last_order: u64 = 0
+    priv listen_at: u64 = 0, priv listening: Vec<town.desk.From> = [], priv waiting: Vec<u64> = []
     priv sources: Map<str, u64>, priv graph: Heap, priv retired: Vec<Heap>
 }
 
@@ -16,7 +18,13 @@ pub fn Engine.offline(sounds: str, catalog: town.sound.Catalog) -> Engine needs 
 /// Opens the way to the speakers. `sounds` is the folder with the compiled sounds.
 pub fn Engine.new(sounds: str) -> town.engine.Engine needs { town.sound.Library, town.sound.Dsp, town.engine.Core, town.engine.CoreCallback, town.engine.Symbols, std.Unsafe } fails { town.engine.Failed } {
     let e = Engine.offline(sounds, town.sound.Catalog { sounds: [] })
-    town.engine.start(e.clock, RATE)?
+    e.last_order = e.clock + QUEUE * 8
+    let thread: u64 = 0
+    if Symbols.launch(mut thread, 0, Symbols.devices().raw(), e.clock) != 0 {
+        tell(e.clock, PROBLEM, 4)
+        return move e
+    }
+    let _ = Symbols.detach(thread)
     e.speakers = true
     move e
 }
@@ -84,18 +92,18 @@ pub fn Engine.forget(mut e: town.engine.Engine, source: str) needs { std.Unsafe 
 }
 
 pub fn Engine.play(mut e: town.engine.Engine, from: f64) needs { std.Unsafe } {
-    order(e.clock, .Some(frame(from)), .None, true)
+    order(e.clock, .Some(frame(from)), .None, true, false)
 }
 pub fn Engine.stop(mut e: town.engine.Engine) needs { std.Unsafe } {
-    order(e.clock, .None, .Some(0), false)
+    order(e.clock, .None, .Some(0), false, false)
 }
 pub fn Engine.seek(mut e: town.engine.Engine, sec: f64) needs { std.Unsafe } {
-    order(e.clock, .Some(frame(sec)), .None, (word(request(e.clock, word(e.clock, ORDER)), 0) & 1) != 0)
+    order(e.clock, .Some(frame(sec)), .None, (word(request(e.clock, word(e.clock, ORDER)), 0) & 1) != 0, true)
 }
 
 /// Change the counted pass without rewinding the audio thread by a block.
 pub fn Engine.go(mut e: Engine, pass: u64) needs { std.Unsafe } {
-    order(e.clock, .None, .Some(pass), (word(request(e.clock, word(e.clock, ORDER)), 0) & 1) != 0)
+    order(e.clock, .None, .Some(pass), (word(request(e.clock, word(e.clock, ORDER)), 0) & 1) != 0, false)
 }
 
 /// The first pass after Stop is zero.
@@ -141,17 +149,10 @@ pub fn Engine.levels(e: town.engine.Engine, mut into: Map<str, town.desk.Level>)
     }
 }
 
-/// What to listen to from now on, in place of what it was.
-pub fn Engine.listen(mut _e: town.engine.Engine, _from: [town.desk.From]) needs { std.Unsafe } {}
 /// Opens an input, 0 or 1, or closes it when no device is named. macOS may take a while to allow it.
 pub fn Engine.input(mut _e: town.engine.Engine, _slot: u32, _device: Option<str>, _channels: town.desk.Channels) needs { std.Unsafe } {}
 pub fn Engine.input_set(mut _e: town.engine.Engine, _slot: u32, _gain: f64, _over: bool) needs { std.Unsafe } {}
 pub fn Engine.input_state(_e: town.engine.Engine, _slot: u32) -> town.desk.Input needs { std.Unsafe } { .Off }
-/// Picks where the sound goes and its buffer, and says what the device gave.
-pub fn Engine.output(mut _e: town.engine.Engine, _device: Option<str>, _frames: Option<u32>) -> town.desk.Output needs { std.Unsafe } { town.desk.Output {} }
-
-/// What came since the last call.
-pub fn Engine.heard(mut _e: town.engine.Engine) -> Vec<town.desk.Heard> needs { std.Unsafe } { [] }
 
 /// Says where the plug-in for a device of the piece is reached (`town.sound.link_play`), or that it is gone.
 pub fn Engine.plug(mut _e: town.engine.Engine, _device: str, _link: Option<u64>) needs { std.Unsafe } {}
@@ -166,9 +167,11 @@ pub fn Engine.bounce(e: town.engine.Engine, score: town.score.Score, clips: [str
 
 fn nothing() -> town.sound.Frames { town.sound.Frames { rate: RATE, left: [], right: [] } }
 
-/// Only for a desk made with `offline`, never while the Mac owns the callback.
+/// The live desk lives until process exit. Ask its worker to close the unit without waiting.
 pub fn Engine.finish(move e: Engine) needs { town.sound.Library, std.Unsafe } {
-    if e.speakers { return }
+    if e.speakers { tell(e.clock, QUIT, 1); return }
+    for p in e.waiting { town.sound.Library.free(p) }
+    if e.listen_at != 0 { town.sound.Library.free(e.listen_at) }
     for slot in e.sources.values_view() { unpin(word(slot, 0)); town.sound.Library.free(slot) }
     for old in e.retired { old.release() }
     e.graph.release()

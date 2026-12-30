@@ -70,6 +70,15 @@ test "the town piece plays through its group with a missing insert or a compiled
         if file != "" {
             std.sys.Stdio.eprintln("$seconds seconds in $elapsed seconds")
             std.sys.Fs.write(file, wave(out))?
+            let quiet = Engine.offline("", town.sound.Catalog { sounds: [] })
+            quiet.show(session.score, town.sound.Catalog { sounds: [] })
+            let buffer = town.sound.Library.zeroed(BLOCK, 8)
+            for _ in 0..4800 { live(quiet.clock, buffer, buffer + BLOCK * 4, BLOCK) }
+            let began = std.sys.Clock.now()
+            for _ in 0..22500 { live(quiet.clock, buffer, buffer + BLOCK * 4, BLOCK) }
+            let cost = (std.sys.Clock.now() - began).to_f64() / 1000000000.0
+            std.sys.Stdio.eprintln("60 seconds stopped without libraries in $cost seconds")
+            town.sound.Library.free(buffer); quiet.finish()
         }
         e.finish()
     } }

@@ -16,6 +16,9 @@ pub extern service Core {
     fn format(unit: u64, id: u32, scope: u32, element: u32, value: Format, size: u32) -> i32 = "AudioUnitSetProperty"
     fn initialize(unit: u64) -> i32 = "AudioUnitInitialize"
     fn start(unit: u64) -> i32 = "AudioOutputUnitStart"
+    fn stop(unit: u64) -> i32 = "AudioOutputUnitStop"
+    fn uninit(unit: u64) -> i32 = "AudioUnitUninitialize"
+    fn dispose(unit: u64) -> i32 = "AudioComponentInstanceDispose"
 }
 
 pub extern service CoreCallback {
@@ -24,6 +27,9 @@ pub extern service CoreCallback {
 
 pub extern service Symbols {
     @c_symbol("town_render") fn render() -> std.ffi.CFn<fn(u64, u64, u64, u32, u32, u64) -> i32>
+    @c_symbol("town_devices") fn devices() -> std.ffi.CFn<fn(u64) -> u64>
+    fn launch(mut thread: u64, attrs: u64, proc: u64, context: u64) -> i32 = "pthread_create"
+    fn detach(thread: u64) -> i32 = "pthread_detach"
 }
 
 pub enum Failed { NoOutput { code: i32 }, NoSound }
@@ -39,7 +45,8 @@ const AGE: u64 = 6
 const SAFE: u64 = 7
 const ROUND: u64 = 8
 const PLAYING: u64 = 9
-const CLOCK_WORDS: u64 = 20
+const LOAD: u64 = 20
+const CLOCK_WORDS: u64 = 28
 
 @inline @overflow(wrap)
 fn word(e: u64, i: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(e + i * 8).read() }
@@ -56,18 +63,20 @@ fn tell(e: u64, i: u64, v: u64) needs { std.Unsafe } {
 }
 
 @derive(Copy)
-struct Place { at: u64, pass: u64 = 0, jump: bool = false }
+struct Place { at: u64, pass: u64 = 0, jump: bool = false, seek: bool = false, listen: u64 = 0 }
 
 fn request(e: u64, serial: u64) -> u64 { e + (10 + (serial % 2) * 5) * 8 }
 
 /// Keep the serial of the last change to each coordinate. If a go arrives
 /// while the callback takes a seek, it neither loses nor repeats the seek.
-fn order(e: u64, at: Option<u64>, pass: Option<u64>, play: bool) needs { std.Unsafe } {
+fn order(e: u64, at: Option<u64>, pass: Option<u64>, play: bool, seek: bool) needs { std.Unsafe } {
     let serial = word(e, ORDER)
     let old = request(e, serial)
     let next = request(e, serial + 1)
     std.sync.fence(std.sync.Ordering.Release)
-    put(next, 0, if play { 1 } else { 0 })
+    let flags: u64 = if play { 1 } else { 0 }
+    if seek || (at is .None && (word(old, 0) & 2) != 0) { flags += 2 }
+    put(next, 0, flags)
     put(next, 1, at ?? word(old, 1))
     put(next, 2, pass ?? word(old, 2))
     put(next, 3, if at is .Some { serial + 1 } else { word(old, 3) })
@@ -92,9 +101,10 @@ fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
         flags = word(e, PLAYING)
     } else if serial != taken {
         here.jump = true
-        if seek > taken { here.at = target }
+        if seek > taken { here.at = target; here.seek = (flags & 2) != 0 }
         if go > taken { here.pass = round }
     }
+    here.listen = heard(e, LISTEN)
     let graph = heard(e, NEXT)
     if graph != 0 {
         let prior = word(e, SEEN)
@@ -114,7 +124,9 @@ fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
         put(e, AGE, elapsed)
     } else {
         for i in 0..n { write(l, i, 0.0); write(r, i, 0.0) }
+        end_block(begin_block(here.listen, here, n, 0, Tempo {}, false))
     }
+    tell(e, ACK, here.listen)
     put(e, PLAYING, flags)
     tell(e, FRAME, here.at)
     tell(e, ROUND, here.pass)
@@ -125,7 +137,8 @@ fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
 /// `io` is an AudioBufferList with one buffer for each side.
 @c_fn("town_render")
 pub fn render(context: u64, _flags: u64, _time: u64, _bus: u32, frames: u32, io: u64) -> i32 {
-    provide { std.Unsafe } { provide { town.sound.Dsp } {
+    provide { std.Unsafe } { provide { town.sound.Dsp, Timer } {
+        let start = now()
         let l = word(io, 2)
         let r = word(io, 4)
         let done: u64 = 0
@@ -134,20 +147,21 @@ pub fn render(context: u64, _flags: u64, _time: u64, _bus: u32, frames: u32, io:
             live(context, l + done * 4, r + done * 4, n)
             done += n
         }
+        let end = now()
+        if start > 0 && end > start && done > 0 {
+            let cost = (end - start).to_f64() * RATE / (done.to_f64() * 1000000000.0)
+            let old = std.f64.from_bits(word(context, LOAD))
+            tell(context, LOAD, std.f64.to_bits(if old == 0.0 { cost } else { old + (cost - old) * 0.05 }))
+        }
     } }
     0
 }
 
-priv fn good(code: i32) fails { Failed } { if code != 0 { fail .NoOutput { code } } }
+@repr(C) @derive(Copy)
+struct Stamp { sec: u64 = 0, ns: u64 = 0 }
+extern service Timer { fn time(clock: i32, mut stamp: Stamp) -> i32 = "clock_gettime" }
 
-/// Starts the sound. It goes on until the app ends.
-fn start(e: u64, rate: f64) needs { Core, CoreCallback, Symbols } fails { Failed } {
-    let component = Core.find(0, Description { kind: 0x61756F75, subtype: 0x64656620, maker: 0x6170706C })
-    if component == 0 { fail .NoOutput { code: 0 } }
-    let unit: u64 = 0
-    good(Core.make(component, mut unit))?
-    good(Core.format(unit, 8, 1, 0, Format { rate, id: 0x6C70636D, flags: 41, packet: 4, frames: 1, frame: 4, channels: 2, bits: 32 }, 40))?
-    good(CoreCallback.callback(unit, 23, 1, 0, Callback { proc: Symbols.render().raw(), context: e }, 16))?
-    good(Core.initialize(unit))?
-    good(Core.start(unit))?
+priv fn now() -> u64 needs { Timer } {
+    let t = Stamp {}
+    if Timer.time(4, mut t) == 0 { t.sec * 1000000000 + t.ns } else { 0 }
 }

@@ -10,7 +10,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Put the playhead somewhere, and it stays there | seek | part | Audio clips only. |
 | Jump back to the start of the piece | seek | part | Audio clips only. |
 | Read or change the pass | set_pass | part | `Engine.pass` and `Engine.go` work in the callback tests on Linux. The app still has to connect them to the desk. Stop resets the count; seek keeps it. There is no separate pause order. |
-| Give a sound its own loop length | set_realign | part | Audio tracks count their own passes. Level automation is not wired yet. |
+| Give a sound its own loop length | set_realign | part | Audio tracks count their own passes. Lane lengths round to the nearest sample, less than a sample from today's app in the first passes (0.2–0.6 samples measured in the third), drifting by up to half a sample per pass. Level automation is not wired yet. |
 | Set the piece's seed | set_seed | part | Stroke chance uses the seed and the counted pass. The Linux tests check draws against live-mix, including non-ASCII stroke ids. |
 | Push and pull the tape: play a little faster or slower, by hand | set_tape_speed | no |  |
 | Hear a click on every count of the bar while the piece plays | set_time | no |  |
@@ -22,6 +22,24 @@ edits to chance, turn and direction on a sounding wave. A cut with unchanged
 placement keeps one filter and gives the bits of the uncut stroke. Two
 different levels cross over five milliseconds. These checks have not run
 on a Mac yet.
+
+## Output and listening
+
+| What a person does | Agent's tools | Works | What is missing |
+|---|---|---|---|
+| Pick the output device and buffer | set_audio_output, get_audio_output | part | The device worker has a Linux test with a blocked open, two more choices, a failed start and a disappearing device. CoreAudio itself needs a Mac check. The app has to poll `output_state` and show `output_error`. |
+| See how much of its time the sound thread uses | get_performance | part | `load` measures the callback as a fraction of its period. Tested with a 2,048-frame call on Linux. The app has to read it. |
+| Record the live input | set_recording | no | No input unit or clock correction yet. The two input taps get silence. |
+
+On Linux, `listen` and `heard` carry ten seconds per source. When full,
+the ring keeps the oldest unread sound. The next `first` shows the gap.
+Tests cover stopped sound, seeks to the same place, loop and tempo changes,
+and finger events with and without a compiled instrument. `Painted` listens
+to the `clips` group. Strip taps hear the fader before mute. `Master` hears
+the mix before the first active limiter with auto gain, or after the last
+insert otherwise. Each tap subtracts the delay up to that point. Speed is
+one until tape is wired. These are callback tests, not a recording made in
+the Mac app.
 
 ## Mixer
 
