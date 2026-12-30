@@ -1,0 +1,33 @@
+namespace town.field
+
+/// Points in the paint pane, not the window. The rulers sit outside it.
+@derive(Copy)
+struct Pane { w: f32, h: f32, second: f32, row: f32, scroll: f32 }
+
+fn pane(w: f32, h: f32, seconds: f32, zoom: f32, scroll: f32) -> Pane {
+    let room = if h < 240.0 { h + 1.0 } else { h }
+    let row = if h <= 0.0 { 20.0f32 } else { std.num.max(5.0f32, (room / 24.0).to_u64().to_f32()) }
+    Pane { w, h, second: w * zoom / seconds, row, scroll }
+}
+
+fn Pane.x(p: Pane, sec: f32) -> f32 { sec * p.second - p.scroll }
+fn Pane.sec(p: Pane, x: f32) -> f32 { (x + p.scroll) / p.second }
+fn Pane.y(p: Pane, row: f32) -> f32 { row * p.row }
+fn Pane.row_at(p: Pane, y: f32) -> u64 { std.num.min(23u64, (y / p.row).to_u64()) }
+
+/// Seconds per label and per short tick. Fractions need more room than whole seconds.
+fn ruler_scale(second: f32) -> (f32, f32) {
+    if !(second > 0.0) { return (2.0, 1.0) }
+    let steps: [(f32, f32); 15] = [
+        (0.01, 0.005), (0.02, 0.01), (0.05, 0.01), (0.1, 0.05), (0.2, 0.1), (0.5, 0.1),
+        (1.0, 0.5), (2.0, 1.0), (5.0, 1.0), (10.0, 5.0), (15.0, 5.0), (30.0, 10.0),
+        (60.0, 15.0), (120.0, 30.0), (300.0, 60.0)
+    ]
+    for (step, minor) in steps {
+        let needed: f32 = if step < 1.0 { 96.0 } else { 44.0 }
+        if step * second >= needed { return (step, minor) }
+    }
+    let step: f32 = 600.0
+    while step * second < 44.0 { step *= 2.0 }
+    (step, step / 2.0)
+}
