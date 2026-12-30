@@ -237,6 +237,106 @@ test "Escape at the window calls off a fader in the hand, and is left alone othe
     }
 }
 
+test "a menu is shut once the window turns, and the same button then opens it again" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        let _ = send(mut s, desk, .ToggleMenu(.File))
+        assert menu_open(s, desk)
+        desk.turns += 1
+        assert !menu_open(s, desk)
+        assert hears(s, desk, input(.Key { key: .Escape, repeat: false })) is .Pass
+        let _ = send(mut s, desk, .ToggleMenu(.File))
+        assert menu_open(s, desk)
+        let _ = send(mut s, desk, .ToggleMenu(.File))
+        assert !menu_open(s, desk)
+    }
+}
+
+test "File closes on a choice or Escape at the window, and Save As asks for a fresh path" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        let _ = send(mut s, desk, .ToggleMenu(.File))
+        assert s.menu is .File
+        let .Send(msg) = hears(s, desk, input(.Key { key: .Escape, repeat: false })) else { assert false; return }
+        assert send(mut s, desk, move msg).all.len() == 0
+        assert s.menu is .None
+        let _ = send(mut s, desk, .ToggleMenu(.File))
+        assert send(mut s, desk, .SaveAs).all[0].ask is .SaveAs { path: .None }
+        assert s.menu is .None
+        assert send(mut s, desk, .NewPiece).all[0].ask is .New
+        assert send(mut s, desk, .OpenPiece).all[0].ask is .Open { path: .None }
+        assert send(mut s, desk, .SavePiece).all[0].ask is .Save
+        assert send(mut s, desk, .OpenSheet { sheet: .Export, title: "Export" }).all[0].ask is .Show(.Export)
+    }
+}
+
+test "Play pauses while playing; Stop again rewinds; Loop is an edit and Pass is not" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        assert send(mut s, desk, .Play).all[0].ask is .Play
+        assert send(mut s, desk, .Stop).all[0].ask is .Seek { sec } && sec == 0.0
+        desk.playing = .Playing
+        assert send(mut s, desk, .Play).all[0].ask is .Stop
+        assert send(mut s, desk, .Stop).all[0].ask is .Stop
+        assert send(mut s, desk, .GoPass(1)).all[0].ask is .Round { pass: 1 }
+        let out = send(mut s, desk, .ToggleLoop)
+        let .Edit(edit) = out.all[0].ask else { assert false; return }
+        assert edit.operations[0] is .SetLoop { enabled: .Some(false), length_sec: .Unchanged }
+    }
+}
+
+test "Keep and its five sources go to Takes" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        let keep = send(mut s, desk, .KeepNow)
+        let .Have { part: .Takes, tool, with } = keep.all[0].ask else { assert false; return }
+        assert tool == "keep_played" && std.json.encode(with) == "{}"
+        for id in ["played", "keys", "input", "strokes", "mix"] {
+            let out = send(mut s, desk, .PickKeepSource(id.clone()))
+            let .Have { part: .Takes, tool: name, with: args } = out.all[0].ask else { assert false; return }
+            assert name == "set_keep_source" && std.json.encode(args) == "{\"from\":\"$id\"}"
+        }
+    }
+}
+
+test "A minor keeps the other half of the key; Slendro puts the scale in the same undo step" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        let s = State {}
+        assert send(mut s, desk, .ChangeKey(.Root(9))).all.len() == 0
+        for i in 0u64..3 {
+            let (msg, json): (Msg, str) = match i {
+                0 => (.ChangeKey(.Root(2)), r#"{"key":{"root":2,"scale":"minor"}}"#)
+                1 => (.ChangeKey(.Scale("major")), r#"{"key":{"root":9,"scale":"major"}}"#)
+                _ => (.ChangeKey(.Tuning("slendro")), r#"{"tuning":{"name":"slendro"},"key":{"root":9,"scale":"major-pentatonic"}}"#)
+            }
+            let out = send(mut s, desk, move msg)
+            assert out.all.len() == 1
+            let .Edit(edit) = out.all[0].ask else { assert false; return }
+            assert edit.operations.len() == 1
+            let .SetMeta { patch } = edit.operations[0] else { assert false; return }
+            assert std.json.encode(patch) == json
+        }
+    }
+}
+
+test "the playhead reads hundredths or the beat of the piece, never a bar after the end" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        assert clock(desk.piece.session.score, 12.34) == ("0:12", ".34", "0:32", false)
+        desk.piece.session.score.meta = .Some(std.json.Value.parse(r#"{"time":{"by":"bpm","beats":4,"unit":4}}"#)?)
+        desk.piece.session.score.tempo = [town.score.Tempo { at_sec: 0.0, bpm: 120.0 }]
+        assert clock(desk.piece.session.score, 2.625) == ("2.2", ".2", "16 bars", true)
+        assert clock(desk.piece.session.score, 32.0) == ("16.4", ".4", "16 bars", true)
+        desk.piece.session.score.meta = .Some(std.json.Value.parse(r#"{"time":{"by":"bpm","beats":6,"unit":8},"length":{"bars":3}}"#)?)
+        assert clock(desk.piece.session.score, 1.75) == ("2.2", ".1", "4 bars", true)
+    }
+}
+
 test "S solos the selected sound only with computer keys off; the function keys stop after Mic" {
     provide { std.sys.Host } {
         let desk = test_town()?
