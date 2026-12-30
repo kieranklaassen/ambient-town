@@ -65,34 +65,45 @@ priv fn change(a: Audio, tool: str, args: std.json.Value, mut c: AudioChoices) -
 }
 
 pub fn State.audio_errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, permission: Permission, mut out: town.desk.Asks) needs { std.sys.Fs, std.sys.Env } {
-    let next = s.audio.choices.clone()
-    let error: Option<str> = if e.tool == "measure_latency" { .Some("The audio engine cannot measure round-trip latency yet.") } else { change(s.audio, e.tool, e.with, mut next) }
+    let error = s.apply_audio(e.tool, e.with, permission, .Some(e.id), mut out)
     if error is .Some(why) { let _ = out.ask(.Reply { to: e.id, outcome: .Refused { why: why.clone() } }); return }
+    if s.audio.pending == .Some(e.id) { return }
+    let result = if e.tool == "get_audio_output" || e.tool == "set_audio_output" { s.audio.describe_output(desk.output) } else { s.audio.describe_input(desk) }
+    let _ = out.ask(.Reply { to: e.id, outcome: .Told(move result) })
+}
+
+fn State.apply_audio(mut s: State, tool: str, args: std.json.Value, permission: Permission, reply: Option<u64>, mut out: town.desk.Asks) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    if tool == "measure_latency" { return .Some("The audio engine cannot measure round-trip latency yet.") }
+    let next = s.audio.choices.clone()
+    if change(s.audio, tool, args, mut next) is .Some(why) { return .Some(why.clone()) }
     // The person can revoke access in System Settings without changing devices.
     if !s.audio.asking && s.audio.permission != permission {
         s.audio.permission = permission
         if permission != .Granted { s.audio.requested = false; s.audio.route(mut out) }
     }
-    if e.tool == "set_live_input" {
-        let enabled = (e.with.get("enabled") ?? .Null).as_bool() == .Some(true)
-        if enabled && permission_error(s.audio.permission) is .Some(why) {
-            let _ = out.ask(.Reply { to: e.id, outcome: .Refused { why: why.clone() } })
-            return
-        }
+    if tool == "set_live_input" {
+        let enabled = (args.get("enabled") ?? .Null).as_bool() == .Some(true)
+        if enabled && permission_error(s.audio.permission) is .Some(why) { return .Some(why.clone()) }
         if s.audio.pending.take() is .Some(to) {
             let _ = out.ask(.Reply { to, outcome: .Refused { why: "The live input request was replaced while macOS was asking." } })
         }
         s.audio.requested = enabled
         if enabled && s.audio.permission == .Unknown {
             s.audio.asking = true
-            s.audio.pending = .Some(e.id)
-            return
+            s.audio.pending = reply
+            return .None
         }
     }
-    if next != s.audio.choices { s.audio.choices = move next; s.keep() }
-    if std.text.starts_with(e.tool, "set_") { s.audio.route(mut out) }
-    let result = if e.tool == "get_audio_output" || e.tool == "set_audio_output" { s.audio.describe_output(desk.output) } else { s.audio.describe_input(desk) }
-    let _ = out.ask(.Reply { to: e.id, outcome: .Told(move result) })
+    if next != s.audio.choices {
+        if next.first != s.audio.choices.first { next.first_name = .None }
+        if next.second != s.audio.choices.second { next.second_name = .None }
+        if next.output != s.audio.choices.output { next.output_name = .None }
+        next.names(s.audio.inputs, s.audio.outputs)
+        s.audio.choices = move next
+        s.keep()
+    }
+    if std.text.starts_with(tool, "set_") { s.audio.route(mut out) }
+    .None
 }
 
 priv fn ms(seconds: f64) -> f64 { (seconds * 10000.0).round() / 10.0 }
@@ -114,7 +125,10 @@ fn Audio.describe_input(a: Audio, desk: town.desk.Town) -> std.json.Value {
     if desk.inputs[0] is .Refused { why } { error = .Some(why.clone()) }
     w.field("error", error)
     if a.asking && a.requested { w.field_str("waitingFor", "Waiting for microphone permission.") }
-    else if first is .None { w.field_str("waitingFor", "The input device is not connected.") }
+    else if first is .None {
+        let name = c.first_name ?? "The input device"
+        w.field_str("waitingFor", "$name is not connected.")
+    }
     else if a.requested && desk.inputs[0] is .Off { w.field_str("waitingFor", "The engine has not opened the input.") }
     else if desk.inputs[0] is .Opening { w.field_str("waitingFor", "The input is opening.") }
     w.key("second")
@@ -139,7 +153,10 @@ fn Audio.describe_input(a: Audio, desk: town.desk.Town) -> std.json.Value {
                     else if first is .Some(d) && d.device_id == c.second { "That is the device the first input is on. Pick another." }
                     else if a.second is .Some(_) { "The engine has not opened the second input." }
                     else if c.second == "any" { "No other input device is plugged in." }
-                    else { "That device is not plugged in. It plays in once it is back." }
+                    else {
+                        let name = c.second_name ?? "That device"
+                        "$name is not plugged in. It plays in once it is back."
+                    }
                 w.field_str("waitingFor", reason)
             }
         }
@@ -182,7 +199,10 @@ fn Audio.describe_output(a: Audio, given: town.desk.Output) -> std.json.Value {
     w.end_object()
     for d in a.outputs { w.value(d) }
     w.end_array()
-    if c.output != "system" && listed(a.outputs, c.output) is .None { notes.push("The chosen output is not connected: the sound goes to the system output until it is back.") }
+    if c.output != "system" && listed(a.outputs, c.output) is .None {
+        let name = c.output_name ?? "The chosen output"
+        notes.push("$name is not connected: the sound goes to the system output until it is back.")
+    }
     if a.speakers() is .Some(d) {
         w.field_str("requestedDeviceId", d.device_id)
         if d.nominal_rate > 0.0 && d.nominal_rate < 32000.0 {

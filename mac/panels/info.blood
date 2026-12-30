@@ -48,7 +48,6 @@ priv fn paragraph_key_badge(paragraph: str) -> Option<str> {
 
 /// Draws the info view in the corner under the browser (fixed 280 x 160 pt, matching today's left column).
 pub fn info(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.panels.Msg>) {
-    if desk.tab is .Mix && s.bottom { return }
     info_box(s, desk, mut v)
 }
 

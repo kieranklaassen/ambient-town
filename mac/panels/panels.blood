@@ -776,18 +776,16 @@ pub fn bottom(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pa
     }
 }
 
+/// Draws the menu that is open, over all of the window. The app calls it last.
+pub fn menus(_s: town.panels.State, _desk: town.desk.Town, mut _v: ui.View<town.panels.Msg>) {}
+
 /// Draws the sheets `Settings`, `Shortcuts` and `Find`.
 pub fn sheet(_s: town.panels.State, _desk: town.desk.Town, mut _v: ui.View<town.panels.Msg>) {}
 
 pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<town.panels.Msg>) {
     match move msg {
-        .Begin | .WatchPeaks => {
-            sync_peaks(mut s, desk)
-            // Each watch draws the window. While nothing sounds, four a second will do.
-            let sounds = !(desk.playing is .Stopped)
-            desk.levels.for_each { _, level => if level.left > 0.0 || level.right > 0.0 { sounds = true } }
-            cmds.after(std.time.millis(if sounds { 33 } else { 250 }), .WatchPeaks)
-        }
+        // The app sends `WatchPeaks` each time it has read the levels.
+        .Begin | .WatchPeaks => sync_peaks(mut s, desk)
         .ScrollMix(x) => s.scroll = x
         .ComputerKeys => {
             let with = parse_json_or_null(if desk.keys.computer { r#"{"on":false}"# } else { r#"{"on":true}"# })

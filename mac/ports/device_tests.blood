@@ -27,9 +27,20 @@ test "old MIDI and export choices survive adding audio; only the output starts o
         let s = State {}
         s.restore()
         assert s.input == .Named("Push") && s.settings.passes == 3 && s.audio.choices == AudioChoices {}
+        let unnamed = r#"{"midi":"Push","settings":{"format":"both","shape":"loop","passes":3,"fadeSec":20,"fadeIn":"off","fadeInSec":30},"audio":{"first":"a","channels":"left","recordWithEffects":true,"layerFadeDb":0,"secondOn":false,"second":"b","secondChannels":"right","level":1,"voiceOver":false,"output":"a","buffer":"min"}}"#
+        std.sys.Fs.write("$folder/ports.json", std.bytes.of_str(unnamed))?
+        s.restore()
+        assert s.audio.choices == AudioChoices { first: "a", channels: "left", second: "b", second_channels: "right", output: "a" }
         let out = town.desk.Asks.new(.Ports, 10)
+        s.audio.refresh([], audio_pair(), .Granted, desk, mut out)
+        assert out.all.any({ r => r.ask is .Output { device: .Some("a"), frames: .None } })
+        assert out.all.any({ r => r.ask is .InputDevices(names) && names.is_empty() })
+        out.all.clear()
         s.audio.refresh(audio_pair(), audio_pair(), .Granted, desk, mut out)
-        assert out.all.len() == 1 && out.all[0].ask is .Output { device: .Some("a"), frames: .None }
+        assert out.all.len() == 1 && out.all[0].ask is .InputDevices(names) && names == ["Interface", "Mic"]
+        out.all.clear()
+        s.audio.refresh(audio_pair(), audio_pair(), .Granted, desk, mut out)
+        assert out.all.is_empty()
         call(mut s, desk, "set_input_source", r#"{"channels":"mono","recordWithEffects":false,"layerFadeDb":1.5}"#, mut out)?
         call(mut s, desk, "set_second_input", r#"{"on":true,"deviceId":"b","voiceOver":true,"level":2}"#, mut out)?
         call(mut s, desk, "set_live_input", r#"{"enabled":true}"#, mut out)?
@@ -38,9 +49,11 @@ test "old MIDI and export choices survive adding audio; only the output starts o
         again.restore()
         assert again.input == .Named("Push") && again.settings.format == "both" && again.settings.passes == 3
         assert again.audio.choices == s.audio.choices && !again.audio.requested
+        assert again.audio.choices.first_name == .Some("Interface")
+        assert again.audio.choices.second_name == .Some("Mic") && again.audio.choices.output_name == .Some("Mic")
         out.all.clear()
         again.audio.refresh(audio_pair(), audio_pair(), .Granted, desk, mut out)
-        assert out.all[0].ask is .Output { device: .Some("b"), frames: .Some(2048) }
+        assert out.all.any({ r => r.ask is .Output { device: .Some("b"), frames: .Some(2048) } })
         assert !out.all.any({ r => r.ask is .Input { .. } })
     }
 }
@@ -67,7 +80,7 @@ test "any never duplicates the default, including when the two swap" {
         let c = AudioDevice { device_id: "c", name: "USB", channels: 2 }
         out.all.clear()
         s.audio.refresh([devices[0].clone(), c.clone(), devices[1].clone()], [], .Granted, desk, mut out)
-        assert out.all.is_empty()
+        assert !out.all.any({ r => r.ask is .Input { .. } })
         call(mut s, desk, "get_live_input", "{}", mut out)?
         let .Reply { outcome: .Told(playing), .. } = out.all[0].ask else { assert false; return }
         assert playing.get("second")?.get("device")?.as_str() == .Some("Mic")
@@ -112,15 +125,21 @@ test "a named second waits alone, a missing first closes both, and output falls 
         let devices = audio_pair()
         out.all.clear()
         s.audio.refresh([devices[0].clone()], [devices[0].clone()], .Granted, desk, mut out)
-        assert out.all.len() == 2 && out.all[0].ask is .Output { device: .Some("a"), frames: .Some(256) }
-        assert out.all[1].ask is .Input { slot: 1, device: .None, .. }
+        assert out.all.any({ r => r.ask is .Output { device: .Some("a"), frames: .Some(256) } })
+        assert out.all.any({ r => r.ask is .Input { slot: 1, device: .None, .. } })
+        call(mut s, desk, "get_live_input", "{}", mut out)?
+        let .Reply { outcome: .Told(input), .. } = out.all[0].ask else { assert false; return }
+        assert input.get("second")?.get("waitingFor")?.as_str() == .Some("Mic is not plugged in. It plays in once it is back.")
+        call(mut s, desk, "get_audio_output", "{}", mut out)?
+        let .Reply { outcome: .Told(output), .. } = out.all[0].ask else { assert false; return }
+        assert std.text.contains(output.get("notes")?.at(0)?.encode(), "Mic is not connected")
         out.all.clear()
         s.audio.refresh(audio_pair(), audio_pair(), .Granted, desk, mut out)
         assert out.all[0].ask is .Output { device: .Some("b"), frames: .Some(256) }
         assert out.all[1].ask is .Input { slot: 1, device: .Some("b"), .. }
         out.all.clear()
         s.audio.refresh([devices[1].clone()], audio_pair(), .Granted, desk, mut out)
-        assert out.all.len() == 2 && out.all[0].ask is .Input { slot: 1, device: .None, .. } && out.all[1].ask is .Input { slot: 0, device: .None, .. }
+        assert out.all[0].ask is .Input { slot: 1, device: .None, .. } && out.all[1].ask is .Input { slot: 0, device: .None, .. }
         out.all.clear()
         s.audio.refresh(audio_pair(), audio_pair(), .Granted, desk, mut out)
         assert out.all[0].ask is .Input { slot: 0, device: .Some("a"), .. } && out.all[1].ask is .Input { slot: 1, device: .Some("b"), .. }

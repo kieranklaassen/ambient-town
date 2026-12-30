@@ -1,0 +1,78 @@
+namespace town.ports
+
+fn info(title: str, text: str) -> town.pro.Info { town.pro.Info { title: title.clone(), text: text.clone() } }
+
+fn explain(mut v: ui.View<Msg>, title: str, text: str) {
+    v.on_input { move e => match e.kind {
+        .Move | .Focus => .Send(.Say(info(title, text)))
+        _ => .Pass
+    } }
+}
+
+// A choice, step or menu cell. Disabled cells can still explain why they are off.
+fn cell(mut v: ui.View<Msg>, l: town.pro.Look, key: str, label: str, title: str, text: str, move action: Msg,
+        selected: bool = false, disabled: bool = false, wide: bool = false, open: bool = false) {
+    let bg = if selected { l.accent_soft } else { l.press }
+    let st = v.style(ui.Style {
+        font: l.font(l.text_size, if selected { .Medium } else { .Regular }, if wide { .Left } else { .Center })
+        pad: ui.Insets.xy(9.0, 0.0), radius: l.radius
+        bg: .Some(bg), hover_bg: .Some(if disabled || selected { bg } else { l.press_over })
+        border_w: 1.0, border: .Some(if open { l.accent } else { ui.Color.clear() }), pressed_border: .Some(l.accent)
+        color: .Some(if disabled { l.off } else if selected { l.on_soft } else { l.text })
+    })
+    let flags = if selected { ui.SELECTED } else if open { ui.EXPANDED } else { 0u8 }
+    if disabled {
+        // Disabled buttons receive no pointer events. Let the row answer for them.
+        v.row(key, ui.Box { w: .Hug }) { mut v =>
+            v.button_box("off", label, .Hug, .Fixed { pt: l.row }, st, .Say(info(title, text)))
+            v.describe(flags | ui.DISABLED, title)
+        }
+    } else {
+        v.button_box(key, label, if wide { .Fill } else { .Hug }, .Fixed { pt: l.row }, st, move action)
+        v.describe(flags, title)
+    }
+    explain(mut v, title, text)
+}
+
+fn line(mut v: ui.View<Msg>, l: town.pro.Look, title: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row(title, ui.Box { align: .Center, gap: 2.0 }) { mut v =>
+        v.text_box("title", title, .Fill, .Hug, v.style(l.words(l.text, l.text_size)))
+        body(mut v)
+    }
+}
+
+fn note(mut v: ui.View<Msg>, l: town.pro.Look, key: str, words: str, warn: bool = false) {
+    v.text_box(key, words, .Fill, .Hug, v.style(l.words(if warn { l.warn } else { l.muted }, l.label_size)))
+}
+
+pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    if desk.sheet != .Export && desk.sheet != .Devices { return }
+    let export = desk.sheet == .Export
+    let title = if export { "Export" } else { "Devices" }
+    let base = town.pro.Look.of(desk.scheme)
+    let l = base.over(base.raised)
+    let shade = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0, 0, 0, 0.28)) })
+    v.stack("sheet", ui.Box { h: .Fill, style: shade }) { mut v =>
+        v.rect("outside", ui.Box.fill())
+        v.on_click(.Close)
+        v.decorative()
+        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let panel = v.style(ui.Style {
+                overlay: true, blocks_input: true, bg: .Some(l.raised), radius: l.panel_radius
+                pad: ui.Insets.all(16.0), border_w: 1.0, border: .Some(l.edge)
+            })
+            v.col(title, ui.Box { w: .Fixed { pt: if export { 446.0 } else { 568.0 } }, gap: 14.0, style: panel }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, .Close)
+                v.row("head", ui.Box { align: .Center }) { mut v =>
+                    v.text_box("title", title, .Fill, .Hug, v.style(l.words(l.text, l.title_size)))
+                    town.pro.word(mut v, "close", "Close", town.pro.Press {}, info("Close $title", "Closes this sheet.\n\nEscape"), l, { move i => Msg.Say(move i) }, .Close)
+                }
+                v.scroll("rows", ui.Box { max_h: 482.0, gap: l.space }) { mut v =>
+                    if export { export_rows(mut v, l, s, desk) } else { device_rows(mut v, l, s, desk) }
+                    if s.notice is .Some(why) { note(mut v, l, "notice", why, true) }
+                }
+            }
+        }
+    }
+}

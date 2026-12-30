@@ -248,7 +248,7 @@ pub fn tabs(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
         v.row("tabs_row", ui.Box {
             h: .Fill
             align: .Start
-            pad: ui.Insets { left: if s.info_open && desk.tab is .Mix && s.bottom && v.width() >= 1100.0 { 284.0 } else { 4.0 }, top: 0.0, right: 6.0, bottom: 0.0, specified: true }
+            pad: ui.Insets { left: 4.0, top: 0.0, right: 6.0, bottom: 0.0, specified: true }
         }) { mut v =>
             // Left: places of the bottom bar
             v.row("places", ui.Box { w: .Hug, h: .Fill, align: .Start }) { mut v =>

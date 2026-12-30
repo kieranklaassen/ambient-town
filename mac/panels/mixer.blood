@@ -61,16 +61,13 @@ fn mixer(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro.Look) 
     let score = desk.piece.session.score
     let soloed = solo_count(score) > 0
     let master = Channel { owner: "master", track: "master", name: "Master", channel: .Master, strip: town.score.Strip { level: score.master.level, inserts: score.master.inserts.clone(), sends: [] } }
-    let room = v.width() - (if s.info_open { 280.0 } else { 0.0 }) - 121.0
+    let room = v.width() - 280.0 - 121.0
     let visible = std.num.max(1.0f32, room / 120.0).to_u64()
     let end = if rows.len() > visible { (rows.len() - visible).to_f32() * 120.0 } else { 0.0 }
     let x = std.num.min(s.scroll, end)
     for row in mut rows { row.scroll = .Some((x, end)) }
     let first = ((x + 60.0) / 120.0).to_u64()
     v.row("mix", ui.Box { h: .Fixed(300.0), style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
-        if s.info_open {
-            v.col("left", ui.Box { w: .Fixed(280.0), h: .Fill, justify: .End }) { mut v => info_box(s, desk, mut v) }
-        }
         v.stack("channels", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             v.row("strips", ui.Box { h: .Fill, w: .Hug, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                 for i in first..rows.len() {
