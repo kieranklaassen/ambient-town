@@ -33,6 +33,7 @@ fn drop_sound(mut s: State, desk: town.desk.Town, d: town.desk.Carried, mut out:
     let hand = town.desk.Hand.Clips { ids: [c.id.clone()] }
     let id = c.id.clone()
     let edit = town.piece.paint(score, [c], [d.source.clone()], "Drop sample")?
+    if desk.heard_at.is_some() { audition(mut s, .None, mut out) }
     s.offered = id
     s.piece_row = false
     s.mark = ""
