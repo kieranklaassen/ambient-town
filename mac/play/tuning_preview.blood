@@ -8,7 +8,7 @@ struct TuningPreview {
     tuning: TuningId = .Equal, root: i32 = 0, scale: bool = false
 }
 
-priv const PREVIEW_TRACK: str = "tuning:preview"
+const PREVIEW_TRACK: str = "maker:tuning:preview"
 
 priv fn preview_step(t: TuningId, root: i32, chord: i32, key: i32, at: f64, end: f64, share: f64) -> PreviewStep {
     let pitch = tune_key(key.to_f64(), KeyTuning { tuning: t, root, chord_root: .Some(chord) })
@@ -52,44 +52,6 @@ fn preview_steps(t: TuningId, root: i32, scale: ScaleId, line: bool) -> Vec<Prev
     steps
 }
 
-// This goes to the same preview bus as the browser, not through the Keys maker.
-fn plain_preview(steps: Vec<PreviewStep>, rate: f64) -> town.sound.Frames {
-    let duration = 0.0f64
-    for step in steps { duration = std.f64.max(duration, step.end + 0.9) }
-    let audio: Vec<f32> = Vec.filled(js_round(duration * rate).to_u64(), 0.0f32)
-    let release = js_round(rate * 0.25).to_u64()
-    let partials: [f64; 8] = [1.0, 0.5, 0.36, 0.27, 0.2, 0.15, 0.11, 0.08]
-    for note in steps {
-        let from = js_round(note.at * rate).to_u64()
-        let hold = js_round((note.end - note.at) * rate).to_u64()
-        for i in 0u64..8u64 {
-            let frequency = note.frequency * (i + 1).to_f64()
-            if frequency > rate * 0.45 { break }
-            let turn = 6.283185307179586 * frequency / rate
-            let gain = note.gain * partials[i]
-            for j in 0u64..(hold + release) {
-                let env = if j < hold { std.f64.min(1.0, j.to_f64() / (rate * 0.02)) } else { 1.0 - (j - hold).to_f64() / release.to_f64() }
-                audio[from + j] = (audio[from + j].to_f64() + std.f64.sin(turn * j.to_f64()) * gain * env).to_f32()
-            }
-        }
-    }
-    let peak = 0.0f64
-    let loudest = 0.0f64
-    let from = 0u64
-    while from < audio.len() {
-        let end = std.num.min<u64>(audio.len(), from + std.num.max<u64>(1, js_round(rate * 0.4).to_u64()))
-        let sum = 0.0f64
-        for j in from..end { let x = audio[j].to_f64(); sum += x * x; peak = std.f64.max(peak, std.f64.abs(x)) }
-        loudest = std.f64.max(loudest, std.f64.sqrt(sum / (end - from).to_f64()))
-        from = end
-    }
-    if peak > 0.0 {
-        let gain = std.f64.min(0.07943282347242814 / loudest, 0.5011872336272722 / peak)
-        for i in 0u64..audio.len() { audio[i] = (audio[i].to_f64() * gain).to_f32() }
-    }
-    town.sound.Frames { rate, right: audio.clone(), left: move audio }
-}
-
 priv fn preview_voice(desk: town.desk.Town, device: Option<town.score.Device>, mut out: town.desk.Asks) {
     let p = desk.perform.clone()
     for request in out.all { if request.ask is .Lay(laid) { p = laid.clone() } }
@@ -102,11 +64,8 @@ priv fn preview_voice(desk: town.desk.Town, device: Option<town.score.Device>, m
 
 fn TuningPreview.stop(mut p: TuningPreview, desk: town.desk.Town, mut out: town.desk.Asks) {
     if p.steps.is_empty() { return }
-    if p.plain { let _ = out.ask(.Hush) }
-    else {
-        for i in 0u64..p.steps.len() { if p.steps[i].on { let _ = out.ask(.NoteOff { track: PREVIEW_TRACK, id: i.to_u32() + 1 }) } }
-        preview_voice(desk, .None, mut out)
-    }
+    for i in 0u64..p.steps.len() { if p.steps[i].on { let _ = out.ask(.NoteOff { track: PREVIEW_TRACK, id: i.to_u32() + 1 }) } }
+    preview_voice(desk, .None, mut out)
     p.steps.clear()
 }
 
@@ -118,14 +77,12 @@ fn TuningPreview.tick(mut p: TuningPreview, desk: town.desk.Town, now: f64, mut 
         let on = at >= note.at && at < note.end
         if at < note.end + 0.9 { done = false }
         if on == note.on { continue }
-        if !p.plain {
-            let id = i.to_u32() + 1
-            if on { let _ = out.ask(.NoteOn { track: PREVIEW_TRACK, note: town.desk.Note { id, hz: note.frequency.to_f32(), force: note.gain.to_f32() } }) }
-            else { let _ = out.ask(.NoteOff { track: PREVIEW_TRACK, id }) }
-        }
+        let id = i.to_u32() + 1
+        if on { let _ = out.ask(.NoteOn { track: PREVIEW_TRACK, note: town.desk.Note { id, hz: note.frequency.to_f32(), force: note.gain.to_f32() } }) }
+        else { let _ = out.ask(.NoteOff { track: PREVIEW_TRACK, id }) }
         p.steps[i].on = on
     }
-    if done { if p.plain { p.steps.clear() } else { p.stop(desk, mut out) } }
+    if done { p.stop(desk, mut out) }
 }
 
 priv fn quick_device(desk: town.desk.Town, target: TuneTarget, scale: bool) -> Option<town.score.Device> {
@@ -163,8 +120,8 @@ fn audition(mut p: TuningPreview, desk: town.desk.Town, args: std.json.Value, no
     let device: Option<town.score.Device> = if on == "plain" { .None } else { quick_device(desk, target, scale) }
     p.stop(desk, mut out)
     p = TuningPreview { tuning: t, root, scale, began: now, plain: device is .None, steps: preview_steps(t, root, key_of(desk.piece.session.score).scale, scale) }
-    if p.plain { let _ = out.ask(.Hear { frames: plain_preview(p.steps, desk.catalog.rate), from: 0.0, gain: 1.0 }) }
-    else { preview_voice(desk, device, mut out) }
+    let voice = device ?? town.score.Device { id: "$PREVIEW_TRACK:sine", device_id: "sine", params: Map.new() }
+    preview_voice(desk, .Some(voice), mut out)
     p.tick(desk, now, mut out)
     let result = std.json.object()
     result.push("playing", maker_json(heard)); describe_pitch(mut result, t, root)

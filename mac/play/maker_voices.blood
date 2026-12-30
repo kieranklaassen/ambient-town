@@ -34,7 +34,7 @@ fn follow_maker(mut s: State, desk: town.desk.Town, now: f64, changed: bool, mut
     let voices: Vec<town.desk.Voice> = []
     let different = false
     for voice in desk.perform.voices {
-        if !voice.id.starts_with("maker:") { voices.push(voice.clone()); continue }
+        if voice.id == PREVIEW_TRACK || !voice.id.starts_with("maker:") { voices.push(voice.clone()); continue }
         let kept = false
         for part in parts {
             if voice.id == maker_track(part) && devices.get_cloned(part.clone()) == .Some(voice.device.clone()) { kept = true }
