@@ -10,6 +10,9 @@ pub enum Msg {
     Cloud(town.cloud.Msg)
     Ports(town.ports.Msg)
     Plugins(town.plugins.Msg)
+    Takes(town.takes.Msg)
+    Play(town.play.Msg)
+    Begin
     Look
 }
 
@@ -25,7 +28,11 @@ pub struct State {
     cloud: town.cloud.State
     ports: town.ports.State
     plugins: town.plugins.State
+    takes: town.takes.State
+    play: town.play.State
+    asked: u64 = 1
     looking: bool = false
+    began: bool = false
 }
 
 priv fn draw(s: State, mut v: ui.View<Msg>) {
@@ -40,45 +47,67 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                 }
                 v.scope("agent", { move m: town.agent.Msg => Msg.Agent(move m) }) { mut v => town.agent.draw(s.agent, s.town, mut v) }
             }
-            v.scope("bottom", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.bottom(s.panels, s.town, mut v) }
+            v.scope("tabs", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.tabs(s.panels, s.town, mut v) }
+            match s.town.tab {
+                .Mix | .Sound => v.scope("bottom", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.bottom(s.panels, s.town, mut v) }
+                .Mic => v.scope("mic", { move m: town.takes.Msg => Msg.Takes(move m) }) { mut v => town.takes.draw(s.takes, s.town, mut v) }
+                .Keys | .Perform => v.scope("keys", { move m: town.play.Msg => Msg.Play(move m) }) { mut v => town.play.draw(s.play, s.town, mut v) }
+            }
         }
         match s.town.sheet {
             .None => {}
-            .Account | .Stations => v.scope("cloud", { move m: town.cloud.Msg => Msg.Cloud(move m) }) { mut v => town.cloud.draw(s.cloud, s.town, mut v) }
-            .Export | .Input => v.scope("ports", { move m: town.ports.Msg => Msg.Ports(move m) }) { mut v => town.ports.draw(s.ports, s.town, mut v) }
+            .Account | .Stations | .Publish => v.scope("cloud", { move m: town.cloud.Msg => Msg.Cloud(move m) }) { mut v => town.cloud.draw(s.cloud, s.town, mut v) }
+            .Export | .Devices => v.scope("ports", { move m: town.ports.Msg => Msg.Ports(move m) }) { mut v => town.ports.draw(s.ports, s.town, mut v) }
             .PlugIns => v.scope("plugins", { move m: town.plugins.Msg => Msg.Plugins(move m) }) { mut v => town.plugins.draw(s.plugins, s.town, mut v) }
+            .Record | .Wave => v.scope("takes", { move m: town.takes.Msg => Msg.Takes(move m) }) { mut v => town.takes.draw(s.takes, s.town, mut v) }
+            .Mapping => v.scope("play", { move m: town.play.Msg => Msg.Play(move m) }) { mut v => town.play.draw(s.play, s.town, mut v) }
             .Settings | .Shortcuts | .Find => v.scope("sheet", { move m: town.panels.Msg => Msg.Panels(move m) }) { mut v => town.panels.sheet(s.panels, s.town, mut v) }
         }
     }
 }
 
-// Until the engine plays the piece itself, Play holds one chord on a drone through a tape echo.
-priv const CHORD: [f32; 4] = [73.42, 110.0, 146.83, 220.0]
-
-priv fn hold(e: town.engine.Engine, down: bool) needs { std.Unsafe } {
-    for i in 0..4u64 {
-        let id = i.to_u32() + 1
-        let _ = e.ask(if down { .On { link: 0, id, hz: CHORD[i] } } else { .Off { link: 0, id } })
-    }
-}
-
-priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) needs { std.Unsafe } {
+// Does what was asked, and says what became of it. Edits, files and recording follow with the parts they need.
+priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> town.desk.Outcome needs { std.Unsafe } {
     match move ask {
         .Play => {
+            s.engine.play(s.town.at)
             s.town.playing = .Playing
-            hold(s.engine, true)
             if !s.looking { s.looking = true; cmds.send(.Look) }
         }
         .Stop => {
+            s.engine.stop()
             s.town.playing = .Stopped
-            hold(s.engine, false)
         }
-        .Seek { sec } => s.town.at = sec
+        .Seek { sec } => { s.engine.seek(sec); s.town.at = sec }
+        .Tape { speed } => s.engine.tape(speed)
+        .NoteOn { track, note } => s.engine.note_on(track, note)
+        .Bend { track, id, hz, press } => s.engine.bend(track, id, hz, press)
+        .NoteOff { track, id } => s.engine.note_off(track, id)
+        .Lay(perform) => { s.engine.lay(perform); s.town.perform = move perform }
+        .Hush => s.engine.hush()
         .Take(hand) => s.town.hand = move hand
         .Show(sheet) => s.town.sheet = sheet
+        .Turn(tab) => s.town.tab = tab
         .Say { title, text } => s.town.info = .Some((move title, move text))
         .Dress(scheme) => s.town.scheme = scheme
-        _ => {}
+        _ => return .Refused { why: "The new app cannot do this yet." }
+    }
+    .Done
+}
+
+priv fn tell(mut cmds: ui.Cmds<Msg>, to: town.desk.Part, move answer: town.desk.Answer) {
+    match to {
+        .App => {}
+        .Field => cmds.send(Msg.Field(.Answer(move answer)))
+        .Panels => cmds.send(Msg.Panels(.Answer(move answer)))
+        .Library => cmds.send(Msg.Library(.Answer(move answer)))
+        .Visuals => cmds.send(Msg.Visuals(.Answer(move answer)))
+        .Agent => cmds.send(Msg.Agent(.Answer(move answer)))
+        .Cloud => cmds.send(Msg.Cloud(.Answer(move answer)))
+        .Ports => cmds.send(Msg.Ports(.Answer(move answer)))
+        .Plugins => cmds.send(Msg.Plugins(.Answer(move answer)))
+        .Takes => cmds.send(Msg.Takes(.Answer(move answer)))
+        .Play => cmds.send(Msg.Play(.Answer(move answer)))
     }
 }
 
@@ -97,40 +126,62 @@ priv fn pass<Part>(mut cmds: ui.Cmds<Msg>, move from: ui.Cmds<Part>, own: |move 
     }
 }
 
-priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.Unsafe } {
-    let asks = town.desk.Asks.new()
+priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Env, std.Unsafe } {
+    let asks = town.desk.Asks.new(.App, s.asked)
     match move msg {
-        .Field(m) => { let c = ui.Cmds.new<town.field.Msg>(); town.field.on(mut s.field, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Field(move m) } }
-        .Panels(m) => { let c = ui.Cmds.new<town.panels.Msg>(); town.panels.on(mut s.panels, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Panels(move m) } }
-        .Library(m) => { let c = ui.Cmds.new<town.library.Msg>(); town.library.on(mut s.library, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Library(move m) } }
-        .Visuals(m) => { let c = ui.Cmds.new<town.visuals.Msg>(); town.visuals.on(mut s.visuals, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Visuals(move m) } }
-        .Agent(m) => { let c = ui.Cmds.new<town.agent.Msg>(); town.agent.on(mut s.agent, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Agent(move m) } }
-        .Cloud(m) => { let c = ui.Cmds.new<town.cloud.Msg>(); town.cloud.on(mut s.cloud, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Cloud(move m) } }
-        .Ports(m) => { let c = ui.Cmds.new<town.ports.Msg>(); town.ports.on(mut s.ports, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Ports(move m) } }
-        .Plugins(m) => { let c = ui.Cmds.new<town.plugins.Msg>(); town.plugins.on(mut s.plugins, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Plugins(move m) } }
+        .Field(m) => { asks.by = .Field; let c = ui.Cmds.new<town.field.Msg>(); town.field.on(mut s.field, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Field(move m) } }
+        .Panels(m) => { asks.by = .Panels; let c = ui.Cmds.new<town.panels.Msg>(); town.panels.on(mut s.panels, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Panels(move m) } }
+        .Library(m) => { asks.by = .Library; let c = ui.Cmds.new<town.library.Msg>(); town.library.on(mut s.library, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Library(move m) } }
+        .Visuals(m) => { asks.by = .Visuals; let c = ui.Cmds.new<town.visuals.Msg>(); town.visuals.on(mut s.visuals, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Visuals(move m) } }
+        .Agent(m) => { asks.by = .Agent; let c = ui.Cmds.new<town.agent.Msg>(); town.agent.on(mut s.agent, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Agent(move m) } }
+        .Cloud(m) => { asks.by = .Cloud; let c = ui.Cmds.new<town.cloud.Msg>(); town.cloud.on(mut s.cloud, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Cloud(move m) } }
+        .Ports(m) => { asks.by = .Ports; let c = ui.Cmds.new<town.ports.Msg>(); town.ports.on(mut s.ports, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Ports(move m) } }
+        .Plugins(m) => { asks.by = .Plugins; let c = ui.Cmds.new<town.plugins.Msg>(); town.plugins.on(mut s.plugins, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Plugins(move m) } }
+        .Takes(m) => { asks.by = .Takes; let c = ui.Cmds.new<town.takes.Msg>(); town.takes.on(mut s.takes, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Takes(move m) } }
+        .Play(m) => { asks.by = .Play; let c = ui.Cmds.new<town.play.Msg>(); town.play.on(mut s.play, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Play(move m) } }
+        .Begin => {
+            s.began = true
+            cmds.send(Msg.Field(.Begin))
+            cmds.send(Msg.Panels(.Begin))
+            cmds.send(Msg.Library(.Begin))
+            cmds.send(Msg.Visuals(.Begin))
+            cmds.send(Msg.Agent(.Begin))
+            cmds.send(Msg.Cloud(.Begin))
+            cmds.send(Msg.Ports(.Begin))
+            cmds.send(Msg.Plugins(.Begin))
+            cmds.send(Msg.Takes(.Begin))
+            cmds.send(Msg.Play(.Begin))
+        }
         .Look => {
             if s.town.playing is .Stopped { s.looking = false; return }
-            let length = s.town.score.transport.brace.length_sec ?? 32.0
-            s.town.at += 0.033
-            if s.town.at >= length { s.town.at -= length }
+            s.town.at = s.engine.at()
+            s.engine.levels(mut s.town.levels)
             cmds.after(std.time.millis(33), .Look)
         }
     }
-    for ask in move asks.all { does(mut s, move ask, mut cmds) }
+    s.asked = asks.next
+    for request in move asks.all {
+        let (id, by) = (request.id, request.by)
+        let outcome = does(mut s, request.ask, mut cmds)
+        tell(mut cmds, by, town.desk.Answer { id, outcome })
+    }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let sounds = std.sys.Env.var("TOWN_SOUNDS") ?? "sounds"
     let piece = std.sys.Env.var("TOWN_PIECE") ?? "town.ambient"
-    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, town.engine.Core, town.engine.CoreCallback, town.engine.Symbols, ui.WindowHost } {
+    provide { std.Unsafe } { provide {
+        ui.WindowHost
+        // engine
+        town.sound.Library, town.sound.Dsp, town.engine.Core, town.engine.CoreCallback, town.engine.Symbols
+    } {
         try {
-            let session = town.score.Session.read(std.sys.Fs.read(piece)?)?
-            let drone = town.sound.load("$sounds/drone.dylib", 4347, 48000.0)?
-            let echo = town.sound.load("$sounds/tape_echo.dylib", 1048692, 48000.0)?
-            let engine = town.engine.Engine.new([drone, echo])
-            town.engine.start(engine, 48000.0)?
+            let document = town.score.Document.read(std.sys.Fs.read(piece)?)?
+            let catalog = town.sound.Catalog { sounds: [] }
+            let engine = town.engine.Engine.new(sounds)?
+            engine.show(document.session.score, catalog)
             let s = State {
-                town: town.desk.Town { score: session.score, catalog: town.sound.Catalog { sounds: [] }, levels: Map.new() }
+                town: town.desk.Town { piece: document, catalog, levels: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
                 engine
                 history: town.piece.History.new()
                 field: town.field.State {}
@@ -141,12 +192,20 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
                 cloud: town.cloud.State {}
                 ports: town.ports.State {}
                 plugins: town.plugins.State {}
+                takes: town.takes.State {}
+                play: town.play.State {}
             }
-            ui.app.run("Ambient Town", 1280.0, 720.0, move s, draw) { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }
+            let windows = ui.app.Runner.open<ui.app.Main, Msg>()
+            defer windows.close()
+            while windows.next(mut s, { s, mut sh =>
+                sh.window(ui.app.MAIN, "Ambient Town", 1280.0, 720.0)
+                if !s.began { sh.at("begin", 0, .Begin) }
+            }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {}
+            0
         } catch {
             std.sys.IoError { .. } => { std.sys.Stdio.eprintln("There is no piece at $piece"); 2 }
             town.score.Unreadable.NotASession | town.score.Unreadable.TooNew { .. } => { std.sys.Stdio.eprintln("$piece is no piece this app can read"); 2 }
-            town.sound.Failed.Missing => { std.sys.Stdio.eprintln("A sound is missing from $sounds"); 3 }
+            town.engine.Failed.NoSound => { std.sys.Stdio.eprintln("A sound is missing from $sounds"); 3 }
             town.engine.Failed.NoOutput { code } => { std.sys.Stdio.eprintln("The Mac gave no way to play sound ($code)"); 4 }
         }
     } }

@@ -1,0 +1,8 @@
+/// The way between the engine and a plug-in, which runs in a program of its own. Both see one piece of memory. The engine never waits for the other side.
+namespace town.sound
+
+/// Hands one block to the plug-in behind `link` and takes the one it finished last, so a plug-in answers one block late. False, with silence, when it has none ready. The audio thread calls this.
+pub fn link_play(_link: u64, _in_l: u64, _in_r: u64, _out_l: u64, _out_r: u64, _n: u64) -> bool needs { std.Unsafe } { false }
+
+/// Puts a note in line for the plug-in's next block. The audio thread calls this.
+pub fn link_note(_link: u64, _id: u32, _hz: f32, _force: f32) needs { std.Unsafe } {}

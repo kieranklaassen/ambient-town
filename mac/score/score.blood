@@ -158,3 +158,20 @@ pub fn Session.read(file: [u8]) -> town.score.Session fails { town.score.Unreada
     if session.version > 1 { fail .TooNew { version: session.version } }
     session
 }
+
+/// An open piece: what its file says, and every other file inside it as it was. It is numbered, so that what arrives late for an earlier piece can be told apart.
+pub struct Document { pub session: town.score.Session, pub assets: Map<str, Vec<u8>>, pub number: u64 = 0 }
+
+/// Reads a whole `.ambient` file.
+pub fn Document.read(file: [u8]) -> town.score.Document fails { town.score.Unreadable } {
+    let session = town.score.Session.read(file)?
+    let options = zip.Options.default()
+    let archive = zip.Archive.from_bytes_with(file, options) catch { _ => { fail .NotASession } }
+    let assets: Map<str, Vec<u8>> = Map.new()
+    for entry in archive.entries() {
+        if entry.path == "session.json" { continue }
+        let bytes = archive.bytes(entry.path, options) catch { _ => { fail .NotASession } }
+        assets.insert(entry.path.clone(), move bytes)
+    }
+    town.score.Document { session, assets }
+}

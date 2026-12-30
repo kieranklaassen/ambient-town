@@ -1,0 +1,54 @@
+# What `visuals` has to do
+
+Each line is something a person can do in today's app, from `app/frontend/agent/coverage.ts`. "Works" is `no`, `part` or `yes`, and "What is missing" says why it is not `yes`. The part named here answers for the whole action, and asks the others for what they hold.
+
+## Visuals
+
+| What a person does | Agent's tools | Works | What is missing |
+|---|---|---|---|
+| Open the Visuals tab of the browser: the picture of the piece, and what it is drawn with | show_visuals | no |  |
+| See the visuals of the piece: which there are, where each is drawn and what its knobs follow | get_visuals | no |  |
+| Have the picture fill the window, and bring the page back | show_visuals | no |  |
+| Open the picture in a window of its own, for a second screen or a call, and close it | show_visuals | no |  |
+| Measure how far the picture is behind the sound, and see the two drawn against each other | show_visuals, get_visual_sync | no |  |
+| Have the picture follow the performance, or draw it as its visuals alone make it | show_visuals, get_visuals | no |  |
+| Show the Visuals section of the timeline, and put it away | show_visuals | no |  |
+| See the picture behind the strokes of the field, and how strong it is, and keep it there | show_visuals | no |  |
+| Show the styles as tiles with their stills or as rows | list_visual_styles | no |  |
+| See what the music does now, as the visuals follow it, what a knob is moved by and how much of a visual shows | get_visuals | no |  |
+| Switch the Visuals tab between the visuals of the piece, the styles to draw with and the pedals | get_visuals, list_visual_styles | no |  |
+| Pick the palette the picture is shown in | set_visual_look | no |  |
+| Set how much film grain lies over the picture | set_visual_look | no |  |
+| Pick one of the visuals of the piece, so that its knobs show | show_visuals, get_visuals | no |  |
+| Turn a knob of a visual: Level, Size, Glow and Colour of a style, or the knobs a bend has | update_visual | no |  |
+| Have a knob of a visual follow something in the music, or stay where it stands | update_visual, list_visual_styles | no |  |
+| Switch a visual between the two variations of its style, or give it another style | update_visual | no |  |
+| Draw a visual in a preset of its style, or as the style draws itself | update_visual, list_visual_presets | no |  |
+| Draw a visual in a new look made by chance | randomize_visual, update_visual | no |  |
+| Save how a visual is drawn as a preset of your own, and star it | save_visual_look, set_starred | no |  |
+| Draw a visual in a look you saved, or in one made in this visit | update_visual, list_visual_looks | no |  |
+| Delete a look you saved | delete_visual_look | no |  |
+| Link a visual to the selected stroke, so that it shows while that stroke sounds | update_visual | no |  |
+| Unlink a visual from its stroke | update_visual | no |  |
+| Have a visual drawn for the whole piece instead of a stretch of it | update_visual | no |  |
+| Remove a visual from the piece, or all of them | remove_visual | no |  |
+| Search the visual styles, and read what each one draws and follows | list_visual_styles | no |  |
+| Go through the presets of a style, search the presets of all of them, and add a style in one | list_visual_presets, add_visual | no |  |
+| See a new look of a style, or of any style at all, made by chance, before adding it | add_visual, randomize_visual | no |  |
+| Find what you starred and the looks you saved, and add one | list_visual_looks, get_picks, add_visual | no |  |
+| Star a style, a bend, a preset of a style or a saved look, and take the star off | set_starred, get_picks | no |  |
+| Look at a style or a bend alone in the picture before adding it | list_visual_styles, add_visual | no |  |
+| Add the picked style or bend to the piece, drawn for the whole of it | add_visual | no |  |
+| Drag a style onto the Visuals section, to draw it for a stretch of the piece | add_visual | no |  |
+| Drag a style onto a stroke, to link a new visual to it | add_visual | no |  |
+| Drag one of the visuals of the piece from the list onto the section or onto a stroke | update_visual | no |  |
+| Move the block of a visual in the Visuals section, and drag its ends to make its stretch longer or shorter | update_visual | no |  |
+| Stretch the block of a visual over the whole piece | update_visual | no |  |
+| Delete the selected block of a visual with the Delete key | remove_visual | no |  |
+| Nudge the selected block of a visual with the arrow keys | update_visual | no |  |
+| See which effects of the piece can lie on the picture, and which lie there | get_visuals, get_channel | no |  |
+| Lay an effect on the picture as a pedal | lay_pedal | no |  |
+| Pick a pedal, so that its place, size and turn show | lay_pedal, get_visuals | no |  |
+| Move a pedal on the picture | lay_pedal | no |  |
+| Make a pedal larger or smaller, and turn it | lay_pedal | no |  |
+| Take a pedal off the picture, or all of them | lift_pedal | no |  |

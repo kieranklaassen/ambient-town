@@ -2,14 +2,21 @@
 namespace town.library
 
 @derive(Eq)
-pub enum Msg { Begin }
+pub enum Msg {
+    /// Comes once, when the window opens.
+    Begin
+    /// Comes once for each `out.ask(..)`, with the number that gave.
+    Answer(town.desk.Answer)
+}
 
 pub struct State { pub ready: bool = false }
 
 /// Draws the browser, 280 points wide. It draws nothing until this part is built.
 pub fn draw(_s: town.library.State, _desk: town.desk.Town, mut _v: ui.View<town.library.Msg>) {}
 
-pub fn on(mut s: town.library.State, _desk: town.desk.Town, move msg: town.library.Msg, mut _out: town.desk.Asks, mut _cmds: ui.Cmds<town.library.Msg>) {
-    // `Begin` comes once, when the window opens.
-    match move msg { .Begin => s.ready = true }
+pub fn on(mut s: town.library.State, _desk: town.desk.Town, move msg: town.library.Msg, mut _out: town.desk.Asks, mut _cmds: ui.Cmds<town.library.Msg>) needs { std.sys.Fs, std.sys.Env } {
+    match move msg {
+        .Begin => s.ready = true
+        .Answer(_) => {}
+    }
 }

@@ -1,0 +1,22 @@
+/// Recording: takes, the ways of recording, what is kept of what was just played, and the wave a sound is cleaned, cut or pulled apart on.
+namespace town.takes
+
+@derive(Eq)
+pub enum Msg {
+    /// Comes once, when the window opens.
+    Begin
+    /// Comes once for each `out.ask(..)`, with the number that gave.
+    Answer(town.desk.Answer)
+}
+
+pub struct State { pub ready: bool = false }
+
+/// Draws the tab `Mic` and the sheets `Record` and `Wave`. It draws nothing until this part is built.
+pub fn draw(_s: town.takes.State, _desk: town.desk.Town, mut _v: ui.View<town.takes.Msg>) {}
+
+pub fn on(mut s: town.takes.State, _desk: town.desk.Town, move msg: town.takes.Msg, mut _out: town.desk.Asks, mut _cmds: ui.Cmds<town.takes.Msg>) needs { std.sys.Fs, std.sys.Env } {
+    match move msg {
+        .Begin => s.ready = true
+        .Answer(_) => {}
+    }
+}

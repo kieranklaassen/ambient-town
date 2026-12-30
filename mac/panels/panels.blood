@@ -2,14 +2,14 @@
 namespace town.panels
 
 @derive(Eq)
-pub enum Msg { Play, Stop }
+pub enum Msg { Begin, Answer(town.desk.Answer), Play, Stop }
 
 pub struct State { pub bottom: bool = true }
 
 pub fn top(_s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.panels.Msg>) {
     let l = town.pro.Look.own()
     v.row("top", ui.Box { h: .Fixed { pt: l.bar }, gap: 16.0, align: .Center, style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets { left: 84.0, top: 0.0, right: l.space, bottom: 0.0 } }) }) { mut v =>
-        v.text("name", desk.score.name, v.style(l.words(l.text, 1.0)))
+        v.text("name", desk.piece.session.score.name, v.style(l.words(l.text, 1.0)))
         let on = !(desk.playing is .Stopped)
         v.button_styled("play", if on { "Stop" } else { "Play" }, v.style(ui.Style {
             pad: ui.Insets.xy(12.0, 4.0), radius: l.radius, font: ui.Font { scale: l.text_size }
@@ -23,10 +23,14 @@ pub fn top(_s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pane
 /// Draws the sheets `Settings`, `Shortcuts` and `Find`.
 pub fn sheet(_s: town.panels.State, _desk: town.desk.Town, mut _v: ui.View<town.panels.Msg>) {}
 
+/// Draws the row of tabs at the head of the bottom bar.
+pub fn tabs(_s: town.panels.State, _desk: town.desk.Town, mut _v: ui.View<town.panels.Msg>) {}
+
+/// Draws the tabs `Mix` and `Sound`.
 pub fn bottom(_s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.panels.Msg>) {
     let l = town.pro.Look.own()
     v.row("bottom", ui.Box { h: .Fixed { pt: 200.0 }, gap: 1.0, style: v.style(ui.Style { bg: .Some(l.line) }) }) { mut v =>
-        for track in desk.score.tracks {
+        for track in desk.piece.session.score.tracks {
             let (id, name) = match track { .Audio { id, name, .. } | .Live { id, name, .. } | .Instrument { id, name, .. } => (id.clone(), name.clone()) }
             v.col(id, ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(l.space) }) }) { mut v =>
                 v.text("name", name, v.style(l.words(l.muted, l.label_size)))
@@ -35,6 +39,10 @@ pub fn bottom(_s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.p
     }
 }
 
-pub fn on(mut _s: town.panels.State, _desk: town.desk.Town, move msg: town.panels.Msg, mut out: town.desk.Asks, mut _cmds: ui.Cmds<town.panels.Msg>) {
-    match move msg { .Play => out.ask(.Play), .Stop => out.ask(.Stop) }
+pub fn on(mut _s: town.panels.State, _desk: town.desk.Town, move msg: town.panels.Msg, mut out: town.desk.Asks, mut _cmds: ui.Cmds<town.panels.Msg>) needs { std.sys.Fs, std.sys.Env } {
+    match move msg {
+        .Play => { let _ = out.ask(.Play) }
+        .Stop => { let _ = out.ask(.Stop) }
+        .Begin | .Answer(_) => {}
+    }
 }

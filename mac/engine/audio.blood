@@ -26,7 +26,7 @@ pub extern service Symbols {
     @c_symbol("town_render") fn render() -> std.ffi.CFn<fn(u64, u64, u64, u32, u32, u64) -> i32>
 }
 
-pub enum Failed { NoOutput { code: i32 } }
+pub enum Failed { NoOutput { code: i32 }, NoSound }
 
 // The engine lives in plain memory that both threads see. These are the places in it, in words of 8 bytes.
 priv const HEAD: u64 = 0
@@ -40,13 +40,15 @@ priv const ORDERS: u64 = CHAIN + LINKS * LINK
 priv const ORDER_SLOTS: u64 = 1024
 priv const DRY: u64 = ORDERS + ORDER_SLOTS * 2
 priv const BLOCK: u64 = 128
-priv const WORDS: u64 = DRY + BLOCK
+/// How many frames have gone out since the start.
+priv const GONE: u64 = DRY + BLOCK
+priv const WORDS: u64 = GONE + 1
 
 @derive(Copy)
-pub struct Engine { at: u64 }
+struct Chain { at: u64 }
 
 @derive(Copy)
-pub enum Order { Knob { link: u32, knob: u32, value: f32 }, On { link: u32, id: u32, hz: f32 }, Off { link: u32, id: u32 } }
+enum Order { Knob { link: u32, knob: u32, value: f32 }, On { link: u32, id: u32, hz: f32 }, Off { link: u32, id: u32 } }
 
 priv fn word(e: u64, i: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(e + i * 8).read() }
 // Each place has one thread that writes it. A fence keeps what was written before it ahead of the number that says it is there.
@@ -61,8 +63,8 @@ priv fn tell(e: u64, i: u64, v: u64) needs { std.Unsafe } {
 }
 priv fn put(e: u64, i: u64, v: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(e + i * 8).write(v) }
 
-/// An engine that plays the first sound through each of the others in turn.
-pub fn Engine.new(chain: [town.sound.Sound]) -> Engine needs { town.sound.Library, std.Unsafe } {
+/// A chain that plays the first sound through each of the others in turn.
+fn Chain.new(chain: [town.sound.Sound]) -> Chain needs { town.sound.Library, std.Unsafe } {
     let at = town.sound.Library.zeroed(WORDS, 8)
     for i in 0..chain.len() {
         let from = CHAIN + i * LINK
@@ -73,11 +75,11 @@ pub fn Engine.new(chain: [town.sound.Sound]) -> Engine needs { town.sound.Librar
         put(at, from + 4, chain[i].off)
     }
     put(at, COUNT, chain.len())
-    Engine { at }
+    Chain { at }
 }
 
 /// Asks the audio thread to do something at its next block. False if it is too far behind to take it.
-pub fn Engine.ask(e: Engine, order: Order) -> bool needs { std.Unsafe } {
+fn Chain.ask(e: Chain, order: Order) -> bool needs { std.Unsafe } {
     let tail = word(e.at, TAIL)
     let head = heard(e.at, HEAD)
     if tail - head >= ORDER_SLOTS { return false }
@@ -94,7 +96,9 @@ pub fn Engine.ask(e: Engine, order: Order) -> bool needs { std.Unsafe } {
 }
 
 /// The level of what plays: the highest sample, which falls away by itself.
-pub fn Engine.level(e: Engine) -> f32 needs { std.Unsafe } { std.f32.from_bits(word(e.at, LEVEL).to_u32()) }
+fn Chain.level(e: Chain) -> f32 needs { std.Unsafe } { std.f32.from_bits(word(e.at, LEVEL).to_u32()) }
+
+fn Chain.gone(e: Chain) -> u64 needs { std.Unsafe } { heard(e.at, GONE) }
 
 priv fn take_orders(e: u64) needs { town.sound.Dsp, std.Unsafe } {
     let head = word(e, HEAD)
@@ -134,6 +138,7 @@ priv fn block(e: u64, l: u64, r: u64, n: u64) needs { town.sound.Dsp, std.Unsafe
     for k in 0..n {
         peak = std.f32.max(peak, std.f32.max(std.f32.abs(std.ffi.Ptr.from_raw<f32>(l + k * 4).read()), std.f32.abs(std.ffi.Ptr.from_raw<f32>(r + k * 4).read())))
     }
+    tell(e, GONE, word(e, GONE) + n)
     put(e, LEVEL, std.f32.to_bits(peak).to_u64())
 }
 
@@ -156,7 +161,7 @@ pub fn render(context: u64, _flags: u64, _time: u64, _bus: u32, frames: u32, io:
 priv fn good(code: i32) fails { Failed } { if code != 0 { fail .NoOutput { code } } }
 
 /// Starts the sound. It goes on until the app ends.
-pub fn start(e: Engine, rate: f64) needs { Core, CoreCallback, Symbols } fails { Failed } {
+fn start(e: Chain, rate: f64) needs { Core, CoreCallback, Symbols } fails { Failed } {
     // 'auou' 'def ' 'appl': whatever the person has chosen to listen on.
     let component = Core.find(0, Description { kind: 0x61756F75, subtype: 0x64656620, maker: 0x6170706C })
     if component == 0 { fail .NoOutput { code: 0 } }

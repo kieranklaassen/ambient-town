@@ -7,15 +7,17 @@ Package {
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "town.desk" }
         Dep { name: "town.engine", allow_ffi: true }
-        Dep { name: "town.field" }
-        Dep { name: "town.panels" }
+        Dep { name: "town.field", allow_ffi: true, caps: [.Env, .Fs] }
+        Dep { name: "town.panels", allow_ffi: true, caps: [.Env, .Fs] }
         Dep { name: "town.piece" }
-        Dep { name: "town.library" }
-        Dep { name: "town.visuals" }
-        Dep { name: "town.agent" }
-        Dep { name: "town.cloud" }
-        Dep { name: "town.ports" }
-        Dep { name: "town.plugins" }
+        Dep { name: "town.library", allow_ffi: true, caps: [.Env, .Fs] }
+        Dep { name: "town.visuals", allow_ffi: true, caps: [.Env, .Fs] }
+        Dep { name: "town.agent", allow_ffi: true, caps: [.Env, .Fs] }
+        Dep { name: "town.cloud", allow_ffi: true, caps: [.Env, .Fs] }
+        Dep { name: "town.ports", allow_ffi: true, caps: [.Env, .Fs] }
+        Dep { name: "town.plugins", allow_ffi: true, caps: [.Env, .Fs] }
+        Dep { name: "town.takes", allow_ffi: true, caps: [.Env, .Fs] }
+        Dep { name: "town.play", allow_ffi: true, caps: [.Env, .Fs] }
         Dep { name: "town.pro" }
         Dep { name: "town.score" }
         Dep { name: "town.sound", allow_ffi: true }

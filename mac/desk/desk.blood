@@ -12,7 +12,8 @@ pub enum Playing { Stopped, Playing, Recording }
 pub struct Level { pub left: f32, pub right: f32 }
 
 pub struct Town {
-    pub score: town.score.Score
+    /// The piece that is open, with everything its file holds.
+    pub piece: town.score.Document
     pub catalog: town.sound.Catalog
     pub playing: town.desk.Playing = .Stopped
     /// Where the piece is, in seconds.
@@ -23,42 +24,105 @@ pub struct Town {
     /// What the info view says of the control under the pointer.
     pub info: Option<(str, str)> = .None
     pub sheet: town.desk.Sheet = .None
+    pub tab: town.desk.Tab = .Mix
+    pub perform: town.desk.Perform
     /// The file the piece is on, if it is on one.
     pub file: Option<str> = .None
     pub unsaved: bool = false
 }
 
+/// The parts that are drawn or that ask for something.
+@derive(Copy, Eq)
+pub enum Part { App, Field, Panels, Library, Visuals, Agent, Cloud, Ports, Plugins, Takes, Play }
+
+/// What the bottom bar shows. `panels` draws Mix and Sound, `takes` draws Mic, and `play` draws Keys and Perform.
+@derive(Copy, Eq)
+pub enum Tab { Mix, Sound, Keys, Mic, Perform }
+
 /// What stands over the window. There is one at a time.
 @derive(Copy, Eq)
-pub enum Sheet { None, Account, Stations, Export, Input, PlugIns, Settings, Shortcuts, Find }
+pub enum Sheet {
+    None
+    // `cloud`
+    Account, Stations, Publish
+    // `ports`
+    Export, Devices
+    // `plugins`
+    PlugIns
+    // `takes`: the ways of recording, and the wave a sound is cut, cleaned or pulled apart on
+    Record, Wave
+    // `play`
+    Mapping
+    // `panels`
+    Settings, Shortcuts, Find
+}
 
 /// The nine colour schemes, by the names the web app keeps them under.
 @derive(Copy, Eq)
 pub enum Scheme { Graphite, Water, Dusk, Night, Paper, Sand, Groovebox, Chalk, Mist }
 
+/// What a performance lays over the piece. Nothing of it is saved with the piece.
+pub struct Perform { pub scene: Option<str> = .None, pub levels: Map<str, f64>, pub energy: f64 = 0.0, pub space: f64 = 0.0, pub tone: f64 = 0.0 }
+
+/// A note that sounds. `id` is the hand's or the finger's, so that two notes on one key stay apart, and `hz` is what the tuning made of the key.
+@derive(Copy)
+pub struct Note { pub id: u32, pub hz: f32, pub force: f32 }
+
+/// Where recorded sound comes from.
+pub enum From { Input, Strip { owner: str }, Master }
+
 /// What a part can ask for. An agent's tools ask for the same things.
 pub enum Ask {
     Edit(town.score.Edit)
-    /// A change while a hand still moves. The next `Edit` makes one step of all of them, and `Cancel` puts the piece back.
+    /// A change while a hand still moves. The next `Edit` of the same part makes one step of all of them, and its `Cancel` puts the piece back. What another part asks meanwhile waits until then.
     Moving(town.score.Edit)
     Cancel
     Undo, Redo
-    Play, Stop, Record
+    Play, Stop
     Seek { sec: f64 }
+    /// How fast the tape runs, where 1 is as written.
+    Tape { speed: f64 }
     Take(town.desk.Hand)
-    /// Plays a sound that is not in the piece, such as a row of the browser.
-    Hear { sound: str }
-    NoteOn { key: u8, force: f32 }, NoteOff { key: u8 }
-    New, Open, Save, SaveAs
-    Show(town.desk.Sheet)
-    /// Plays the piece into a WAV at `path`, faster than it sounds.
+    /// Plays a sound by its address beside the piece, or stops what is heard.
+    Hear { url: str }, Hush
+    NoteOn { track: str, note: town.desk.Note }
+    Bend { track: str, id: u32, hz: f32, press: f32 }
+    NoteOff { track: str, id: u32 }
+    Lay(town.desk.Perform)
+    /// Starts to record into the source `source`, and stops.
+    Record { source: str, from: town.desk.From }, RecordStop
+    /// Makes a source of the last seconds that sounded, with nothing armed.
+    Keep { source: str, from: town.desk.From, sec: f64 }
+    /// Plays a stretch into the source `source`: these strokes alone, or everything when none is named.
+    Render { source: str, clips: Vec<str>, from: f64, to: f64 }
+    /// The same into a WAV on disk.
     Bounce { path: str, from: f64, to: f64 }
+    New, Open { path: str }, Save, SaveAs { path: str }
+    /// Puts a piece that came from the account or a station in place of this one.
+    Replace(town.score.Document)
+    Show(town.desk.Sheet), Turn(town.desk.Tab)
     Dress(town.desk.Scheme)
     Say { title: str, text: str }
 }
 
-/// The asks of one turn, in order.
-pub struct Asks { pub all: Vec<town.desk.Ask> }
+/// What became of an ask. Every ask gets one.
+@derive(Eq)
+pub enum Outcome { Done, Refused { why: str } }
 
-pub fn Asks.new() -> town.desk.Asks { town.desk.Asks { all: [] } }
-pub fn Asks.ask(mut a: town.desk.Asks, move what: town.desk.Ask) { a.all.push(move what) }
+@derive(Eq)
+pub struct Answer { pub id: u64, pub outcome: town.desk.Outcome }
+
+pub struct Request { pub id: u64, pub by: town.desk.Part, pub ask: town.desk.Ask }
+
+/// The asks of one turn, in order.
+pub struct Asks { pub by: town.desk.Part, pub next: u64, pub all: Vec<town.desk.Request> }
+
+pub fn Asks.new(by: town.desk.Part, next: u64) -> town.desk.Asks { town.desk.Asks { by, next, all: [] } }
+
+/// Asks, and gives the number the answer will carry.
+pub fn Asks.ask(mut a: town.desk.Asks, move what: town.desk.Ask) -> u64 {
+    let id = a.next
+    a.next += 1
+    a.all.push(town.desk.Request { id, by: a.by, ask: move what })
+    id
+}

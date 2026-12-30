@@ -15,7 +15,7 @@ execution: code
 - **Means:** The app is one native program in Blood, every instrument and effect in it is compiled from KKF, and no React, web page or Electron is left in it (KTD1, KTD2).
 - **Authority:** Kieran's words, then the Product Contract, then the KTDs, then a unit.
 - **Stop when:** a part can only be built with a language other than Blood or KKF, or KKF code or compiled sounds from a private repository would land in this public one. Bring the choice to Kieran.
-- **Execution:** Twelve units, each built in a thread of its own on a branch of its own (`kkf-blood-<unit>`). The integrating thread merges them into `kkf-blood`. Merging `kkf-blood` into `main` and releasing wait for Kieran.
+- **Execution:** Fourteen units, each built in a thread of its own on a branch of its own (`kkf-blood-<folder>`). The integrating thread owns `mac/app`, `mac/desk`, `mac/workspace.blood` and `mac/package.lock`, and merges the branches into `kkf-blood`. Merging `kkf-blood` into `main` and releasing wait for Kieran.
 
 ## Product Contract
 
@@ -32,14 +32,15 @@ Kieran wrote his own sound language, KKF, and his app cannot use it. The app als
 - R1. A piece saved by today's app opens in the new one, and a piece saved by the new one opens in today's. Nothing a file holds is lost, including what the new app does not understand.
 - R2. Every instrument and effect sounds as its original does, and takes no more processor time, in silence and on music.
 - R3. A device that KKF does not have yet is kept in the piece, stays silent, and says so in the app.
-- R4. Each action in `app/frontend/agent/coverage.ts` works in the new app, or stands in the list of what is missing with its reason.
+- R4. Each action in `app/frontend/agent/coverage.ts` has one part that answers for it in that part's `COVERAGE.md`, and works there or says what is missing. Kieran sees that list and decides what may stay missing.
 - R5. The app has Pro UI's look and controls, with the nine colour schemes.
 - R6. Each control has an info entry, and each action has an agent tool.
 - R7. A gesture is one step of undo.
 - R8. The audio thread never waits, takes no lock and asks for no memory. A change to the piece makes no click.
 - R9. A sound whose terms are non-commercial is marked `personal` in the catalog, and a build meant for others leaves it out.
 - R10. No private KKF source and no library compiled from it is committed here.
-- R11. The account's sign-in is kept in the Mac's keychain and is never shown to the agent or written to a log.
+- R11. The account's sign-in and every API key are kept in the Mac's keychain and are never shown to the agent or written to a log.
+- R12. An agent outside the app reaches it only from the same Mac and only with a key of the bridge's own, which is not the account's. A call without it changes nothing.
 
 ### Scope Boundaries
 
@@ -53,35 +54,29 @@ Kieran wrote his own sound language, KKF, and his app cannot use it. The app als
 
 - KTD1. **Blood's own `ui` package draws the window.** A first window with four knobs and live sound ran as a 1.6 MB program at 2 to 7 % of one processor on a Mac with macOS 27.
 - KTD2. **Each KKF sound is compiled to a library of its own.** A KKF sound keeps its whole state in memory the caller hands it, so one library serves any number of copies. This is how several sounds play live. KKF compiles to C and Clang compiles that, which Kieran has accepted.
-- KTD3. **One window, one owner.** `app/main.blood` alone changes the piece and speaks to the engine. A part sees `Town` and asks with an `Ask`. A hand, the agent and a station ask for the same things.
+- KTD3. **One owner of the piece.** `app/main.blood` alone changes the piece and speaks to the engine. A part sees `Town` and asks with an `Ask`. A hand, the agent and a station ask for the same things. Each ask has a number, and its answer says whether it was done. While one part's hand moves, what another part asks waits.
 - KTD4. **The piece's JSON stays as it is.** `score` names every field and operation as today's file does, and keeps what it does not read as JSON values.
 - KTD5. **Network requests go through the Mac's own network code, called from Blood.** Blood's own TLS says it is not for production.
-- KTD6. **Visuals are fragment shaders that Blood's `shader` package turns into Metal.** They are written in WGSL, since a graphics card takes no Blood. The unit proves one picture before it moves the rest, and Kieran decides on the language.
-- KTD7. **Plug-ins are hosted from Blood through their C interfaces.** Audio Units have one in macOS. VST3 is called through its tables of functions. The unit proves one Audio Unit before the rest.
+- KTD6. **Visuals are fragment shaders in WGSL, if Kieran agrees.** Blood's `shader` package turns WGSL into Metal's language but runs nothing, and takes no textures. The unit first draws one style behind the real field and bends an earlier layer, and says what that took. The other styles wait for that and for Kieran.
+- KTD7. **A plug-in runs in a program of its own, written in Blood.** It is called through its C interface: Audio Units have one in macOS, and VST3 is called through its tables of functions. The engine and that program share one piece of memory (`sound/link.blood`), and the engine never waits, so a plug-in answers one block late. The unit proves one Audio Unit and one VST3 through that memory, and kills the helper while it plays, before the rest.
+- KTD8. **A part never waits on the window's thread.** It starts slow work elsewhere and looks for the result with `cmds.after` while it waits.
 
 ### The seams between units
 
 Each unit keeps these names. A unit that needs one changed asks the integrating thread.
 
-```blood
-// engine, called by app only
-Engine.new(rate: f64) -> Engine
-Engine.show(mut e, score: Score, catalog: Catalog)      // brings what plays to this piece, with no click
-Engine.give(mut e, source: str, move frames: Frames)     // a recording the piece names
-Engine.play(mut e, from: f64); Engine.stop(mut e); Engine.seek(mut e, sec: f64); Engine.at(e) -> f64
-Engine.note_on(mut e, track: str, key: u8, force: f32); Engine.note_off(mut e, track: str, key: u8)
-Engine.hear(mut e, move frames: Frames)                  // a row of the browser, beside the piece
-Engine.levels(e, mut into: Map<str, Level>)
-Engine.bounce(e, score: Score, from: f64, to: f64) -> Frames
+The code holds them, and each one compiles today even where it does nothing yet:
 
-// piece, called by app only
-History.does / undo / redo                               // as in piece/piece.blood
+- `engine/engine.blood`: everything the app asks of the engine.
+- `desk/desk.blood`: `Town`, `Ask`, `Answer`, the tabs and the sheets, with the part that draws each.
+- `piece/piece.blood`: `History`.
+- `score/score.blood`: `Document`, the open piece with every file inside it.
+- `sound/catalog.blood`: what is known of each sound, down to which KKF knob is which.
+- `sound/link.blood`: the memory shared with a plug-in.
 
-// library, called by app only
-sound(url: str) -> Frames                                // a recording from a pack, a file or the piece's own zip
-```
+The library also offers `town.library.sound(url: str, piece: Document) -> Frames`, which the app calls to feed the engine.
 
-A drawn part keeps `State`, `Msg`, `draw` and `on` as `mac/README.md` says.
+A drawn part keeps `State`, `Msg`, `draw` and `on` as `mac/README.md` says. Two branches meet in only three files: `app/main.blood`, where a part adds its own services to the `provide` list, `app/package.blood` and `package.lock`. The integrating thread settles those.
 
 ### Sequencing
 
@@ -101,7 +96,7 @@ All units start at once from the skeleton on `kkf-blood`, which builds and runs.
 
 | Unit | Folder | Built by | Starts from |
 |---|---|---|---|
-| U1 Engine | `mac/engine`, `mac/sound/sound.blood` | GPT-6.3 Astra | `app/frontend/audio/live-engine.ts`, live-mix `src/core` |
+| U1 Engine | `mac/engine`, `mac/sound/sound.blood`, `mac/sound/package.blood` | GPT-6.3 Astra | `app/frontend/audio/live-engine.ts`, live-mix `src/core` |
 | U2 Sounds | `mac/tools`, `mac/sound/catalog.blood` | Gemini 4 Neon | the KKF repositories, live-mix `cpp/devices` |
 | U3 Piece | `mac/piece`, `mac/score` | GPT-6.3 Astra | live-mix `src/score`, `pages/live/arrangement.ts` |
 | U4 Pro UI | `mac/pro` | Gemini 4 Neon | live-mix `pro-ui`, `docs/pro-ui.md` |
@@ -110,9 +105,11 @@ All units start at once from the skeleton on `kkf-blood`, which builds and runs.
 | U7 Library | `mac/library` | Gemini 4 Neon | `pages/live/*browser*`, `audio/factory*`, `sample-loader.ts` |
 | U8 Visuals | `mac/visuals` | GPT-6.3 Astra | `docs/visuals.md`, `pages/live/visual-*` |
 | U9 Ports | `mac/ports` | GPT-6.3 Astra | `audio/midi*`, `pages/live/export-*`, `docs/link.md` |
-| U10 Plug-ins | `mac/plugins` | GPT-6.3 Astra | `docs/pull-instrument.md`, live-mix `native/host` |
+| U10 Plug-ins | `mac/plugins`, `mac/sound/link.blood` | GPT-6.3 Astra | the plug-in host in `desktop/README.md`, live-mix `native/host` |
 | U11 Cloud | `mac/cloud` | Gemini 4 Neon | `desktop/account.mjs`, `app/frontend/station`, `config/routes.rb` |
-| U12 Agent | `mac/agent` | GPT-6.3 Astra | `app/frontend/agent`, `bridge/` |
+| U12 Agent | `mac/agent` | GPT-6.3 Astra | `app/frontend/agent`, `bridge/`, `desktop/agent-*.mjs` |
+| U13 Takes | `mac/takes` | GPT-6.3 Astra | `docs/live-looping.md`, `keep.md`, `freeze.md`, `grains.md`, `sing.md`, `tape-reel.md`, `clean.md`, `pull-instrument.md`, `made-instruments.md` |
+| U14 Play | `mac/play` | Gemini 4 Neon | `docs/note-makers.md`, `tuning.md`, `fingers.md`, `perform.md`, `markers-and-mapping.md`, `push.md`, `stroke-ways.md` |
 
 ### U1. Engine
 
@@ -206,7 +203,7 @@ All units start at once from the skeleton on `kkf-blood`, which builds and runs.
 
 ### U11. Cloud
 
-- **Goal:** Sign-in, saved pieces, stations, sharing and publishing against today's server, which does not change.
+- **Goal:** Sign-in, saved pieces, stations, sharing, kept exports, covers, SoundCloud and publishing against today's server, which does not change.
 - **Requirements:** R4, R6, R11.
 - **Files:** `mac/cloud/*`.
 - **Approach:** KTD5. Test against the Rails app run locally, never against the live site.
@@ -222,12 +219,34 @@ All units start at once from the skeleton on `kkf-blood`, which builds and runs.
 - **Test scenarios:** Each tool in `coverage.ts` is there or in the list of what is missing. A tool's change is one step of undo.
 - **Verification:** An agent in a terminal reads the piece, adds a stroke and takes it back.
 
+### U13. Takes
+
+- **Goal:** Recording into the loop, Keep, the ways of recording, takes, made instruments, and the wave a sound is cleaned or pulled apart on.
+- **Requirements:** R4, R5, R6, R8.
+- **Files:** `mac/takes/*`.
+- **Approach:** Takes and Keep first, then made instruments, then the other ways of recording. The engine records. This part names, keeps, shows and works on what came of it.
+- **Test scenarios:** A take starts on the loop's beat. Keep holds the last 32 seconds with nothing armed. A merged stroke sounds as the strokes it was made of. Sung notes land on the pitches of a known recording.
+- **Verification:** A take recorded from a file played into the input, next to that file.
+
+### U14. Play
+
+- **Goal:** Keys, chords, note makers, tunings, the glass, the ways of a stroke, performing, and mapping to keys, controllers and Push.
+- **Requirements:** R4, R5, R6.
+- **Files:** `mac/play/*`.
+- **Approach:** A tuning turns a key into the `hz` of a note. A performance is laid over the piece with `Lay` and is never saved in it.
+- **Test scenarios:** Each tuning gives today's frequencies for every key. A seed gives today's chords. A scene comes in on the next line. Reset gives the piece back as it was.
+- **Verification:** The Keys and Perform tabs next to today's.
+
+### What the integrating thread builds
+
+The window and its menus, opening a file from Finder, the file dialogs, saving by itself, what macOS allows the app, updates, the second window for the picture, and carrying out every `Ask`. Its list is `mac/app/COVERAGE.md`.
+
 ## Verification Contract
 
 | When | Command or check | Passes when |
 |---|---|---|
 | Each unit | `cd mac && blood check --all-errors && blood test` | both exit 0 |
-| Each merge | `blood build town.main --release` on macOS, then a run with `town.ambient` | the window opens and the piece plays |
+| Each merge | `blood build town.main --release` on macOS, then a run with `town.ambient` | the window opens and nothing that worked has stopped. Once engine, sounds and piece are in, the piece plays. |
 | Each drawn part | A screenshot next to today's at 1280 by 720 | the difference is named or gone |
 | The sound | The same piece bounced by both apps | levels agree and Kieran has both files to hear |
 | The processor | Both apps playing the same piece, and both silent | the new one takes no more |
@@ -238,6 +257,6 @@ The checks in `AGENTS.md` still run before anything reaches `main`, because the 
 ## Definition of Done
 
 - The Verification Contract passes on `kkf-blood`.
-- Each row of `coverage.ts` works or stands in the list of what is missing.
+- Each row of the `COVERAGE.md` files says `yes`, or Kieran has agreed to what is missing.
 - `desktop/` is removed only when Kieran agrees that the new app takes its place.
 - Code from attempts that did not work is gone.

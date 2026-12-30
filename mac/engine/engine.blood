@@ -1,0 +1,82 @@
+/// What the app asks of the engine. Only the app calls it.
+namespace town.engine
+
+priv const RATE: f64 = 48000.0
+
+pub struct Engine { priv chain: town.engine.Chain, priv playing: bool = false, priv from: f64 = 0.0, priv since: u64 = 0, priv length: f64 = 32.0 }
+
+/// Opens the way to the speakers. `sounds` is the folder with the compiled sounds.
+pub fn Engine.new(sounds: str) -> town.engine.Engine needs { town.sound.Library, town.sound.Dsp, town.engine.Core, town.engine.CoreCallback, town.engine.Symbols, std.Unsafe } fails { town.engine.Failed } {
+    // Until it plays the piece itself, Play holds one chord on a drone through a tape echo.
+    let drone = town.sound.load("$sounds/drone.dylib", 4347, RATE.to_f32()) catch { _ => { fail .NoSound } }
+    let echo = town.sound.load("$sounds/tape_echo.dylib", 1048692, RATE.to_f32()) catch { _ => { fail .NoSound } }
+    let chain = town.engine.Chain.new([drone, echo])
+    town.engine.start(chain, RATE)?
+    town.engine.Engine { chain }
+}
+
+/// Brings what plays to this piece, with no click. What the piece names and the engine cannot play stays silent.
+pub fn Engine.show(mut e: town.engine.Engine, score: town.score.Score, _catalog: town.sound.Catalog) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } { e.length = score.transport.brace.length_sec ?? 32.0 }
+
+/// Hands over the audio of a source of the piece.
+pub fn Engine.give(mut _e: town.engine.Engine, _source: str, move _frames: town.sound.Frames) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {}
+pub fn Engine.forget(mut _e: town.engine.Engine, _source: str) needs { std.Unsafe } {}
+
+pub fn Engine.play(mut e: town.engine.Engine, from: f64) needs { std.Unsafe } {
+    e.playing = true
+    e.from = from
+    e.since = e.chain.gone()
+    hold(e, true)
+}
+pub fn Engine.stop(mut e: town.engine.Engine) needs { std.Unsafe } {
+    e.from = e.at()
+    e.playing = false
+    hold(e, false)
+}
+pub fn Engine.seek(mut e: town.engine.Engine, sec: f64) needs { std.Unsafe } {
+    e.from = sec
+    e.since = e.chain.gone()
+}
+/// Where the piece is, in seconds, by what has gone out to the speakers.
+pub fn Engine.at(e: town.engine.Engine) -> f64 needs { std.Unsafe } {
+    if !e.playing { return e.from }
+    let at = e.from + (e.chain.gone() - e.since).to_f64() / RATE
+    if e.length > 0.0 { at - (at / e.length).floor() * e.length } else { at }
+}
+pub fn Engine.tape(mut _e: town.engine.Engine, _speed: f64) needs { std.Unsafe } {}
+
+pub fn Engine.note_on(mut _e: town.engine.Engine, _track: str, _note: town.desk.Note) needs { std.Unsafe } {}
+pub fn Engine.bend(mut _e: town.engine.Engine, _track: str, _id: u32, _hz: f32, _press: f32) needs { std.Unsafe } {}
+pub fn Engine.note_off(mut _e: town.engine.Engine, _track: str, _id: u32) needs { std.Unsafe } {}
+
+/// Lays a performance over the piece.
+pub fn Engine.lay(mut _e: town.engine.Engine, _perform: town.desk.Perform) needs { std.Unsafe } {}
+
+/// Plays a sound beside the piece, such as a row of the browser.
+pub fn Engine.hear(mut _e: town.engine.Engine, move _frames: town.sound.Frames) needs { std.Unsafe } {}
+pub fn Engine.hush(mut _e: town.engine.Engine) needs { std.Unsafe } {}
+
+pub fn Engine.levels(_e: town.engine.Engine, mut _into: Map<str, town.desk.Level>) needs { std.Unsafe } {}
+
+/// Starts to keep what comes from there, and hands it back at the end.
+pub fn Engine.record(mut _e: town.engine.Engine, _from: town.desk.From) needs { std.Unsafe } {}
+pub fn Engine.record_stop(mut _e: town.engine.Engine) -> town.sound.Frames needs { std.Unsafe } { nothing() }
+/// The last seconds that sounded there.
+pub fn Engine.last(_e: town.engine.Engine, _from: town.desk.From, _sec: f64) -> town.sound.Frames needs { std.Unsafe } { nothing() }
+
+/// Says where the plug-in for a device of the piece is reached (`town.sound.link_play`), or that it is gone.
+pub fn Engine.plug(mut _e: town.engine.Engine, _device: str, _link: Option<u64>) needs { std.Unsafe } {}
+
+/// Plays a stretch faster than it sounds: these strokes alone, or everything when none is named.
+pub fn Engine.bounce(_e: town.engine.Engine, _score: town.score.Score, _clips: [str], _from: f64, _to: f64) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } { nothing() }
+
+priv fn nothing() -> town.sound.Frames { town.sound.Frames { rate: RATE, left: [], right: [] } }
+
+priv const CHORD: [f32; 4] = [73.42, 110.0, 146.83, 220.0]
+
+priv fn hold(e: town.engine.Engine, down: bool) needs { std.Unsafe } {
+    for i in 0..4u64 {
+        let id = i.to_u32() + 1
+        let _ = e.chain.ask(if down { .On { link: 0, id, hz: CHORD[i] } } else { .Off { link: 0, id } })
+    }
+}

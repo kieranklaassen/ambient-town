@@ -2,16 +2,16 @@
 namespace town.field
 
 @derive(Eq)
-pub enum Msg { Pick { track: str, clip: str }, Seek { sec: f64 } }
+pub enum Msg { Begin, Answer(town.desk.Answer), Pick { track: str, clip: str }, Seek { sec: f64 } }
 
 /// What is the field's own and in no piece, such as the tool in hand and how far it is zoomed.
 pub struct State { pub width: f32 = 960.0 }
 
 pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field.Msg>) {
     let l = town.pro.Look.own()
-    let length = (desk.score.transport.brace.length_sec ?? 32.0).to_f32()
+    let length = (desk.piece.session.score.transport.brace.length_sec ?? 32.0).to_f32()
     v.stack("field", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(l.sunken), clip_children: true }) }) { mut v =>
-        for track in desk.score.tracks {
+        for track in desk.piece.session.score.tracks {
             if track is .Audio { id, clips, .. } {
                 for clip in clips {
                     let row = (paint(clip, "row") ?? 0.0).to_f32()
@@ -41,9 +41,10 @@ pub fn paint(clip: town.score.Clip, name: str) -> Option<f64> {
     value.as_f64()
 }
 
-pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Msg, mut out: town.desk.Asks, mut _cmds: ui.Cmds<town.field.Msg>) {
+pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Msg, mut out: town.desk.Asks, mut _cmds: ui.Cmds<town.field.Msg>) needs { std.sys.Fs, std.sys.Env } {
     match move msg {
-        .Pick { track, clip } => out.ask(.Take(.Clips { track, ids: [clip] }))
-        .Seek { sec } => out.ask(.Seek { sec })
+        .Pick { track, clip } => { let _ = out.ask(.Take(.Clips { track, ids: [clip] })) }
+        .Seek { sec } => { let _ = out.ask(.Seek { sec }) }
+        .Begin | .Answer(_) => {}
     }
 }

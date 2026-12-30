@@ -39,14 +39,20 @@ Each folder is a member of the workspace, with a namespace of its own.
 | `visuals` | The pictures behind the strokes. |
 | `ports` | Keys, MIDI, the microphone, Link and exports. |
 | `plugins` | Other makers' plug-ins. |
+| `takes` | Recording, takes, made instruments and work on a wave. |
+| `play` | Keys, chords, note makers, tunings, performing and mapping. |
 | `cloud` | The account, stations, sharing and publishing. |
 | `agent` | The agent's tools and the talk with it. |
 | `app` | The window. It is the only place where an `Ask` is carried out. |
 
 A part that is drawn has the same four names: `State`, `Msg`, `draw` and `on`.
+Its `Msg` has `Begin`, which comes once when the window opens, and `Answer`,
+which comes once for each ask.
 `draw` only reads. `on` changes the part's own `State`, asks for the rest with
 `out.ask(..)`, and does later work through `cmds`. No part changes the piece
 itself or reaches into another part.
+
+`COVERAGE.md` in a folder lists what that part answers for and what of it works.
 
 ## Traps in Blood 0.0.22
 
@@ -58,4 +64,12 @@ itself or reaches into another part.
   operations as JSON values.
 - The audio thread takes no lock and asks for no memory. Numbers cross to it
   through a ring with one writer and `std.sync.fence` (`engine/audio.blood`).
+- Only `main`, a test and a `@c_fn` may `provide` a service. Every function on the
+  way says what it needs with `needs { .. }`, so a part that calls a new service
+  adds it to its `on`, to `on` in `app/main.blood` and to the `provide` there.
+- A package that calls outside Blood names each symbol under `ffi`, and only such
+  a package may hold `std.Unsafe`. What a package may do (`caps`) is repeated in
+  `app/package.blood`.
+- `ui.desktop` has file dialogs, notifications and the keychain. `ui` hands on no
+  right clicks, and a `v.canvas` draws 256 strokes at most (`v.tris` draws more).
 - After a change to a `package.blood`, run `blood pkg lock`.

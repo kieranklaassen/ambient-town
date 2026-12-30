@@ -1,0 +1,81 @@
+# What `play` has to do
+
+Each line is something a person can do in today's app, from `app/frontend/agent/coverage.ts`. "Works" is `no`, `part` or `yes`, and "What is missing" says why it is not `yes`. The part named here answers for the whole action, and asks the others for what they hold.
+
+## Painting
+
+| What a person does | Agent's tools | Works | What is missing |
+|---|---|---|---|
+| Vary a stroke again: another variant of its sound | vary_strokes | no |  |
+| Give a stroke several chords to take in turn | set_stroke_chords, list_strokes | no |  |
+| Hold a stroke on another chord of the key | set_stroke_chords | no |  |
+| Set how many passes a stroke stays on each of its chords | set_stroke_chords | no |  |
+| Draw chords nobody chose for a stroke | set_stroke_chords | no |  |
+| Take the chords off a stroke | set_stroke_chords | no |  |
+| See the ways a stroke can be played | list_stroke_ways | no |  |
+| See every way of playing there is, drawn, and why a stroke cannot be given some of them | list_stroke_ways, select_stroke, set_layout | no |  |
+| Play a stroke a way | set_stroke_way, list_strokes | no |  |
+| Give a stroke another way nobody chose | set_stroke_way | no |  |
+| Set how far a stroke's way goes | set_stroke_way | no |  |
+| Set the order a stroke's different passes come in | set_stroke_way | no |  |
+| Set how many passes each place of a stroke's way lasts | set_stroke_way | no |  |
+| Take the way off a stroke | set_stroke_way | no |  |
+| See what a stroke plays on the passes it is coming to | list_stroke_passes | no |  |
+| Hear what a stroke plays on one pass | play_stroke_pass | no |  |
+| Keep a stroke on one pass: Stay | set_stroke_stay, list_strokes | no |  |
+| Let a stroke that stays move again | set_stroke_stay | no |  |
+
+## Playing
+
+| What a person does | Agent's tools | Works | What is missing |
+|---|---|---|---|
+| Play notes | note_on, note_off, play_notes | no |  |
+| Bend, press and slide a note with the finger that holds it | bend_note, play_notes | no |  |
+| Show the glass in the Keys chain, or the small keyboard; choose how its keys lie, its octave and its rows; have fingers settle, and press by moving up a key | set_glass | no |  |
+| Make the glass taller or lower in focus mode | set_glass | no |  |
+| Latch; scale lock, key and scale | set_play_tools | no |  |
+| Set the key of the piece | set_play_tools | no |  |
+| Set the tuning of the piece, and the note it is built on | set_play_tools, set_tuning | no |  |
+| Give the instrument on Keys, or one painted sound, a tuning of its own; have it follow the piece again | set_tuning, list_tunings | no |  |
+| Look through the tunings: search them, narrow them to one kind, and see how far each key lies from Equal | list_tunings | no |  |
+| Hear a chord or a scale in a tuning before it is taken, on the instrument or on a plain tone | audition_tuning, stop_audition | no |  |
+| Turn the computer keyboard on and off: its letters play notes, or are shortcuts | set_play_tools | no |  |
+| Read the chord loop and what each place could take | get_chords | no |  |
+| Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all | set_chords | no |  |
+| Swap one chord for another of the key; step it round the ring | swap_chord | no |  |
+| Hold the loop on one chord; let the chords drift | set_chords | no |  |
+| Roll four new chords, or another for one place | generate_chords | no |  |
+| See the note makers, and what each one's controls, presets and voices are | list_note_makers | no |  |
+| Put a note maker in front of the instrument, set its controls and presets, give its voices instruments, and switch it off | set_note_maker | no |  |
+
+## Performing
+
+| What a person does | Agent's tools | Works | What is missing |
+|---|---|---|---|
+| Show the perform deck in the bottom bar, and go back to the mix | set_layout | no |  |
+| In focus mode, swap the hand for the glass or the perform bar, and back | set_layout | no |  |
+| See the scenes, the sounds that are in, the dials, the cues and where the performance stands | get_perform | no |  |
+| Go to a scene on the next line, and call off one that waits | go_to_scene | no |  |
+| Bring a sound in, or take a sound out, without touching its fader | set_sound_in | no |  |
+| Turn Energy, Space and Tone | set_dial | no |  |
+| Play a cue on the next beat | play_cue | no |  |
+| Play a sound of the hand once, as a cue, while performing in focus mode | play_cue, get_hand | no |  |
+| Make the sample in hand a cue; take a cue away | add_cue, remove_cue | no |  |
+| Keep what is sounding as a scene | capture_scene | no |  |
+| Change a scene: its name, its morph, which sounds it brings in, the dials it sets and what follows it; update it from now, duplicate it, move it | edit_scene | no |  |
+| Delete a scene | remove_scene | no |  |
+| Set what a move waits for, how long a scene takes to come in, and whether the set plays itself by its follow rules | set_perform_options | no |  |
+| Give the piece back as it was composed | reset_performance | no |  |
+| Give a key or a pad to a scene, a cue or Reset, and a controller's knob to a dial | map_control, get_map, unmap_control | no |  |
+
+## Input, MIDI and export
+
+| What a person does | Agent's tools | Works | What is missing |
+|---|---|---|---|
+| Turn Key Map or MIDI Map mode on and off, and pick a control in it | set_map_mode | no |  |
+| Give a button, a marker, or a mixer or device knob a key of the computer keyboard or a controller; take it off; clear all | get_map, map_control, unmap_control | no |  |
+| Map a controller to the Master, its reverb, the Keys, the strokes or the Mic: learn, take off, clear all | get_midi_map, map_midi_control, unmap_midi_control | no |  |
+| Connect and disconnect an Ableton Push 2 or 3, and its screen | set_push, get_push | no |  |
+| Set what the Push pads and display are: notes, chords, the paint field or the performance; the page; the layout, the octave, accent, the beat light; how bright its lights are | set_push | no |  |
+| Perform the piece from the Push: scenes and cues on the pads and the buttons beside them, the dials and the sounds on the encoders and the touch strip | set_push, go_to_scene, set_sound_in, set_dial, play_cue, capture_scene, edit_scene, remove_scene, add_cue, remove_cue, set_perform_options, reset_performance | no |  |
+| See what the Push display shows, and what each of its buttons does right now | get_push | no |  |

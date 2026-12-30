@@ -1,0 +1,22 @@
+/// What the hands play: keys, chords, note makers, tunings, the glass, performing, and which key or knob moves what.
+namespace town.play
+
+@derive(Eq)
+pub enum Msg {
+    /// Comes once, when the window opens.
+    Begin
+    /// Comes once for each `out.ask(..)`, with the number that gave.
+    Answer(town.desk.Answer)
+}
+
+pub struct State { pub ready: bool = false }
+
+/// Draws the tabs `Keys` and `Perform` and the sheet `Mapping`. It draws nothing until this part is built.
+pub fn draw(_s: town.play.State, _desk: town.desk.Town, mut _v: ui.View<town.play.Msg>) {}
+
+pub fn on(mut s: town.play.State, _desk: town.desk.Town, move msg: town.play.Msg, mut _out: town.desk.Asks, mut _cmds: ui.Cmds<town.play.Msg>) needs { std.sys.Fs, std.sys.Env } {
+    match move msg {
+        .Begin => s.ready = true
+        .Answer(_) => {}
+    }
+}
