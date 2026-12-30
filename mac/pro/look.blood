@@ -1,32 +1,210 @@
-/// Pro UI's colours and measures. Each has the name it has in `tokens.css`.
+/// Pro UI's colours, measures and faces. Colours match what the web app's CSS works out to.
 namespace town.pro
 
-pub fn ink(hex: u32) -> ui.Color { ui.Color.srgb((hex >> 16).to_u8(), ((hex >> 8) & 255).to_u8(), (hex & 255).to_u8(), 1.0) }
-
-/// The slots the app puts Jost and JetBrains Mono in, one for each weight. Text without a face is set in the Mac's own.
+/// Face slots registered by the app.
 pub const JOST: u8 = ui.FACE_USER
 pub const MONO: u8 = ui.FACE_USER + 1u8
 pub const JOST_LIGHT: u8 = ui.FACE_USER + 2u8
 pub const JOST_MEDIUM: u8 = ui.FACE_USER + 3u8
 
-@derive(Copy)
-pub struct Look {
-    pub ground: ui.Color, pub panel: ui.Color, pub raised: ui.Color, pub sunken: ui.Color, pub field: ui.Color
-    pub line: ui.Color, pub edge: ui.Color, pub text: ui.Color, pub muted: ui.Color, pub off: ui.Color
-    pub accent: ui.Color, pub on_accent: ui.Color, pub danger: ui.Color, pub warn: ui.Color
-    pub solo: ui.Color, pub mute: ui.Color, pub record: ui.Color, pub automation: ui.Color, pub note: ui.Color
-    pub row: f32 = 24.0, pub bar: f32 = 40.0, pub gap: f32 = 4.0, pub space: f32 = 8.0, pub radius: f32 = 3.0
-    /// Sizes as parts of the 13 points that `ui` writes in: text 12, a label or number 11, a hint 10, a title 18.
-    pub text_size: f32 = 0.923, pub label_size: f32 = 0.846, pub hint_size: f32 = 0.769, pub title_size: f32 = 1.385
-}
+/// Text weight. Maps to a face slot in one place (`face_for`).
+@derive(Copy, Eq)
+pub enum Weight { Light, Regular, Medium }
 
-pub fn Look.own() -> town.pro.Look {
-    town.pro.Look {
-        ground: ink(0x171B1A), panel: ink(0x222726), raised: ink(0x323937), sunken: ink(0x141817), field: ink(0x141817)
-        line: ink(0x343C39), edge: ink(0x77847F), text: ink(0xE9EEEB), muted: ink(0xAAB5B0), off: ink(0x7C8783)
-        accent: ink(0x7FD0BD), on_accent: ink(0x0C1614), danger: ink(0xF08A78), warn: ink(0xECC557)
-        solo: ink(0xF2D14E), mute: ink(0xF0A35E), record: ink(0xFF7A6B), automation: ink(0xC9A6FF), note: ink(0x8FC7F5)
+/// The face slot for `weight`. All controls ask here so face slots stay in one place.
+pub fn face_for(weight: town.pro.Weight) -> u8 {
+    match weight {
+        .Light => town.pro.JOST_LIGHT
+        .Regular => town.pro.JOST
+        .Medium => town.pro.JOST_MEDIUM
     }
 }
 
-pub fn Look.words(l: town.pro.Look, color: ui.Color, size: f32) -> ui.Style { ui.Style { color: .Some(color), font: ui.Font { scale: size, face: town.pro.JOST } } }
+/// A colour by its number, such as 0x3a423e.
+pub fn ink(hex: u32) -> ui.Color { ui.Color.srgb((hex >> 16).to_u8(), ((hex >> 8) & 255).to_u8(), (hex & 255).to_u8(), 1.0) }
+
+priv fn rgb(r: u8, g: u8, b: u8) -> ui.Color { ui.Color.srgb(r, g, b, 1.0) }
+
+@derive(Copy)
+pub struct Look {
+    pub ground: ui.Color, pub panel: ui.Color, pub raised: ui.Color, pub sunken: ui.Color, pub field: ui.Color
+    pub line: ui.Color, pub edge: ui.Color, pub text: ui.Color, pub muted: ui.Color, pub off: ui.Color, pub off_raised: ui.Color
+    pub accent: ui.Color, pub on_accent: ui.Color, pub accent_soft: ui.Color = ui.Color.clear(), pub accent_fill: ui.Color, pub on_soft: ui.Color
+    pub danger: ui.Color, pub on_danger: ui.Color, pub warn: ui.Color
+    pub record: ui.Color, pub on_record: ui.Color, pub record_ring: ui.Color
+    pub mute: ui.Color, pub mute_fill: ui.Color, pub on_mute: ui.Color
+    pub solo: ui.Color, pub solo_fill: ui.Color, pub on_solo_fill: ui.Color
+    pub automation: ui.Color, pub note: ui.Color, pub playhead: ui.Color
+    pub clip: [ui.Color; 8], pub on_clip: ui.Color
+    pub press: ui.Color = ui.Color.clear(), pub press_over: ui.Color = ui.Color.clear(), pub press_chosen: ui.Color = ui.Color.clear()
+    pub press_row_over: ui.Color = ui.Color.clear(), pub press_row_chosen: ui.Color = ui.Color.clear(), pub press_muted: ui.Color
+    pub quiet_over: ui.Color = ui.Color.clear(), pub view_over: ui.Color = ui.Color.clear()
+    pub meter: ui.Color, pub meter_warm: ui.Color, pub meter_hot: ui.Color, pub meter_track: ui.Color
+    pub row: f32 = 24.0, pub main_row: f32 = 28.0, pub bar: f32 = 40.0, pub gap: f32 = 4.0, pub space: f32 = 8.0
+    pub radius: f32 = 3.0, pub panel_radius: f32 = 6.0
+    /// Type sizes as scales of 13 pt: text 13, label and number 12, hint 11, title 18, time 22.
+    pub text_size: f32 = 1.0000000
+    pub label_size: f32 = 0.9230769
+    pub number_size: f32 = 0.9230769
+    pub hint_size: f32 = 0.8461538
+    pub title_size: f32 = 1.3846154
+    pub time_size: f32 = 1.6923077
+    priv off_base: ui.Color
+    priv press_part: f32
+    priv accent_soft_alpha: f32
+}
+
+/// The same look for controls on another ground (such as `l.raised` in a menu or panel, or `l.ground`).
+/// Recomputes every soft ground in sRGB over `ground`, and switches `off` to `off_raised` on `l.raised`.
+pub fn Look.over(l: town.pro.Look, ground: ui.Color) -> town.pro.Look {
+    let press = ui.Color.over_srgb(ground, l.text, l.press_part)
+    let press_over = ui.Color.over_srgb(ground, l.text, 0.15)
+    let press_chosen = ui.Color.over_srgb(ground, l.text, 0.19)
+    let press_row_over = ui.Color.over_srgb(press, l.text, 0.09)
+    let press_row_chosen = ui.Color.over_srgb(press, l.text, 0.12)
+    let accent_soft = ui.Color.over_srgb(ground, l.accent_fill, l.accent_soft_alpha)
+    let quiet_over = ui.Color.over_srgb(ground, l.text, 0.10)
+    let view_over = ui.Color.over_srgb(ground, l.on_soft, 0.10)
+    let off = if ground == l.raised { l.off_raised } else { l.off_base }
+    town.pro.Look {
+        off, accent_soft, press, press_over, press_chosen, press_row_over, press_row_chosen, quiet_over, view_over,
+        ..l
+    }
+}
+
+/// All nine colour schemes, with soft grounds worked out in sRGB over `panel`.
+pub fn Look.of(scheme: town.desk.Scheme) -> town.pro.Look {
+    let base = match scheme {
+        .Graphite => town.pro.Look {
+            ground: rgb(31, 36, 33), panel: rgb(42, 48, 45), raised: rgb(58, 65, 61), sunken: rgb(30, 34, 32)
+            field: rgb(30, 34, 32), line: rgb(66, 72, 69), edge: rgb(135, 145, 140), text: rgb(226, 231, 228)
+            muted: rgb(163, 173, 168), off: rgb(129, 139, 134), off_raised: rgb(149, 158, 154), accent: rgb(127, 208, 189)
+            on_accent: rgb(35, 40, 38), accent_fill: rgb(127, 208, 189), on_soft: rgb(168, 217, 205), danger: rgb(225, 153, 140)
+            on_danger: rgb(35, 40, 38), warn: rgb(228, 161, 88), record: rgb(215, 54, 75), on_record: rgb(255, 255, 255)
+            record_ring: rgb(218, 96, 112), mute: rgb(236, 150, 79), mute_fill: rgb(240, 116, 15), on_mute: rgb(31, 16, 3)
+            solo: rgb(224, 192, 90), solo_fill: rgb(240, 207, 60), on_solo_fill: rgb(31, 22, 3), automation: rgb(242, 184, 114)
+            note: rgb(217, 160, 232), playhead: rgb(240, 244, 242), on_clip: rgb(16, 20, 19), press_muted: rgb(191, 199, 194)
+            meter: rgb(127, 208, 189), meter_warm: rgb(228, 161, 88), meter_hot: rgb(224, 122, 106), meter_track: rgb(22, 26, 24)
+            clip: [rgb(95, 179, 166), rgb(90, 154, 192), rgb(169, 176, 96), rgb(111, 160, 112), rgb(208, 184, 96), rgb(143, 153, 148), rgb(193, 69, 90), rgb(135, 89, 200)]
+            off_base: rgb(129, 139, 134), press_part: 0.08, accent_soft_alpha: 0.20
+        }
+        .Water => town.pro.Look {
+            ground: rgb(14, 28, 25), panel: rgb(19, 38, 34), raised: rgb(33, 64, 56), sunken: rgb(11, 22, 20)
+            field: rgb(11, 22, 20), line: rgb(44, 63, 59), edge: rgb(121, 147, 138), text: rgb(215, 228, 223)
+            muted: rgb(142, 170, 161), off: rgb(111, 138, 129), off_raised: rgb(130, 154, 146), accent: rgb(100, 177, 163)
+            on_accent: rgb(14, 28, 26), accent_fill: rgb(95, 175, 160), on_soft: rgb(177, 211, 203), danger: rgb(211, 147, 146)
+            on_danger: rgb(14, 28, 26), warn: rgb(222, 161, 96), record: rgb(215, 54, 75), on_record: rgb(255, 255, 255)
+            record_ring: rgb(215, 71, 90), mute: rgb(235, 141, 61), mute_fill: rgb(240, 116, 15), on_mute: rgb(31, 16, 3)
+            solo: rgb(217, 195, 106), solo_fill: rgb(240, 207, 60), on_solo_fill: rgb(31, 22, 3), automation: rgb(242, 194, 122)
+            note: rgb(217, 160, 232), playhead: rgb(95, 175, 160), on_clip: rgb(16, 20, 19), press_muted: rgb(175, 196, 189)
+            meter: rgb(95, 175, 160), meter_warm: rgb(222, 161, 96), meter_hot: rgb(210, 122, 122), meter_track: rgb(11, 22, 20)
+            clip: [rgb(111, 179, 176), rgb(90, 147, 173), rgb(165, 185, 138), rgb(127, 163, 122), rgb(196, 207, 134), rgb(138, 163, 156), rgb(183, 69, 98), rgb(129, 85, 190)]
+            off_base: rgb(111, 138, 129), press_part: 0.08, accent_soft_alpha: 0.27
+        }
+        .Dusk => town.pro.Look {
+            ground: rgb(32, 30, 41), panel: rgb(43, 41, 55), raised: rgb(58, 56, 72), sunken: rgb(30, 28, 39)
+            field: rgb(30, 28, 39), line: rgb(67, 65, 79), edge: rgb(142, 138, 162), text: rgb(230, 227, 238)
+            muted: rgb(170, 166, 186), off: rgb(134, 130, 156), off_raised: rgb(151, 147, 170), accent: rgb(240, 180, 151)
+            on_accent: rgb(36, 34, 46), accent_fill: rgb(240, 180, 151), on_soft: rgb(238, 190, 170), danger: rgb(236, 132, 147)
+            on_danger: rgb(36, 34, 46), warn: rgb(234, 163, 105), record: rgb(215, 54, 75), on_record: rgb(255, 255, 255)
+            record_ring: rgb(218, 89, 108), mute: rgb(238, 137, 57), mute_fill: rgb(240, 116, 15), on_mute: rgb(31, 16, 3)
+            solo: rgb(227, 197, 116), solo_fill: rgb(240, 207, 60), on_solo_fill: rgb(31, 22, 3), automation: rgb(143, 214, 201)
+            note: rgb(217, 160, 232), playhead: rgb(244, 241, 250), on_clip: rgb(255, 255, 255), press_muted: rgb(197, 193, 209)
+            meter: rgb(240, 180, 151), meter_warm: rgb(234, 163, 105), meter_hot: rgb(236, 127, 142), meter_track: rgb(23, 22, 31)
+            clip: [rgb(161, 88, 57), rgb(175, 71, 97), rgb(129, 86, 179), rgb(77, 105, 170), rgb(50, 118, 113), rgb(108, 103, 131), rgb(198, 64, 49), rgb(170, 68, 179)]
+            off_base: rgb(134, 130, 156), press_part: 0.08, accent_soft_alpha: 0.20
+        }
+        .Night => town.pro.Look {
+            ground: rgb(16, 15, 14), panel: rgb(30, 28, 26), raised: rgb(40, 37, 34), sunken: rgb(11, 10, 9)
+            field: rgb(11, 10, 9), line: rgb(51, 47, 44), edge: rgb(119, 110, 100), text: rgb(188, 177, 162)
+            muted: rgb(149, 139, 125), off: rgb(125, 116, 105), off_raised: rgb(133, 124, 113), accent: rgb(185, 141, 78)
+            on_accent: rgb(16, 14, 13), accent_fill: rgb(185, 141, 78), on_soft: rgb(187, 161, 125), danger: rgb(191, 122, 108)
+            on_danger: rgb(16, 14, 13), warn: rgb(214, 153, 81), record: rgb(215, 54, 75), on_record: rgb(255, 255, 255)
+            record_ring: rgb(215, 54, 75), mute: rgb(240, 116, 15), mute_fill: rgb(240, 116, 15), on_mute: rgb(31, 16, 3)
+            solo: rgb(184, 160, 74), solo_fill: rgb(240, 207, 60), on_solo_fill: rgb(31, 22, 3), automation: rgb(199, 166, 106)
+            note: rgb(217, 160, 232), playhead: rgb(207, 197, 182), on_clip: rgb(255, 255, 255), press_muted: rgb(167, 156, 142)
+            meter: rgb(185, 141, 78), meter_warm: rgb(214, 153, 81), meter_hot: rgb(192, 104, 90), meter_track: rgb(6, 5, 5)
+            clip: [rgb(129, 89, 49), rgb(145, 76, 65), rgb(115, 83, 130), rgb(73, 97, 130), rgb(59, 106, 94), rgb(100, 95, 85), rgb(192, 56, 78), rgb(124, 85, 190)]
+            off_base: rgb(125, 116, 105), press_part: 0.10, accent_soft_alpha: 0.20
+        }
+        .Paper => town.pro.Look {
+            ground: rgb(219, 222, 216), panel: rgb(235, 237, 232), raised: rgb(252, 252, 250), sunken: rgb(251, 251, 248)
+            field: rgb(251, 251, 248), line: rgb(208, 211, 206), edge: rgb(94, 107, 100), text: rgb(27, 38, 34)
+            muted: rgb(85, 100, 92), off: rgb(102, 115, 107), off_raised: rgb(102, 115, 107), accent: rgb(45, 107, 96)
+            on_accent: rgb(244, 245, 240), accent_fill: rgb(46, 111, 99), on_soft: rgb(44, 103, 92), danger: rgb(160, 70, 57)
+            on_danger: rgb(244, 245, 240), warn: rgb(122, 92, 52), record: rgb(215, 54, 75), on_record: rgb(255, 255, 255)
+            record_ring: rgb(215, 54, 75), mute: rgb(144, 81, 24), mute_fill: rgb(240, 116, 15), on_mute: rgb(31, 16, 3)
+            solo: rgb(109, 98, 44), solo_fill: rgb(240, 207, 60), on_solo_fill: rgb(31, 22, 3), automation: rgb(154, 76, 29)
+            note: rgb(138, 63, 163), playhead: rgb(27, 38, 34), on_clip: rgb(20, 20, 20), press_muted: rgb(59, 72, 66)
+            meter: rgb(46, 111, 99), meter_warm: rgb(207, 139, 68), meter_hot: rgb(176, 74, 60), meter_track: rgb(227, 231, 222)
+            clip: [rgb(123, 186, 184), rgb(91, 155, 176), rgb(173, 192, 136), rgb(121, 165, 112), rgb(205, 215, 127), rgb(180, 192, 186), rgb(196, 100, 116), rgb(145, 113, 201)]
+            off_base: rgb(102, 115, 107), press_part: 0.08, accent_soft_alpha: 0.15
+        }
+        .Sand => town.pro.Look {
+            ground: rgb(210, 200, 183), panel: rgb(224, 215, 198), raised: rgb(247, 242, 232), sunken: rgb(244, 238, 226)
+            field: rgb(244, 238, 226), line: rgb(201, 192, 176), edge: rgb(124, 106, 86), text: rgb(51, 38, 27)
+            muted: rgb(99, 82, 66), off: rgb(126, 108, 88), off_raised: rgb(126, 108, 88), accent: rgb(136, 64, 38)
+            on_accent: rgb(237, 229, 215), accent_fill: rgb(159, 71, 41), on_soft: rgb(130, 62, 37), danger: rgb(157, 39, 61)
+            on_danger: rgb(237, 229, 215), warn: rgb(115, 75, 45), record: rgb(215, 54, 75), on_record: rgb(255, 255, 255)
+            record_ring: rgb(204, 53, 72), mute: rgb(128, 70, 22), mute_fill: rgb(240, 116, 15), on_mute: rgb(31, 16, 3)
+            solo: rgb(106, 80, 33), solo_fill: rgb(240, 207, 60), on_solo_fill: rgb(31, 22, 3), automation: rgb(122, 61, 108)
+            note: rgb(121, 58, 137), playhead: rgb(51, 38, 27), on_clip: rgb(20, 20, 20), press_muted: rgb(79, 64, 50)
+            meter: rgb(159, 71, 41), meter_warm: rgb(201, 124, 69), meter_hot: rgb(163, 39, 63), meter_track: rgb(221, 210, 190)
+            clip: [rgb(201, 139, 108), rgb(208, 170, 88), rgb(162, 179, 137), rgb(139, 168, 190), rgb(194, 159, 191), rgb(179, 169, 153), rgb(193, 99, 90), rgb(142, 109, 200)]
+            off_base: rgb(126, 108, 88), press_part: 0.08, accent_soft_alpha: 0.15
+        }
+        .Groovebox => town.pro.Look {
+            ground: rgb(190, 187, 182), panel: rgb(214, 211, 205), raised: rgb(245, 244, 241), sunken: rgb(241, 240, 236)
+            field: rgb(241, 240, 236), line: rgb(189, 186, 181), edge: rgb(99, 97, 91), text: rgb(21, 21, 21)
+            muted: rgb(77, 75, 71), off: rgb(104, 101, 95), off_raised: rgb(104, 101, 95), accent: rgb(129, 52, 7)
+            on_accent: rgb(234, 232, 227), accent_fill: rgb(178, 66, 0), on_soft: rgb(129, 52, 7), danger: rgb(143, 34, 38)
+            on_danger: rgb(234, 232, 227), warn: rgb(106, 66, 39), record: rgb(215, 54, 75), on_record: rgb(255, 255, 255)
+            record_ring: rgb(184, 49, 66), mute: rgb(115, 62, 18), mute_fill: rgb(240, 116, 15), on_mute: rgb(31, 16, 3)
+            solo: rgb(92, 72, 13), solo_fill: rgb(240, 207, 60), on_solo_fill: rgb(31, 22, 3), automation: rgb(137, 29, 101)
+            note: rgb(108, 52, 126), playhead: rgb(21, 21, 21), on_clip: rgb(20, 20, 20), press_muted: rgb(52, 51, 48)
+            meter: rgb(21, 21, 21), meter_warm: rgb(214, 124, 61), meter_hot: rgb(193, 39, 45), meter_track: rgb(207, 204, 197)
+            clip: [rgb(240, 122, 42), rgb(74, 134, 216), rgb(230, 192, 46), rgb(85, 168, 98), rgb(220, 92, 109), rgb(156, 153, 146), rgb(214, 87, 61), rgb(152, 101, 222)]
+            off_base: rgb(104, 101, 95), press_part: 0.08, accent_soft_alpha: 0.15
+        }
+        .Chalk => town.pro.Look {
+            ground: rgb(236, 237, 239), panel: rgb(245, 245, 245), raised: rgb(255, 255, 255), sunken: rgb(255, 255, 255)
+            field: rgb(255, 255, 255), line: rgb(215, 215, 215), edge: rgb(111, 116, 122), text: rgb(10, 10, 10)
+            muted: rgb(85, 90, 96), off: rgb(122, 128, 135), off_raised: rgb(122, 128, 135), accent: rgb(31, 95, 214)
+            on_accent: rgb(255, 255, 255), accent_fill: rgb(31, 95, 214), on_soft: rgb(30, 90, 202), danger: rgb(201, 48, 44)
+            on_danger: rgb(255, 255, 255), warn: rgb(156, 92, 45), record: rgb(215, 54, 75), on_record: rgb(255, 255, 255)
+            record_ring: rgb(215, 54, 75), mute: rgb(169, 83, 13), mute_fill: rgb(240, 116, 15), on_mute: rgb(31, 16, 3)
+            solo: rgb(130, 103, 24), solo_fill: rgb(240, 207, 60), on_solo_fill: rgb(31, 22, 3), automation: rgb(192, 64, 12)
+            note: rgb(138, 63, 163), playhead: rgb(10, 10, 10), on_clip: rgb(20, 20, 20), press_muted: rgb(51, 54, 57)
+            meter: rgb(10, 10, 10), meter_warm: rgb(218, 128, 61), meter_hot: rgb(201, 48, 44), meter_track: rgb(230, 232, 235)
+            clip: [rgb(116, 169, 230), rgb(107, 192, 162), rgb(227, 189, 63), rgb(238, 143, 128), rgb(169, 150, 228), rgb(177, 183, 190), rgb(214, 90, 117), rgb(176, 98, 216)]
+            off_base: rgb(122, 128, 135), press_part: 0.08, accent_soft_alpha: 0.12
+        }
+        .Mist => town.pro.Look {
+            ground: rgb(220, 224, 231), panel: rgb(228, 232, 237), raised: rgb(251, 252, 253), sunken: rgb(248, 249, 251)
+            field: rgb(248, 249, 251), line: rgb(204, 208, 214), edge: rgb(110, 121, 135), text: rgb(42, 52, 64)
+            muted: rgb(86, 98, 111), off: rgb(111, 123, 137), off_raised: rgb(111, 123, 137), accent: rgb(97, 88, 173)
+            on_accent: rgb(243, 245, 248), accent_fill: rgb(108, 95, 194), on_soft: rgb(89, 83, 156), danger: rgb(173, 58, 84)
+            on_danger: rgb(243, 245, 248), warn: rgb(125, 92, 71), record: rgb(215, 54, 75), on_record: rgb(255, 255, 255)
+            record_ring: rgb(215, 54, 75), mute: rgb(143, 85, 39), mute_fill: rgb(240, 116, 15), on_mute: rgb(31, 16, 3)
+            solo: rgb(107, 99, 67), solo_fill: rgb(240, 207, 60), on_solo_fill: rgb(31, 22, 3), automation: rgb(149, 81, 59)
+            note: rgb(138, 63, 163), playhead: rgb(42, 52, 64), on_clip: rgb(20, 20, 20), press_muted: rgb(66, 77, 90)
+            meter: rgb(108, 95, 194), meter_warm: rgb(208, 132, 79), meter_hot: rgb(178, 58, 85), meter_track: rgb(223, 228, 235)
+            clip: [rgb(176, 164, 230), rgb(152, 193, 232), rgb(159, 211, 191), rgb(235, 174, 183), rgb(220, 197, 111), rgb(182, 193, 205), rgb(195, 104, 96), rgb(167, 105, 198)]
+            off_base: rgb(111, 123, 137), press_part: 0.08, accent_soft_alpha: 0.15
+        }
+    }
+    base.over(base.panel)
+}
+
+/// The default scheme, Graphite.
+pub fn Look.own() -> town.pro.Look { town.pro.Look.of(.Graphite) }
+
+/// A Jost font at `size` (a scale of 13 pt) in `weight` and `align`.
+pub fn Look.font(_l: town.pro.Look, size: f32, weight: town.pro.Weight = .Regular, align: ui.TextAlign = .Left) -> ui.Font {
+    ui.Font.aligned(size * 13.0, town.pro.face_for(weight), align)
+}
+
+/// A text style in Jost at `size` (a scale of 13 pt).
+pub fn Look.words(l: town.pro.Look, color: ui.Color, size: f32) -> ui.Style {
+    ui.Style { color: .Some(color), font: l.font(size) }
+}

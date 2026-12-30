@@ -1,0 +1,678 @@
+/// Waveform peaks, onset detection, tempo estimation and sound classification, following live-mix.
+namespace town.library
+
+priv const DEFAULT_PEAK_BUCKETS: u64 = 512
+priv const DEFAULT_ONSET_HOP_SECONDS: f64 = 0.01
+priv const DEFAULT_ONSET_MIN_GAP_SECONDS: f64 = 0.06
+priv const MIN_TEMPO_BPM: f64 = 60.0
+priv const MAX_TEMPO_BPM: f64 = 180.0
+priv const MIN_TEMPO_ONSETS: u64 = 4
+priv const SILENCE_RMS: f64 = 1e-5
+priv const COMPRESSION_GAIN: f64 = 20.0
+priv const FLUX_LOOKBACK_HOPS: u64 = 3
+priv const THRESHOLD_WINDOW_SECONDS: f64 = 0.1
+priv const THRESHOLD_FLOOR: f64 = 0.3
+priv const THRESHOLD_MEDIAN_WEIGHT: f64 = 2.5
+priv const START_DECAY_RATIO: f64 = 0.85
+priv const START_EDGE_SECONDS: f64 = 0.05
+priv const START_OPENING_SECONDS: f64 = 0.1
+priv const START_LATER_FROM_SECONDS: f64 = 0.5
+priv const START_LATER_TO_SECONDS: f64 = 1.0
+priv const SHARPNESS_RATIO: f64 = 0.5
+priv const SHARPNESS_WINDOW_SECONDS: f64 = 0.08
+priv const REFINE_PEAK_FRACTION: f64 = 0.3
+priv const TEMPO_MAX_LAG_SECONDS: f64 = 4.0
+priv const TEMPO_BIN_SECONDS: f64 = 0.001
+priv const TEMPO_SMOOTHING_SECONDS: f64 = 0.012
+priv const TEMPO_SEARCH_MIN_BPM: f64 = 80.0
+priv const TEMPO_SEARCH_MAX_BPM: f64 = 160.0
+priv const TEMPO_HALF_TIME_SUPPORT: f64 = 0.25
+priv const TEMPO_MIN_CONFIDENCE: f64 = 0.3
+
+priv const BEAT_MIN_CONFIDENCE: f64 = 0.6
+priv const BEAT_MIN_ONSETS: u64 = 4
+priv const BEAT_FEW_ONSETS: u64 = 6
+priv const BEAT_FEW_MIN_CONFIDENCE: f64 = 0.8
+priv const STRONG_ONSET_RATIO: f64 = 0.4
+priv const ONESHOT_MAX_ATTACK_SECONDS: f64 = 0.12
+priv const ONESHOT_MAX_TAIL_RATIO: f64 = 0.35
+priv const ONESHOT_MAX_SHORT_SECONDS: f64 = 0.5
+priv const NOISY_PHRASE_MAX_SECONDS: f64 = 2.0
+priv const MELODIC_MIN_ONSETS: u64 = 2
+priv const TONAL_MIN_TONALITY: f64 = 0.5
+priv const DRONE_MIN_FLATNESS: f64 = 0.7
+priv const ATTACK_FROM_RATIO: f64 = 0.1
+priv const ATTACK_TO_RATIO: f64 = 0.8
+priv const ONSET_LEVEL_WINDOW_SECONDS: f64 = 0.1
+priv const FLATNESS_SMOOTHING_SECONDS: f64 = 0.05
+priv const TONALITY_SAMPLE_RATE: f64 = 11025.0
+priv const TONALITY_WINDOW_SECONDS: f64 = 0.04
+priv const TONALITY_MAX_PERIOD_SECONDS: f64 = 0.025
+priv const TONALITY_MAX_WINDOWS: u64 = 24
+priv const TONALITY_MIN_WINDOW_LEVEL: f64 = 0.1
+
+priv struct OnsetEnvelope {
+    hop: u64
+    frames: u64
+    mono: Vec<f32>
+    level: Vec<f32>
+    level_high: Vec<f32>
+    comp_full: Vec<f32>
+    comp_high: Vec<f32>
+}
+
+@derive(Copy)
+priv struct TempoEstimate {
+    bpm: f64
+    confidence: f64
+    beat_sec: f64
+}
+
+@derive(Copy)
+priv struct SoundFeatures {
+    duration_sec: f64
+    attack_sec: f64
+    tail_ratio: f64
+    flatness: f64
+    tonality: f64
+    strong_onsets: u64
+}
+
+@derive(Copy)
+priv struct TonalityScore {
+    level: f64
+    score: f64
+}
+
+priv fn js_round(x: f64) -> f64 {
+    if x >= 0.0 { std.f64.round(x) } else { std.f64.floor(x + 0.5) }
+}
+
+priv fn sort_f32(mut v: Vec<f32>) {
+    v.sort_by({ a, b =>
+        if a < b { std.Ordering.Less }
+        else if a > b { std.Ordering.Greater }
+        else { std.Ordering.Equal }
+    })
+}
+
+priv fn sort_f64(mut v: Vec<f64>) {
+    v.sort_by({ a, b =>
+        if a < b { std.Ordering.Less }
+        else if a > b { std.Ordering.Greater }
+        else { std.Ordering.Equal }
+    })
+}
+
+/// Buckets stereo frames into min/max pairs, matching live-mix's `computePeaks`.
+fn compute_peaks(left: [f32], right: [f32], frame_count: u64, bucket_count: u64) -> (Vec<f32>, Vec<f32>) {
+    let buckets = std.num.max(1u64, bucket_count)
+    let low_out: Vec<f32> = Vec.filled(buckets, 0.0f32)
+    let high_out: Vec<f32> = Vec.filled(buckets, 0.0f32)
+    if frame_count == 0 { return (move low_out, move high_out) }
+
+    for bucket in 0..buckets {
+        let start = std.num.min((bucket * frame_count) / buckets, frame_count - 1)
+        let end = std.num.max(start + 1, std.num.min(((bucket + 1) * frame_count) / buckets, frame_count))
+        let low: f64 = std.f64.INFINITY
+        let high: f64 = std.f64.NEG_INFINITY
+        for frame in start..end {
+            let vl = if frame < left.len() { left[frame].to_f64() } else { 0.0 }
+            if vl < low { low = vl }
+            if vl > high { high = vl }
+        }
+        for frame in start..end {
+            let vr = if frame < right.len() { right[frame].to_f64() } else { 0.0 }
+            if vr < low { low = vr }
+            if vr > high { high = vr }
+        }
+        low_out[bucket] = if std.f64.is_finite(low) { low.to_f32() } else { 0.0f32 }
+        high_out[bucket] = if std.f64.is_finite(high) { high.to_f32() } else { 0.0f32 }
+    }
+    (move low_out, move high_out)
+}
+
+priv fn max_of_f32(values: [f32]) -> f64 {
+    let m: f64 = 0.0
+    for i in 0..values.len() {
+        let v = values[i].to_f64()
+        if v > m { m = v }
+    }
+    m
+}
+
+priv fn mean_f32(values: [f32], from: u64, to: u64) -> f64 {
+    if to <= from { return 0.0 }
+    let sum: f64 = 0.0
+    for i in from..to { sum += values[i].to_f64() }
+    sum / (to - from).to_f64()
+}
+
+priv fn root_of_smoothed(mean_square: [f32]) -> Vec<f32> {
+    let frames = mean_square.len()
+    let out: Vec<f32> = Vec.with_capacity(frames)
+    for frame in 0..frames {
+        let before = mean_square[if frame > 0 { frame - 1 } else { 0 }].to_f64()
+        let cur = mean_square[frame].to_f64()
+        let after = mean_square[if frame + 1 < frames { frame + 1 } else { frames - 1 }].to_f64()
+        out.push(std.f64.sqrt((before + 2.0 * cur + after) / 4.0).to_f32())
+    }
+    out
+}
+
+priv fn compress_band(level: [f32], peak: f64) -> Vec<f32> {
+    let n = level.len()
+    if !(peak > 0.0) { return Vec.filled(n, 0.0f32) }
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        out.push(std.f64.ln(1.0 + (COMPRESSION_GAIN * level[i].to_f64()) / peak).to_f32())
+    }
+    out
+}
+
+priv fn onset_envelope(left: [f32], right: [f32], sample_rate: f64) -> Option<OnsetEnvelope> {
+    if !(sample_rate > 0.0) { return .None }
+    let length = std.num.min(left.len(), right.len())
+    let hop = std.num.max(1u64, js_round(DEFAULT_ONSET_HOP_SECONDS * sample_rate).to_u64())
+    let frames = length / hop
+    if frames < 1 { return .None }
+
+    // Matches live-mix mixToMono on two Float32Array channels: accumulate into Float32Array, then scale by 0.5.
+    let mono: Vec<f32> = Vec.with_capacity(length)
+    for i in 0..length {
+        let s = (left[i].to_f64() + right[i].to_f64()).to_f32()
+        mono.push((s.to_f64() * 0.5).to_f32())
+    }
+
+    let full: Vec<f32> = Vec.with_capacity(frames)
+    let high: Vec<f32> = Vec.with_capacity(frames)
+    let previous: f64 = 0.0
+    let hop_f = hop.to_f64()
+    for frame in 0..frames {
+        let sum: f64 = 0.0
+        let sum_high: f64 = 0.0
+        let start = frame * hop
+        let end = start + hop
+        for idx in start..end {
+            let value = mono[idx].to_f64()
+            let diff = value - previous
+            sum += value * value
+            sum_high += diff * diff
+            previous = value
+        }
+        full.push((sum / hop_f).to_f32())
+        high.push((sum_high / hop_f).to_f32())
+    }
+
+    let level = root_of_smoothed(full)
+    let level_high = root_of_smoothed(high)
+    let peak = max_of_f32(level)
+    if !(peak > SILENCE_RMS) { return .None }
+    let comp_full = compress_band(level, peak)
+    let comp_high = compress_band(level_high, max_of_f32(level_high))
+    .Some(OnsetEnvelope {
+        hop, frames
+        mono: move mono
+        level: move level
+        level_high: move level_high
+        comp_full: move comp_full
+        comp_high: move comp_high
+    })
+}
+
+priv fn median_slice(values: [f32], from: u64, to: u64, mut scratch: Vec<f32>) -> f64 {
+    scratch.clear()
+    for i in from..to { scratch.push(values[i]) }
+    sort_f32(mut scratch)
+    let count = scratch.len()
+    let mid = count / 2
+    if count % 2 == 1 { scratch[mid].to_f64() } else { (scratch[mid - 1].to_f64() + scratch[mid].to_f64()) / 2.0 }
+}
+
+priv fn starts_with_attack(level: [f32], hop_sec: f64) -> bool {
+    let frames = level.len()
+    let opening_frames = std.num.max(1u64, js_round(START_OPENING_SECONDS / hop_sec).to_u64())
+    if frames <= 2 * opening_frames { return true }
+    let from = js_round(START_LATER_FROM_SECONDS / hop_sec).to_u64()
+    let to = js_round(START_LATER_TO_SECONDS / hop_sec).to_u64()
+    if to > frames {
+        from = std.num.max(opening_frames, frames / 2)
+        to = frames
+    }
+    mean_f32(level, from, to) <= START_DECAY_RATIO * mean_f32(level, 0, opening_frames)
+}
+
+priv fn refine_onset(mono: [f32], from: u64, to: u64) -> u64 {
+    let end = std.num.min(mono.len(), to)
+    let largest: f64 = 0.0
+    for idx in from..end {
+        let prev = if idx > 0 { mono[idx - 1].to_f64() } else { 0.0 }
+        let step = std.f64.abs(mono[idx].to_f64() - prev)
+        if step > largest { largest = step }
+    }
+    let threshold = REFINE_PEAK_FRACTION * largest
+    for idx in from..end {
+        let prev = if idx > 0 { mono[idx - 1].to_f64() } else { 0.0 }
+        if std.f64.abs(mono[idx].to_f64() - prev) >= threshold { return idx }
+    }
+    from
+}
+
+priv fn pick_onsets(env: OnsetEnvelope, sample_rate: f64) -> Vec<f64> {
+    let frames = env.frames
+    let flux: Vec<f32> = Vec.filled(frames, 0.0f32)
+    let dominant: Vec<u8> = Vec.filled(frames, 0u8)
+
+    for frame in 0..frames {
+        let largest: f64 = 0.0
+        // Band 0: comp_full
+        let low0: f64 = if frame == 0 { 0.0 } else { std.f64.INFINITY }
+        let back0: u64 = 1
+        while back0 <= FLUX_LOOKBACK_HOPS && frame >= back0 {
+            let v = env.comp_full[frame - back0].to_f64()
+            if v < low0 { low0 = v }
+            back0 += 1
+        }
+        let rise0 = std.f64.max(0.0, env.comp_full[frame].to_f64() - low0)
+        flux[frame] = (flux[frame].to_f64() + rise0 / 2.0).to_f32()
+        if rise0 > largest {
+            largest = rise0
+            dominant[frame] = 0u8
+        }
+        // Band 1: comp_high
+        let low1: f64 = if frame == 0 { 0.0 } else { std.f64.INFINITY }
+        let back1: u64 = 1
+        while back1 <= FLUX_LOOKBACK_HOPS && frame >= back1 {
+            let v = env.comp_high[frame - back1].to_f64()
+            if v < low1 { low1 = v }
+            back1 += 1
+        }
+        let rise1 = std.f64.max(0.0, env.comp_high[frame].to_f64() - low1)
+        flux[frame] = (flux[frame].to_f64() + rise1 / 2.0).to_f32()
+        if rise1 > largest {
+            dominant[frame] = 1u8
+        }
+    }
+
+    let hop_sec = env.hop.to_f64() / sample_rate
+    let half_window = std.num.max(1u64, js_round(THRESHOLD_WINDOW_SECONDS / hop_sec).to_u64())
+    let sharp_window = std.num.max(1u64, js_round(SHARPNESS_WINDOW_SECONDS / hop_sec).to_u64())
+    let scratch: Vec<f32> = Vec.with_capacity(2 * half_window + 1)
+    let onsets: Vec<f64> = []
+
+    for frame in 0..frames {
+        let value = flux[frame].to_f64()
+        if value <= THRESHOLD_FLOOR { continue }
+        if frame > 0 && value <= flux[frame - 1].to_f64() { continue }
+        if frame + 1 < frames && value < flux[frame + 1].to_f64() { continue }
+
+        let from = if frame > half_window { frame - half_window } else { 0 }
+        let to = std.num.min(frames, frame + half_window + 1)
+        let threshold = THRESHOLD_FLOOR + THRESHOLD_MEDIAN_WEIGHT * median_slice(flux, from, to, mut scratch)
+        if value <= threshold { continue }
+
+        let sharp_end = std.num.min(frames, frame + sharp_window + 1)
+        let ahead: f64 = 0.0
+        let cur_level: f64 = if dominant[frame] == 0u8 {
+            for next in frame..sharp_end {
+                let lv = env.level[next].to_f64()
+                if lv > ahead { ahead = lv }
+            }
+            env.level[frame].to_f64()
+        } else {
+            for next in frame..sharp_end {
+                let lv = env.level_high[next].to_f64()
+                if lv > ahead { ahead = lv }
+            }
+            env.level_high[frame].to_f64()
+        }
+        if cur_level < SHARPNESS_RATIO * ahead { continue }
+
+        let start = frame
+        while start > 0 && frame - start < FLUX_LOOKBACK_HOPS && flux[start - 1].to_f64() > 0.5 * value {
+            start -= 1
+        }
+        if start.to_f64() * hop_sec < START_EDGE_SECONDS
+            && !starts_with_attack(env.level, hop_sec)
+            && !starts_with_attack(env.level_high, hop_sec)
+        {
+            continue
+        }
+
+        let refined = refine_onset(env.mono, start * env.hop, (start + FLUX_LOOKBACK_HOPS + 1) * env.hop)
+        let time = refined.to_f64() / sample_rate
+        if !onsets.is_empty() && time - onsets[onsets.len() - 1] < DEFAULT_ONSET_MIN_GAP_SECONDS {
+            continue
+        }
+        onsets.push(time)
+    }
+    onsets
+}
+
+priv fn smooth_histogram(values: [f32], sigma_bins: f64) -> Vec<f32> {
+    let radius = std.num.max(1i64, std.f64.ceil(3.0 * sigma_bins).to_i64())
+    let klen = (2 * radius + 1).to_u64()
+    let kernel: Vec<f32> = Vec.with_capacity(klen)
+    let off = -radius
+    while off <= radius {
+        let ratio = off.to_f64() / sigma_bins
+        kernel.push(std.f64.exp(-0.5 * ratio * ratio).to_f32())
+        off += 1
+    }
+    let len = values.len()
+    let out: Vec<f32> = Vec.filled(len, 0.0f32)
+    let len_i = len.to_i64()
+    for bin in 0..len {
+        let val = values[bin].to_f64()
+        if val == 0.0 { continue }
+        let bin_i = bin.to_i64()
+        let from = std.num.max(0i64, bin_i - radius)
+        let to = std.num.min(len_i - 1, bin_i + radius)
+        let target = from
+        while target <= to {
+            let ti = target.to_u64()
+            let ki = (target - bin_i + radius).to_u64()
+            out[ti] = (out[ti].to_f64() + val * kernel[ki].to_f64()).to_f32()
+            target += 1
+        }
+    }
+    out
+}
+
+priv fn fit_grid(onsets: [f64], cell_sec: f64) -> f64 {
+    let index: f64 = 0.0
+    let sum_index: f64 = 0.0
+    let sum_time: f64 = 0.0
+    let sum_it: f64 = 0.0
+    let sum_ii: f64 = 0.0
+    for i in 0..onsets.len() {
+        if i > 0 { index += js_round((onsets[i] - onsets[i - 1]) / cell_sec) }
+        sum_index += index
+        sum_time += onsets[i]
+        sum_it += index * onsets[i]
+        sum_ii += index * index
+    }
+    let count = onsets.len().to_f64()
+    let denom = count * sum_ii - sum_index * sum_index
+    if denom <= 0.0 { return cell_sec }
+    let fitted = (count * sum_it - sum_index * sum_time) / denom
+    if std.f64.abs(fitted - cell_sec) < 0.1 * cell_sec { fitted } else { cell_sec }
+}
+
+priv fn grid_regularity(onsets: [f64], cell_sec: f64) -> f64 {
+    let miss: f64 = 0.0
+    for i in 1..onsets.len() {
+        let cells = (onsets[i] - onsets[i - 1]) / cell_sec
+        miss += if cells < 0.5 { 0.5 } else { std.f64.abs(cells - js_round(cells)) }
+    }
+    let count = if onsets.len() > 2 { (onsets.len() - 2).to_f64() } else { 1.0 }
+    std.f64.max(0.0, 1.0 - miss / count / 0.25)
+}
+
+priv fn pair_at(pairs: [f32], bins: u64, lag_sec: f64) -> f64 {
+    let bin_f = js_round(lag_sec / TEMPO_BIN_SECONDS)
+    if bin_f > 0.0 && bin_f < bins.to_f64() { pairs[bin_f.to_u64()].to_f64() } else { 0.0 }
+}
+
+priv fn estimate_tempo(onsets_sec: [f64], duration_sec: f64) -> Option<TempoEstimate> {
+    let onsets: Vec<f64> = []
+    for i in 0..onsets_sec.len() {
+        if std.f64.is_finite(onsets_sec[i]) { onsets.push(onsets_sec[i]) }
+    }
+    sort_f64(mut onsets)
+    if onsets.len() < MIN_TEMPO_ONSETS { return .None }
+
+    let first = onsets[0]
+    let last = onsets[onsets.len() - 1]
+    let dur = if std.f64.is_finite(duration_sec) { duration_sec } else { 0.0 }
+    let span = std.f64.max(last - first, dur)
+    let max_lag = std.f64.min(TEMPO_MAX_LAG_SECONDS, span)
+    let bins = std.f64.floor(max_lag / TEMPO_BIN_SECONDS).to_u64() + 1
+    let shortest_beat = 60.0 / TEMPO_SEARCH_MAX_BPM
+    if bins.to_f64() <= shortest_beat / TEMPO_BIN_SECONDS { return .None }
+
+    let histogram: Vec<f32> = Vec.filled(bins, 0.0f32)
+    for i in 0..onsets.len() {
+        for j in (i + 1)..onsets.len() {
+            let bin = js_round((onsets[j] - onsets[i]) / TEMPO_BIN_SECONDS).to_u64()
+            if bin >= bins { break }
+            histogram[bin] = (histogram[bin].to_f64() + 1.0).to_f32()
+        }
+    }
+    let pairs = smooth_histogram(histogram, TEMPO_SMOOTHING_SECONDS / TEMPO_BIN_SECONDS)
+
+    let beat_sec: f64 = 0.0
+    let best: f64 = 0.0
+    let longest_beat = 60.0 / TEMPO_SEARCH_MIN_BPM
+    let lag = shortest_beat
+    while lag < longest_beat {
+        let score = 0.25 * pair_at(pairs, bins, lag * 0.25)
+            + 0.5 * pair_at(pairs, bins, lag * 0.5)
+            + 1.0 * pair_at(pairs, bins, lag)
+            + 1.0 * pair_at(pairs, bins, lag * 2.0)
+            + 1.0 * pair_at(pairs, bins, lag * 4.0)
+        if score > best {
+            best = score
+            beat_sec = lag
+        }
+        lag += TEMPO_BIN_SECONDS
+    }
+    if beat_sec == 0.0 { return .None }
+
+    if 2.0 * beat_sec <= 60.0 / MIN_TEMPO_BPM
+        && pair_at(pairs, bins, beat_sec) < TEMPO_HALF_TIME_SUPPORT * pair_at(pairs, bins, 2.0 * beat_sec)
+    {
+        beat_sec = beat_sec * 2.0
+    }
+
+    for _ in 0..2u64 { beat_sec = fit_grid(onsets, beat_sec / 4.0) * 4.0 }
+
+    let bpm = 60.0 / beat_sec
+    if !(bpm >= MIN_TEMPO_BPM - 1e-6 && bpm <= MAX_TEMPO_BPM + 1e-6) { return .None }
+
+    let confidence = std.f64.max(
+        1.0 * grid_regularity(onsets, beat_sec),
+        std.f64.max(
+            0.95 * grid_regularity(onsets, beat_sec / 2.0),
+            0.85 * grid_regularity(onsets, beat_sec / 4.0),
+        ),
+    )
+    if confidence < TEMPO_MIN_CONFIDENCE { return .None }
+    .Some(TempoEstimate { bpm, confidence: std.f64.min(1.0, confidence), beat_sec })
+}
+
+priv fn is_beat(tempo: TempoEstimate, onsets: u64) -> bool {
+    if onsets < BEAT_MIN_ONSETS { return false }
+    let need = if onsets < BEAT_FEW_ONSETS { BEAT_FEW_MIN_CONFIDENCE } else { BEAT_MIN_CONFIDENCE }
+    tempo.confidence >= need
+}
+
+priv fn level_flatness(level: [f32], smoothing: u64) -> f64 {
+    let count = std.num.max(1u64, level.len() / smoothing)
+    let slow: Vec<f32> = Vec.with_capacity(count)
+    for block in 0..count {
+        let start = block * smoothing
+        let end = std.num.min(level.len(), start + smoothing)
+        let sum: f64 = 0.0
+        for frame in start..end { sum += level[frame].to_f64() }
+        slow.push((sum / (end - start).to_f64()).to_f32())
+    }
+    sort_f32(mut slow)
+    let high_idx = std.num.min(count - 1, std.f64.floor(count.to_f64() * 0.9).to_u64())
+    let low_idx = std.f64.floor(count.to_f64() * 0.1).to_u64()
+    let high = slow[high_idx].to_f64()
+    let low = slow[low_idx].to_f64()
+    if high > 0.0 { low / high } else { 1.0 }
+}
+
+priv fn decimated(mono: [f32], index: u64, factor: u64) -> f64 {
+    let sum: f64 = 0.0
+    let from = index * factor
+    for offset in 0..factor { sum += mono[from + offset].to_f64() }
+    sum / factor.to_f64()
+}
+
+priv fn fill_differenced(mono: [f32], start: u64, factor: u64, mut out: Vec<f32>) {
+    let previous = decimated(mono, start, factor)
+    for index in 0..out.len() {
+        let value = decimated(mono, start + index + 1, factor)
+        out[index] = (value - previous).to_f32()
+        previous = value
+    }
+}
+
+priv fn best_repeat(segment: [f32], window: u64, max_lag: u64) -> f64 {
+    let energy: f64 = 0.0
+    for index in 0..window {
+        let s = segment[index].to_f64()
+        energy += s * s
+    }
+    if !(energy > 0.0) { return 0.0 }
+
+    let lagged = energy
+    let crossed = false
+    let best: f64 = 0.0
+    for lag in 1..(max_lag + 1) {
+        let leaving = segment[lag - 1].to_f64()
+        let entering = segment[lag + window - 1].to_f64()
+        lagged += entering * entering - leaving * leaving
+        let dot: f64 = 0.0
+        for index in 0..window {
+            dot += segment[index].to_f64() * segment[index + lag].to_f64()
+        }
+        let corr = if lagged > 0.0 { dot / std.f64.sqrt(energy * lagged) } else { 0.0 }
+        if !crossed {
+            if corr < 0.0 { crossed = true }
+            continue
+        }
+        if corr > best { best = corr }
+    }
+    best
+}
+
+priv fn tonality_of(mono: [f32], sample_rate: f64) -> f64 {
+    let factor = std.num.max(1u64, std.f64.floor(sample_rate / TONALITY_SAMPLE_RATE).to_u64())
+    let rate = sample_rate / factor.to_f64()
+    let window = std.num.max(8u64, js_round(TONALITY_WINDOW_SECONDS * rate).to_u64())
+    let max_lag = std.num.max(4u64, js_round(TONALITY_MAX_PERIOD_SECONDS * rate).to_u64())
+    let span = window + max_lag
+    let dec_len = mono.len() / factor
+    if dec_len <= span { return 0.0 }
+    let available = dec_len - 1
+    if available < span { return 0.0 }
+
+    let places = std.num.min(TONALITY_MAX_WINDOWS, std.num.max(1u64, available / span))
+    let segment: Vec<f32> = Vec.filled(span, 0.0f32)
+    let scores: Vec<TonalityScore> = Vec.with_capacity(places)
+    let loudest: f64 = 0.0
+    for place in 0..places {
+        let raw_start = std.f64.floor(((place.to_f64() + 0.5) * available.to_f64()) / places.to_f64() - span.to_f64() / 2.0).to_i64()
+        let start = std.num.clamp(raw_start, 0i64, (available - span).to_i64()).to_u64()
+        fill_differenced(mono, start, factor, mut segment)
+        let energy: f64 = 0.0
+        for idx in 0..window {
+            let s = segment[idx].to_f64()
+            energy += s * s
+        }
+        let level = std.f64.sqrt(energy / window.to_f64())
+        if level > loudest { loudest = level }
+        scores.push(TonalityScore { level, score: best_repeat(segment, window, max_lag) })
+    }
+
+    if !(loudest > 0.0) { return 0.0 }
+    let kept: Vec<f64> = []
+    for i in 0..scores.len() {
+        if scores[i].level >= TONALITY_MIN_WINDOW_LEVEL * loudest {
+            kept.push(scores[i].score)
+        }
+    }
+    if kept.is_empty() { return 0.0 }
+    sort_f64(mut kept)
+    let mid = kept.len() / 2
+    let result = if kept.len() % 2 == 1 { kept[mid] } else { (kept[mid - 1] + kept[mid]) / 2.0 }
+    std.f64.clamp(result, 0.0, 1.0)
+}
+
+priv fn sound_features(mono: [f32], level: [f32], sample_rate: f64, onsets_sec: [f64]) -> SoundFeatures {
+    let frames = level.len()
+    let duration_sec = mono.len().to_f64() / sample_rate
+    let hop_sec = if frames > 0 { duration_sec / frames.to_f64() } else { 0.0 }
+    let peak = max_of_f32(level)
+    if frames == 0 || !(peak > 0.0) {
+        return SoundFeatures { duration_sec, attack_sec: 0.0, tail_ratio: 0.0, flatness: 1.0, tonality: 0.0, strong_onsets: 0 }
+    }
+
+    let reached: u64 = 0
+    while reached + 1 < frames && level[reached].to_f64() < ATTACK_TO_RATIO * peak { reached += 1 }
+    let from = reached.to_i64()
+    while from >= 0 && level[from.to_u64()].to_f64() > ATTACK_FROM_RATIO * peak { from -= 1 }
+    let attack_sec = (reached.to_i64() - from).to_f64() * hop_sec
+
+    let tail_from = std.num.min(frames - 1, reached + ((frames - reached) * 3) / 4)
+    let tail_sum: f64 = 0.0
+    for frame in tail_from..frames { tail_sum += level[frame].to_f64() }
+    let tail_ratio = tail_sum / (frames - tail_from).to_f64() / peak
+
+    let window = std.num.max(1u64, js_round(ONSET_LEVEL_WINDOW_SECONDS / hop_sec).to_u64())
+    let onset_levels: Vec<f64> = Vec.with_capacity(onsets_sec.len())
+    let loudest_onset: f64 = 0.0
+    for i in 0..onsets_sec.len() {
+        let raw_start = std.f64.floor(onsets_sec[i] / hop_sec).to_i64()
+        let start = std.num.clamp(raw_start, 0i64, (frames - 1).to_i64()).to_u64()
+        let end = std.num.min(frames, start + window)
+        let loudest: f64 = 0.0
+        for frame in start..end {
+            let lv = level[frame].to_f64()
+            if lv > loudest { loudest = lv }
+        }
+        if loudest > loudest_onset { loudest_onset = loudest }
+        onset_levels.push(loudest)
+    }
+    let strong_onsets: u64 = 0
+    for i in 0..onset_levels.len() {
+        if onset_levels[i] >= STRONG_ONSET_RATIO * loudest_onset { strong_onsets += 1 }
+    }
+
+    let smoothing = std.num.max(1u64, js_round(FLATNESS_SMOOTHING_SECONDS / hop_sec).to_u64())
+    SoundFeatures {
+        duration_sec
+        attack_sec
+        tail_ratio
+        flatness: level_flatness(level, smoothing)
+        tonality: tonality_of(mono, sample_rate)
+        strong_onsets
+    }
+}
+
+priv fn kind_of(f: SoundFeatures) -> str {
+    let tonal = f.tonality >= TONAL_MIN_TONALITY
+    let percussive = f.attack_sec <= ONESHOT_MAX_ATTACK_SECONDS && f.tail_ratio <= ONESHOT_MAX_TAIL_RATIO
+    if f.strong_onsets <= 1 && (percussive || f.duration_sec < ONESHOT_MAX_SHORT_SECONDS) { return "oneshot" }
+    if tonal {
+        if f.strong_onsets >= MELODIC_MIN_ONSETS { return "melodic" }
+        return if f.flatness >= DRONE_MIN_FLATNESS { "drone" } else { "pad" }
+    }
+    if f.strong_onsets >= MELODIC_MIN_ONSETS && f.duration_sec <= NOISY_PHRASE_MAX_SECONDS { return "oneshot" }
+    "texture"
+}
+
+/// Computes waveform peaks (512 buckets), onsets, kind and tempo for stereo audio, following `describeAudio`.
+pub fn describe_audio(frames: town.sound.Frames) -> town.desk.Shape {
+    let (low, high) = compute_peaks(frames.left, frames.right, frames.left.len(), DEFAULT_PEAK_BUCKETS)
+    let env = match onset_envelope(frames.left, frames.right, frames.rate) {
+        .Some(e) => move e
+        .None => return town.desk.Shape { low: move low, high: move high, onsets: [], kind: "texture", tempo: .None }
+    }
+    let onsets = pick_onsets(env, frames.rate)
+    let duration_sec = env.mono.len().to_f64() / frames.rate
+    match estimate_tempo(onsets, duration_sec) {
+        .Some(t) => {
+            if is_beat(t, onsets.len()) {
+                return town.desk.Shape { low: move low, high: move high, onsets: move onsets, kind: "beat", tempo: .Some(t.bpm) }
+            }
+        }
+        .None => {}
+    }
+    let features = sound_features(env.mono, env.level, frames.rate, onsets)
+    town.desk.Shape { low: move low, high: move high, onsets: move onsets, kind: kind_of(features), tempo: .None }
+}

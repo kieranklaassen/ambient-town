@@ -12,8 +12,12 @@ pub struct Job {
 pub struct File {
     pub path: str
     pub name: str
-    pub length: f64
     pub bytes: u64
+}
+
+pub struct Rendered {
+    pub files: Vec<File>
+    pub length: f64
     pub level: Level
     pub fade_in_sec: f64
     pub warning: Option<str>
@@ -21,7 +25,7 @@ pub struct File {
     pub wave: Vec<u8>
 }
 
-pub enum Export { Saved(File), Failed(str) }
+pub enum Export { Saved(Rendered), Failed(str) }
 
 pub struct Bench {
     pub jobs: std.sync.Channel<Job>
@@ -62,20 +66,48 @@ priv fn envelope(sound: town.sound.Frames, peak: f64) -> Vec<u8> {
 
 fn discard_render(path: str) needs { std.sys.Fs } { std.sys.Fs.remove(path) catch { _ => {} } }
 
-/// Claim the name in the same operation that opens it. Another export can finish in the same minute.
-priv fn save(folder: str, sound: town.sound.Frames) -> Option<(str, str)> needs { std.sys.Fs, std.sys.Clock } {
+// Claim both names before writing either file. A collision on the second
+// releases the first and advances the suffix for the pair.
+priv fn save(folder: str, sound: town.sound.Frames, format: str) -> Option<Vec<File>> needs { std.sys.Fs, std.sys.Clock } {
     let at = std.time.local(std.sys.Clock.wall()) catch { _ => { return .None } }
     let file = export_file_name(at.date.year.to_u64(), at.date.month.to_u64(), at.date.day.to_u64(), at.time.hour.to_u64(), at.time.minute.to_u64())
     let stem = std.text.strip_suffix(file, ".wav") catch { _ => { return .None } }
     let i: u64 = 1
     loop {
-        let name = if i == 1 { file.clone() } else { "$stem-$i.wav" }
+        let base = if i == 1 { stem.clone() } else { "$stem-$i" }
+        let name = if format == "mp3" { "$base.mp3" } else { "$base.wav" }
         let path = "$folder/$name"
         let fd = std.sys.Fs.open(path, .CreateNew) catch {
             std.sys.IoError { kind, .. } => { if kind is .Exists { i += 1; continue }; return .None }
         }
-        if !write_frames(move fd, sound, false) { discard_render(path); return .None }
-        return .Some((move path, move name))
+        if format == "mp3" {
+            let .Some(bytes) = write_mp3(move fd, sound) else { discard_render(path); return .None }
+            return .Some([File { path, name, bytes }])
+        }
+        let files: Vec<File> = [File { path: path.clone(), name, bytes: 44 + 6 * sound.left.len() }]
+        if format == "both" {
+            let other = "$folder/$base.mp3"
+            let mp3 = std.sys.Fs.open(other, .CreateNew) catch {
+                std.sys.IoError { kind, .. } => {
+                    std.sys.Fs.close_quiet(move fd)
+                    discard_render(path)
+                    if kind is .Exists { i += 1; continue }
+                    return .None
+                }
+            }
+            let .Some(bytes) = write_mp3(move mp3, sound) else {
+                std.sys.Fs.close_quiet(move fd)
+                discard_render(path)
+                discard_render(other)
+                return .None
+            }
+            files.push(File { path: other, name: "$base.mp3", bytes })
+        }
+        if !write_frames(move fd, sound, false) {
+            for written in files { discard_render(written.path) }
+            return .None
+        }
+        return .Some(move files)
     }
 }
 
@@ -83,9 +115,16 @@ pub fn finish(job: Job) -> Export needs { std.sys.Fs, std.sys.Clock } {
     defer discard_render(job.path)
     let .Some(sound) = read_render(job.path) else { return .Failed("The rendered WAV could not be read.") }
     let settings = job.settings
+    if settings.format != "wav" && rate_index(sound.rate) is .None {
+        return .Failed("The Mac app can write MP3 only at 32, 44.1 or 48 kHz.")
+    }
+    // A one shot may run out of tail, but never out of the passes themselves.
+    let end = if settings.shape == "fade-out" { job.length + settings.fade_sec } else { job.length }
+    let expected = (end * sound.rate).round() + (job.lead * sound.rate).round()
+    if sound.left.len().to_f64() < expected { return .Failed("The render came back too short for this export.") }
     match settings.shape {
         "loop" => keep_loop(mut sound, job.lead, job.length)
-        "fade-out" => fade_out(mut sound, job.length + settings.fade_sec, settings.fade_sec)
+        "fade-out" => fade_out(mut sound, end, settings.fade_sec)
         _ => trim_to_sound(mut sound)
     }
     let fade_in_sec = if settings.shape != "loop" && settings.fade_in == "whole" { std.f64.min(job.length, settings.fade_in_sec) } else { 0.0 }
@@ -95,9 +134,16 @@ pub fn finish(job: Job) -> Export needs { std.sys.Fs, std.sys.Clock } {
         return .Failed("Nothing to export: every sound is silent or muted.")
     }
     let wave = envelope(sound, level.peak)
-    let .Some((path, name)) = save(job.folder, sound) else { return .Failed("The WAV could not be written to Downloads.") }
-    .Saved(File {
-        path, name, length: sound.left.len().to_f64() / sound.rate, bytes: 44 + 6 * sound.left.len()
-        warning: level_warning(level.peak), level, wave, fade_in_sec, took_ms: (std.sys.Clock.now() - job.started) / 1000000
+    let .Some(files) = save(job.folder, sound, settings.format) else {
+        if settings.format == "wav" { return .Failed("The WAV could not be written to Downloads.") }
+        return .Failed("The export could not be written to Downloads.")
+    }
+    let warning = level_warning(level.peak)
+    if warning is .None && settings.format != "wav" && level_db(level.true_peak) > -0.9 {
+        warning = .Some("Peaks reach ${format_db(level_db(level.true_peak))}: the MP3 may clip. Lower the master a little.")
+    }
+    .Saved(Rendered {
+        files, length: sound.left.len().to_f64() / sound.rate
+        warning, level, wave, fade_in_sec, took_ms: (std.sys.Clock.now() - job.started) / 1000000
     })
 }
