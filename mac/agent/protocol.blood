@@ -1,0 +1,161 @@
+/// The protocol is the same on a socket and on the command's standard input.
+namespace town.agent
+
+fn field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+fn text(v: std.json.Value, key: str) -> str { field(v, key).as_str() ?? "" }
+fn number(v: std.json.Value, key: str, fallback: f64) -> f64 { field(v, key).as_f64() ?? fallback }
+fn flag(v: std.json.Value, key: str) -> bool { field(v, key).as_bool() ?? false }
+fn quote(s: str) -> str { std.json.encode(s) }
+
+/// Gives the first field that would make it unsafe to run the call.
+fn wrong(schema: std.json.Value, v: std.json.Value, path: str) -> str {
+    let kind = text(schema, "type")
+    match kind {
+        "object" => {
+            let .Object { keys, values } = v else { return "$path must be an object." }
+            let props = field(schema, "properties")
+            if field(schema, "required") is .List { items } {
+                for k in 0..items.len() {
+                    let key = items[k].as_str() ?? ""
+                    if v.get_view(key) is .None { return "$path.$key is required." }
+                }
+            }
+            for i in 0..keys.len() {
+                let key = keys[i]
+                for j in 0..i { if keys[j] == key { return "$path.$key was given twice." } }
+                if props.get_view(key) is .Some(child) {
+                    let why = wrong(child, values[i], "$path.$key")
+                    if !why.is_empty() { return why }
+                } else if field(schema, "additionalProperties").as_bool() == .Some(false) { return "$path.$key is not a field of this tool." }
+            }
+        }
+        "array" => {
+            let .List { items } = v else { return "$path must be an array." }
+            if items.len() < (field(schema, "minItems").as_u64() ?? 0) || items.len() > (field(schema, "maxItems").as_u64() ?? std.u64.MAX) { return "$path has the wrong number of items." }
+            let child = field(schema, "items")
+            for i in 0..items.len() {
+                let why = wrong(child, items[i], "$path[$i]")
+                if !why.is_empty() { return why }
+            }
+        }
+        "integer" | "number" => {
+            let .Some(n) = v.as_f64() else { return "$path must be a number." }
+            if kind == "integer" && n.floor() != n { return "$path must be an integer." }
+            if n < number(schema, "minimum", n) || n > number(schema, "maximum", n) { return "$path is out of range." }
+        }
+        "boolean" => { if !v.is_bool() { return "$path must be a boolean." } }
+        "string" => {
+            let .Some(s) = v.as_str() else { return "$path must be text." }
+            let n = std.text.char_count(s)
+            if n < (field(schema, "minLength").as_u64() ?? 0) || n > (field(schema, "maxLength").as_u64() ?? std.u64.MAX) { return "$path is the wrong length." }
+        }
+        _ => {}
+    }
+    if field(schema, "enum") is .List { items } {
+        for i in 0..items.len() { if items[i] == v { return "" } }
+        return "$path is not one of the choices."
+    }
+    ""
+}
+
+fn validate(tools: std.json.Value, name: str, args: std.json.Value) -> str {
+    if tools is .List { items } {
+        for i in 0..items.len() { if text(items[i], "name") == name { return wrong(field(items[i], "inputSchema"), args, "arguments") } }
+    }
+    "There is no such tool."
+}
+
+fn rpc_error(id: str, code: i32, why: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${quote(why)}}}"
+}
+
+fn answer(id: str, result: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}" }
+
+fn outcome(result: str, error: bool) -> str {
+    "{\"content\":[{\"type\":\"text\",\"text\":${quote(result)}}],\"isError\":$error}"
+}
+
+struct Batch {
+    messages: Vec<std.json.Value> = []
+    many: bool = false
+    index: u64 = 0
+    replies: Vec<str> = []
+    bytes: u64 = 0
+    id: str = "null"
+    initialize: bool = false
+    agent: str = ""
+}
+
+fn Batch.read(move body: std.json.Value) -> Batch {
+    let b = Batch {}
+    match move body {
+        .List { items } => {
+            if items.len() == 0 { b.replies.push(rpc_error("null", -32600, "Invalid Request")) }
+            else if items.len() > 256 { b.replies.push(rpc_error("null", -32600, "A batch takes at most 256 messages.")) }
+            else { b.many = true; for i in 0..items.len() { b.messages.push(items[i].clone()) } }
+        }
+        other => b.messages.push(move other)
+    }
+    b
+}
+
+fn Batch.body(b: Batch) -> str {
+    if b.replies.is_empty() { return "" }
+    if b.many { return "[${std.text.join(b.replies, ",")}]" }
+    b.replies[0].clone()
+}
+
+fn Batch.reply(mut b: Batch, result: str) {
+    if b.bytes + result.len() > 8_388_608 { b.replies.push(rpc_error(b.id, -32603, "The batch's answers are too large.")); return }
+    b.bytes += result.len()
+    b.replies.push(answer(b.id, result))
+}
+
+/// Stops at a call that needs the app. Its answer comes before the next call in this batch.
+fn Batch.next(mut b: Batch, tools: std.json.Value, offline: bool) -> Option<std.json.Value> {
+    while b.index < b.messages.len() {
+        let m = b.messages[b.index]
+        b.index += 1
+        let id = field(m, "id")
+        let valid = id.is_number() || id.is_str()
+        let method = field(m, "method")
+        if text(m, "jsonrpc") != "2.0" { b.replies.push(rpc_error("null", -32600, "Invalid Request")); continue }
+        if !method.is_str() && valid && (m.get_view("result") is .Some || m.get_view("error") is .Some) { continue }
+        if method.is_str() && m.get_view("id") is .None { continue }
+        if !valid || !method.is_str() { b.replies.push(rpc_error(if valid { id.encode() } else { "null" }, -32600, "Invalid Request")); continue }
+        b.id = id.encode()
+        let params = field(m, "params")
+        match text(m, "method") {
+            "initialize" => {
+                b.initialize = true
+                b.agent = text(field(params, "clientInfo"), "name")
+                let version = match text(params, "protocolVersion") {
+                    "2025-11-25" => "2025-11-25"
+                    "2025-03-26" => "2025-03-26"
+                    "2024-11-05" => "2024-11-05"
+                    _ => "2025-06-18"
+                }
+                b.reply("{\"protocolVersion\":\"$version\",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"ambient-live\",\"title\":\"Ambient Town\",\"version\":\"1\"}}")
+            }
+            "ping" => b.reply("{}")
+            "tools/list" => b.reply("{\"tools\":${tools.encode()}}")
+            "tools/call" => {
+                let .Some(name) = field(params, "name").as_str() else { b.replies.push(rpc_error(b.id, -32602, "Invalid params: tools/call needs the name of a tool")); continue }
+                let args = arguments(params)
+                if !args.is_object() { b.reply(outcome("The arguments of a tool call must be an object.", true)); continue }
+                if offline { b.reply(outcome("Ambient Town is not open. Start the desktop app with Outside agent switched on.", true)); continue }
+                let why = validate(tools, name, args)
+                if !why.is_empty() { b.reply(outcome(why, true)); continue }
+                return .Some(move params)
+            }
+            _ => b.replies.push(rpc_error(b.id, -32601, "Method not found"))
+        }
+    }
+    .None
+}
+
+fn arguments(params: std.json.Value) -> std.json.Value {
+    let args = field(params, "arguments")
+    if args.is_null() { return std.json.Value.parse("{}") ?? .Null }
+    args
+}

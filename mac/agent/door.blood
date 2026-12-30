@@ -1,0 +1,185 @@
+/// One thread owns the listener, the clients and the file. Each turn gives each client a chance.
+namespace town.agent
+
+struct Client {
+    wire: Wire
+    request: Request = Request {}
+    start: u64 = 0
+    session: str = ""
+    batch: Batch = Batch {}
+    waiting: u64 = 0
+    deadline: u64
+}
+
+struct Door {
+    dir: str
+    port: u16
+    token: str
+    tools: std.json.Value
+    window: Wire
+    sessions: Map<str, str>
+    next: u64 = 1
+    on: bool = true
+}
+
+fn Client.finish(mut c: Client, status: u16, body: str) {
+    c.wire.output.push_str(response(status, c.session, body))
+}
+
+fn Client.advance(mut c: Client, mut d: Door, now: u64) needs { std.sys.Fs, std.sys.Random } {
+    loop {
+        let call = c.batch.next(d.tools, false)
+        if c.batch.initialize || (call is .Some && !c.request.agent.is_empty() && !d.sessions.contains(c.request.session)) {
+            let _ = d.sessions.remove(c.request.session)
+            if d.sessions.len() >= 128 { let _ = d.sessions.remove(d.sessions.keys()[0]) }
+            c.session = secret()
+            if c.session.is_empty() { c.finish(503, ""); return }
+            let name = if c.batch.agent.is_empty() { c.request.agent.clone() } else { c.batch.agent.clone() }
+            if name.len() <= 256 && !name.contains(d.token) { d.sessions.insert(c.session.clone(), move name) }
+            c.request.session = c.session.clone()
+            c.batch.initialize = false
+        }
+        let .Some(params) = call else {
+            let body = c.batch.body()
+            c.finish(if body.is_empty() { 202 } else { 200 }, body)
+            return
+        }
+        if !d.on { c.batch.reply(outcome("The door has closed.", true)); continue }
+        if text(params, "name") == "set_outside_agent" {
+            if field(arguments(params), "on").as_bool() == .Some(false) {
+                if !keep(d.dir, d.port, d.token, false) { c.batch.reply(outcome("The setting could not be saved.", true)); continue }
+                d.on = false
+                c.batch.reply(outcome("{\"on\":false,\"bridge\":\"off\",\"agents\":[]}", false))
+            } else {
+                let agents = std.json.encode(d.sessions.values())
+                c.batch.reply(outcome("{\"on\":true,\"bridge\":\"connected\",\"agents\":$agents}", false))
+            }
+            continue
+        }
+        if d.window.output.len() > 8_388_608 { c.batch.reply(outcome("The queue is full.", true)); continue }
+        c.waiting = d.next
+        d.next += 1
+        c.deadline = now + 30_000_000_000
+        d.window.output.push_str("{\"call\":${c.waiting},\"params\":${params.encode()},\"until\":${c.deadline}}\n")
+        return
+    }
+}
+
+fn Client.step(mut c: Client, mut d: Door, now: u64) -> bool needs { std.os.Libc, std.sys.Fs, std.sys.Random } {
+    if !c.wire.output.is_empty() { return now < c.deadline && c.wire.flush() && !c.wire.output.is_empty() }
+    if c.waiting != 0 {
+        if now < c.deadline && d.on { return true }
+        c.waiting = 0
+        c.deadline = now + 5_000_000_000
+        c.batch.reply(outcome("Ambient Town did not answer. The outcome is unknown.", true))
+        c.advance(mut d, now)
+        return true
+    }
+    if !d.on || now >= c.deadline || !c.wire.read() { return false }
+    let n = c.wire.input.len()
+    if c.start == 0 {
+        let end = std.bytes.find(c.wire.input, 0, n, "\r\n\r\n")
+        if end > 16384 { c.finish(400, ""); return true }
+        if end == n { return true }
+        let head = c.wire.input.to_str_range(0, end) ?? ""
+        c.request = headers(head, d.port, d.token)
+        if c.request.status == 204 { let _ = d.sessions.remove(c.request.session) }
+        if c.request.status != 0 { let status = c.request.status; c.finish(status, ""); return true }
+        c.start = end + 4
+    }
+    if n < c.start + c.request.length { return true }
+    let parsed = std.json.Value.parse_bytes(c.wire.input[c.start..c.start + c.request.length]) catch { _ => { c.finish(400, rpc_error("null", -32700, "Parse error")); return true } }
+    c.wire.input.clear()
+    c.batch = Batch.read(move parsed)
+    c.advance(mut d, now)
+    true
+}
+
+fn serve(listener: std.os.Fd, mut d: Door) needs { std.os.Libc, std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    let clients: Vec<Client> = []
+    d.window.output.push_str("{\"port\":${d.port}}\n")
+    loop {
+        if !d.window.flush() || !d.window.read() { d.on = false }
+        let now = std.sys.Clock.now()
+        while d.window.line() is .Some(reply) {
+            let id = field(reply, "call").as_u64() ?? 0
+            for i in 0..clients.len() {
+                if id == 0 || clients[i].waiting != id { continue }
+                clients[i].waiting = 0
+                clients[i].batch.reply(field(reply, "result").encode())
+                clients[i].advance(mut d, now)
+            }
+        }
+        let i = clients.len()
+        while i > 0 {
+            i -= 1
+            if !clients[i].step(mut d, now) { close(clients[i].wire.raw); let _ = try clients.swap_remove(i) }
+        }
+        if !d.on {
+            for j in 0..clients.len() {
+                if clients[j].waiting != 0 { let _ = clients[j].step(mut d, now) }
+                let _ = clients[j].wire.flush()
+                close(clients[j].wire.raw)
+            }
+            return
+        }
+        let poll = std.os.poll_batch(listener.borrow().raw_fd(), std.os.POLLIN)
+        let available = std.os.Libc.poll(mut poll, std.ffi.CNfds.from_u64(1), if clients.is_empty() { 250 } else { 2 }) ?? 0
+        if available > 0 {
+            let socket = std.os.accept_nonblocking(listener) catch { _ => continue }
+            if clients.len() >= 16 { let _ = try std.os.close(move socket); continue }
+            clients.push(Client { wire: Wire { raw: std.os.into_raw(move socket) }, deadline: now + 10_000_000_000 })
+        }
+    }
+}
+
+fn listen(raw: i32, dir: str, port: u16) needs { std.os.Libc, std.sys.Fs, std.sys.Random, std.sys.Clock, System, std.mem.Arena } {
+    defer close(raw)
+    if !private_folder(dir) { return }
+    let state = kept(dir)
+    if field(state, "on").as_bool() == .Some(false) {
+        let w = Wire { raw }
+        w.output.push_str("{\"off\":true}\n")
+        let _ = w.flush()
+        return
+    }
+    let listener = std.os.tcp_listen(0x7f000001, port, 16) catch { _ => return }
+    defer { let _ = try std.os.close(move listener) }
+    std.os.set_nonblocking(listener) catch { _ => return }
+    let bound = std.os.port_of(listener) catch { _ => return }
+    let token = text(state, "token")
+    if !valid_key(token) { token = secret() }
+    if token.is_empty() || !keep(dir, bound, token, true) { return }
+    let tools = std.json.Value.parse(TOOLS) catch { _ => return }
+    let d = Door { dir: dir.clone(), port: bound, token, tools, sessions: Map.new(), window: Wire { raw } }
+    serve(listener, mut d)
+}
+
+@c_fn("town_door")
+pub fn worker(context: u64) -> u64 {
+    provide { std.Unsafe } { provide { std.os.Libc, System, std.mem.Arena, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Random.Live, std.sys.Clock.Live } {
+        let requested = std.text.parse_u64(std.sys.Env.var("AMBIENT_LIVE_BRIDGE_PORT") ?? "") ?? 0
+        let port: u16 = if requested > 0 && requested <= 65535 { requested.to_u16() } else { 47447 }
+        listen(context.to_i32(), directory(), port)
+    } }
+    0
+}
+
+fn start() -> i32 needs { System, std.os.Libc } {
+    let ends = Ends {}
+    if System.pair(1, 1, 0, mut ends) != 0 { return -1 }
+    for raw in [ends.window, ends.worker] {
+        let socket = std.os.from_raw(raw)
+        let ok = try {
+            std.os.set_nonblocking(socket)?
+            if std.os.macos() { std.os.set_option(socket, std.os.SOL_SOCKET, std.os.SO_NOSIGPIPE, 1)? }
+            true
+        } catch { _ => false }
+        let _ = std.os.into_raw(move socket)
+        if !ok { close(ends.window); close(ends.worker); return -1 }
+    }
+    let thread: u64 = 0
+    if System.start(mut thread, 0, System.door().raw(), ends.worker.to_u64()) != 0 { close(ends.window); close(ends.worker); return -1 }
+    let _ = System.detach(thread)
+    ends.window
+}

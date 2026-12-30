@@ -1,0 +1,75 @@
+namespace town.agent
+
+test "the catalog is complete and a refusal names the wrong field" {
+    let tools = std.json.Value.parse(TOOLS)?
+    assert tools.len() == 253
+    assert validate(tools, "seek", json("{}")).contains("positionSec")
+    assert validate(tools, "set_tempo", json(r#"{"bpm":241}"#)).contains("bpm")
+    assert validate(tools, "set_loop", json(r#"{"enabled":"yes"}"#)).contains("enabled")
+    assert validate(tools, "set_transport", json(r#"{"state":"go"}"#)).contains("state")
+    assert validate(tools, "get_state", json(r#"{"extra":1}"#)).contains("extra")
+    assert validate(tools, "add_strokes", json(r#"{"strokes":[{"soundId":1,"startSec":0,"rows":1.5}]}"#)).contains("strokes[0].rows")
+    assert validate(tools, "add_strokes", json(r#"{"strokes":[{"soundId":1,"startSec":0}]}"#)) == ""
+    let batch = Batch.read(json(r#"[{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","id":2,"method":"unknown"}]"#))
+    assert batch.next(tools, false) is .None
+    let answers = std.json.Value.parse(batch.body())?
+    assert answers.len() == 2
+    assert answers.at(1)?.get("error")?.get("code")?.as_i64() == .Some(-32601)
+}
+
+test "only the owner can read the key, including after an older file was too open" {
+    provide { std.Unsafe } { provide { System, std.mem.Arena, std.sys.SystemFs, std.sys.Random.Live } {
+        let dir = "../.amp/in/orb-backup/door-${secret()}"
+        assert private_folder(dir)
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        let key = secret()
+        assert valid_key(key)
+        assert keep(dir, 47447, key, true)
+        let file = "$dir/bridge.json"
+        assert std.sys.Fs.stat(file)?.mode & 511 == 384
+        assert System.mode(std.ffi.CStr.from_str(file)?, 420) == 0
+        assert System.mode(std.ffi.CStr.from_str(dir)?, 493) == 0
+        assert private_folder(dir)
+        assert std.sys.Fs.stat(dir)?.mode & 511 == 448
+        assert std.sys.Fs.stat(file)?.mode & 511 == 384
+        assert text(kept(dir), "token") == key
+        assert field(kept(dir), "tools").len() == 253
+    } }
+}
+
+test "a real socket refuses strangers before asking the window or reading the body" {
+    provide { std.Unsafe } { provide { std.os.Libc, std.sys.SystemFs, std.sys.Random.Live } {
+        let listener = std.os.tcp_listen(0x7f000001, 0, 16)?
+        defer { let _ = try std.os.close(move listener) }
+        let port = std.os.port_of(listener)?
+        let key = secret()
+        let d = Door { port, token: key.clone(), tools: std.json.Value.parse(TOOLS)?, sessions: Map.new(), dir: "", window: Wire {} }
+        let good = "Authorization: Bearer $key\r\n"
+        let host = "Host: 127.0.0.1:$port\r\n"
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_state"}}"#
+        let cases: Vec<(str, u16)> = [
+            (host.clone(), 401), ("${host}Authorization: Bearer wrong\r\n", 401),
+            ("${host}Authorization: Bearer ${key[0..63]}\r\n", 401), ("${host}Authorization: Bearer \r\n", 401),
+            ("${host}${good}Origin: null\r\n", 403), ("${host}${good}Origin:\r\n", 403),
+            ("${host}${good}Sec-Fetch-Site: cross-site\r\n", 403), ("Host: localhost:1\r\n$good", 403),
+            ("Host: not-local:$port\r\n$good", 403), ("${host}${good}", 200)
+        ]
+        for (headers, expected) in cases {
+            let peer = std.os.tcp_connect(0x7f000001, port, .None)?
+            defer { let _ = try std.os.close(move peer) }
+            let socket = std.os.accept_nonblocking(listener)?
+            let client = Client { wire: Wire { raw: std.os.into_raw(move socket) }, deadline: 100 }
+            defer close(client.wire.raw)
+            let data = if expected == 200 { body.clone() } else { "" }
+            std.os.send_all(peer, "POST /mcp HTTP/1.1\r\n${headers}Content-Length: ${body.len()}\r\n\r\n$data")?
+            assert client.step(mut d, 0)
+            if expected == 200 { assert d.next == 2 && client.waiting == 1; continue }
+            assert d.next == 1 && d.window.output.is_empty()
+            assert !client.step(mut d, 1)
+            let bytes: [u8; 512] = [0; 512]
+            let n = std.os.recv(peer, mut bytes)?
+            let reply = std.bytes.to_str(bytes[0..n])?
+            assert reply.starts_with("HTTP/1.1 $expected ") && !reply.contains(key) && !reply.contains("get_state")
+        }
+    } }
+}
