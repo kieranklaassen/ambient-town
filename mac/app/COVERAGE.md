@@ -10,8 +10,8 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Start a new session: clear the field, the instrument and the effects | new_session | yes |  |
 | Save the session to a file on disk, and as another file | save_session_file | yes |  |
 | Open a session from a file | open_session_file | yes | The picker and recent files work. |
-| Read which sounds of the opened session are silent here, and why | get_state, open_session, open_session_file | part | Device panels explain missing libraries. Session tools lack the full list. |
-| See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds | get_performance | part | The status bar shows audio load. Memory, dropouts and the tool are missing. |
+| Read which sounds of the opened session are silent here, and why | get_state, open_session, open_session_file | part | get_state includes the station's silentSounds and hints for missing devices. The open replies have not been checked for a full list. |
+| See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds | get_performance | part | CPU info and get_performance show render load and resident memory. On macOS the tool reported 689.6 MiB against 689.594 MiB from ps. Dropouts, peak load, per-device measurements and helper memory are unavailable. |
 | Find where the Mac app is downloaded | get_state | no |  |
 | See which version of the app this is, and whether there is a newer one | get_state, set_app_update | no |  |
 | Check for a newer version of the app now: look for an update | set_app_update | no |  |
