@@ -82,7 +82,7 @@ priv fn page_rack(s: State, back: bool, x: f32, room: f32, end: f32, mut v: ui.V
 // The drop target and the row must agree even after resizing or removing a maker.
 priv fn rack_layout(s: State, window: f32) -> (f32, f32, f32, f32, f32) {
     let mic = s.town.tab is .Mic
-    let blocks = if mic { 433.0f32 } else { town.play.keys_width(s.play, s.town) }
+    let blocks = if mic { town.takes.mic_width() } else { town.play.keys_width(s.play, s.town) }
     let width = blocks + (if mic { town.panels.mic_chain_width(s.town) } else { town.panels.keys_chain_width(s.town) })
     let available = window - (if s.town.browser { 280.0f32 } else { 0.0f32 }) - 120.0
     let room = std.f32.max(1.0, if width > available { available - 48.0 } else { available })
@@ -156,21 +156,21 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
         // The keys of the window come here while nothing else has the focus.
         // A `v.key` would take Space and Backspace from a text field too.
         v.on_input({ move event =>
+            match town.play.hears(s.play, s.town, event.clone()) {
+                .Send(m) => return .Send(Msg.Play(move m))
+                .Take => return .Take
+                .Pass => {}
+            }
             if event.kind is .Key { key, repeat } {
                 if key == .Space && event.mods == (ui.Mods {}) {
                     return if repeat { .Take } else { .Send(Msg.Panels(if s.town.playing is .Stopped { .Play } else { .Stop })) }
                 }
                 if (key == .Backspace || key == .Delete) && event.mods == (ui.Mods {}) { return .Send(Msg.Field(.Act(.Delete))) }
             }
-            match town.play.hears(s.play, s.town, event.clone()) {
-                .Send(m) => .Send(Msg.Play(move m))
+            match town.panels.hears(s.panels, s.town, move event) {
+                .Send(m) => .Send(Msg.Panels(move m))
                 .Take => .Take
-                // What Play leaves is offered to the panels: M, Shift+P, ?, S and F1 to F8.
-                .Pass => match town.panels.hears(s.panels, s.town, move event) {
-                    .Send(m) => .Send(Msg.Panels(move m))
-                    .Take => .Take
-                    .Pass => .Pass
-                }
+                .Pass => .Pass
             }
         })
         match s.town.sheet {
@@ -230,6 +230,7 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
         .Take(hand) => s.town.hand = move hand
         .Show(sheet) => {
             s.town.sheet = sheet
+            if sheet is .Wave { cmds.send(Msg.Takes(.Changed)) }
             if sheet is .Account || sheet is .Publish { cmds.send(Msg.Cloud(.Shown)) }
         }
         .Turn(tab) => s.town.tab = tab
