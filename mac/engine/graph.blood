@@ -62,7 +62,7 @@ priv fn insert(mut h: Heap, mut old: Heap, mut strip: Strip, d: town.score.Devic
             put(settings, i, (a.knobs[i].index.to_u64() << 32) | std.f32.to_bits(value.to_f32()).to_u64())
         }
         let at = h.space(1, std.mem.size_of<Insert>())
-        std.ffi.MutPtr.from_raw<Insert>(at).write(Insert { sound: s, settings, count: a.knobs.len(), next: strip.first, keyed: a.kind == "keyed" })
+        std.ffi.MutPtr.from_raw<Insert>(at).write(Insert { sound: s, settings, count: a.knobs.len(), next: strip.first, keyed: a.keyed })
         strip.first = at
         strip.delay += a.latency.to_u64()
     }

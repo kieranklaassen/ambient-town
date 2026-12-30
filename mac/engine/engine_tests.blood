@@ -152,9 +152,9 @@ test "solo keeps its ancestors and descendants but not siblings, and safe does n
         let bus = town.score.Destination.Group { id: "bus" }
         score.groups = [town.score.Group { id: "bus", name: "Bus", destination: .Master, strip: plain() }]
         score.tracks = [track("one", solo, bus, "linear", 0.0), track("two", plain(), bus, "linear", 0.0), track("safe", safe, .Master, "linear", 0.0), track("mute", muted, .Master, "linear", 0.0)]
-        assert e.bounce(score, [], 0.0, 0.01).left[300] == 0.625
+        assert e.bounce(score, [], 0.0, 0.01, town.desk.Pass {}, Map.new()).left[300] == 0.625
         score.groups[0].strip.solo = true
-        assert e.bounce(score, [], 0.0, 0.01).left[300] == 1.125
+        assert e.bounce(score, [], 0.0, 0.01, town.desk.Pass {}, Map.new()).left[300] == 1.125
         e.finish()
     } }
 }
@@ -178,10 +178,10 @@ test "one third of a quarter sine is half the amplitude, on the way up and down"
         let e = tone()
         let score = piece(0, false, false)
         score.tracks = [track("a", plain(), .Master, "equalPower", 0.005)]
-        let wave = e.bounce(score, [], 0.0, 0.01)
+        let wave = e.bounce(score, [], 0.0, 0.01, town.desk.Pass {}, Map.new())
         assert wave.left[80] == 0.25 && wave.left[400] == 0.25
         score.tracks = [track("a", plain(), .Master, "linear", 0.005)]
-        assert e.bounce(score, [], 0.0, 0.01).left[80] == 0.5 / 3.0
+        assert e.bounce(score, [], 0.0, 0.01, town.desk.Pass {}, Map.new()).left[80] == 0.5 / 3.0
         e.finish()
     } }
 }
@@ -190,7 +190,7 @@ test "a source at half the desk rate reads between frames, preserving a quadrati
     provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
         let e = tone()
         e.give("tone", town.sound.Frames { rate: 24000.0, left: [0.0, 0.0625, 0.25, 0.5625, 1.0], right: [] })
-        let out = e.bounce(piece(0, false, false), [], 0.0, 0.001)
+        let out = e.bounce(piece(0, false, false), [], 0.0, 0.001, town.desk.Pass {}, Map.new())
         assert out.left[3] == 2.25 / 16.0 && out.left[4] == 0.25
         e.finish()
     } }
@@ -211,13 +211,13 @@ test "nested groups and chained returns sum post-gate sends, independent of scor
                          town.score.Return { id: "a", name: "A", destination: .Master, strip: a, device: missing }]
         score.tracks = [track("one", source, .Group { id: "inner" }, "linear", 0.0)]
         // Outer: 1/8. A: (1/4 + 1/4) / 2. B: 1/16.
-        assert e.bounce(score, [], 0.0, 0.01).left[300] == 0.4375
+        assert e.bounce(score, [], 0.0, 0.01, town.desk.Pass {}, Map.new()).left[300] == 0.4375
         score.returns[1].strip.mute = true
-        assert e.bounce(score, [], 0.0, 0.01).left[300] == 0.125
+        assert e.bounce(score, [], 0.0, 0.01, town.desk.Pass {}, Map.new()).left[300] == 0.125
         source.mute = true
         score.returns[1].strip.mute = false
         score.tracks = [track("one", source, .Group { id: "inner" }, "linear", 0.0)]
-        assert e.bounce(score, [], 0.0, 0.01).left[300] == 0.0
+        assert e.bounce(score, [], 0.0, 0.01, town.desk.Pass {}, Map.new()).left[300] == 0.0
         e.finish()
     } }
 }
